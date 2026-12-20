@@ -632,12 +632,24 @@ public:
             cat = TextureVisualCategory::Equipment;
             const UprezTextureEntry* direct = resolve(weaponOrViewmodelStemOrPath, cat);
             const UprezTextureEntry* canon = resolve(canonicalEquipStem, cat);
+            const UprezTextureEntry* best = direct;
             if (canon != nullptr &&
-                (direct == nullptr ||
-                 detail::isBetterUprezCandidate(*canon, *direct, cat))) {
-                return canon;
+                (best == nullptr ||
+                 detail::isBetterUprezCandidate(*canon, *best, cat))) {
+                best = canon;
             }
-            return direct;
+            // ThermalOptics uses 0140-thermal.stx (OpticsOverlay) when no dedicated
+            // Equipment thermal_optics texture is present in the index.
+            if (canonicalEquipStem == "thermal_optics" &&
+                (best == nullptr || !best->isUprez())) {
+                const UprezTextureEntry* overlay =
+                    resolve("thermal", TextureVisualCategory::OpticsOverlay);
+                if (overlay != nullptr &&
+                    (best == nullptr || overlay->isUprez())) {
+                    return overlay;
+                }
+            }
+            return best;
         }
 
         const TextureVisualCategory baseCat = resolveTextureVisualRoute(baseStem).category;

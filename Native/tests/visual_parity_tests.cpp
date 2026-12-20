@@ -22019,6 +22019,8 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Equipment/call_box.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Equipment/dino_bait.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Equipment/stasis_mine.png", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "2D Art/Overlays/0140-thermal.png", 512u, 512u);
+        touch(pipeHome / "2D Art/Overlays/0140-thermal.stx");
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
         writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
 
@@ -22262,6 +22264,24 @@ static void testUprezTextureResolverSynthetic() {
                   shockRodKey->dimensions.width == 512u &&
                   shockRodKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel routes ShockRod key to 512x512 Weapon Topaz PNG");
+        const UprezTextureEntry* thermalKey =
+            pipeline.resolveWeaponOrViewmodel("ThermalOptics");
+        check(thermalKey != nullptr &&
+                  thermalKey->category == TextureVisualCategory::OpticsOverlay &&
+                  thermalKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  thermalKey->dimensions.valid &&
+                  thermalKey->dimensions.width == 512u &&
+                  thermalKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel falls back ThermalOptics to 512x512 OpticsOverlay Topaz PNG");
+        const UprezTextureEntry* thermalFileKey =
+            pipeline.resolveWeaponOrViewmodel("file;0140-thermal.stx");
+        check(thermalFileKey != nullptr &&
+                  thermalFileKey->category == TextureVisualCategory::OpticsOverlay &&
+                  thermalFileKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  thermalFileKey->dimensions.valid &&
+                  thermalFileKey->dimensions.width == 512u &&
+                  thermalFileKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves file;0140-thermal.stx to 512x512 Topaz PNG");
 
         LiveVisualsHook hook{};
         hook.attachUprezIndex(&pipeIdx);
