@@ -45,6 +45,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -762,7 +763,11 @@ struct LiveGameApp {
                 }
                 modelCorpus = buildRecursiveSsmCorpus(homePath);
                 modelStxCorpus = buildRecursiveStxCorpus(homePath);
-                externalImageCorpus = scanExternalImageFolder(homePath);
+                try {
+                    externalImageCorpus = scanExternalImageFolder(homePath);
+                } catch (...) {
+                    externalImageCorpus = ExternalImageCorpus{};
+                }
                 const fs::path gameRoot = homePath.parent_path();
                 const std::array<fs::path, 3> catCandidates{
                     gameRoot / "Dino.cat",
@@ -1401,11 +1406,15 @@ struct LiveGameApp {
                 if (!externalImageCorpus.entries.empty() && isExternalizedStub()) {
                     std::string rgbHint;
                     std::string alphaHint;
-                    for (const auto& kv : stex.descriptorTags) {
-                        const std::string lk = toLowerAscii(kv.first);
-                        if (lk == "externrgbmip-0" && rgbHint.empty()) rgbHint = kv.second;
-                        if (lk == "externalphamip-0" && alphaHint.empty()) alphaHint = kv.second;
-                    }
+                    auto scanTags = [&](const auto& tags) {
+                        for (const auto& kv : tags) {
+                            const std::string lk = toLowerAscii(kv.first);
+                            if (lk == "externrgbmip-0" && rgbHint.empty()) rgbHint = kv.second;
+                            if (lk == "externalphamip-0" && alphaHint.empty()) alphaHint = kv.second;
+                        }
+                    };
+                    scanTags(stex.descriptorTags);
+                    scanTags(stex.headerTags);
                     const std::string leafName = it->second.filename().string();
                     const ExternalImageMatchResult match = resolveExternalImagesForStex(
                         externalImageCorpus,
@@ -2606,6 +2615,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(menu->openTrophyRoom(), "openTrophyRoom failed");
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "trophy room draw list empty");
+
+            std::cerr << "[smoke] zone=" << app.activeZoneName
+                      << " externalJpegs=" << app.externalImageCorpus.entries.size()
+                      << " terrainSrvs=" << app.loadedRealTextures
+                      << "/" << (app.zoneMap ? app.zoneMap->textures.size() : 0u)
+                      << " skyboxFaces=" << app.loadedSkyboxFaces
+                      << " placedBatches=" << app.placedModelScene.batches.size()
+                      << " modelSrvs=" << app.loadedModelTextures
+                      << " actors=" << app.actorPlayback.actorCount()
+                      << " weaponModel=" << (app.weaponModelName.empty() ? "none" : app.weaponModelName)
+                      << " weaponBatches=" << app.weaponViewmodelScene.batches.size()
+                      << " weaponSrvs=" << app.loadedWeaponTextures
+                      << " weaponBarrelAxis=" << app.weaponBarrelAxis
+                      << " weaponNormScale=" << app.weaponNormScale
+                      << "\n";
         } else {
             const std::uint32_t frameCount = (cli.headlessFrames > 0u) ? cli.headlessFrames : 1u;
             for (std::uint32_t i = 0u; i < frameCount; ++i) {
