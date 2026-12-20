@@ -2676,6 +2676,276 @@ object WeatherElementRain:WeatherElement
                         check(tR > baseR + 40.0 && tR > tG + 30.0 && tR > tB + 60.0,
                               "submitLiveVisualsFrame renders warm Thermal optics overlay pixels");
                     }
+
+                    // Verify viewmodelDepthClearContext prevents a close foreground wall from
+                    // occluding the first-person weapon viewmodel on the live frame.
+                    {
+                        pp::CameraPose wallPose{};
+                        wallPose.eye = {0.0f, 0.0f, 0.0f};
+                        wallPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        wallPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams wallPersp{};
+                        wallPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        wallPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        wallPersp.nearPlane = 0.05f;
+                        wallPersp.farPlane = 100.0f;
+                        const pp::CameraMatrices wallCam = pp::buildCameraMatrices(wallPose, wallPersp);
+
+                        // Opaque dark wall spanning the whole screen at z = 0.25m.
+                        pp::DrawBatch wallBatch{};
+                        wallBatch.source = pp::BatchSourceKind::Custom;
+                        wallBatch.texture.bound = true;
+                        wallBatch.world = pp::identityMatrix();
+                        wallBatch.viewProjection = wallCam.viewProjection;
+                        wallBatch.state.alpha = pp::AlphaMode::Opaque;
+                        wallBatch.state.depth = pp::DepthMode::ReadWrite;
+                        wallBatch.state.cull = pp::CullMode::None;
+                        wallBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                        wallBatch.vertices = {
+                            pp::SceneVertex{{-2.0f, -2.0f, 0.25f}, 0.0f, 1.0f, {30u, 30u, 30u}, 255u},
+                            pp::SceneVertex{{ 2.0f, -2.0f, 0.25f}, 1.0f, 1.0f, {30u, 30u, 30u}, 255u},
+                            pp::SceneVertex{{ 2.0f,  2.0f, 0.25f}, 1.0f, 0.0f, {30u, 30u, 30u}, 255u},
+                            pp::SceneVertex{{-2.0f,  2.0f, 0.25f}, 0.0f, 0.0f, {30u, 30u, 30u}, 255u},
+                        };
+                        wallBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                        // Bright green weapon quad positioned behind the wall at z = 0.60m.
+                        pp::DrawBatch vmQuad{};
+                        vmQuad.source = pp::BatchSourceKind::Custom;
+                        vmQuad.texture.bound = true;
+                        vmQuad.world = pp::identityMatrix();
+                        vmQuad.viewProjection = wallCam.viewProjection;
+                        vmQuad.state.alpha = pp::AlphaMode::Opaque;
+                        vmQuad.state.depth = pp::DepthMode::ReadWrite;
+                        vmQuad.state.cull = pp::CullMode::None;
+                        vmQuad.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                        vmQuad.vertices = {
+                            pp::SceneVertex{{-0.15f, -0.15f, 0.60f}, 0.0f, 1.0f, {20u, 230u, 40u}, 255u},
+                            pp::SceneVertex{{ 0.15f, -0.15f, 0.60f}, 1.0f, 1.0f, {20u, 230u, 40u}, 255u},
+                            pp::SceneVertex{{ 0.15f,  0.15f, 0.60f}, 1.0f, 0.0f, {20u, 230u, 40u}, 255u},
+                            pp::SceneVertex{{-0.15f,  0.15f, 0.60f}, 0.0f, 0.0f, {20u, 230u, 40u}, 255u},
+                        };
+                        vmQuad.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                        LiveVisualsFrameOutput vmFrame = snowFrame;
+                        vmFrame.submission.celestialDraws.clear();
+                        vmFrame.celestial.daylightFactor = 1.0f;
+                        vmFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                        vmFrame.weatherParticles.clear();
+
+                        std::vector<LiveSceneBatchEntry> wallEntries(1u);
+                        wallEntries[0].batch = &wallBatch;
+                        wallEntries[0].textureSrv = whiteSrv.get();
+                        wallEntries[0].item.materialStem = "no_fog";
+
+                        auto renderDepthClearCheck = [&](bool clearDepth) -> std::size_t {
+                            LiveVisualsFramePassInput vi{};
+                            vi.frame = &vmFrame;
+                            vi.materials = &windPipe.session().rig.materials;
+                            vi.sceneBatches = &wallEntries;
+                            vi.viewmodelBatch = &vmQuad;
+                            vi.viewmodelSrv = whiteSrv.get();
+                            vi.viewmodelApplyFog = false;
+                            vi.viewmodelApplyTransform = false;
+                            vi.viewmodelDepthClearContext = clearDepth ? context.get() : nullptr;
+
+                            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, vi);
+                            check(pr.succeeded() && pr.sceneSubmitted == 1u &&
+                                      pr.viewmodelSubmitted && pr.viewmodelBatchCount == 1u,
+                                  "submitLiveVisualsFrame viewmodelDepthClearContext check succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map viewmodelDepthClearContext readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            std::size_t greenPixels = 0u;
+                            for (UINT y = 0u; y < kH; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = 0u; x < kW; ++x) {
+                                    if (row[x * 4u + 1u] > 160u &&
+                                        row[x * 4u + 0u] < 80u &&
+                                        row[x * 4u + 2u] < 80u) {
+                                        ++greenPixels;
+                                    }
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            return greenPixels;
+                        };
+                        const std::size_t occludedGreen = renderDepthClearCheck(false);
+                        const std::size_t clearedGreen = renderDepthClearCheck(true);
+                        check(occludedGreen == 0u && clearedGreen > 200u,
+                              "viewmodelDepthClearContext keeps weapon visible past close foreground wall");
+                    }
+
+                    // Verify unfogged SpecialArc bypasses active boundaryFog at z = 90m.
+                    {
+                        pp::CameraPose arcPose{};
+                        arcPose.eye = {0.0f, 0.0f, 0.0f};
+                        arcPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        arcPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams arcPersp{};
+                        arcPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        arcPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        arcPersp.nearPlane = 0.1f;
+                        arcPersp.farPlane = 120.0f;
+                        const pp::CameraMatrices arcCam = pp::buildCameraMatrices(arcPose, arcPersp);
+
+                        LiveVisualsFrameOutput af = snowFrame;
+                        af.submission.celestialDraws.clear();
+                        af.celestial.daylightFactor = 1.0f;
+                        af.submission.uniforms.weather.lightningFlash = 0.0f;
+                        af.weatherParticles.clear();
+                        af.viewmodel.opticsOverlay.reset();
+
+                        TransientVisualFx arc{};
+                        arc.kind = TransientFxKind::SpecialArc;
+                        arc.position = {0.0f, 0.0f, 90.0f};
+                        arc.scale = 32.0f;
+                        arc.remainingLifeSec = 0.2f;
+                        arc.initialLifeSec = 0.2f;
+                        std::vector<TransientVisualFx> arcList{arc};
+
+                        LiveVisualsFramePassInput ai{};
+                        ai.frame = &af;
+                        ai.materials = &windPipe.session().rig.materials;
+                        ai.viewProjection = arcCam.viewProjection;
+                        ai.cameraRight = {1.0f, 0.0f, 0.0f};
+                        ai.cameraUp = {0.0f, 1.0f, 0.0f};
+                        ai.transientFx = &arcList;
+                        ai.fxSrv = whiteSrv.get();
+                        ai.fxSrvIsFallbackWhite = true;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, ai);
+                        check(pr.succeeded() && pr.fxSubmitted == 1u,
+                              "submitLiveVisualsFrame SpecialArc fog bypass succeeded");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map SpecialArc readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        std::size_t cyanPixels = 0u;
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                if (row[x * 4u + 2u] > 180u &&
+                                    row[x * 4u + 1u] > 120u &&
+                                    row[x * 4u + 0u] < 160u) {
+                                    ++cyanPixels;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(cyanPixels > 200u,
+                              "submitLiveVisualsFrame SpecialArc renders unfogged cyan pixels past fogEnd");
+                    }
+
+                    // Verify horizontal GroundShadow lifts +0.025m above an opaque y = 0 ground plane.
+                    {
+                        pp::CameraPose shPose{};
+                        shPose.eye = {0.0f, 3.0f, -3.0f};
+                        shPose.lookDirection = {0.0f, -0.7071f, 0.7071f};
+                        shPose.up = {0.0f, 0.7071f, 0.7071f};
+                        pp::PerspectiveParams shPersp{};
+                        shPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        shPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        shPersp.nearPlane = 0.1f;
+                        shPersp.farPlane = 100.0f;
+                        const pp::CameraMatrices shCam = pp::buildCameraMatrices(shPose, shPersp);
+
+                        pp::DrawBatch ground{};
+                        ground.source = pp::BatchSourceKind::Custom;
+                        ground.texture.bound = true;
+                        ground.world = pp::identityMatrix();
+                        ground.viewProjection = shCam.viewProjection;
+                        ground.state.alpha = pp::AlphaMode::Opaque;
+                        ground.state.depth = pp::DepthMode::ReadWrite;
+                        ground.state.cull = pp::CullMode::None;
+                        ground.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                        ground.vertices = {
+                            pp::SceneVertex{{-6.0f, 0.0f, -6.0f}, 0.0f, 1.0f, {200u, 200u, 200u}, 255u},
+                            pp::SceneVertex{{ 6.0f, 0.0f, -6.0f}, 1.0f, 1.0f, {200u, 200u, 200u}, 255u},
+                            pp::SceneVertex{{ 6.0f, 0.0f,  6.0f}, 1.0f, 0.0f, {200u, 200u, 200u}, 255u},
+                            pp::SceneVertex{{-6.0f, 0.0f,  6.0f}, 0.0f, 0.0f, {200u, 200u, 200u}, 255u},
+                        };
+                        ground.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                        std::vector<LiveSceneBatchEntry> gEntries(1u);
+                        gEntries[0].batch = &ground;
+                        gEntries[0].textureSrv = whiteSrv.get();
+                        gEntries[0].item.materialStem = "no_fog";
+
+                        TransientVisualFx shadow{};
+                        shadow.kind = TransientFxKind::GroundShadow;
+                        shadow.position = {0.0f, 0.0f, 0.0f};
+                        shadow.scale = 3.0f;
+                        shadow.remainingLifeSec = 1.0f;
+                        shadow.initialLifeSec = 1.0f;
+                        std::vector<TransientVisualFx> shadowList{shadow};
+
+                        LiveVisualsFrameOutput sf = snowFrame;
+                        sf.submission.celestialDraws.clear();
+                        sf.celestial.daylightFactor = 1.0f;
+                        sf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        sf.weatherParticles.clear();
+
+                        auto renderShadowCheck = [&](bool withShadow, double& outLuma) {
+                            LiveVisualsFramePassInput si{};
+                            si.frame = &sf;
+                            si.materials = &windPipe.session().rig.materials;
+                            si.viewProjection = shCam.viewProjection;
+                            si.cameraRight = {1.0f, 0.0f, 0.0f};
+                            si.cameraUp = {0.0f, 1.0f, 0.0f};
+                            si.sceneBatches = &gEntries;
+                            si.transientFx = withShadow ? &shadowList : nullptr;
+                            si.fxSrv = whiteSrv.get();
+                            si.fxSrvIsFallbackWhite = true;
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, si);
+                            check(pr.succeeded() && pr.sceneSubmitted == 1u &&
+                                      pr.fxSubmitted == (withShadow ? 1u : 0u),
+                                  "submitLiveVisualsFrame GroundShadow ground check succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map GroundShadow readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double lumaSum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    lumaSum += (static_cast<double>(row[x * 4u + 0u]) +
+                                                static_cast<double>(row[x * 4u + 1u]) +
+                                                static_cast<double>(row[x * 4u + 2u])) / 3.0;
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outLuma = lumaSum / static_cast<double>(n);
+                        };
+                        double groundLuma = 0.0;
+                        double shadowLuma = 0.0;
+                        renderShadowCheck(false, groundLuma);
+                        renderShadowCheck(true, shadowLuma);
+                        check(shadowLuma < groundLuma - 60.0,
+                              "submitLiveVisualsFrame GroundShadow darkens ground cleanly above y = 0");
+                    }
                 }
             }
 
