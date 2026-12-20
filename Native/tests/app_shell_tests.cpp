@@ -36455,6 +36455,116 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         rawHooks.onShutdown();
     }
 
+    // 33. Pillarbox canvas boundaries at 1280x720, half-open screens.scr button edges,
+    //     rebound Menu Enter/Escape fallback, modal-loop cursor/fire release in Playing,
+    //     and sub-640x480 / non-finite viewport & cursor-scaler bounds.
+    {
+        // Pillarbox boundaries at 1280x720 (scale=1.5, offsetX=160, scaledWidth=960 -> [160, 1120)).
+        const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
+        CHECK(vp720.isPillarboxed());
+        CHECK(!vp720.isLetterboxed());
+        CHECK(!vp720.isInsideCanvas(159.0f, 360.0f));
+        CHECK(vp720.isInsideCanvas(160.0f, 360.0f));
+        CHECK(vp720.isInsideCanvas(1119.0f, 360.0f));
+        CHECK(!vp720.isInsideCanvas(1120.0f, 360.0f));
+
+        // Defensive zero / negative / NaN viewport falls back to valid 640x480 scale=1.0.
+        const CanvasViewport640x480 vpZero = computeCanvasViewport640x480(0, 0);
+        CHECK(std::fabs(vpZero.scale - 1.0f) < 1e-5f);
+        const CanvasViewport640x480 vpNeg = computeCanvasViewport640x480(-640, 480);
+        CHECK(std::fabs(vpNeg.scale - 1.0f) < 1e-5f);
+        const CanvasViewport640x480 vpNan = computeCanvasViewport640x480(
+            std::numeric_limits<float>::quiet_NaN(), 720.0f);
+        CHECK(std::fabs(vpNan.scale - 1.0f) < 1e-5f);
+
+        // Half-open [x, x+w) x [y, y+h) edge hit-testing across main flow screens at 1280x960 (2x exact).
+        const CanvasViewport640x480 vp960 = computeCanvasViewport640x480(1280, 960);
+        auto checkHalfOpenEdges = [&](AuthenticScreen screen, std::int32_t id) {
+            const ScreenButtonRect* btn = findButtonById(screen, id);
+            CHECK(btn != nullptr);
+            const CanvasRect cr = vp960.virtualRectToClient(btn->rect);
+            const std::int32_t x0 = static_cast<std::int32_t>(std::lround(cr.x));
+            const std::int32_t y0 = static_cast<std::int32_t>(std::lround(cr.y));
+            const std::int32_t x1 = static_cast<std::int32_t>(std::lround(cr.x + cr.w));
+            const std::int32_t y1 = static_cast<std::int32_t>(std::lround(cr.y + cr.h));
+            const ScreenButtonRect* hitTopLeft = hitTestScreenButtons(screen, x0, y0, 1280, 960);
+            CHECK(hitTopLeft != nullptr && hitTopLeft->id == id);
+            CHECK(hitTestScreenButtons(screen, x1, y0, 1280, 960) == nullptr);
+            CHECK(hitTestScreenButtons(screen, x0, y1, 1280, 960) == nullptr);
+        };
+        checkHalfOpenEdges(AuthenticScreen::MainMenu, 500);
+        checkHalfOpenEdges(AuthenticScreen::CreateHunter, 185);
+        checkHalfOpenEdges(AuthenticScreen::ChooseMission, 150);
+        checkHalfOpenEdges(AuthenticScreen::ChooseEquipment, 175);
+
+        // scaleRgbaBitmapNearest guards invalid bitmaps and non-finite/sub-1.0/huge scales.
+        RgbaBitmap invalidBmp{};
+        CHECK(!scaleRgbaBitmapNearest(invalidBmp, 2.0f).valid());
+        RgbaBitmap tinyBmp{};
+        tinyBmp.width = 2;
+        tinyBmp.height = 2;
+        tinyBmp.rgba.assign(16u, 255u);
+        const RgbaBitmap sNan = scaleRgbaBitmapNearest(tinyBmp, std::numeric_limits<float>::quiet_NaN());
+        CHECK(sNan.width == 2 && sNan.height == 2);
+        const RgbaBitmap sSub = scaleRgbaBitmapNearest(tinyBmp, 0.25f);
+        CHECK(sSub.width == 2 && sSub.height == 2);
+        const RgbaBitmap sHuge = scaleRgbaBitmapNearest(tinyBmp, 99.0f);
+        CHECK(sHuge.width == 16 && sHuge.height == 16);
+
+        // Rebound Confirm/Cancel still honor Enter/Escape in Menu without pausing.
+        AppShellGameLoopHooksConfig bCfg{};
+        bCfg.display.mode = DisplayMode::Windowed;
+        bCfg.display.width = 320;
+        bCfg.display.height = 240;
+        bCfg.applyFramePacing = false;
+        AppShellGameLoopHooks bHooks(bCfg);
+        GameLoopFrameContext bCtx{};
+        bCtx.phase = GameLoopPhase::Menu;
+        bCtx.focused = true;
+        bCtx.viewportWidth = 320u;
+        bCtx.viewportHeight = 240u;
+        bCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(bHooks.onInit(bCtx));
+        CHECK(std::fabs(bHooks.canvasViewport().scale - 0.5f) < 1e-5f);
+        bHooks.controls().bindings().bindKey(AppAction::Confirm, AppKey::Space);
+        bHooks.controls().bindings().bindKey(AppAction::Cancel, AppKey::Q);
+        FieldTickInput bTi{};
+        bHooks.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+        bHooks.onBeforeStep(bCtx, bTi);
+        bHooks.onAfterStep(bCtx);
+        CHECK(bHooks.lastMenuInput().confirmPressed);
+        CHECK(!bHooks.paused());
+        bHooks.routeWindowMessage(win32_msg::kKeyUp, 0x0Du, 0);
+        bHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        bHooks.onBeforeStep(bCtx, bTi);
+        bHooks.onAfterStep(bCtx);
+        CHECK(bHooks.lastMenuInput().cancelPressed);
+        CHECK(!bHooks.paused());
+        bHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+        // Modal loop (WM_ENTERSIZEMOVE) during active Playing releases fire and
+        // un-hides/un-clips cursor, then resumes cleanly on the next Playing frame.
+        bCtx.phase = GameLoopPhase::Playing;
+        bCtx.paused = false;
+        bHooks.onBeforeStep(bCtx, bTi);
+        bHooks.onAfterStep(bCtx);
+        CHECK(bHooks.isCursorHidden());
+        bHooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(160, 120));
+        bHooks.onBeforeStep(bCtx, bTi);
+        bHooks.onAfterStep(bCtx);
+        CHECK(bTi.weapon.fireHeld);
+        const WindowPumpResult modalRes =
+            bHooks.routeWindowMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+        CHECK(modalRes.modalLoopEntered);
+        CHECK(!bHooks.isCursorHidden());
+        CHECK(!bHooks.isCursorClipped());
+        bHooks.onBeforeStep(bCtx, bTi);
+        bHooks.onAfterStep(bCtx);
+        CHECK(!bTi.weapon.fireHeld);
+        CHECK(bHooks.isCursorHidden());
+        bHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
