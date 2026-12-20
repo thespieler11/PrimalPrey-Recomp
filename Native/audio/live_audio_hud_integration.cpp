@@ -589,6 +589,18 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             const float intensity = std::isfinite(inputs.weatherIntensity)
                                         ? std::max(0.0f, inputs.weatherIntensity)
                                         : 0.0f;
+            const WeatherElementAudio* weatherElem =
+                !inputs.weatherElement.empty()
+                    ? weather.config().findElement(inputs.weatherElement)
+                    : nullptr;
+            // LiveAudioHudFrameInputs::weatherIntensity accepts either normalized [0, 1]
+            // or a raw element count (> 1). Scale normalized values against maxElements so
+            // e.g. weatherIntensity = 0.6f produces 60% intensity instead of 0.6 drops.
+            const float elementCount =
+                (weatherElem != nullptr && weatherElem->maxElements > 1 &&
+                 intensity > 0.0f && intensity <= 1.0f)
+                    ? intensity * static_cast<float>(weatherElem->maxElements)
+                    : intensity;
             if (!inputs.weatherElement.empty()) {
                 if (weather.activeElementName() != inputs.weatherElement ||
                     weather.loopVoice() == kInvalidVoice) {
@@ -596,17 +608,20 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                         *activeBackend_,
                         sr.bank(),
                         inputs.weatherElement,
-                        intensity,
+                        elementCount,
                         1.0f);
                 } else {
-                    weather.updateElementCount(intensity, activeBackend_, 1.0f);
+                    weather.updateElementCount(elementCount, activeBackend_, 1.0f);
                 }
             } else if (weather.loopVoice() != kInvalidVoice) {
                 weather.stopLoop(*activeBackend_);
             }
 
             if (inputs.thunderTrigger) {
-                const float precip = std::clamp(intensity, 0.0f, 1.0f);
+                const float precip =
+                    (intensity > 1.0f && weatherElem != nullptr && weatherElem->maxElements > 0)
+                        ? std::clamp(intensity / static_cast<float>(weatherElem->maxElements), 0.0f, 1.0f)
+                        : std::clamp(intensity, 0.0f, 1.0f);
                 const CuePlayResult thunder = weather.triggerThunder(
                     *activeBackend_,
                     sr.bank(),

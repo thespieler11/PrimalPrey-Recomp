@@ -12350,6 +12350,8 @@ void testAudioHudGameLoopHook() {
           "Unnamed DinoSplashSounds cue routes to water footstep stem instead of dirt");
     check(frame.weatherLoopActive,
           "AudioHudGameLoopHook starts default weather loop when frame weatherElement is empty");
+    check(near(sr.weather().effectiveLoopGain(), computeWeatherLoopGain(rain, 60.0f), 1e-3f),
+          "Normalized weatherIntensity (0.6) scales against maxElements (100) for audible weather loop gain");
     check(frame.thunderPlayed,
           "AudioHudGameLoopHook triggers thunder audio event");
 
