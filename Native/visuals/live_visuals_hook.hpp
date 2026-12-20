@@ -106,6 +106,22 @@ public:
         return pipeline_.uprezIndex();
     }
 
+    [[nodiscard]] const UprezTextureEntry* resolveWorldTexture(
+        std::string_view stemOrRelPath,
+        TextureVisualCategory preferredCategory = TextureVisualCategory::Unknown) const noexcept {
+        return pipeline_.resolveWorldTexture(stemOrRelPath, preferredCategory);
+    }
+
+    [[nodiscard]] const UprezTextureEntry* resolveDinoSkin(
+        std::string_view skinStemOrPath) const noexcept {
+        return pipeline_.resolveDinoSkin(skinStemOrPath);
+    }
+
+    [[nodiscard]] const UprezTextureEntry* resolveWeaponOrViewmodel(
+        std::string_view weaponOrViewmodelStemOrPath) const noexcept {
+        return pipeline_.resolveWeaponOrViewmodel(weaponOrViewmodelStemOrPath);
+    }
+
     // Optional hook to supply host-specific inputs each frame (flora instances,
     // weapon key, active optic, view/projection overrides, extra material stems).
     void setFrameInputProvider(FrameInputProvider provider) {

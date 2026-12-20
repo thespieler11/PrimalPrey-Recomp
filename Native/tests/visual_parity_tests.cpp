@@ -18445,11 +18445,15 @@ static void testUprezTextureResolverSynthetic() {
         const fs::path pipeHome = tempRoot / "pipe_home";
         const fs::path pipeTopaz = tempRoot / "pipe_topaz";
         touch(pipeHome / "Models/Animals/trex_m_body.stx");
+        touch(pipeHome / "Models/Animals/uta_m_body.stx");
+        touch(pipeHome / "Models/Animals/uta_c_body.stx");
         touch(pipeHome / "Models/Weapons/0273-rifle.stx");
         touch(pipeHome / "Models/Weapons/0276-shotgun.stx");
         touch(pipeHome / "2D Art/Ground Textures/0007-Dirt.stx");
 
         writeFakePng(pipeTopaz / "Models/Animals/trex_m_body.png", 2048u, 2048u);
+        writeFakePng(pipeTopaz / "Models/Animals/uta_m_body.png", 2048u, 2048u);
+        writeFakePng(pipeTopaz / "Models/Animals/uta_c_body.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Weapons/rifle.png", 1024u, 1024u);
         writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
@@ -18464,6 +18468,36 @@ static void testUprezTextureResolverSynthetic() {
                   pipeWorldPick->dimensions.valid && pipeWorldPick->dimensions.width == 2048u &&
                   pipeWorldPick->dimensions.height == 2048u,
               "resolveWorldTexture picks 2048x2048 Topaz Terrain Dirt over 4096x4096 Particle Dirt");
+
+        // Folder-qualified unprefixed paths must preserve their directory category
+        // instead of dropping the folder prefix and colliding on duplicate stems.
+        const UprezTextureEntry* pipeParticleDirPick =
+            pipeIdx.resolveWorldTexture("2D Art/Particles/Dirt.stx");
+        check(pipeParticleDirPick != nullptr &&
+                  pipeParticleDirPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeParticleDirPick->category == TextureVisualCategory::Particle &&
+                  pipeParticleDirPick->dimensions.valid &&
+                  pipeParticleDirPick->dimensions.width == 4096u &&
+                  pipeParticleDirPick->dimensions.height == 4096u,
+              "resolveWorldTexture preserves Particles folder hint for 4096x4096 Dirt.png");
+        const UprezTextureEntry* pipeGroundDirPick =
+            pipeIdx.resolveWorldTexture("2D Art/Ground Textures/Dirt.stx");
+        check(pipeGroundDirPick != nullptr &&
+                  pipeGroundDirPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeGroundDirPick->category == TextureVisualCategory::Terrain &&
+                  pipeGroundDirPick->dimensions.valid &&
+                  pipeGroundDirPick->dimensions.width == 2048u &&
+                  pipeGroundDirPick->dimensions.height == 2048u,
+              "resolveWorldTexture preserves Ground Textures folder hint for 2048x2048 Dirt.png");
+        const UprezTextureEntry* pipeParticlePrefixPick =
+            pipeIdx.resolveWorldTexture("0048-Dirt.stx");
+        check(pipeParticlePrefixPick != nullptr &&
+                  pipeParticlePrefixPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeParticlePrefixPick->category == TextureVisualCategory::Particle &&
+                  pipeParticlePrefixPick->dimensions.valid &&
+                  pipeParticlePrefixPick->dimensions.width == 4096u &&
+                  pipeParticlePrefixPick->dimensions.height == 4096u,
+              "resolveWorldTexture preserves 0048- Particle prefix for 4096x4096 Dirt.png");
 
         const UprezTextureEntry* pipeDinoPick = pipeIdx.resolveDinoSkin("trex_m_body");
         check(pipeDinoPick != nullptr && pipeDinoPick->tier == UprezTextureTier::TopazEmbeddedPng &&
@@ -18501,6 +18535,33 @@ static void testUprezTextureResolverSynthetic() {
                   dinoIt->second.uprezSkinDimensions.height == 2048u,
               "LiveVisualsPipeline resolves live T-Rex skin to 2048x2048 Topaz PNG");
 
+        // Utahraptor transitions from male skin (2048x2048) to corpse skin (1024x1024) on death.
+        pp::FieldActorSyncState raptor{};
+        raptor.actorId = 8u;
+        raptor.speciesName = "Utahraptor";
+        raptor.vitalStatus = pp::ActorVitalStatus::Awake;
+        std::vector<pp::FieldActorSyncState> raptorActors{trex, raptor};
+        (void)pipeline.stepFrame(fin, nullptr, &raptorActors);
+        const auto raptorAliveIt = pipeline.dinoAnims().find(8u);
+        check(raptorAliveIt != pipeline.dinoAnims().end() &&
+                  raptorAliveIt->second.skinStem == "uta_m_body" &&
+                  raptorAliveIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  raptorAliveIt->second.uprezSkinDimensions.valid &&
+                  raptorAliveIt->second.uprezSkinDimensions.width == 2048u &&
+                  raptorAliveIt->second.uprezSkinDimensions.height == 2048u,
+              "LiveVisualsPipeline resolves alive Utahraptor to 2048x2048 Topaz male skin");
+        raptorActors[1].vitalStatus = pp::ActorVitalStatus::Defeated;
+        raptorActors[1].defeated = true;
+        (void)pipeline.stepFrame(fin, nullptr, &raptorActors);
+        const auto raptorDeadIt = pipeline.dinoAnims().find(8u);
+        check(raptorDeadIt != pipeline.dinoAnims().end() &&
+                  raptorDeadIt->second.skinStem == "uta_c_body" &&
+                  raptorDeadIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  raptorDeadIt->second.uprezSkinDimensions.valid &&
+                  raptorDeadIt->second.uprezSkinDimensions.width == 1024u &&
+                  raptorDeadIt->second.uprezSkinDimensions.height == 1024u,
+              "LiveVisualsPipeline refreshes Utahraptor skinStem and uprez to 1024x1024 corpse PNG on death");
+
         fin.weaponKey = "Shotgun";
         const LiveVisualsFrameOutput outShotgun = pipeline.stepFrame(fin, nullptr, &actors);
         check(outShotgun.viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
@@ -18524,6 +18585,31 @@ static void testUprezTextureResolverSynthetic() {
         hook.attachUprezIndex(&pipeIdx);
         check(hook.uprezIndex() == &pipeIdx && hook.pipeline().uprezIndex() == &pipeIdx,
               "LiveVisualsHook::attachUprezIndex forwards to pipeline");
+        const UprezTextureEntry* hookWorld = hook.resolveWorldTexture("0007-Dirt.stx");
+        const UprezTextureEntry* hookParticleDir =
+            hook.resolveWorldTexture("2D Art/Particles/Dirt.stx");
+        const UprezTextureEntry* hookDino = hook.resolveDinoSkin("trex_m_body");
+        const UprezTextureEntry* hookWeapon = hook.resolveWeaponOrViewmodel("v_rifle");
+        check(hookWorld != nullptr && hookWorld->isUprez() &&
+                  hookWorld->category == TextureVisualCategory::Terrain &&
+                  hookWorld->dimensions.valid && hookWorld->dimensions.width == 2048u &&
+                  hookWorld->dimensions.height == 2048u,
+              "LiveVisualsHook::resolveWorldTexture resolves 2048x2048 Topaz Terrain Dirt");
+        check(hookParticleDir != nullptr && hookParticleDir->isUprez() &&
+                  hookParticleDir->category == TextureVisualCategory::Particle &&
+                  hookParticleDir->dimensions.valid && hookParticleDir->dimensions.width == 4096u &&
+                  hookParticleDir->dimensions.height == 4096u,
+              "LiveVisualsHook::resolveWorldTexture preserves Particles folder for 4096x4096 Dirt.png");
+        check(hookDino != nullptr && hookDino->isUprez() &&
+                  hookDino->category == TextureVisualCategory::DinoSkin &&
+                  hookDino->dimensions.valid && hookDino->dimensions.width == 2048u &&
+                  hookDino->dimensions.height == 2048u,
+              "LiveVisualsHook::resolveDinoSkin resolves 2048x2048 Topaz T-Rex skin");
+        check(hookWeapon != nullptr && hookWeapon->isUprez() &&
+                  hookWeapon->category == TextureVisualCategory::Weapon &&
+                  hookWeapon->dimensions.valid && hookWeapon->dimensions.width == 1024u &&
+                  hookWeapon->dimensions.height == 1024u,
+              "LiveVisualsHook::resolveWeaponOrViewmodel resolves 1024x1024 Topaz rifle.png");
         hook.setWeaponKey("Rifle");
         pp::GameLoopFrameContext hookCtx{};
         hookCtx.simDtSeconds = 1.0 / 60.0;
@@ -18542,8 +18628,11 @@ static void testUprezTextureResolverSynthetic() {
               "LiveVisualsHook::onAfterStep refreshes uprez on weapon switch to Shotgun");
         hook.attachUprezIndex(nullptr);
         check(hook.uprezIndex() == nullptr &&
+                  hook.resolveWorldTexture("0007-Dirt.stx") == nullptr &&
+                  hook.resolveDinoSkin("trex_m_body") == nullptr &&
+                  hook.resolveWeaponOrViewmodel("v_rifle") == nullptr &&
                   hook.pipeline().viewmodel().uprezTextureTier == UprezTextureTier::None,
-              "LiveVisualsHook::attachUprezIndex(nullptr) clears cached uprez metadata");
+              "LiveVisualsHook::attachUprezIndex(nullptr) clears cached uprez metadata and resolver lookups");
     }
 
     fs::remove_all(tempRoot, ec);
