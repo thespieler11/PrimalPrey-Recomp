@@ -19304,6 +19304,9 @@ void testLiveMenuEndToEndPlayableLoop() {
                             h.rect.x + h.rect.w <= 640.0f &&
                             h.rect.y + h.rect.h <= 458.0f,
                         "PauseMenu hit regions must fit cleanly above tooltip/footer at 640x480");
+            pp::require(h.rect.x >= 199.0f && h.rect.x + h.rect.w <= 442.0f &&
+                            h.rect.w >= 100.0f,
+                        "PauseMenu buttons must fit inside 243x118 dialog and accommodate labels");
         }
     }
     pp::require(live.activateItem("resume").handled, "resume from PauseMenu failed");

@@ -2381,7 +2381,7 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
                  "PAUSED", "font:f_aliased_12", UiColor{255, 245, 210, 255}, true, true, "pause_title", -1, 12.0f);
 
     const auto items = buildNavItemsForCurrentView();
-    const float btnW = 76.0f;
+    const float btnW = 104.0f;
     const float btnH = 20.0f;
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);
@@ -2389,7 +2389,7 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
         const bool hovered = (hoveredIndex_ == idx);
         const float col = static_cast<float>(i % 2u);
         const float row = static_cast<float>(i / 2u);
-        const float bx = 320.0f - 88.0f + col * 100.0f;
+        const float bx = 320.0f - 108.0f + col * 112.0f;
         const float by = 240.0f - 22.0f + row * 28.0f;
         const std::string_view tex = (focused || hovered) ? "in_game:button_down" : "in_game:button_up";
         pushAuthImage(dl, t, bx, by, btnW, btnH, tex, items[i].id, idx);
