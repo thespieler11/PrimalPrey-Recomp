@@ -290,6 +290,9 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         if (normBaseStem == "generic_flare" || normBaseStem == "generic_shadow") {
             return TextureVisualCategory::GenericOverlay;
         }
+        if (normBaseStem == "thermal") {
+            return TextureVisualCategory::OpticsOverlay;
+        }
         return TextureVisualCategory::ImpactDecal;
     }
     if (normRelStem.find("2d art/ground textures/") != std::string_view::npos ||

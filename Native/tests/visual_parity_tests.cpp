@@ -6008,6 +6008,307 @@ object WeatherElementRain:WeatherElement
                       "playable-loop flora + portal + transient FX add visible WARP pixels");
             }
         }
+
+        // 15. Corpus skybox/celestial/crosshair/optics uprez + multi-layer WARP pixel test.
+        {
+            const std::filesystem::path tmpSkyBase =
+                std::filesystem::temp_directory_path() / "pp_visuals_sky_optics_uprez_test";
+            std::error_code skyEc;
+            std::filesystem::remove_all(tmpSkyBase, skyEc);
+            const std::filesystem::path skyHomeDir = tmpSkyBase / "Home";
+            const std::filesystem::path skyTopazDir = tmpSkyBase / "topaz_embedded";
+            std::filesystem::create_directories(skyHomeDir, skyEc);
+            std::filesystem::create_directories(skyTopazDir, skyEc);
+
+            auto writeMinPngSky = [](const std::filesystem::path& p,
+                                     std::uint32_t w,
+                                     std::uint32_t h) {
+                std::error_code mkEc;
+                std::filesystem::create_directories(p.parent_path(), mkEc);
+                auto putBe32 = [](std::vector<std::uint8_t>& buf, std::uint32_t v) {
+                    buf.push_back(static_cast<std::uint8_t>((v >> 24) & 0xffu));
+                    buf.push_back(static_cast<std::uint8_t>((v >> 16) & 0xffu));
+                    buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xffu));
+                    buf.push_back(static_cast<std::uint8_t>(v & 0xffu));
+                };
+                std::vector<std::uint8_t> bytes{
+                    0x89u, 'P', 'N', 'G', 0x0du, 0x0au, 0x1au, 0x0au,
+                    0x00u, 0x00u, 0x00u, 0x0du, 'I', 'H', 'D', 'R'
+                };
+                putBe32(bytes, w);
+                putBe32(bytes, h);
+                bytes.push_back(8u);
+                bytes.push_back(6u);
+                bytes.push_back(0u);
+                bytes.push_back(0u);
+                bytes.push_back(0u);
+                putBe32(bytes, 0u);
+                std::ofstream f(p, std::ios::binary);
+                f.write(reinterpret_cast<const char*>(bytes.data()),
+                        static_cast<std::streamsize>(bytes.size()));
+            };
+            auto writeDummyStxSky = [](const std::filesystem::path& p) {
+                std::error_code mkEc;
+                std::filesystem::create_directories(p.parent_path(), mkEc);
+                std::ofstream f(p, std::ios::binary);
+                const char data[16] = "STX_PLACEHOLDER";
+                f.write(data, sizeof(data));
+            };
+
+            const std::array<const char*, 3> overlayModels{
+                "crosshair_scope.SSM",
+                "crosshair_binoculars.SSM",
+                "Celestial Body.SSM",
+            };
+            std::vector<std::string> modelTexMaterials;
+            for (const char* mName : overlayModels) {
+                std::filesystem::path mPath;
+                for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+                    if (!entry.is_regular_file()) continue;
+                    if (pp::visuals::detail::toLowerAscii(entry.path().filename().string()) ==
+                        pp::visuals::detail::toLowerAscii(mName)) {
+                        mPath = entry.path();
+                        break;
+                    }
+                }
+                check(!mPath.empty(), "found corpus crosshair/celestial SSM for uprez test");
+                if (mPath.empty()) continue;
+                pp::Reader r(mPath);
+                pp::Model model(r);
+                check(!model.frames.empty() && !model.frames[0].empty() && !model.faces.empty(),
+                      "corpus crosshair/celestial SSM has vertices and faces");
+                for (const std::string& tex : model.textures) {
+                    std::string clean = tex;
+                    if (clean.size() >= 5u &&
+                        pp::visuals::detail::toLowerAscii(clean.substr(0u, 5u)) == "file;") {
+                        clean = clean.substr(5u);
+                    }
+                    const std::string stem = pp::visuals::detail::stripExtensionLower(clean);
+                    if (stem.empty()) continue;
+                    writeDummyStxSky(skyHomeDir / "Models" / (stem + ".stx"));
+                    writeMinPngSky(skyTopazDir / (stem + ".png"), 1024u, 1024u);
+                    modelTexMaterials.push_back(tex);
+                }
+            }
+
+            struct SkyOpticsUprezCase {
+                const char* homeRelStx;
+                const char* topazRelPng;
+                const char* query;
+                TextureVisualCategory expectedCat;
+                std::uint32_t expectedW;
+                std::uint32_t expectedH;
+            };
+            const SkyOpticsUprezCase skyOpticsCases[]{
+                {"2D Art/Skyboxes/0074-day_front.stx", "2D Art/Skyboxes/0074-day_front.png",
+                 "0074-day_front.stx", TextureVisualCategory::SkyboxFace, 2048u, 2048u},
+                {"2D Art/Celestial/0170-Moon.stx", "2D Art/Celestial/0170-Moon.png",
+                 "0170-Moon.stx", TextureVisualCategory::CelestialBody, 1024u, 1024u},
+                {"2D Art/Celestial/0172-Sun.stx", "2D Art/Celestial/0172-Sun.png",
+                 "0172-Sun.stx", TextureVisualCategory::CelestialBody, 1024u, 1024u},
+                {"2D Art/Overlays/0140-thermal.stx", "2D Art/Overlays/0140-thermal.png",
+                 "0140-thermal.stx", TextureVisualCategory::OpticsOverlay, 512u, 512u},
+            };
+            for (const SkyOpticsUprezCase& sc : skyOpticsCases) {
+                writeDummyStxSky(skyHomeDir / sc.homeRelStx);
+                writeMinPngSky(skyTopazDir / sc.topazRelPng, sc.expectedW, sc.expectedH);
+            }
+
+            UprezTextureIndex skyUprez{};
+            skyUprez.buildFromDirectories(skyHomeDir, skyTopazDir);
+            for (const std::string& rawTex : modelTexMaterials) {
+                const UprezTextureEntry* resolved = skyUprez.resolveWorldTexture(rawTex);
+                check(resolved != nullptr &&
+                          resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                          resolved->isUprez() &&
+                          resolved->dimensions.valid &&
+                          resolved->dimensions.width == 1024u &&
+                          resolved->dimensions.height == 1024u,
+                      "crosshair/celestial SSM embedded material resolves to 1024x1024 Topaz PNG");
+            }
+            for (const SkyOpticsUprezCase& sc : skyOpticsCases) {
+                const UprezTextureEntry* resolved =
+                    skyUprez.resolveWorldTexture(sc.query, sc.expectedCat);
+                const bool ok =
+                    resolved != nullptr &&
+                    resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                    resolved->isUprez() &&
+                    resolved->category == sc.expectedCat &&
+                    resolved->dimensions.valid &&
+                    resolved->dimensions.width == sc.expectedW &&
+                    resolved->dimensions.height == sc.expectedH;
+                if (!ok) {
+                    std::fprintf(stderr,
+                                 "  [diag] sky/optics uprez fail query=%s cat=%d gotCat=%d tier=%d (%ux%u)\n",
+                                 sc.query, static_cast<int>(sc.expectedCat),
+                                 resolved ? static_cast<int>(resolved->category) : -1,
+                                 resolved ? static_cast<int>(resolved->tier) : -1,
+                                 resolved ? resolved->dimensions.width : 0u,
+                                 resolved ? resolved->dimensions.height : 0u);
+                }
+                check(ok, "skybox/celestial/optics texture resolves to exact category full-res Topaz PNG");
+            }
+            std::filesystem::remove_all(tmpSkyBase, skyEc);
+
+            // Multi-layer WARP pixel render: celestial sun + clouds + water + night-vision optics overlay.
+            auto readbackSkyRgba = [&]() -> std::vector<std::uint8_t> {
+                std::vector<std::uint8_t> buf(static_cast<std::size_t>(kCW) * kCH * 4u, 0u);
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) &&
+                    mapped.pData != nullptr) {
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (UINT y = 0u; y < kCH; ++y) {
+                        const auto* row = base + y * mapped.RowPitch;
+                        std::memcpy(buf.data() + static_cast<std::size_t>(y) * kCW * 4u,
+                                    row, static_cast<std::size_t>(kCW) * 4u);
+                    }
+                    context->Unmap(sTex.get(), 0u);
+                }
+                return buf;
+            };
+
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache skyMaterials{};
+            LiveVisualsFrameOutput skyFrame{};
+            skyFrame.celestial.daylightFactor = 1.0f;
+            skyFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+            skyFrame.submission.uniforms.clouds.altitude = 2.0f;
+            skyFrame.submission.uniforms.clouds.uvOffsetU = 0.15f;
+            skyFrame.submission.uniforms.clouds.uvOffsetV = 0.08f;
+            skyFrame.submission.uniforms.water.uvOffsetU = 0.10f;
+            skyFrame.submission.uniforms.water.uvOffsetV = 0.05f;
+            skyFrame.fog.fogStart = 40.0f;
+            skyFrame.fog.fogEnd = 120.0f;
+            skyFrame.fog.farClip = 150.0f;
+            skyFrame.fog.clampedToWall = true;
+
+            CelestialObjectDrawDesc sunDesc{};
+            sunDesc.type = CelestialObjectType::Sun;
+            sunDesc.direction = {0.0f, 0.15f, 0.9886f};
+            sunDesc.opacity = 1.0f;
+            skyFrame.submission.celestialDraws.push_back(sunDesc);
+
+            pp::TextureRef genericSkyTex{};
+            genericSkyTex.id = 1u;
+            genericSkyTex.bound = true;
+            genericSkyTex.name = "sky_optics_test";
+
+            // Baseline: sky pass only.
+            context->ClearRenderTargetView(cRtv.get(), clearBlack);
+            context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+            LiveVisualsFramePassInput skyOnlyPass{};
+            skyOnlyPass.frame = &skyFrame;
+            skyOnlyPass.materials = &skyMaterials;
+            skyOnlyPass.cameraPos = {0.0f, 0.0f, 0.0f};
+            skyOnlyPass.cameraRight = {1.0f, 0.0f, 0.0f};
+            skyOnlyPass.cameraUp = {0.0f, 1.0f, 0.0f};
+            skyOnlyPass.viewProjection = pp::identityMatrix();
+            skyOnlyPass.submitCloudPlane = false;
+            skyOnlyPass.submitOpticsOverlay = false;
+            const LiveVisualsFramePassResult skyOnlyRes =
+                submitLiveVisualsFrame(submitter, cTarget, skyOnlyPass);
+            const std::vector<std::uint8_t> skyOnlyRgba = readbackSkyRgba();
+
+            // World-water + celestial sun + clouds pass.
+            pp::DrawBatch waterBatch{};
+            waterBatch.source = pp::BatchSourceKind::Custom;
+            waterBatch.world = pp::identityMatrix();
+            waterBatch.viewProjection = pp::identityMatrix();
+            waterBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+            waterBatch.state.cull = pp::CullMode::None;
+            waterBatch.state.depth = pp::DepthMode::ReadWrite;
+            waterBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+            waterBatch.fog.enabled = true;
+            waterBatch.texture = genericSkyTex;
+            waterBatch.vertices = {
+                pp::SceneVertex{{-0.9f, -0.8f, 0.5f}, 0.0f, 1.0f, {30u, 110u, 185u}, 210u},
+                pp::SceneVertex{{ 0.9f, -0.8f, 0.5f}, 1.0f, 1.0f, {30u, 110u, 185u}, 210u},
+                pp::SceneVertex{{ 0.9f, -0.1f, 0.5f}, 1.0f, 0.0f, {50u, 145u, 215u}, 210u},
+                pp::SceneVertex{{-0.9f, -0.1f, 0.5f}, 0.0f, 0.0f, {50u, 145u, 215u}, 210u},
+            };
+            waterBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+            context->ClearRenderTargetView(cRtv.get(), clearBlack);
+            context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+            LiveVisualsFramePassInput skyLayerPass = skyOnlyPass;
+            skyLayerPass.celestialSrv = whiteSrv.get();
+            skyLayerPass.celestialTexture = genericSkyTex;
+            skyLayerPass.celestialDistanceMeters = 0.6f;
+            skyLayerPass.celestialHalfSizeMeters = 0.25f;
+            skyLayerPass.submitCloudPlane = true;
+            skyLayerPass.cloudSrv = whiteSrv.get();
+            skyLayerPass.cloudTexture = genericSkyTex;
+            skyLayerPass.cloudAltitudeMeters = 0.35f;
+            skyLayerPass.cloudHalfExtentMeters = 1.2f;
+            skyLayerPass.waterBatch = &waterBatch;
+            skyLayerPass.waterSrv = whiteSrv.get();
+            const LiveVisualsFramePassResult skyLayerRes =
+                submitLiveVisualsFrame(submitter, cTarget, skyLayerPass);
+            const std::vector<std::uint8_t> skyLayerRgba = readbackSkyRgba();
+
+            // Night-vision optics overlay pass on top.
+            LiveVisualsFrameOutput nvFrame = skyFrame;
+            OpticsOverlayDrawDesc nvOverlay{};
+            nvOverlay.active = true;
+            nvOverlay.kind = OpticsOverlayKind::NightVision;
+            nvOverlay.opacity01 = 0.65f;
+            nvOverlay.tintRgb = {40u, 255u, 70u};
+            nvOverlay.disablesFog = true;
+            nvFrame.viewmodel.opticsOverlay = nvOverlay;
+
+            context->ClearRenderTargetView(cRtv.get(), clearBlack);
+            context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+            LiveVisualsFramePassInput nvPass = skyLayerPass;
+            nvPass.frame = &nvFrame;
+            nvPass.submitOpticsOverlay = true;
+            nvPass.opticsOverlaySrv = whiteSrv.get();
+            nvPass.opticsOverlayTexture = genericSkyTex;
+            const LiveVisualsFramePassResult nvRes =
+                submitLiveVisualsFrame(submitter, cTarget, nvPass);
+            const std::vector<std::uint8_t> nvRgba = readbackSkyRgba();
+
+            const std::size_t totalPixels = static_cast<std::size_t>(kCW) * kCH;
+            std::size_t layerChanged = 0u;
+            std::size_t nvChanged = 0u;
+            double nvSumR = 0.0;
+            double nvSumG = 0.0;
+            for (std::size_t i = 0u; i < totalPixels; ++i) {
+                const std::size_t o = i * 4u;
+                if (std::abs(int(skyLayerRgba[o + 0u]) - int(skyOnlyRgba[o + 0u])) > 8 ||
+                    std::abs(int(skyLayerRgba[o + 1u]) - int(skyOnlyRgba[o + 1u])) > 8 ||
+                    std::abs(int(skyLayerRgba[o + 2u]) - int(skyOnlyRgba[o + 2u])) > 8) {
+                    ++layerChanged;
+                }
+                if (std::abs(int(nvRgba[o + 0u]) - int(skyLayerRgba[o + 0u])) > 8 ||
+                    std::abs(int(nvRgba[o + 1u]) - int(skyLayerRgba[o + 1u])) > 8 ||
+                    std::abs(int(nvRgba[o + 2u]) - int(skyLayerRgba[o + 2u])) > 8) {
+                    ++nvChanged;
+                }
+                nvSumR += double(nvRgba[o + 0u]);
+                nvSumG += double(nvRgba[o + 1u]);
+            }
+
+            check(skyOnlyRes.succeeded() && skyOnlyRes.skySubmitted,
+                  "sky-only baseline WARP pass succeeded");
+            check(skyLayerRes.succeeded() &&
+                      skyLayerRes.skySubmitted &&
+                      skyLayerRes.celestialSubmitted == 1u &&
+                      skyLayerRes.cloudSubmitted &&
+                      skyLayerRes.waterSubmitted,
+                  "celestial + clouds + water WARP pass submitted all layers");
+            check(nvRes.succeeded() && nvRes.opticsOverlaySubmitted && nvRes.nightVisionActive,
+                  "night-vision optics overlay WARP pass submitted and activated nightVision");
+            if (layerChanged < 400u || nvChanged < 1000u || !(nvSumG > nvSumR)) {
+                std::fprintf(stderr,
+                             "  [diag] sky/optics layerChanged=%zu nvChanged=%zu nvSumR=%.1f nvSumG=%.1f\n",
+                             layerChanged, nvChanged, nvSumR, nvSumG);
+            }
+            check(layerChanged >= 400u,
+                  "celestial sun + cloud plane + water add visible WARP pixels");
+            check(nvChanged >= 1000u && nvSumG > nvSumR,
+                  "night-vision optics overlay visibly shifts WARP pixels toward green");
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
