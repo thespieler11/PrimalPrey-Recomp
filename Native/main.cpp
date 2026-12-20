@@ -3924,13 +3924,45 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
                         "authentic UI submitted zero quads on Trophy Room");
             }
-            if (!smokeCapDir.empty()) {
+            {
                 std::vector<std::uint8_t> trophyBgra;
                 if (readbackOffscreenBgra(
                         app.device.get(), app.context.get(), app.swapChain.colorTexture(),
                         trophyBgra, fbW, fbH)) {
-                    (void)saveBgraBmp(smokeCapDir / "06_trophy_room.bmp", trophyBgra, fbW, fbH);
+                    if (app.menusSavesHook.isAuthenticUiReady()) {
+                        std::size_t magentaPixels = 0u;
+                        std::size_t glyphPixels = 0u;
+                        const std::size_t nPx =
+                            static_cast<std::size_t>(fbW) * static_cast<std::size_t>(fbH);
+                        for (std::size_t i = 0u; i < nPx; ++i) {
+                            const std::size_t p = i * 4u;
+                            const std::uint8_t b = trophyBgra[p + 0u];
+                            const std::uint8_t g = trophyBgra[p + 1u];
+                            const std::uint8_t r = trophyBgra[p + 2u];
+                            if (r >= 180u && g <= 60u && b >= 180u) {
+                                ++magentaPixels;
+                            }
+                            if (g >= 160u && r <= 80u && b <= 80u) {
+                                ++glyphPixels;
+                            }
+                        }
+                        require(magentaPixels == 0u,
+                                "trophy room rendered magenta color-key pixels");
+                        require(glyphPixels > 50u,
+                                "trophy room missing green bitmap font glyph pixels");
+                    }
+                    if (!smokeCapDir.empty()) {
+                        (void)saveBgraBmp(smokeCapDir / "06_trophy_room.bmp", trophyBgra, fbW, fbH);
+                    }
                 }
+            }
+            // Click the real Trophy Room BACK footer button and verify return to MainMenu.
+            {
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                (void)dispatchMenuClick(app, vt.offsetX + 50.0f * vt.scale, vt.offsetY + 435.0f * vt.scale);
+                require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                        "TrophyRoom BACK click did not return to MainMenu");
             }
 
             std::cerr << "[smoke] zone=" << app.activeZoneName
