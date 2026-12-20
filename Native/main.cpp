@@ -2050,6 +2050,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (!menu || !menu->isSettingsOpen()) {
                         const bool nextPaused = !app->stepper.isPaused();
                         app->stepper.setPaused(nextPaused);
+                        app->menusSavesHook.syncPhaseToMenu(app->stepper.phase());
                         app->walkDevice.setCursorEngaged(!nextPaused);
                         return 0;
                     }
@@ -2057,6 +2058,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (isDown && wParam == VK_ESCAPE &&
                     app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
                     app->stepper.setPaused(true);
+                    app->menusSavesHook.syncPhaseToMenu(app->stepper.phase());
                     app->walkDevice.setCursorEngaged(false);
                     return 0;
                 }
