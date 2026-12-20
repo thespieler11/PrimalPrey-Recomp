@@ -1519,9 +1519,10 @@ object WeatherElementRain:WeatherElement
                             renderVmCentroids(reloadVmState, reloadSY, reloadMY, reloadSN, reloadMN);
 
                             const bool motionOk = baseSN > 0u && baseMN > 0u &&
-                                                  recoilMN > 0u && reloadMN > 0u &&
+                                                  recoilMN > 0u && reloadSN > 0u && reloadMN > 0u &&
                                                   recoilMY < baseMY &&
-                                                  reloadMY > baseMY;
+                                                  reloadMY > baseMY &&
+                                                  reloadSY >= baseSY;
                             if (!motionOk) {
                                 std::fprintf(stderr,
                                              "  [diag] base=(sN=%zu sY=%.2f mN=%zu mY=%.2f) recoil=(sN=%zu sY=%.2f mN=%zu mY=%.2f) reload=(sN=%zu sY=%.2f mN=%zu mY=%.2f)\n",
@@ -1530,7 +1531,7 @@ object WeatherElementRain:WeatherElement
                                              reloadSN, reloadSY, reloadMN, reloadMY);
                             }
                             check(motionOk,
-                                  "viewmodel fire recoil kicks muzzle UP and reload dip lowers muzzle in offscreen pixels");
+                                  "viewmodel fire recoil kicks muzzle UP and reload dip lowers muzzle and stock in offscreen pixels");
                         }
                     }
                 }
