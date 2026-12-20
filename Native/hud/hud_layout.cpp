@@ -92,7 +92,7 @@ const char* reticleSpriteStem(ReticleMode mode, ReticleColor color) noexcept {
     case ReticleMode::Indicator:
         return "crosshair_indicator";
     case ReticleMode::Scope:
-        return "crosshair_reticle_cross";
+        return "scope";
     case ReticleMode::Binoculars:
         return "binoculars";
     case ReticleMode::Default:
@@ -100,10 +100,10 @@ const char* reticleSpriteStem(ReticleMode mode, ReticleColor color) noexcept {
         break;
     }
     switch (color) {
-    case ReticleColor::Green: return "crosshair_reticle_green";
-    case ReticleColor::Red:   return "crosshair_reticle_red";
+    case ReticleColor::Red:     return "crosshair_red";
+    case ReticleColor::Green:
     case ReticleColor::Neutral:
-    default:                  return "crosshair_reticle_cross";
+    default:                    return "crosshair_green";
     }
 }
 
@@ -211,13 +211,13 @@ ReticleLayout computeReticleLayout(float viewportW,
         layout.sprites.push_back(std::move(ring));
     }
 
-    // Center dot for aiming precision.
+    // Center dot for aiming precision using authentic Home/Topaz crosshair stems.
     const double dotSize = 4.0;
     HudSpriteCommand dot;
     dot.id = "reticle_dot";
     dot.textureStem = (color == ReticleColor::Red)
-                          ? "crosshair_reticle_red"
-                          : "crosshair_reticle_green";
+                          ? "crosshair_red"
+                          : "crosshair_green";
     dot.rect = {clampToFloat(cx - dotSize * 0.5), clampToFloat(cy - dotSize * 0.5),
                 static_cast<float>(dotSize), static_cast<float>(dotSize)};
     dot.tint = tint;
@@ -523,27 +523,25 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
                          ? static_cast<double>(margin)
                          : 0.0;
 
-    // Exact pixel dimensions are provisional until screens.scr is parsed.
-    const double weaponW = std::min(220.0, w * 0.28); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const double weaponH = 72.0;                      // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudWeapon = {clampToFloat(w - m - weaponW),
-                         clampToFloat(h - m - weaponH),
-                         clampToFloat(weaponW),
-                         clampToFloat(weaponH)};
+    // Exact screens.scr group positions (yb = viewport height):
+    //   hudweapon:  0, yb-80, 200, yb-60
+    //   hudcallbox: 0, yb-80, 200, yb-60 (shares slot with hudweapon)
+    //   hudtime:    0, yb-50, 200, yb-25
+    const double slotW = std::min(200.0, w);
+    anchors.hudWeapon = {0.0f,
+                         clampToFloat(std::max(0.0, h - 80.0)),
+                         clampToFloat(slotW),
+                         clampToFloat(std::min(20.0, h))};
 
-    const double callboxW = std::min(220.0, w * 0.30); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const double callboxH = 44.0;                      // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudCallbox = {clampToFloat(w - m - callboxW),
-                          clampToFloat(m),
-                          clampToFloat(callboxW),
-                          clampToFloat(callboxH)};
+    anchors.hudCallbox = {0.0f,
+                          clampToFloat(std::max(0.0, h - 80.0)),
+                          clampToFloat(slotW),
+                          clampToFloat(std::min(20.0, h))};
 
-    const double timeW = 96.0; // PLACEHOLDER: pending PrimalPrey.exe parity
-    const double timeH = 24.0; // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudTime = {clampToFloat(w * 0.5 - timeW * 0.5),
-                       clampToFloat(h - m - timeH),
-                       clampToFloat(timeW),
-                       clampToFloat(timeH)};
+    anchors.hudTime = {0.0f,
+                       clampToFloat(std::max(0.0, h - 50.0)),
+                       clampToFloat(slotW),
+                       clampToFloat(std::min(25.0, h))};
 
     // screens.scr:hiresbinoc (0x005F16B8) vs screens.scr:lowresbinoc (0x005F16E4)
     anchors.binocHighRes = (w >= 800.0); // PLACEHOLDER: pending PrimalPrey.exe parity

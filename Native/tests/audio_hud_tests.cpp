@@ -354,8 +354,14 @@ void testHudReticleCompassAndLayout() {
           "reticle centered at viewport midpoint");
     check(r1.sprites[0].rect.w > r0.sprites[0].rect.w,
           "reticle expands with spreadPixels");
-    check(r1.sprites[0].textureStem == "crosshair_reticle_green",
-          "green reticle uses crosshair_reticle_green");
+    check(r1.sprites[0].textureStem == "crosshair_green",
+          "green reticle uses authentic crosshair_green stem");
+    auto rRed = computeReticleLayout(1024.0f, 768.0f, ReticleMode::Default, ReticleColor::Red, 0.0f);
+    check(rRed.sprites[0].textureStem == "crosshair_red",
+          "red reticle uses authentic crosshair_red stem");
+    auto rScope = computeReticleLayout(1024.0f, 768.0f, ReticleMode::Scope, ReticleColor::Neutral, 0.0f);
+    check(rScope.sprites[0].textureStem == "scope",
+          "scope reticle uses authentic scope stem");
 
     auto rInd = computeReticleLayout(800.0f, 600.0f, ReticleMode::Indicator, ReticleColor::Red, 0.0f);
     check(rInd.sprites.size() == 3, "indicator reticle emits primary + ring + dot");
@@ -426,15 +432,22 @@ void testHudReticleCompassAndLayout() {
             a.binocInfo.x >= 0.0f && a.binocInfo.right() <= vw &&
             a.binocInfo.y >= 0.0f && a.binocInfo.bottom() <= vh;
         const bool nonOverlap =
-            a.hudCallbox.bottom() < a.hudWeapon.y &&
-            a.hudTime.right() < a.hudWeapon.x &&
-            a.binocInfo.right() < a.hudCallbox.x;
-        return inBounds && nonOverlap;
+            a.hudWeapon.bottom() <= a.hudTime.y &&
+            a.hudCallbox.bottom() <= a.hudTime.y &&
+            a.binocInfo.bottom() < a.hudWeapon.y;
+        const bool exactScreensScr =
+            near(a.hudTime.x, 0.0f) && near(a.hudTime.y, vh - 50.0f) &&
+            near(a.hudTime.w, 200.0f) && near(a.hudTime.h, 25.0f) &&
+            near(a.hudWeapon.x, 0.0f) && near(a.hudWeapon.y, vh - 80.0f) &&
+            near(a.hudWeapon.w, 200.0f) && near(a.hudWeapon.h, 20.0f) &&
+            near(a.hudCallbox.x, 0.0f) && near(a.hudCallbox.y, vh - 80.0f) &&
+            near(a.hudCallbox.w, 200.0f) && near(a.hudCallbox.h, 20.0f);
+        return inBounds && nonOverlap && exactScreensScr;
     };
     check(checkAnchors(640.0f, 480.0f) &&
               checkAnchors(1024.0f, 768.0f) &&
               checkAnchors(1280.0f, 720.0f),
-          "HUD screen anchors stay in-bounds and non-overlapping across resolutions");
+          "HUD screen anchors match exact screens.scr positions across resolutions");
     check(!computeHudScreenAnchors(640.0f, 480.0f).binocHighRes &&
               computeHudScreenAnchors(800.0f, 600.0f).binocHighRes &&
               computeHudScreenAnchors(1024.0f, 768.0f).binocHighRes,
