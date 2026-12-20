@@ -35874,6 +35874,102 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.consumePauseToggle());
     }
 
+    // 28. Same-frame keyboard taps in Menu (Up/Down/Left/Right/Enter),
+    //     same-frame Escape tap toggling Playing <-> Paused without leaking
+    //     cancelPressed to PauseMenu, and setPaused(false) with held LMB
+    //     suppressing stray frame-1 fire until release + fresh click.
+    {
+        FieldTickInput ti{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        auto checkSameFrameMenuTap = [&](std::uint32_t vk, bool MenuInputSnapshot::*field) {
+            hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+            hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            CHECK(hooks.lastMenuInput().*field);
+            // Next idle frame clears the pulse.
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            CHECK(!(hooks.lastMenuInput().*field));
+        };
+        checkSameFrameMenuTap(0x26u /* VK_UP */, &MenuInputSnapshot::upPressed);
+        checkSameFrameMenuTap(0x28u /* VK_DOWN */, &MenuInputSnapshot::downPressed);
+        checkSameFrameMenuTap(0x25u /* VK_LEFT */, &MenuInputSnapshot::leftPressed);
+        checkSameFrameMenuTap(0x27u /* VK_RIGHT */, &MenuInputSnapshot::rightPressed);
+        checkSameFrameMenuTap(0x0Du /* VK_RETURN */, &MenuInputSnapshot::confirmPressed);
+
+        // Playing -> Paused via same-frame Escape tap.
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.paused());
+        CHECK(hooks.isCursorHidden());
+
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused);
+        CHECK(hooks.paused());
+        CHECK(hooks.consumePauseToggle());
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+        CHECK(!hooks.isCursorHidden());
+
+        // Paused -> Playing via same-frame Escape tap.
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Playing);
+        CHECK(!hooks.paused());
+        CHECK(hooks.consumePauseToggle());
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+        CHECK(hooks.isCursorHidden());
+
+        // External setPaused(true) -> hold LMB -> setPaused(false) suppresses
+        // stray gunfire until LMB is released and freshly pressed.
+        ctx.paused = true;
+        hooks.setPaused(true);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.isCursorHidden());
+
+        const CanvasPoint centerPt = vp720.virtualToClient(320.0f, 240.0f);
+        const std::int32_t cx = static_cast<std::int32_t>(std::lround(centerPt.x));
+        const std::int32_t cy = static_cast<std::int32_t>(std::lround(centerPt.y));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(cx, cy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+
+        ctx.paused = false;
+        ctx.phase = GameLoopPhase::Playing;
+        hooks.setPaused(false);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!ti.weapon.fireHeld);
+        CHECK(hooks.isCursorHidden());
+
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx, cy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!ti.weapon.fireHeld);
+
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(cx, cy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx, cy));
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
