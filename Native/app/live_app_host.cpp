@@ -740,11 +740,14 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     out.hostReport.shouldQuit = host_.shouldQuit();
 
     out.stateAfter = out.hostReport.session.controller.stateAfter;
-    if (opticsScopeActive_ &&
-        (out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
-         host_.driver().controller().isSettingsOpen())) {
-        opticsScopeActive_ = false;
-        applyOpticsToHud(opticsBinocActive_, false);
+    if (out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
+        host_.driver().controller().isSettingsOpen()) {
+        prevSecondaryAim_ = false;
+        hasPrevToggleState_ = false;
+        if (opticsScopeActive_) {
+            opticsScopeActive_ = false;
+            applyOpticsToHud(opticsBinocActive_, false);
+        }
     }
     out.fieldStepped = fieldStepped;
     out.missionCompletedThisFrame = missionCompleted;

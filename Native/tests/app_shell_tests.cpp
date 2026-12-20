@@ -33067,6 +33067,74 @@ static void testWin32SetFocusClearsStaleUnfocusedInput() {
     CHECK(acc.wheelDeltaRemainder() == 0);
 }
 
+static void testLiveGameHostScopeResetOnPauseAndResume() {
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.loadAudioHudCorpus = false;
+    cfg.loadVisualAssetPack = false;
+    cfg.enableZoneVisuals = false;
+    cfg.persistSettingsOnShutdown = false;
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "scope_pause_hunt";
+    entry.selection.title = "Scope Pause Hunt";
+    entry.selection.zoneFile = "scope.zon";
+    entry.selection.missionKey = "scope_pause_hunt";
+    host.host().driver().controller().setCatalog({entry});
+    host.host().driver().controller().selectCatalogContractByIndex(0);
+    if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+        CHECK(host.host().driver().controller().shell().router().selectContract(
+                  entry.selection) == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+        CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::Loading);
+    host.host().driver().loader().begin(host.host().driver().controller(), "Loading zone");
+    host.host().driver().loader().setStageProgress(
+        host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+    CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    constexpr double dt = 1.0 / 60.0;
+    RawFrameInput idle{};
+    idle.focused = true;
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    RawFrameInput aimDown{};
+    aimDown.focused = true;
+    aimDown.setMouse(AppMouseBtn::Right, true);
+
+    const auto f1 = host.stepFrame(dt, 0.002, &aimDown);
+    CHECK(f1.stateAfter == AppState::LiveHunt);
+    CHECK(f1.fieldStepped);
+    CHECK(f1.opticsScopeActive);
+
+    // Pause while holding RMB: scope must release cleanly.
+    RawFrameInput escAndAim = aimDown;
+    escAndAim.setKey(AppKey::Escape, true);
+    const auto paused = host.stepFrame(dt, 0.002, &escAndAim);
+    CHECK(paused.stateAfter == AppState::PauseMenu);
+    CHECK(!paused.opticsScopeActive);
+
+    // Resume while still holding RMB: scope must re-engage instead of
+    // staying stuck off due to a stale prevSecondaryAim_ latch.
+    CHECK(host.host().driver().activateMenuItemId("resume"));
+    const auto resumed = host.stepFrame(dt, 0.002, &aimDown);
+    CHECK(resumed.stateAfter == AppState::LiveHunt);
+    CHECK(resumed.fieldStepped);
+    CHECK(resumed.opticsScopeActive);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -33401,6 +33469,7 @@ int main(int argc, char** argv) {
             testAppShellGameLoopHooksHighRefreshCarry();
             testLiveGameHostEquipmentAndCallBoxEdges();
             testWin32SetFocusClearsStaleUnfocusedInput();
+            testLiveGameHostScopeResetOnPauseAndResume();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
