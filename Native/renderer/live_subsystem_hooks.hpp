@@ -780,6 +780,12 @@ public:
     void setAiming(bool aiming) noexcept {
         viewmodelAiming_ = aiming;
     }
+    void setMuzzleFlashActive(float intensity01) noexcept {
+        muzzleFlashIntensity_ = std::isfinite(intensity01)
+            ? std::clamp(intensity01, 0.0f, 1.0f)
+            : 0.0f;
+    }
+    float muzzleFlashIntensity() const noexcept { return muzzleFlashIntensity_; }
     void setSuppressOverlay(bool suppress) noexcept {
         suppressOverlay_ = suppress;
     }
@@ -842,6 +848,8 @@ public:
         audioCuesDispatched_ = 0u;
         overlayDrawsSubmitted_ = 0u;
         viewmodelDrawsSubmitted_ = 0u;
+        muzzleFlashDrawsSubmitted_ = 0u;
+        muzzleFlashIntensity_ = 0.0f;
         return true;
     }
 
@@ -898,6 +906,44 @@ public:
                 detail::appendFirstPersonViewmodelQuads(vmDl, viewmodelTransform_, viewmodelAiming_);
                 if (!vmDl.quads.empty() && SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, vmDl))) {
                     ++viewmodelDrawsSubmitted_;
+                }
+            }
+            if (muzzleFlashIntensity_ > 0.01f && !binocularsActive_) {
+                pp::hud::HudOverlayDrawList flashDl{};
+                flashDl.viewportWidth = vw;
+                flashDl.viewportHeight = vh;
+                const float invW = (vw > 0.0f) ? (2.0f / vw) : 0.0f;
+                const float invH = (vh > 0.0f) ? (2.0f / vh) : 0.0f;
+                const float scale = std::min(vw / 1280.0f, vh / 720.0f);
+                // Muzzle center aligns with the barrel tip pointing toward the crosshair.
+                const float cx = viewmodelAiming_ ? (vw * 0.50f) : (vw * 0.56f);
+                const float cy = viewmodelAiming_ ? (vh * 0.54f) : (vh * 0.58f);
+                const float intensity = std::clamp(muzzleFlashIntensity_, 0.0f, 1.0f);
+                const float pulse = 0.70f + 0.30f * intensity;
+                auto pushFlashQuad = [&](float w, float h, float r, float g, float b, float a) {
+                    pp::hud::HudOverlayQuad q{};
+                    q.x = cx - w * 0.5f;
+                    q.y = cy - h * 0.5f;
+                    q.width = w;
+                    q.height = h;
+                    q.ndcMinX = q.x * invW - 1.0f;
+                    q.ndcMaxX = (q.x + q.width) * invW - 1.0f;
+                    q.ndcMaxY = 1.0f - q.y * invH;
+                    q.ndcMinY = 1.0f - (q.y + q.height) * invH;
+                    q.layer = 100;
+                    q.blendMode = pp::hud::CrosshairBlendMode::Additive;
+                    q.category = pp::hud::HudOverlayCategory::Other;
+                    q.color = pp::hud::HudOverlayColor{r, g, b, a * intensity};
+                    q.spriteTint = q.color;
+                    flashDl.quads.push_back(std::move(q));
+                };
+                // Outer warm-orange halo + crosshair star arms + bright yellow-white core.
+                pushFlashQuad(110.0f * scale * pulse, 110.0f * scale * pulse, 1.0f, 0.45f, 0.08f, 0.42f);
+                pushFlashQuad(155.0f * scale * pulse, 20.0f * scale * pulse, 1.0f, 0.68f, 0.18f, 0.55f);
+                pushFlashQuad(20.0f * scale * pulse, 155.0f * scale * pulse, 1.0f, 0.68f, 0.18f, 0.55f);
+                pushFlashQuad(56.0f * scale * pulse, 56.0f * scale * pulse, 1.0f, 0.96f, 0.72f, 0.88f);
+                if (!flashDl.quads.empty() && SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, flashDl))) {
+                    ++muzzleFlashDrawsSubmitted_;
                 }
             }
             if (!lastResult_.overlay.quads.empty()) {
@@ -993,6 +1039,7 @@ public:
     std::uint64_t audioCuesDispatched() const noexcept { return audioCuesDispatched_; }
     std::uint64_t overlayDrawsSubmitted() const noexcept { return overlayDrawsSubmitted_; }
     std::uint64_t viewmodelDrawsSubmitted() const noexcept { return viewmodelDrawsSubmitted_; }
+    std::uint64_t muzzleFlashDrawsSubmitted() const noexcept { return muzzleFlashDrawsSubmitted_; }
 
 private:
     std::unique_ptr<pp::audio::LiveAudioHudIntegration> audioHud_;
@@ -1017,6 +1064,7 @@ private:
     bool binocularsActive_ = false;
     bool nightVisionActive_ = false;
     bool hasViewmodel_ = false;
+    float muzzleFlashIntensity_ = 0.0f;
     bool initialized_ = false;
     bool hasResult_ = false;
     std::uint64_t framesStepped_ = 0u;
@@ -1024,6 +1072,7 @@ private:
     std::uint64_t audioCuesDispatched_ = 0u;
     std::uint64_t overlayDrawsSubmitted_ = 0u;
     std::uint64_t viewmodelDrawsSubmitted_ = 0u;
+    std::uint64_t muzzleFlashDrawsSubmitted_ = 0u;
 };
 
 } // namespace pp

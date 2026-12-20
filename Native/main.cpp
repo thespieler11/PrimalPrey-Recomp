@@ -691,6 +691,8 @@ struct LiveGameApp {
     std::size_t activeWeaponSlot = 0u;
     bool binocularsActive = false;
     bool nightVisionActive = false;
+    float muzzleFlashTimer = 0.0f;
+    static constexpr float kMuzzleFlashDurationSec = 0.09f;
     bool huntCompletionRouted = false;
     bool prevPadUp = false;
     bool prevPadDown = false;
@@ -1883,6 +1885,12 @@ struct LiveGameApp {
         if (stepper.phase() != GameLoopPhase::Playing) {
             binocularsActive = false;
             nightVisionActive = false;
+            muzzleFlashTimer = 0.0f;
+        } else if (muzzleFlashTimer > 0.0f) {
+            const float decayDt = std::isfinite(rawDtSeconds) && rawDtSeconds > 0.0
+                ? static_cast<float>(std::min(rawDtSeconds, config.maxFrameDtSeconds))
+                : 0.0f;
+            muzzleFlashTimer = std::max(0.0f, muzzleFlashTimer - decayDt);
         }
         auto* activeMenu = menusSavesHook.menu();
         const bool menuOverlayActive =
@@ -1891,6 +1899,10 @@ struct LiveGameApp {
         audioHudHook.setSuppressOverlay(menuOverlayActive);
         audioHudHook.setBinocularsActive(binocularsActive);
         audioHudHook.setNightVisionActive(nightVisionActive);
+        audioHudHook.setMuzzleFlashActive(
+            kMuzzleFlashDurationSec > 0.0f
+                ? std::clamp(muzzleFlashTimer / kMuzzleFlashDurationSec, 0.0f, 1.0f)
+                : 0.0f);
         visualsHook.setBinocularsActive(binocularsActive);
         visualsHook.setNightVisionActive(nightVisionActive);
 
@@ -2124,6 +2136,14 @@ struct LiveGameApp {
             swapChain.dsv(),
             &submitter);
 
+        if (stepper.phase() == GameLoopPhase::Playing &&
+            !stepper.isPaused() &&
+            visualsHook.hasBinding() &&
+            visualsHook.lastOutput().weaponFiredThisFrame) {
+            muzzleFlashTimer = kMuzzleFlashDurationSec;
+            audioHudHook.setMuzzleFlashActive(1.0f);
+        }
+
         if (!huntCompletionRouted &&
             (stepper.phase() == GameLoopPhase::Playing ||
              stepper.phase() == GameLoopPhase::Summary) &&
@@ -2135,6 +2155,8 @@ struct LiveGameApp {
                 huntCompletionRouted = true;
                 binocularsActive = false;
                 nightVisionActive = false;
+                muzzleFlashTimer = 0.0f;
+                audioHudHook.setMuzzleFlashActive(0.0f);
                 audioHudHook.clearOpticsState();
                 visualsHook.clearOpticsState();
                 if (auto* menu = menusSavesHook.menu()) {
@@ -2222,6 +2244,8 @@ struct LiveGameApp {
         activeWeaponId = targetWeaponLower;
         binocularsActive = false;
         nightVisionActive = false;
+        muzzleFlashTimer = 0.0f;
+        audioHudHook.setMuzzleFlashActive(0.0f);
         audioHudHook.clearOpticsState();
         visualsHook.clearOpticsState();
         const std::wstring zoneW(targetZoneAscii.begin(), targetZoneAscii.end());
@@ -2622,6 +2646,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 firePad.padConnected = true;
                 firePad.setPad(pp::app::AppPadBtn::RT, true);
                 app.appShellHook.setExternalControllerInput(firePad);
+                const std::uint64_t flashDrawsBeforeShot =
+                    app.audioHudHook.muzzleFlashDrawsSubmitted();
                 for (std::uint32_t i = 0u; i < 6u; ++i) {
                     app.stepOneFrame(app.config.fixedDtSeconds);
                     if (app.audioHudHook.audioCuesDispatched() > cuesBeforeShot &&
@@ -2631,12 +2657,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     }
                 }
                 app.appShellHook.clearExternalControllerInput();
-                // Step one released frame so fireHeld does not stay latched.
+                // Step one released frame so fireHeld does not stay latched and muzzle flash renders.
                 app.stepOneFrame(app.config.fixedDtSeconds);
                 require(app.audioHudHook.lastResult().snapshot.weapon.ammoInMag < ammoBeforeShot,
                         "weapon ammo did not decrement after RT fire");
                 require(sawShotCue,
                         "audioHud adapter did not dispatch weapon audio cue on RT fire");
+                require(app.audioHudHook.muzzleFlashDrawsSubmitted() > flashDrawsBeforeShot,
+                        "muzzle flash overlay did not render after RT fire");
             }
 
             // Assert controller LT engages aiming and West triggers reload after firing.
