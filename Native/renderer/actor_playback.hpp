@@ -731,9 +731,9 @@ public:
         return actors_[actorIndex].playbackSpeedScale;
     }
 
-    // Updates every batch of an animated actor to match a live gameplay world transform.
-    // Clears cached static spawn bounds so moving/turning actors are never culled against
-    // their original spawn AABB.
+    // Updates every batch of an animated actor to match a live gameplay world transform
+    // and recomputes transformed world bounds so moving/turning actors are culled against
+    // their live world AABB rather than their original spawn bounds.
     void applyActorBatchTransform(std::size_t actorIndex,
                                   const Matrix& world,
                                   Point worldOrigin) noexcept {

@@ -2101,6 +2101,11 @@ struct LiveGameApp {
         int noDepthMinY = -1;
         int noDepthMaxX = -1;
         int noDepthMaxY = -1;
+        Point targetWorld{};
+        float targetClipW = 0.0f;
+        float targetNdcZ = 0.0f;
+        float nearPlane = 0.0f;
+        float farPlane = 0.0f;
     };
 
     void runActorNoDepthProbe(ActorPixelProbe& probe,
@@ -2311,7 +2316,7 @@ struct LiveGameApp {
                         maxB.z = std::max(maxB.z, ab.worldBounds.max.z);
                     }
                 } else if (!ab.pmb.batch.vertices.empty()) {
-                    // applyActorBatchTransform clears hasWorldBounds; compute live transformed
+                    // Fallback when world bounds were not populated: compute live transformed
                     // bounds directly so the probe still hits the actor body center.
                     for (const auto& v : ab.pmb.batch.vertices) {
                         const Point wp = transformPoint(v.position, ab.pmb.batch.world);
@@ -2345,10 +2350,12 @@ struct LiveGameApp {
                 : fallbackOrigin;
             const float clipX = target.x * vp[0][0] + target.y * vp[1][0] + target.z * vp[2][0] + vp[3][0];
             const float clipY = target.x * vp[0][1] + target.y * vp[1][1] + target.z * vp[2][1] + vp[3][1];
+            const float clipZ = target.x * vp[0][2] + target.y * vp[1][2] + target.z * vp[2][2] + vp[3][2];
             const float clipW = target.x * vp[0][3] + target.y * vp[1][3] + target.z * vp[2][3] + vp[3][3];
             if (clipW <= 0.1f) continue;
             const float ndcX = clipX / clipW;
             const float ndcY = clipY / clipW;
+            const float ndcZ = clipZ / clipW;
             const int px = static_cast<int>((ndcX * 0.5f + 0.5f) * vw);
             const int py = static_cast<int>((0.5f - ndcY * 0.5f) * vh);
             if (px < 0 || py < 0 || px >= static_cast<int>(vw) || py >= static_cast<int>(vh)) {
@@ -2368,6 +2375,9 @@ struct LiveGameApp {
                 probe.boundsMinY = hasCombinedBounds ? minB.y : 0.0f;
                 probe.boundsMaxY = hasCombinedBounds ? maxB.y : 0.0f;
                 probe.distSq = dx * dx + dy * dy + dz * dz;
+                probe.targetWorld = target;
+                probe.targetClipW = clipW;
+                probe.targetNdcZ = ndcZ;
             }
         }
         return probe;
@@ -2462,6 +2472,40 @@ struct LiveGameApp {
                     std::to_string(probe->noDepthMinY) + ".." +
                     std::to_string(probe->noDepthMaxX) + "," +
                     std::to_string(probe->noDepthMaxY) + ")";
+            }
+            {
+                float maxExcess = -1.0e9f;
+                float blockT = 0.0f;
+                float blockY = 0.0f;
+                int losBlocked = 0;
+                const auto& sampler = walkRuntime.sampler();
+                constexpr int kLosSteps = 64;
+                for (int si = 1; si < kLosSteps; ++si) {
+                    const float t = static_cast<float>(si) / static_cast<float>(kLosSteps);
+                    const float sx = wf.cameraPose.eye.x + (probe->targetWorld.x - wf.cameraPose.eye.x) * t;
+                    const float sy = wf.cameraPose.eye.y + (probe->targetWorld.y - wf.cameraPose.eye.y) * t;
+                    const float sz = wf.cameraPose.eye.z + (probe->targetWorld.z - wf.cameraPose.eye.z) * t;
+                    const GroundSample gs = sampler.sample(sx, sz);
+                    if (gs.valid) {
+                        const float excess = gs.groundY - sy;
+                        if (excess > maxExcess) {
+                            maxExcess = excess;
+                            blockT = t;
+                            blockY = gs.groundY;
+                        }
+                        if (excess > 0.0f) {
+                            losBlocked = 1;
+                        }
+                    }
+                }
+                outText += " near=" + std::to_string(probe->nearPlane) +
+                    " far=" + std::to_string(probe->farPlane) +
+                    " targetW=" + std::to_string(probe->targetClipW) +
+                    " targetNdcZ=" + std::to_string(probe->targetNdcZ) +
+                    " losBlocked=" + std::to_string(losBlocked) +
+                    " losMaxExcess=" + std::to_string(maxExcess > -1.0e8f ? maxExcess : 0.0f) +
+                    " losBlockT=" + std::to_string(blockT) +
+                    " losBlockY=" + std::to_string(blockY);
             }
             outText.push_back('\n');
         }
@@ -2958,6 +3002,8 @@ struct LiveGameApp {
                     if (wantActorDiagThisFrame && !headless) {
                         pixelProbe = findNearestOnScreenActorProbe(wf, view.matrices.viewProjection);
                         if (pixelProbe.valid) {
+                            pixelProbe.nearPlane = view.perspective.nearPlane;
+                            pixelProbe.farPlane = view.perspective.farPlane;
                             pixelProbe.hasBefore = readBackBufferPatch3x3(
                                 pixelProbe.px, pixelProbe.py, pixelProbe.beforePatch);
                             if (pixelProbe.hasBefore) {
