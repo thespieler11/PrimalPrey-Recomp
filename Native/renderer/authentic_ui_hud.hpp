@@ -1249,6 +1249,25 @@ public:
                                 quickExitDialogOpen_);
         }
 
+        auto finalizeRender = [&]() -> HRESULT {
+            if (hasMousePos_ && cursorSrv_) {
+                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
+                            cursorW_ * vt.scale, cursorH_ * vt.scale,
+                            0.0f, 0.0f, 1.0f, 1.0f);
+            }
+            if (lastRejectedQuads_ > 0u) {
+                if (!loggedSubmitFailure_) {
+                    std::cerr << "[authentic_ui] submitBatch rejected " << lastRejectedQuads_
+                              << " quad(s) (submitted=" << lastSubmittedQuads_
+                              << ", firstHr=0x" << std::hex << static_cast<unsigned long>(firstSubmitError_)
+                              << std::dec << ")\n";
+                    loggedSubmitFailure_ = true;
+                }
+                return FAILED(firstSubmitError_) ? firstSubmitError_ : E_FAIL;
+            }
+            return S_OK;
+        };
+
         // Draw authentic in-game pause dialog (screens.scr:quickquitdialog) over live 3D world.
         if (menu.isPauseMenuOpen() && !menu.isSettingsOpen()) {
             drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f,
@@ -1269,12 +1288,7 @@ public:
             drawImg(focusOpts ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 38.0f, 240.0f + 66.0f);
             drawText(fDlg, "Options", 320.0f, 240.0f + 69.0f, true);
-            if (hasMousePos_ && cursorSrv_) {
-                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
-                            cursorW_ * vt.scale, cursorH_ * vt.scale,
-                            0.0f, 0.0f, 1.0f, 1.0f);
-            }
-            return S_OK;
+            return finalizeRender();
         }
 
         // Uniform pillarbox/letterbox black matte for non-4:3 windows (never stretch 640x480 art).
@@ -1378,12 +1392,7 @@ public:
             }
             drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
             drawBasicTextButton("APPLY", 527.0f, 425.0f, hoveredBtnId == "apply" || focused == -1);
-            if (hasMousePos_ && cursorSrv_) {
-                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
-                            cursorW_ * vt.scale, cursorH_ * vt.scale,
-                            0.0f, 0.0f, 1.0f, 1.0f);
-            }
-            return S_OK;
+            return finalizeRender();
         }
 
         switch (screen) {
@@ -1899,22 +1908,7 @@ public:
                 break;
             }
         }
-        if (hasMousePos_ && cursorSrv_) {
-            drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
-                        cursorW_ * vt.scale, cursorH_ * vt.scale,
-                        0.0f, 0.0f, 1.0f, 1.0f);
-        }
-        if (lastRejectedQuads_ > 0u) {
-            if (!loggedSubmitFailure_) {
-                std::cerr << "[authentic_ui] submitBatch rejected " << lastRejectedQuads_
-                          << " quad(s) (submitted=" << lastSubmittedQuads_
-                          << ", firstHr=0x" << std::hex << static_cast<unsigned long>(firstSubmitError_)
-                          << std::dec << ")\n";
-                loggedSubmitFailure_ = true;
-            }
-            return FAILED(firstSubmitError_) ? firstSubmitError_ : E_FAIL;
-        }
-        return S_OK;
+        return finalizeRender();
     }
 
     std::uint64_t lastSubmittedQuads() const noexcept { return lastSubmittedQuads_; }
