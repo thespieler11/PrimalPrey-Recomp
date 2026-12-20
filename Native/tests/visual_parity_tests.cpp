@@ -1,6 +1,7 @@
 #ifdef PP_VISUALS_D3D11_SMOKE_ONLY
 
 #include "visuals/d3d11_visuals_adapter.hpp"
+#include "assets.hpp"
 #include "core/boundary_fog.hpp"
 #include "renderer/d3d11.hpp"
 
@@ -8,13 +9,23 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <iostream>
+#include <string>
 #include <vector>
 
-int main() {
+int main(int argc, char** argv) {
     using namespace pp;
     using namespace pp::visuals;
     using namespace pp::visuals::d3d11_adapter;
+
+    std::filesystem::path modelRoot;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == "--models") {
+            modelRoot = argv[i + 1];
+            ++i;
+        }
+    }
 
     int failures = 0;
     auto check = [&](bool cond, const char* msg) {
@@ -4670,6 +4681,245 @@ object WeatherElementRain:WeatherElement
                       bloodTodBatch.vertices[0].alpha == bloodDayAlpha &&
                       !isUnfoggedTransientFxKind(bloodTodFx.kind),
                   "fogged transient FX (blood) darkens at night while preserving alpha");
+        }
+    }
+
+    // Real corpus weapon SSM offscreen WARP pixel verification:
+    // Load actual rifle.SSM and shotgun.SSM geometry, orient via
+    // inferViewmodelBarrelOrientation + buildViewmodelCameraSpaceMvp, render through
+    // submitLiveVisualsFrame, and verify by pixels that the muzzle tip projects
+    // upward/forward toward the crosshair in hip-fire and centers in ADS.
+    if (!modelRoot.empty() && std::filesystem::is_directory(modelRoot)) {
+        constexpr UINT kCW = 160u;
+        constexpr UINT kCH = 90u;
+        const double ccx = static_cast<double>(kCW) * 0.5;
+
+        D3D11_TEXTURE2D_DESC cDesc{};
+        cDesc.Width = kCW;
+        cDesc.Height = kCH;
+        cDesc.MipLevels = 1u;
+        cDesc.ArraySize = 1u;
+        cDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        cDesc.SampleDesc.Count = 1u;
+        cDesc.Usage = D3D11_USAGE_DEFAULT;
+        cDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+        d3d11::ComRef<ID3D11Texture2D> cTex;
+        d3d11::ComRef<ID3D11RenderTargetView> cRtv;
+        d3d11::ComRef<ID3D11Texture2D> dTex;
+        d3d11::ComRef<ID3D11DepthStencilView> dDsv;
+        d3d11::ComRef<ID3D11Texture2D> sTex;
+
+        D3D11_TEXTURE2D_DESC dDesc = cDesc;
+        dDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        dDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+
+        D3D11_TEXTURE2D_DESC sDesc = cDesc;
+        sDesc.Usage = D3D11_USAGE_STAGING;
+        sDesc.BindFlags = 0u;
+        sDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+        check(SUCCEEDED(device->CreateTexture2D(&cDesc, nullptr, cTex.put())) &&
+                  SUCCEEDED(device->CreateRenderTargetView(cTex.get(), nullptr, cRtv.put())) &&
+                  SUCCEEDED(device->CreateTexture2D(&dDesc, nullptr, dTex.put())) &&
+                  SUCCEEDED(device->CreateDepthStencilView(dTex.get(), nullptr, dDsv.put())) &&
+                  SUCCEEDED(device->CreateTexture2D(&sDesc, nullptr, sTex.put())),
+              "create corpus weapon WARP render targets succeeded");
+
+        d3d11::ComRef<ID3D11Texture2D> whiteTex;
+        d3d11::ComRef<ID3D11ShaderResourceView> whiteSrv;
+        D3D11_TEXTURE2D_DESC wDesc{};
+        wDesc.Width = 1u;
+        wDesc.Height = 1u;
+        wDesc.MipLevels = 1u;
+        wDesc.ArraySize = 1u;
+        wDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        wDesc.SampleDesc.Count = 1u;
+        wDesc.Usage = D3D11_USAGE_IMMUTABLE;
+        wDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const std::uint32_t whitePx = 0xFFFFFFFFu;
+        D3D11_SUBRESOURCE_DATA wInit{};
+        wInit.pSysMem = &whitePx;
+        wInit.SysMemPitch = 4u;
+        check(SUCCEEDED(device->CreateTexture2D(&wDesc, &wInit, whiteTex.put())) &&
+                  SUCCEEDED(device->CreateShaderResourceView(whiteTex.get(), nullptr, whiteSrv.put())),
+              "create corpus weapon white SRV succeeded");
+
+        pp::d3d11::OffscreenPassTarget cTarget{};
+        cTarget.colorTarget = cRtv.get();
+        cTarget.depthTarget = dDsv.get();
+        cTarget.viewport = {0.0f, 0.0f, static_cast<float>(kCW), static_cast<float>(kCH), 0.0f, 1.0f};
+        cTarget.boundaryFog = &policy;
+        cTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        const std::array<const char*, 2> corpusWeapons{"rifle.SSM", "shotgun.SSM"};
+        for (const char* wName : corpusWeapons) {
+            std::filesystem::path wPath;
+            for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+                if (!entry.is_regular_file()) continue;
+                if (pp::visuals::detail::toLowerAscii(entry.path().filename().string()) ==
+                    pp::visuals::detail::toLowerAscii(wName)) {
+                    wPath = entry.path();
+                    break;
+                }
+            }
+            check(!wPath.empty(), "found corpus weapon SSM for WARP pixel test");
+            if (wPath.empty()) continue;
+
+            pp::Reader r(wPath);
+            const pp::Model model(r);
+            check(!model.frames.empty() && !model.frames[0].empty() && !model.faces.empty(),
+                  "corpus weapon SSM has vertices and faces for WARP pixel test");
+            if (model.frames.empty() || model.frames[0].empty() || model.faces.empty()) continue;
+
+            const auto& pts = model.frames[0];
+            float minY = pts[0].y;
+            float maxY = pts[0].y;
+            for (const pp::Point& pt : pts) {
+                minY = std::min(minY, pt.y);
+                maxY = std::max(maxY, pt.y);
+            }
+            const float extY = maxY - minY;
+            const float muzzleCut = minY + extY * 0.25f;
+            const float stockCut = maxY - extY * 0.25f;
+
+            pp::DrawBatch wBatch{};
+            wBatch.source = pp::BatchSourceKind::Custom;
+            wBatch.world = pp::identityMatrix();
+            wBatch.state.cull = pp::CullMode::None;
+            wBatch.state.depth = pp::DepthMode::ReadWrite;
+            wBatch.fog.enabled = false;
+            wBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+            wBatch.texture.id = 1u;
+            wBatch.texture.bound = true;
+            wBatch.texture.name = "white";
+            wBatch.vertices.reserve(model.faces.size() * 3u);
+            wBatch.indices.reserve(model.faces.size() * 3u);
+            for (const pp::Face& f : model.faces) {
+                for (int k = 0; k < 3; ++k) {
+                    const std::size_t vi = static_cast<std::size_t>(f.idx[k]);
+                    if (vi >= pts.size()) continue;
+                    const pp::Point& pt = pts[vi];
+                    pp::SceneVertex v{};
+                    v.position = pt;
+                    v.u = f.uv[k * 2];
+                    v.v = f.uv[k * 2 + 1];
+                    v.alpha = 255u;
+                    if (pt.y <= muzzleCut) {
+                        v.color = {20u, 90u, 255u}; // Muzzle tip: blue
+                    } else if (pt.y >= stockCut) {
+                        v.color = {255u, 45u, 25u}; // Buttstock: red
+                    } else {
+                        v.color = {180u, 180u, 180u};
+                    }
+                    wBatch.indices.push_back(static_cast<std::uint32_t>(wBatch.vertices.size()));
+                    wBatch.vertices.push_back(v);
+                }
+            }
+
+            const ViewmodelBarrelOrientation orient =
+                inferViewmodelBarrelOrientation({&wBatch}, 0.58f);
+            check(orient.valid && orient.axis == 1 && orient.sign == -1,
+                  "corpus weapon WARP inferViewmodelBarrelOrientation detects -Y muzzle");
+
+            // Verify every embedded file; texture resolves to Weapon category.
+            for (const std::string& tex : model.textures) {
+                const TextureVisualRoute tr = resolveTextureVisualRoute(tex);
+                check(tr.category == TextureVisualCategory::Weapon,
+                      "corpus weapon WARP embedded texture routes to Weapon");
+            }
+
+            auto renderCorpusWeapon = [&](bool aiming, double& outMX, double& outMY, double& outMN,
+                                          double& outSX, double& outSY, double& outSN) {
+                ViewmodelCameraSpaceParams vp{};
+                vp.boundsCenter = orient.center;
+                vp.scale = orient.normScale;
+                vp.barrelAxis = orient.axis;
+                vp.barrelSign = orient.sign;
+                vp.barrelHalfLength = orient.barrelHalfLength;
+                vp.aiming = aiming;
+                vp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+
+                pp::DrawBatch submitted = wBatch;
+                submitted.viewProjection = buildViewmodelCameraSpaceMvp(vp);
+
+                LiveVisualsFrameOutput cFrame{};
+                cFrame.celestial.daylightFactor = 1.0f;
+                cFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                cFrame.fog.fogStart = 50.0f;
+                cFrame.fog.fogEnd = 100.0f;
+                cFrame.fog.farClip = 200.0f;
+                VisualMaterialCache cMaterials{};
+
+                const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+
+                LiveVisualsFramePassInput passIn{};
+                passIn.frame = &cFrame;
+                passIn.materials = &cMaterials;
+                passIn.viewProjection = pp::identityMatrix();
+                passIn.viewmodelBatch = &submitted;
+                passIn.viewmodelSrv = whiteSrv.get();
+                passIn.viewmodelApplyTransform = false;
+                passIn.viewmodelApplyFog = false;
+                passIn.viewmodelDepthClearContext = context.get();
+                passIn.submitCloudPlane = false;
+
+                const LiveVisualsFramePassResult res =
+                    submitLiveVisualsFrame(submitter, cTarget, passIn);
+                if (!res.succeeded() || res.viewmodelBatchCount != 1u) {
+                    std::fprintf(stderr, "DEBUG %s aiming=%d sky=%d firstError=0x%08lx vmCount=%zu verts=%zu\n",
+                                 wName, aiming ? 1 : 0, res.skySubmitted ? 1 : 0,
+                                 static_cast<unsigned long>(res.firstError),
+                                 res.viewmodelBatchCount,
+                                 submitted.vertices.size());
+                }
+                check(res.succeeded() && res.viewmodelBatchCount == 1u,
+                      "corpus weapon WARP submitLiveVisualsFrame succeeded");
+
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check(SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                      "corpus weapon WARP staging readback map succeeded");
+                double mx = 0.0, my = 0.0, mn = 0.0;
+                double sx = 0.0, sy = 0.0, sn = 0.0;
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                for (UINT y = 0u; y < kCH; ++y) {
+                    const auto* row = base + y * mapped.RowPitch;
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        const UINT r = row[x * 4u + 0u];
+                        const UINT b = row[x * 4u + 2u];
+                        if (b > r + 40u) {
+                            mx += static_cast<double>(x);
+                            my += static_cast<double>(y);
+                            ++mn;
+                        } else if (r > b + 40u) {
+                            sx += static_cast<double>(x);
+                            sy += static_cast<double>(y);
+                            ++sn;
+                        }
+                    }
+                }
+                context->Unmap(sTex.get(), 0u);
+                outMX = mx / std::max(1.0, mn);
+                outMY = my / std::max(1.0, mn);
+                outMN = mn;
+                outSX = sx / std::max(1.0, sn);
+                outSY = sy / std::max(1.0, sn);
+                outSN = sn;
+            };
+
+            double hMX = 0.0, hMY = 0.0, hMN = 0.0, hSX = 0.0, hSY = 0.0, hSN = 0.0;
+            renderCorpusWeapon(false, hMX, hMY, hMN, hSX, hSY, hSN);
+            check(hMN >= 4.0 && hSN >= 4.0 && hMY < hSY,
+                  "corpus weapon hip-fire pixels point muzzle upward/forward (not sideways)");
+
+            double aMX = 0.0, aMY = 0.0, aMN = 0.0, aSX = 0.0, aSY = 0.0, aSN = 0.0;
+            renderCorpusWeapon(true, aMX, aMY, aMN, aSX, aSY, aSN);
+            check(aMN >= 4.0 && aSN >= 4.0 && aMY < aSY &&
+                      std::abs(aMX - ccx) < std::abs(hMX - ccx),
+                  "corpus weapon ADS pixels center muzzle upward toward crosshair");
         }
     }
     } catch (const std::exception& e) {
