@@ -36709,6 +36709,91 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         flowHooks.onShutdown();
     }
 
+    // 35. Regression: entering Playing from Menu or Paused with enableCursorClip == false
+    //     must still reset the WM_MOUSEMOVE cursor anchor so the first gameplay mouse
+    //     event never snaps the camera from the last clicked menu button (e.g. HUNT).
+    {
+        AppShellGameLoopHooksConfig jumpCfg{};
+        jumpCfg.display.mode = DisplayMode::Windowed;
+        jumpCfg.display.width = 1280;
+        jumpCfg.display.height = 720;
+        jumpCfg.enableCursorClip = false;
+        jumpCfg.enableRawMouse = false;
+        jumpCfg.applyFramePacing = false;
+        AppShellGameLoopHooks jHooks(jumpCfg);
+        GameLoopFrameContext jCtx{};
+        jCtx.phase = GameLoopPhase::Menu;
+        jCtx.focused = true;
+        jCtx.viewportWidth = 1280u;
+        jCtx.viewportHeight = 720u;
+        jCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(jHooks.onInit(jCtx));
+        FieldTickInput jti{};
+        const CanvasViewport640x480 vp = jHooks.canvasViewport();
+
+        // Click HUNT on ChooseEquipment in the bottom-right corner.
+        const ScreenButtonRect* huntBtn = findButtonById(AuthenticScreen::ChooseEquipment, 175);
+        CHECK(huntBtn != nullptr);
+        const CanvasPoint huntPt = vp.virtualToClient(
+            huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+            huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+        const std::intptr_t huntLp = packClientPos(
+            static_cast<std::int32_t>(std::lround(huntPt.x)),
+            static_cast<std::int32_t>(std::lround(huntPt.y)));
+        jHooks.routeWindowMessage(win32_msg::kMouseMove, 0, huntLp);
+        jHooks.routeWindowMessage(win32_msg::kLButtonDown, 0, huntLp);
+        jHooks.routeWindowMessage(win32_msg::kLButtonUp, 0, huntLp);
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        CHECK(jHooks.hasCursorPos());
+
+        // Enter Playing: cursor anchor must be cleared even with enableCursorClip == false.
+        jCtx.phase = GameLoopPhase::Playing;
+        jCtx.paused = false;
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        CHECK(jHooks.isCursorHidden());
+        CHECK(!jHooks.hasCursorPos());
+
+        // First WM_MOUSEMOVE in Playing seeds anchor at center with zero camera jump.
+        jHooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(640, 360));
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        CHECK(jti.walk.lookYawDeltaRad == 0.0f);
+        CHECK(jti.walk.lookPitchDeltaRad == 0.0f);
+
+        // Subsequent WM_MOUSEMOVE produces real relative look delta.
+        jHooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(660, 350));
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        CHECK(jti.walk.lookYawDeltaRad != 0.0f);
+        CHECK(jti.walk.lookPitchDeltaRad != 0.0f);
+
+        // Pause via Escape, move cursor to corner, resume via Escape: no jump on resume either.
+        jHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        CHECK(jCtx.phase == GameLoopPhase::Paused);
+        jHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+        jHooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(200, 120));
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        jHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        CHECK(jCtx.phase == GameLoopPhase::Playing);
+        CHECK(jHooks.isCursorHidden());
+        CHECK(!jHooks.hasCursorPos());
+
+        jHooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(640, 360));
+        jHooks.onBeforeStep(jCtx, jti);
+        jHooks.onAfterStep(jCtx);
+        CHECK(jti.walk.lookYawDeltaRad == 0.0f);
+        CHECK(jti.walk.lookPitchDeltaRad == 0.0f);
+
+        jHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
