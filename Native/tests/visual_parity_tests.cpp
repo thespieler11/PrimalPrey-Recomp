@@ -22520,6 +22520,15 @@ static void testUprezTextureResolverSynthetic() {
                   hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
                   hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
               "LiveVisualsHook::onAfterStep strips path and .SSM extension from viewmodel key");
+        hook.setWeaponKey("file;0274-v_shotgun.stx");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips file; and 4-digit archive prefix from viewmodel key without falling back to v_rifle");
         hook.attachUprezIndex(nullptr);
         check(hook.uprezIndex() == nullptr &&
                   hook.resolveWorldTexture("0007-Dirt.stx") == nullptr &&

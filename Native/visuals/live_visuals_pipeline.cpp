@@ -53,14 +53,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (weaponKey.empty()) {
         return "v_rifle";
     }
-    std::string low = detail::toLowerAscii(weaponKey);
-    if (low.rfind("file;", 0) == 0) {
-        low.erase(0u, 5u);
-    }
-    const std::size_t slash = low.find_last_of("/\\");
-    if (slash != std::string::npos) {
-        low.erase(0u, slash + 1u);
-    }
+    std::string low = detail::normalizeTextureStem(weaponKey);
     if (low.size() > 4u &&
         (low.compare(low.size() - 4u, 4u, ".ssm") == 0 ||
          low.compare(low.size() - 4u, 4u, ".stx") == 0)) {
