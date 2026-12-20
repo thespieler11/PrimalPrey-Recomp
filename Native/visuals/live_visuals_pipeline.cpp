@@ -389,7 +389,8 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
             target != DinoAnimState::Death &&
             target != DinoAnimState::Sleep &&
             !actor.hitThisTick;
-        if (!holdActiveHurt && (isNew || target != inst.machine.current || actor.hitThisTick)) {
+        const bool retriggerHurt = actor.hitThisTick && target == DinoAnimState::Hurt;
+        if (!holdActiveHurt && (isNew || target != inst.machine.current || retriggerHurt)) {
             inst.machine.transitionTo(target);
             inst.transitionedThisFrame = true;
             ++transitions;

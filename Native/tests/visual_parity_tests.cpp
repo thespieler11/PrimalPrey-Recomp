@@ -21688,6 +21688,20 @@ void testLiveVisualsHookAndMotionsSynthetic() {
         const auto h4 = fxPipe.dinoAnims().find(703u);
         check(h4 != fxPipe.dinoAnims().end() && h4->second.machine.current == DinoAnimState::Death,
               "Death state overrides active Hurt one-shot immediately");
+
+        // Hitting an already-defeated dinosaur must not restart its Death animation.
+        hurtIn.dtSec = 0.25f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const float deathElapsedBefore = fxPipe.dinoAnims().find(703u)->second.machine.clipTimeSec;
+        hurtVec[0].hitThisTick = true;
+        hurtIn.dtSec = 0.10f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h5 = fxPipe.dinoAnims().find(703u);
+        check(h5 != fxPipe.dinoAnims().end() &&
+                  h5->second.machine.current == DinoAnimState::Death &&
+                  !h5->second.transitionedThisFrame &&
+                  h5->second.machine.clipTimeSec > deathElapsedBefore,
+              "Hitting defeated dinosaur does not restart Death animation");
     }
 
     stepper.shutdown();
