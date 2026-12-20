@@ -751,11 +751,13 @@ endif()
 
 # M5 menus, career flow, trophy room, and strictly sandboxed profile/save tests
 add_library(PreyMenusSaves STATIC
+    ui/authentic_menu_assets.cpp
     ui/live_menu_integration.cpp
     ui/menu_d3d11_rasterizer.cpp)
 target_link_libraries(PreyMenusSaves PUBLIC PreyCore)
 if(WIN32)
     target_compile_definitions(PreyMenusSaves PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(PreyMenusSaves PRIVATE ole32 windowscodecs)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         target_link_libraries(PreyMenusSaves PRIVATE d3d11 d3dcompiler)
     endif()

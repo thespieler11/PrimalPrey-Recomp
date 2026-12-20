@@ -66,8 +66,15 @@ struct UiDrawPrimitive {
     UiColor borderColor{};
     std::string text;
     std::string assetKey;
+    std::string fontAlias; // Optional screens.scr font alias, e.g. "font:f_25", "font:f_info_14"
     float fontSize = 14.0f;
     float progress = 0.0f; // [0..1] for SliderBar / loading progress
+    float u0 = 0.0f;
+    float v0 = 0.0f;
+    float u1 = 1.0f;
+    float v1 = 1.0f;
+    bool centerHoriz = false;
+    bool centerVert = false;
     bool focused = false;
     bool hovered = false;
     bool selected = false;

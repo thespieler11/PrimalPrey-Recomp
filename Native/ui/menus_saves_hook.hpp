@@ -78,6 +78,12 @@ public:
         hasCustomCatalog_ = true;
     }
 
+    // Optional caller-supplied Dinopedia catalog (owning mode only; call before onInit()).
+    void setDinopedia(DinopediaCatalog dinopedia) {
+        customDinopedia_ = std::move(dinopedia);
+        hasCustomDinopedia_ = true;
+    }
+
     static CareerCatalog makeDefaultSyntheticCatalog() {
         pp::MissionScript ms{};
         pp::MissionSpec m{};
@@ -204,6 +210,20 @@ public:
     bool autoCompleteHunt() const noexcept { return autoCompleteHunt_; }
     void setAutoRenderD3D11(bool enabled) noexcept { autoRenderD3D11_ = enabled; }
     bool autoRenderD3D11() const noexcept { return autoRenderD3D11_; }
+    void setInterfaceRoot(std::filesystem::path root) {
+#if defined(_WIN32) && defined(_WIN64)
+        menuRasterizer_.setInterfaceRoot(std::move(root));
+#else
+        (void)root;
+#endif
+    }
+    bool hasAuthenticAssets() const noexcept {
+#if defined(_WIN32) && defined(_WIN64)
+        return menuRasterizer_.hasAuthenticAssets();
+#else
+        return false;
+#endif
+    }
     bool isRasterizerInitialized() const noexcept {
 #if defined(_WIN32) && defined(_WIN64)
         return menuRasterizer_.isInitialized();
@@ -356,8 +376,16 @@ public:
                 ownedCatalog_ = hasCustomCatalog_
                                     ? customCatalog_
                                     : makeDefaultSyntheticCatalog();
+                if (hasCustomDinopedia_) {
+                    ownedDinopedia_ = customDinopedia_;
+                }
                 ownedIntegration_ = std::make_unique<LiveMenuIntegration>(
-                    *ownedStore_, ownedCatalog_, nullptr, nullptr, nullptr, false);
+                    *ownedStore_,
+                    ownedCatalog_,
+                    hasCustomDinopedia_ ? &ownedDinopedia_ : nullptr,
+                    nullptr,
+                    nullptr,
+                    false);
                 integration_ = ownedIntegration_.get();
             } catch (const std::exception& e) {
                 lastError_ = e.what();
@@ -737,6 +765,9 @@ private:
     CareerCatalog customCatalog_{};
     CareerCatalog ownedCatalog_{};
     bool hasCustomCatalog_ = false;
+    DinopediaCatalog customDinopedia_{};
+    DinopediaCatalog ownedDinopedia_{};
+    bool hasCustomDinopedia_ = false;
     std::unique_ptr<pp::profile::SandboxProfileStore> ownedStore_{};
     std::unique_ptr<LiveMenuIntegration> ownedIntegration_{};
     std::string lastError_{};

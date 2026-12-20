@@ -476,7 +476,86 @@ void MenuD3D11Rasterizer::setError(const char* message) noexcept {
     }
 }
 
+void MenuD3D11Rasterizer::setInterfaceRoot(std::filesystem::path root) {
+    releaseTextureCache();
+    assetCache_.setInterfaceRoot(std::move(root));
+}
+
+void MenuD3D11Rasterizer::releaseTextureCache() noexcept {
+    for (auto& kv : srvCache_) {
+        safeRelease(kv.second.srv);
+        safeRelease(kv.second.tex);
+    }
+    srvCache_.clear();
+}
+
+ID3D11ShaderResourceView* MenuD3D11Rasterizer::getOrUploadTexture(
+    const std::string& cacheKey,
+    const DecodedImageRgba8& image) noexcept {
+    if (!device_ || image.empty()) {
+        return nullptr;
+    }
+    if (auto it = srvCache_.find(cacheKey); it != srvCache_.end()) {
+        return it->second.srv;
+    }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = image.width;
+    td.Height = image.height;
+    td.MipLevels = 1u;
+    td.ArraySize = 1u;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1u;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = image.rgba.data();
+    init.SysMemPitch = image.width * 4u;
+
+    CachedTexture entry{};
+    entry.width = image.width;
+    entry.height = image.height;
+    if (FAILED(device_->CreateTexture2D(&td, &init, &entry.tex))) {
+        return nullptr;
+    }
+    if (FAILED(device_->CreateShaderResourceView(entry.tex, nullptr, &entry.srv))) {
+        safeRelease(entry.tex);
+        return nullptr;
+    }
+    auto [it, ok] = srvCache_.emplace(cacheKey, entry);
+    (void)ok;
+    return it->second.srv;
+}
+
+ID3D11ShaderResourceView* MenuD3D11Rasterizer::getOrLoadImageSrv(
+    std::string_view assetKey) noexcept {
+    if (assetKey.empty() || !assetCache_.hasInterfaceRoot()) {
+        return nullptr;
+    }
+    std::string key("img:");
+    key.append(assetKey);
+    if (auto it = srvCache_.find(key); it != srvCache_.end()) {
+        return it->second.srv;
+    }
+    const DecodedImageRgba8* img = assetCache_.getImage(assetKey);
+    if (!img) {
+        return nullptr;
+    }
+    return getOrUploadTexture(key, *img);
+}
+
+ID3D11ShaderResourceView* MenuD3D11Rasterizer::getOrLoadFontSrv(
+    const AuthenticBitmapFont& font) noexcept {
+    if (!font.valid()) {
+        return nullptr;
+    }
+    std::string key("font:");
+    key.append(font.aliasKey);
+    return getOrUploadTexture(key, font.atlas);
+}
+
 void MenuD3D11Rasterizer::shutdown() noexcept {
+    releaseTextureCache();
+    safeRelease(linearSamplerState_);
     safeRelease(vertexBuffer_);
     safeRelease(atlasSrv_);
     safeRelease(atlasTex_);
@@ -605,6 +684,22 @@ HRESULT MenuD3D11Rasterizer::initialize(ID3D11Device* device) noexcept {
         return hr;
     }
 
+    D3D11_SAMPLER_DESC linDesc = sampDesc;
+    linDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    hr = device_->CreateSamplerState(&linDesc, &linearSamplerState_);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create linear sampler state");
+        shutdown();
+        return hr;
+    }
+
+    if (!assetCache_.hasInterfaceRoot()) {
+        const std::filesystem::path discovered = discoverInterfaceRoot();
+        if (!discovered.empty()) {
+            assetCache_.setInterfaceRoot(discovered);
+        }
+    }
+
     const std::vector<std::uint8_t> atlasPixels = buildMenuAtlasRgba8();
     D3D11_TEXTURE2D_DESC texDesc{};
     texDesc.Width = kMenuAtlasWidth;
@@ -683,12 +778,148 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
         return E_INVALIDARG;
     }
 
-    const MenuRasterBatch batch = buildMenuRasterBatch(drawList, viewportWidth, viewportHeight);
-    if (batch.vertices.empty()) {
-        return S_OK;
+    struct DrawSpan {
+        ID3D11ShaderResourceView* srv = nullptr;
+        ID3D11SamplerState* sampler = nullptr;
+        std::size_t startVertex = 0u;
+        std::size_t vertexCount = 0u;
+    };
+
+    std::vector<MenuRasterVertex> authVertices;
+    std::vector<DrawSpan> spans;
+    std::size_t quadCount = 0u;
+    std::size_t glyphCount = 0u;
+
+    auto appendSpanQuad = [&](ID3D11ShaderResourceView* srv,
+                              ID3D11SamplerState* samp,
+                              float x, float y, float w, float h,
+                              float u0, float v0, float u1, float v1,
+                              const UiColor& color,
+                              bool isGlyph) {
+        if (!srv || w <= 0.0f || h <= 0.0f || color.a == 0u) {
+            return;
+        }
+        const float invW = 2.0f / viewportWidth;
+        const float invH = 2.0f / viewportHeight;
+        const float x0 = x * invW - 1.0f;
+        const float x1 = (x + w) * invW - 1.0f;
+        const float y0 = 1.0f - y * invH;
+        const float y1 = 1.0f - (y + h) * invH;
+        const float r = static_cast<float>(color.r) * (1.0f / 255.0f);
+        const float g = static_cast<float>(color.g) * (1.0f / 255.0f);
+        const float b = static_cast<float>(color.b) * (1.0f / 255.0f);
+        const float a = static_cast<float>(color.a) * (1.0f / 255.0f);
+
+        if (spans.empty() || spans.back().srv != srv || spans.back().sampler != samp) {
+            spans.push_back(DrawSpan{srv, samp, authVertices.size(), 0u});
+        }
+        const MenuRasterVertex tl{x0, y0, u0, v0, r, g, b, a};
+        const MenuRasterVertex tr{x1, y0, u1, v0, r, g, b, a};
+        const MenuRasterVertex bl{x0, y1, u0, v1, r, g, b, a};
+        const MenuRasterVertex br{x1, y1, u1, v1, r, g, b, a};
+        authVertices.push_back(tl);
+        authVertices.push_back(tr);
+        authVertices.push_back(br);
+        authVertices.push_back(tl);
+        authVertices.push_back(br);
+        authVertices.push_back(bl);
+        spans.back().vertexCount += 6u;
+        ++quadCount;
+        if (isGlyph) {
+            ++glyphCount;
+        }
+    };
+
+    if (assetCache_.hasInterfaceRoot()) {
+        const ScreenTransform640 t = computeScreenTransform640(viewportWidth, viewportHeight);
+        authVertices.reserve(drawList.primitives.size() * 24u);
+        for (const UiDrawPrimitive& p : drawList.primitives) {
+            if (p.kind == UiPrimitiveKind::ImageQuad && !p.assetKey.empty()) {
+                ID3D11ShaderResourceView* srv = getOrLoadImageSrv(p.assetKey);
+                if (srv) {
+                    appendSpanQuad(srv, linearSamplerState_,
+                                   p.rect.x, p.rect.y, p.rect.w, p.rect.h,
+                                   p.u0, p.v0, p.u1, p.v1,
+                                   p.color.a > 0u ? p.color : UiColor{255, 255, 255, 255},
+                                   false);
+                    continue;
+                }
+            } else if (p.kind == UiPrimitiveKind::Text && !p.text.empty()) {
+                const AuthenticBitmapFont* font = assetCache_.getFont(
+                    p.fontAlias.empty() ? std::string_view("font:f_info_14") : std::string_view(p.fontAlias));
+                if (font && font->valid()) {
+                    ID3D11ShaderResourceView* fontSrv = getOrLoadFontSrv(*font);
+                    if (fontSrv) {
+                        // Scale font cell natively to match the uniform 640x480 screen scale.
+                        const float drawScale = std::max(0.25f, t.scale);
+                        const float lineH = font->lineHeight * drawScale;
+                        const float textW = font->measureText(p.text, drawScale);
+                        // Clamp scale down slightly only if single-line text exceeds box width.
+                        const float fitScale = (p.rect.w > 8.0f && textW > p.rect.w)
+                            ? drawScale * (p.rect.w / textW)
+                            : drawScale;
+                        const float fittedW = font->measureText(p.text, fitScale);
+                        const float fittedH = font->lineHeight * fitScale;
+                        float cx = p.rect.x;
+                        if (p.centerHoriz && p.rect.w > fittedW) {
+                            cx = p.rect.x + (p.rect.w - fittedW) * 0.5f;
+                        }
+                        float cy = p.rect.y;
+                        if (p.centerVert && p.rect.h > fittedH) {
+                            cy = p.rect.y + (p.rect.h - fittedH) * 0.5f;
+                        }
+                        for (unsigned char rawCh : p.text) {
+                            if (rawCh < 32u || rawCh > 127u) {
+                                cx += font->spaceAdvance * fitScale;
+                                continue;
+                            }
+                            const AuthenticGlyphMetrics& g = font->glyphs[rawCh - 32u];
+                            if (rawCh == ' ' || !g.valid) {
+                                cx += (g.valid ? g.advance : font->spaceAdvance) * fitScale;
+                                continue;
+                            }
+                            const float gw = g.width * fitScale;
+                            appendSpanQuad(fontSrv, linearSamplerState_,
+                                           cx, cy, gw, fittedH,
+                                           g.u0, g.v0, g.u1, g.v1,
+                                           p.color, true);
+                            cx += g.advance * fitScale;
+                        }
+                        (void)lineH;
+                        continue;
+                    }
+                }
+            } else if (p.kind == UiPrimitiveKind::FilledRect) {
+                // Only draw explicit matte backdrops (letterbox / pause dim) — never invented dark boxes.
+                if (p.itemId == "letterbox_bg" || p.itemId == "pause_dim") {
+                    appendSpanQuad(atlasSrv_, samplerState_,
+                                   p.rect.x, p.rect.y, p.rect.w, p.rect.h,
+                                   kSolidU, kSolidV, kSolidU, kSolidV,
+                                   p.color, false);
+                }
+            }
+        }
     }
 
-    HRESULT hr = ensureVertexBuffer(device_, batch.vertices.size());
+    MenuRasterBatch fallbackBatch;
+    const MenuRasterVertex* uploadPtr = nullptr;
+    std::size_t uploadCount = 0u;
+    if (!spans.empty()) {
+        uploadPtr = authVertices.data();
+        uploadCount = authVertices.size();
+    } else {
+        fallbackBatch = buildMenuRasterBatch(drawList, viewportWidth, viewportHeight);
+        if (fallbackBatch.vertices.empty()) {
+            return S_OK;
+        }
+        uploadPtr = fallbackBatch.vertices.data();
+        uploadCount = fallbackBatch.vertices.size();
+        quadCount = fallbackBatch.quadCount;
+        glyphCount = fallbackBatch.textGlyphCount;
+        spans.push_back(DrawSpan{atlasSrv_, samplerState_, 0u, uploadCount});
+    }
+
+    HRESULT hr = ensureVertexBuffer(device_, uploadCount);
     if (FAILED(hr)) {
         return hr;
     }
@@ -699,7 +930,7 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
         setError("MenuD3D11Rasterizer::render: Map failed");
         return hr;
     }
-    std::memcpy(mapped.pData, batch.vertices.data(), batch.vertices.size() * sizeof(MenuRasterVertex));
+    std::memcpy(mapped.pData, uploadPtr, uploadCount * sizeof(MenuRasterVertex));
     context->Unmap(vertexBuffer_, 0u);
 
     // Save pipeline state so the 3D scene pass is never disturbed.
@@ -768,10 +999,12 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
     context->IASetVertexBuffers(0u, 1u, &vertexBuffer_, &stride, &offset);
     context->VSSetShader(vs_, nullptr, 0u);
     context->PSSetShader(ps_, nullptr, 0u);
-    context->PSSetShaderResources(0u, 1u, &atlasSrv_);
-    context->PSSetSamplers(0u, 1u, &samplerState_);
 
-    context->Draw(static_cast<UINT>(batch.vertices.size()), 0u);
+    for (const DrawSpan& span : spans) {
+        context->PSSetShaderResources(0u, 1u, &span.srv);
+        context->PSSetSamplers(0u, 1u, &span.sampler);
+        context->Draw(static_cast<UINT>(span.vertexCount), static_cast<UINT>(span.startVertex));
+    }
 
     // Restore prior pipeline state.
     context->PSSetSamplers(0u, 1u, &prevSamp);
@@ -801,10 +1034,10 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
     safeRelease(prevDsv);
     safeRelease(prevRtv);
 
-    lastVertexCount_ = batch.vertices.size();
-    lastQuadCount_ = batch.quadCount;
-    lastTextGlyphCount_ = batch.textGlyphCount;
-    lastDrawCallCount_ = 1u;
+    lastVertexCount_ = uploadCount;
+    lastQuadCount_ = quadCount;
+    lastTextGlyphCount_ = glyphCount;
+    lastDrawCallCount_ = spans.size();
     lastError_.clear();
     return S_OK;
 }

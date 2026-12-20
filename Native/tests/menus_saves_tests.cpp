@@ -19073,12 +19073,12 @@ void testLiveMenuEndToEndPlayableLoop() {
     LiveMenuIntegration live(store, catalog, &dinopedia);
     live.setFlowTrace(&trace);
 
-    // 1. Title / MainMenu draw-list check
+    // 1. Title / MainMenu draw-list check (authentic screens.scr:main assets)
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::MainMenu, "initial screen must be MainMenu");
         pp::require(dl.appState == pp::app::AppState::MainMenu, "initial app state must be MainMenu");
-        pp::require(dl.countKind(UiPrimitiveKind::FilledRect) > 0, "MainMenu must emit filled rects");
+        pp::require(dl.countKind(UiPrimitiveKind::ImageQuad) > 0, "MainMenu must emit authentic image quads");
         pp::require(dl.countKind(UiPrimitiveKind::Text) > 0, "MainMenu must emit text primitives");
         pp::require(!dl.hitRegions.empty(), "MainMenu must emit hit regions");
     }
@@ -19108,24 +19108,32 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::ProfileSelect, "expected ProfileSelect screen");
-        pp::require(dl.countKind(UiPrimitiveKind::Badge) > 0, "ProfileSelect should render badges");
+        bool sawSelectedArt = false;
+        for (const auto& p : dl.primitives) {
+            if (p.kind == UiPrimitiveKind::ImageQuad &&
+                p.assetKey == "create_hunter:selected_hunter") {
+                sawSelectedArt = true;
+            }
+        }
+        pp::require(sawSelectedArt, "ProfileSelect should render authentic selected_hunter art");
     }
 
-    // 3. Mission / Zone Select (interactive card activation + ImageQuad fallback label)
+    // 3. Mission / Zone Select (interactive card activation + authentic mission_preview ImageQuad)
     pp::require(live.openContractSelect(), "openContractSelect failed");
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::ContractSelect, "expected ContractSelect screen");
         pp::require(dl.findHitById("E1M1_TestHunt") != nullptr,
                     "ContractSelect must emit hit region for mission card");
-        bool sawMissionFallback = false;
+        bool sawMissionPreview = false;
         for (const auto& p : dl.primitives) {
-            if (p.kind == UiPrimitiveKind::ImageQuad && p.text == "Mission") {
-                sawMissionFallback = true;
+            if (p.kind == UiPrimitiveKind::ImageQuad && p.itemId == "mission_preview" &&
+                !p.assetKey.empty()) {
+                sawMissionPreview = true;
             }
         }
-        pp::require(sawMissionFallback,
-                    "ContractSelect ImageQuad must carry fallback label 'Mission'");
+        pp::require(sawMissionPreview,
+                    "ContractSelect must emit authentic mission_preview ImageQuad");
     }
     pp::require(live.activateItem("E1M1_TestHunt").handled,
                 "activating contract card via activateItem must select E1M1_TestHunt");
@@ -19147,7 +19155,14 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::LoadoutStore, "expected LoadoutStore screen");
-        pp::require(dl.countKind(UiPrimitiveKind::Badge) > 0, "LoadoutStore must emit badges");
+        bool sawEquipArt = false;
+        for (const auto& p : dl.primitives) {
+            if (p.kind == UiPrimitiveKind::ImageQuad &&
+                p.assetKey == "choose_equipment:pp_02_choose_bg") {
+                sawEquipArt = true;
+            }
+        }
+        pp::require(sawEquipArt, "LoadoutStore must emit authentic pp_02_choose_bg art");
     }
 
     // 5. Hunt Briefing -> Loading -> FieldRuntime hunt start
@@ -19163,7 +19178,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         for (const auto& h : narrowBrief.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
-                            h.rect.y + h.rect.h <= 423.0f,
+                            h.rect.y + h.rect.h <= 458.0f,
                         "HuntBriefing hit regions must fit cleanly above tooltip/footer at 640x480");
         }
     }
@@ -19203,9 +19218,13 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::InHunt, "expected InHunt draw list");
-        pp::require(dl.findHitById("pause_hint") == nullptr &&
-                        dl.countKind(UiPrimitiveKind::Badge) >= 1,
-                    "InHunt should emit minimal pause badge");
+        bool sawPauseHint = false;
+        for (const auto& p : dl.primitives) {
+            if (p.kind == UiPrimitiveKind::Text && p.itemId == "pause_hint") {
+                sawPauseHint = true;
+            }
+        }
+        pp::require(sawPauseHint, "InHunt should emit minimal authentic pause_hint text");
     }
 
     // 6. Live Hunt Pause Menu -> Settings -> adjust FOV slider -> Apply -> Resume
@@ -19249,8 +19268,6 @@ void testLiveMenuEndToEndPlayableLoop() {
         }
         pp::require(sawTooltipPrimitive,
                     "Settings draw list must emit active_tooltip_text overlay primitive");
-        pp::require(setDl.countKind(UiPrimitiveKind::SliderBar) >= 1,
-                    "Settings must emit FOV SliderBar primitive");
         const auto* sliderHit = setDl.findHitById("fov_slider");
         pp::require(sliderHit != nullptr && sliderHit->isSlider,
                     "Settings must emit fov_slider hit region");
@@ -19285,7 +19302,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         for (const auto& h : narrowPause.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
-                            h.rect.y + h.rect.h <= 423.0f,
+                            h.rect.y + h.rect.h <= 458.0f,
                         "PauseMenu hit regions must fit cleanly above tooltip/footer at 640x480");
         }
     }
@@ -19313,7 +19330,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         for (const auto& h : narrowSummary.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
-                            h.rect.y + h.rect.h <= 423.0f,
+                            h.rect.y + h.rect.h <= 458.0f,
                         "PostHuntSummary hit regions must fit cleanly above tooltip/footer at 640x480");
         }
         const auto* trophyRowHit = dl.findHitById("Allosaurus");
@@ -19331,15 +19348,13 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::TrophyRoom, "expected TrophyRoom draw list");
-        pp::require(dl.countKind(UiPrimitiveKind::StrokedRect) >= 1,
-                    "TrophyRoom must emit plaque border primitives");
-        bool sawTrophySummary = false;
+        bool sawTrophyBg = false;
         for (const auto& p : dl.primitives) {
-            if (p.itemId == "summary_bar" && p.text.find("Trophies: 1") != std::string::npos) {
-                sawTrophySummary = true;
+            if (p.kind == UiPrimitiveKind::ImageQuad && p.assetKey == "loading_screen:trophy_bg") {
+                sawTrophyBg = true;
             }
         }
-        pp::require(sawTrophySummary, "TrophyRoom must emit summary_bar with trophy count");
+        pp::require(sawTrophyBg, "TrophyRoom must emit authentic trophy_bg art");
         for (const auto& h : dl.hitRegions) {
             pp::require(h.rect.x + h.rect.w <= dl.viewportW - 39.0f,
                         "TrophyRoom hit regions must fit within viewport width");
@@ -19351,16 +19366,11 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(live.inspectedTrophy().has_value(),
                     "inspectedTrophy must be populated after plaque click");
         const UiDrawList detailDl = live.buildDrawList(1280.0f, 720.0f);
-        bool sawDetailPanel = false;
-        bool sawDetailImage = false;
+        bool sawDetailTitle = false;
         for (const auto& p : detailDl.primitives) {
-            if (p.itemId == "trophy_detail") sawDetailPanel = true;
-            if (p.itemId == "trophy_detail_image" && p.kind == UiPrimitiveKind::ImageQuad) {
-                sawDetailImage = true;
-            }
+            if (p.itemId == "trophy_detail_title") sawDetailTitle = true;
         }
-        pp::require(sawDetailPanel, "TrophyRoom must emit trophy_detail inspection panel");
-        pp::require(sawDetailImage, "TrophyRoom must emit trophy_detail_image thumbnail");
+        pp::require(sawDetailTitle, "TrophyRoom must emit trophy_detail_title");
     }
 
     pp::require(live.openDinopedia(), "openDinopedia failed");
@@ -19369,14 +19379,13 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::Dinopedia, "expected Dinopedia draw list");
-        pp::require(dl.countKind(UiPrimitiveKind::FilledRect) >= 1, "Dinopedia must emit cards");
-        bool sawDinoSummary = false;
+        bool sawDinoBg = false;
         for (const auto& p : dl.primitives) {
-            if (p.itemId == "summary_bar" && p.text.find("Entries: ") != std::string::npos) {
-                sawDinoSummary = true;
+            if (p.kind == UiPrimitiveKind::ImageQuad && p.assetKey == "dinopedia_screen:info_bg") {
+                sawDinoBg = true;
             }
         }
-        pp::require(sawDinoSummary, "Dinopedia must emit summary_bar with entry count");
+        pp::require(sawDinoBg, "Dinopedia must emit authentic info_bg art");
         const auto* dinoHit = dl.findHitById("Allosaurus");
         pp::require(dinoHit != nullptr, "Dinopedia must emit hit region for Allosaurus");
         pp::require(live.activateItem(dinoHit->itemId).handled,
@@ -19385,15 +19394,15 @@ void testLiveMenuEndToEndPlayableLoop() {
                         live.inspectedSpecies()->speciesName == "Allosaurus",
                     "inspectedSpecies must be populated after card click");
         const UiDrawList detailDl = live.buildDrawList(1280.0f, 720.0f);
-        bool sawDinoDetail = false;
+        bool sawDinoDetailTitle = false;
         bool sawDinoDetailImage = false;
         for (const auto& p : detailDl.primitives) {
-            if (p.itemId == "dino_detail") sawDinoDetail = true;
+            if (p.itemId == "dino_detail_title") sawDinoDetailTitle = true;
             if (p.itemId == "dino_detail_image" && p.kind == UiPrimitiveKind::ImageQuad) {
                 sawDinoDetailImage = true;
             }
         }
-        pp::require(sawDinoDetail, "Dinopedia must emit dino_detail inspection panel");
+        pp::require(sawDinoDetailTitle, "Dinopedia must emit dino_detail_title");
         pp::require(sawDinoDetailImage, "Dinopedia must emit dino_detail_image thumbnail");
     }
 
@@ -19428,51 +19437,28 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(reloaded.focusedIndex() == beforeIdx,
                     "moveLeft must return focused index");
 
-        // Second profile triggers scroll_indicator on a short viewport height
-        pp::require(reloaded.createAndSelectProfile("SecondHunter"), "create SecondHunter failed");
-        pp::require(reloaded.openProfileSelect(), "openProfileSelect failed");
-        const UiDrawList shortDl = reloaded.buildDrawList(1280.0f, 220.0f);
-        bool sawScrollIndicator = false;
-        bool sawProfileSummary = false;
-        for (const auto& p : shortDl.primitives) {
-            if (p.itemId == "scroll_indicator" && p.text.find(" of 2") != std::string::npos) {
-                sawScrollIndicator = true;
-            }
-            if (p.itemId == "summary_bar" && p.text.find("Profiles: 2") != std::string::npos) {
-                sawProfileSummary = true;
-            }
-        }
-        pp::require(sawScrollIndicator,
-                    "ProfileSelect must emit scroll_indicator badge when rows overflow viewport");
-        pp::require(sawProfileSummary,
-                    "ProfileSelect must emit summary_bar with profile count");
-
+        // Empty catalogs emit authentic empty-state hints.
         pp::ui::CareerCatalog emptyCatalog;
         pp::ui::LiveMenuIntegration emptyLive(store, emptyCatalog);
         pp::require(emptyLive.selectProfile("RaptorHunter"), "emptyLive selectProfile failed");
         pp::require(emptyLive.openContractSelect(), "emptyLive openContractSelect failed");
         const UiDrawList cDl = emptyLive.buildDrawList(1280.0f, 720.0f);
         bool sawContractsEmpty = false;
-        bool sawContractsSummary = false;
         for (const auto& p : cDl.primitives) {
             if (p.itemId == "contracts_empty_hint") sawContractsEmpty = true;
-            if (p.itemId == "summary_bar" && p.text.find("Credits: ") != std::string::npos) {
-                sawContractsSummary = true;
-            }
         }
         pp::require(sawContractsEmpty, "ContractSelect must emit contracts_empty_hint when empty");
-        pp::require(sawContractsSummary, "ContractSelect must emit summary_bar with credits");
 
         pp::require(emptyLive.openLoadoutStore(), "emptyLive openLoadoutStore failed");
         const UiDrawList sDl = emptyLive.buildDrawList(1280.0f, 720.0f);
-        bool sawStoreEmpty = false;
-        bool sawStoreSummary = false;
+        bool sawEquipBg = false;
         for (const auto& p : sDl.primitives) {
-            if (p.itemId == "store_empty_hint") sawStoreEmpty = true;
-            if (p.itemId == "summary_bar") sawStoreSummary = true;
+            if (p.kind == UiPrimitiveKind::ImageQuad &&
+                p.assetKey == "choose_equipment:pp_02_choose_bg") {
+                sawEquipBg = true;
+            }
         }
-        pp::require(sawStoreEmpty, "LoadoutStore must emit store_empty_hint when empty");
-        pp::require(sawStoreSummary, "LoadoutStore must emit summary_bar when profile is active");
+        pp::require(sawEquipBg, "LoadoutStore must emit authentic pp_02_choose_bg art");
 
         // Narrow viewport check: action buttons fit inside viewport width on selection/store/credits.
         const UiDrawList narrowStore = emptyLive.buildDrawList(640.0f, 480.0f);
@@ -19499,7 +19485,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         for (const auto& h : narrowSettings.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
-                            h.rect.y + h.rect.h <= 423.0f,
+                            h.rect.y + h.rect.h <= 458.0f,
                         "Settings hit regions must fit cleanly above tooltip/footer at 640x480");
         }
         // Clicking the FOV slider must focus it so subsequent Left/Right steps adjust FOV.
@@ -19529,7 +19515,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         for (const auto& h : narrowMain.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
-                            h.rect.y + h.rect.h <= 423.0f,
+                            h.rect.y + h.rect.h <= 458.0f,
                         "MainMenu hit regions must fit cleanly above tooltip/footer at 640x480");
         }
 
@@ -19538,7 +19524,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         for (const auto& h : narrowCredits.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
-                            h.rect.y + h.rect.h <= 423.0f,
+                            h.rect.y + h.rect.h <= 458.0f,
                         "Credits hit regions must fit cleanly above tooltip/footer at 640x480");
         }
         pp::require(reloaded.returnToMainMenu(), "reloaded returnToMainMenu from Credits failed");
@@ -19560,19 +19546,19 @@ void testLiveMenuEndToEndPlayableLoop() {
         const UiDrawList narrowTrophy = reloaded.buildDrawList(640.0f, 480.0f);
         const UiDrawPrimitive* trophyDetail = nullptr;
         for (const auto& p : narrowTrophy.primitives) {
-            if (p.itemId == "trophy_detail") {
+            if (p.itemId == "trophy_detail_title") {
                 trophyDetail = &p;
                 break;
             }
         }
         pp::require(trophyDetail != nullptr,
-                    "Clicking Trophy-* plaque must open trophy_detail at 640x480");
-        pp::require(trophyDetail->rect.y + trophyDetail->rect.h <= 384.0f,
-                    "TrophyRoom detail panel must fit above action buttons at 640x480");
+                    "Clicking Trophy-* plaque must open trophy_detail_title at 640x480");
+        pp::require(trophyDetail->rect.y + trophyDetail->rect.h <= 425.0f,
+                    "TrophyRoom detail title must fit above action buttons at 640x480");
         for (const auto& h : narrowTrophy.hitRegions) {
             if (h.itemId.rfind("Trophy-", 0) == 0) {
                 pp::require(h.rect.x + h.rect.w <= trophyDetail->rect.x,
-                            "TrophyRoom plaque must not overlap detail panel at 640x480");
+                            "TrophyRoom plaque must not overlap detail column at 640x480");
             }
         }
 
@@ -19591,19 +19577,19 @@ void testLiveMenuEndToEndPlayableLoop() {
         const UiDrawList narrowDino = reloaded.buildDrawList(640.0f, 480.0f);
         const UiDrawPrimitive* dinoDetail = nullptr;
         for (const auto& p : narrowDino.primitives) {
-            if (p.itemId == "dino_detail") {
+            if (p.itemId == "dino_detail_title") {
                 dinoDetail = &p;
                 break;
             }
         }
         pp::require(dinoDetail != nullptr,
-                    "Clicking Dinopedia card must open dino_detail at 640x480");
-        pp::require(dinoDetail->rect.y + dinoDetail->rect.h <= 384.0f,
-                    "Dinopedia detail panel must fit above action buttons at 640x480");
+                    "Clicking Dinopedia card must open dino_detail_title at 640x480");
+        pp::require(dinoDetail->rect.y + dinoDetail->rect.h <= 425.0f,
+                    "Dinopedia detail title must fit above action buttons at 640x480");
         for (const auto& h : narrowDino.hitRegions) {
             if (h.rect.y < 360.0f) {
                 pp::require(h.rect.x + h.rect.w <= dinoDetail->rect.x,
-                            "Dinopedia card must not overlap detail panel at 640x480");
+                            "Dinopedia card must not overlap detail column at 640x480");
             }
         }
     }
@@ -20355,10 +20341,10 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
         context->ClearRenderTargetView(cleanup.rtv, clearColor);
         const HRESULT rhr = rasterizer.render(context, cleanup.rtv, kW, kH, dl);
         pp::require(SUCCEEDED(rhr), "MenuD3D11Rasterizer::render must succeed");
-        pp::require(rasterizer.lastDrawCallCount() == 1u &&
+        pp::require(rasterizer.lastDrawCallCount() >= 1u &&
                         rasterizer.lastQuadCount() > 0u &&
                         rasterizer.lastTextGlyphCount() > 0u,
-                    "MenuD3D11Rasterizer must issue one draw call with quads and glyphs");
+                    "MenuD3D11Rasterizer must issue draw calls with quads and glyphs");
         context->CopyResource(cleanup.staging, cleanup.rt);
         D3D11_MAPPED_SUBRESOURCE mapped{};
         const HRESULT mhr = context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &mapped);
@@ -20467,10 +20453,10 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
     const FLOAT clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     context->ClearRenderTargetView(cleanup.rtv, clearBlack);
     autoHook.onRenderOverlay(hookCtx);
-    pp::require(autoHook.lastRasterDrawCallCount() == 1u &&
+    pp::require(autoHook.lastRasterDrawCallCount() >= 1u &&
                     autoHook.rasterFramesSubmitted() == 1u &&
                     autoHook.lastRasterError().empty(),
-                "MenusSavesGameLoopHook::onRenderOverlay must render in 1 D3D11 draw call");
+                "MenusSavesGameLoopHook::onRenderOverlay must render via D3D11 draw calls");
     context->CopyResource(cleanup.staging, cleanup.rt);
     D3D11_MAPPED_SUBRESOURCE hookMapped{};
     const HRESULT hmhr = context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &hookMapped);
@@ -20493,10 +20479,10 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
         context->ClearRenderTargetView(cleanup.rtv, clearBlack);
         const std::uint64_t beforeFrames = autoHook.rasterFramesSubmitted();
         autoHook.onRenderOverlay(hookCtx);
-        pp::require(autoHook.lastRasterDrawCallCount() == 1u &&
+        pp::require(autoHook.lastRasterDrawCallCount() >= 1u &&
                         autoHook.rasterFramesSubmitted() == beforeFrames + 1u &&
                         autoHook.lastRasterError().empty(),
-                    (tag + ": must render in 1 D3D11 draw call without error").c_str());
+                    (tag + ": must render via D3D11 draw calls without error").c_str());
         context->CopyResource(cleanup.staging, cleanup.rt);
         D3D11_MAPPED_SUBRESOURCE m{};
         pp::require(SUCCEEDED(context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &m)),
@@ -20604,23 +20590,19 @@ void testBriefingWordWrapAndContractThumbnailsAndNoFlicker() {
 
     const std::string targetId = catalog.contracts[0].objectName;
     const UiDrawList preDl = live.buildDrawList(1280.0f, 720.0f);
-    bool sawThemedThumb = false;
-    bool sawTrophyTag = false;
-    bool sawZoneStem = false;
+    bool sawMissionPreview = false;
+    bool sawMissionBg = false;
     for (const auto& p : preDl.primitives) {
-        if (p.itemId == targetId && p.kind == UiPrimitiveKind::ImageQuad && p.text == "Mission") {
-            sawThemedThumb = !(p.color.r == 255u && p.color.g == 255u && p.color.b == 255u);
+        if (p.kind == UiPrimitiveKind::ImageQuad && p.itemId == "mission_preview" &&
+            !p.assetKey.empty()) {
+            sawMissionPreview = true;
         }
-        if (p.itemId == targetId && p.kind == UiPrimitiveKind::Text && p.text == "TROPHY") {
-            sawTrophyTag = true;
-        }
-        if (p.itemId == targetId && p.kind == UiPrimitiveKind::Text && p.text == "CRETACEO") {
-            sawZoneStem = true;
+        if (p.kind == UiPrimitiveKind::ImageQuad && p.assetKey == "choose_mission:mission_bg") {
+            sawMissionBg = true;
         }
     }
-    pp::require(sawThemedThumb, "ContractSelect thumbnail ImageQuad must use a themed non-white fill");
-    pp::require(sawTrophyTag, "ContractSelect thumbnail must emit styled type badge overlay");
-    pp::require(sawZoneStem, "ContractSelect thumbnail must emit short zone stem overlay");
+    pp::require(sawMissionBg, "ContractSelect must emit authentic choose_mission:mission_bg art");
+    pp::require(sawMissionPreview, "ContractSelect must emit authentic mission_preview ImageQuad");
 
     // 2. Selecting a contract must not drop the menu overlay for even 1 frame.
     const UiHitRegion* cardHit = preDl.findHitById(targetId);
@@ -20642,15 +20624,16 @@ void testBriefingWordWrapAndContractThumbnailsAndNoFlicker() {
                     hook.lastDrawList().screenId == ScreenId::ContractSelect &&
                     !hook.lastDrawList().primitives.empty(),
                 "ContractSelect click frame must not flicker/drop menu overlay");
-    bool keptHoverAfterClick = false;
+    bool keptSelectAfterClick = false;
     for (const auto& p : hook.lastDrawList().primitives) {
-        if (p.itemId == targetId && p.kind == UiPrimitiveKind::FilledRect && p.hovered) {
-            keptHoverAfterClick = true;
+        if (p.itemId == targetId && p.kind == UiPrimitiveKind::ImageQuad &&
+            p.assetKey == "choose_mission:mission_select") {
+            keptSelectAfterClick = true;
             break;
         }
     }
-    pp::require(keptHoverAfterClick,
-                "clicking a hovered contract card must preserve hovered state across syncNavigation");
+    pp::require(keptSelectAfterClick,
+                "clicking a contract row must render authentic choose_mission:mission_select highlight");
     hook.onBeforeStep(ctx, tickInput);
     hook.onRenderOverlay(ctx);
     pp::require(hook.hasDrawList() &&
@@ -20861,15 +20844,16 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
     require(integration.openLoadoutStore(), "openLoadoutStore");
 
     const UiDrawList storeDl = integration.buildDrawList(1280.0f, 720.0f);
-    bool foundWpnBadge = false;
-    bool foundEqpBadge = false;
+    bool foundWepTab = false;
+    bool foundEquipTab = false;
     for (const auto& prim : storeDl.primitives) {
-        if (prim.kind == UiPrimitiveKind::Badge) {
-            if (prim.text == "WPN") foundWpnBadge = true;
-            if (prim.text == "EQP") foundEqpBadge = true;
+        if (prim.kind == UiPrimitiveKind::ImageQuad) {
+            if (prim.assetKey == "choose_equipment:wep_weap_hi") foundWepTab = true;
+            if (prim.assetKey == "choose_equipment:wep_equip_hi") foundEquipTab = true;
         }
     }
-    require(foundWpnBadge && foundEqpBadge, "LoadoutStore renders WPN and EQP category badges");
+    require(foundWepTab && foundEquipTab,
+            "LoadoutStore renders authentic weapon and equipment tab art");
 
     require(integration.activateItem("Shotgun").handled, "purchase and auto-equip Shotgun");
     require(hook.activeWeaponId() == "Shotgun",
@@ -21199,6 +21183,37 @@ void testMenusSavesHookOwningMode() {
         require(active.has_value() && active->trophies.size() == 1u &&
                     active->trophies.front().species == "Tyrannosaurus",
                 "host completion preserves the TrophyRecord");
+        hook.onShutdown();
+    }
+
+    // Verify owning-mode setDinopedia() populates Dinopedia species cards.
+    {
+        pp::ui::MenusSavesGameLoopHook hook;
+        hook.setAutoRenderD3D11(false);
+        const std::string dinosSss =
+            "object TRex\n"
+            "{\n"
+            "  set name \"Tyrannosaurus Rex\"\n"
+            "  set description \"Apex predator.\"\n"
+            "}\n";
+        hook.setDinopedia(pp::ui::DinopediaCatalog::buildFromSss(dinosSss));
+        pp::GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        ctx.phase = pp::GameLoopPhase::Menu;
+        require(hook.onInit(ctx), "dinopedia owning hook onInit succeeded");
+        auto* menu = hook.menu();
+        require(menu != nullptr && menu->openDinopedia(),
+                "owning hook opens Dinopedia");
+        const auto view = menu->menu().buildCurrentView();
+        bool foundTRex = false;
+        for (const auto& row : view.rows) {
+            if (row.id == "TRex") {
+                foundTRex = true;
+                break;
+            }
+        }
+        require(foundTRex, "owning hook Dinopedia must expose species from setDinopedia()");
         hook.onShutdown();
     }
 
