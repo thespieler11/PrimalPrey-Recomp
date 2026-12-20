@@ -13942,6 +13942,74 @@ void testAudioHudGameLoopHook() {
                         }
                     }
                 }
+                {
+                    // Verify authentic optics overlays (Scope, Binoculars, Thermal) render
+                    // through HudD3D11Overlay + ProductionD3D11Submitter with zero skipped quads
+                    // and visibly change pixels over the cleared (32, 64, 96, 255) background.
+                    struct OpticsCase {
+                        const char* name;
+                        const char* stem;
+                        pp::hud::OpticsMode mode;
+                    };
+                    const OpticsCase kOpticsCases[] = {
+                        {"scope", pp::hud::kScopeOverlayStem, pp::hud::OpticsMode::Scope},
+                        {"binoculars", pp::hud::kBinocularsOverlayStem, pp::hud::OpticsMode::Binoculars},
+                        {"thermal_optics", pp::hud::kThermalOverlayStem, pp::hud::OpticsMode::ThermalOptics},
+                    };
+                    for (const OpticsCase& oc : kOpticsCases) {
+                        pp::hud::OpticsState optics;
+                        if (oc.mode == pp::hud::OpticsMode::Scope) {
+                            optics.setScope(true);
+                        } else if (oc.mode == pp::hud::OpticsMode::Binoculars) {
+                            optics.setBinoc(true, false);
+                        } else {
+                            optics.setThermal(true);
+                        }
+                        const pp::hud::OpticsOverlayLayout oLayout =
+                            optics.buildOverlayLayout(256.0f, 256.0f);
+                        if (!cleanHook.overlay().hasTexture(oc.stem)) {
+                            continue;
+                        }
+                        pp::hud::HudFrameOutput oFrame{};
+                        oFrame.mergedSprites = oLayout.sprites;
+                        oFrame.mergedTexts = oLayout.texts;
+                        const pp::hud::HudOverlayDrawList oDrawList =
+                            pp::hud::buildHudOverlayDrawList(oFrame, 256.0f, 256.0f);
+                        warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                        const HRESULT oHr =
+                            cleanHook.overlay().draw(submitter, rtv.get(), 256.0f, 256.0f, oDrawList);
+                        check(SUCCEEDED(oHr) && cleanHook.overlay().lastTexturedQuadCount() >= 1u,
+                              (std::string("Optics overlay renders authentic texture: ") + oc.name).c_str());
+                        check(cleanHook.overlay().lastSkippedQuadCount() == 0u,
+                              (std::string("Optics overlay skips zero quads: ") + oc.name).c_str());
+
+                        warpContext->CopyResource(stageTex.get(), rtTex.get());
+                        D3D11_MAPPED_SUBRESOURCE oMapped{};
+                        if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &oMapped))) {
+                            std::size_t oChangedPixels = 0u;
+                            const auto* base = static_cast<const std::uint8_t*>(oMapped.pData);
+                            for (std::uint32_t y = 0u; y < 256u; ++y) {
+                                const auto* row = base + y * oMapped.RowPitch;
+                                for (std::uint32_t x = 0u; x < 256u; ++x) {
+                                    const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                    const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                    const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                    if (dr > 1 || dg > 1 || db > 1) {
+                                        ++oChangedPixels;
+                                    }
+                                }
+                            }
+                            warpContext->Unmap(stageTex.get(), 0u);
+                            std::cout << "OPTICS_PIXEL_CHECK mode=" << oc.name
+                                      << " changedPixels=" << oChangedPixels
+                                      << " texturedQuads=" << cleanHook.overlay().lastTexturedQuadCount()
+                                      << " skippedQuads=" << cleanHook.overlay().lastSkippedQuadCount()
+                                      << "\n";
+                            check(oChangedPixels > 1000u,
+                                  (std::string("Optics overlay changes visible pixels: ") + oc.name).c_str());
+                        }
+                    }
+                }
                 cleanHook.onShutdown();
             }
         }
