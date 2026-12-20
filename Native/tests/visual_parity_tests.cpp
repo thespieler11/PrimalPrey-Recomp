@@ -1428,6 +1428,109 @@ object WeatherElementRain:WeatherElement
                                       std::fabs(muzzleMeanX - centerX) < std::fabs(stockMeanX - centerX) &&
                                       std::fabs(dy) > 0.25 * std::fabs(dx),
                                   "live submitLiveVisualsFrame rifle barrel points upward/forward toward crosshair");
+
+                            // Verify fire recoil kicks muzzle UP and reload dip lowers rifle in offscreen pixels.
+                            auto renderVmCentroids = [&](const LiveViewmodelState& vmState,
+                                                         double& outStockY,
+                                                         double& outMuzzleY,
+                                                         std::size_t& outStockN,
+                                                         std::size_t& outMuzzleN) {
+                                outStockY = 0.0;
+                                outMuzzleY = 0.0;
+                                outStockN = 0u;
+                                outMuzzleN = 0u;
+                                const LiveViewmodelTransform vmTf = computeViewmodelTransform(vmState);
+                                pp::DrawBatch animRifle = baseRifle;
+                                animRifle.viewProjection = buildViewmodelCameraSpaceMvp(liveParams, vmTf);
+                                LiveViewmodelBatchEntry vmEntry{};
+                                vmEntry.batch = &animRifle;
+                                vmEntry.textureSrv = whiteSrv.get();
+                                vmEntry.applyFog = false;
+                                vmEntry.blendMode = d3d11::BlendMode::Standard;
+                                vmEntry.applyTransform = false;
+                                const std::vector<LiveViewmodelBatchEntry> entries{vmEntry};
+
+                                LiveVisualsFramePassInput passIn{};
+                                passIn.frame = &snowFrame;
+                                passIn.materials = &windPipe.session().rig.materials;
+                                passIn.viewProjection = pp::identityMatrix();
+                                passIn.viewmodelBatches = &entries;
+                                passIn.viewmodelDepthClearContext = context.get();
+
+                                context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                const LiveVisualsFramePassResult res =
+                                    submitLiveVisualsFrame(submitter, target, passIn);
+                                if (!res.succeeded() || !res.viewmodelSubmitted) {
+                                    return;
+                                }
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE mm{};
+                                if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mm)) ||
+                                    mm.pData == nullptr) {
+                                    return;
+                                }
+                                double sY = 0.0, mY = 0.0;
+                                std::size_t sN = 0u, mN = 0u;
+                                const auto* bytes = static_cast<const std::uint8_t*>(mm.pData);
+                                for (UINT y = 0u; y < kH; ++y) {
+                                    const auto* row = bytes + static_cast<std::size_t>(y) * mm.RowPitch;
+                                    for (UINT x = 0u; x < kW; ++x) {
+                                        const std::uint8_t r = row[x * 4u + 0u];
+                                        const std::uint8_t g = row[x * 4u + 1u];
+                                        const std::uint8_t b = row[x * 4u + 2u];
+                                        if (b > 120u && r < 80u && g < 120u) {
+                                            sY += static_cast<double>(y);
+                                            ++sN;
+                                        } else if (r > 120u && b < 80u && g < 120u) {
+                                            mY += static_cast<double>(y);
+                                            ++mN;
+                                        }
+                                    }
+                                }
+                                context->Unmap(stagingTex.get(), 0u);
+                                outStockN = sN;
+                                outMuzzleN = mN;
+                                if (sN > 0u) {
+                                    outStockY = sY / static_cast<double>(sN);
+                                }
+                                if (mN > 0u) {
+                                    outMuzzleY = mY / static_cast<double>(mN);
+                                }
+                            };
+
+                            LiveViewmodelState baseVmState{};
+                            double baseSY = 0.0, baseMY = 0.0;
+                            std::size_t baseSN = 0u, baseMN = 0u;
+                            renderVmCentroids(baseVmState, baseSY, baseMY, baseSN, baseMN);
+
+                            LiveViewmodelState recoilVmState{};
+                            recoilVmState.recoilPitchRad = 0.05f;
+                            recoilVmState.recoilOffsetZ = -0.06f;
+                            double recoilSY = 0.0, recoilMY = 0.0;
+                            std::size_t recoilSN = 0u, recoilMN = 0u;
+                            renderVmCentroids(recoilVmState, recoilSY, recoilMY, recoilSN, recoilMN);
+
+                            LiveViewmodelState reloadVmState{};
+                            reloadVmState.reloading = true;
+                            reloadVmState.reloadProgress01 = 0.20f;
+                            double reloadSY = 0.0, reloadMY = 0.0;
+                            std::size_t reloadSN = 0u, reloadMN = 0u;
+                            renderVmCentroids(reloadVmState, reloadSY, reloadMY, reloadSN, reloadMN);
+
+                            const bool motionOk = baseSN > 0u && baseMN > 0u &&
+                                                  recoilMN > 0u && reloadMN > 0u &&
+                                                  recoilMY < baseMY &&
+                                                  reloadMY > baseMY;
+                            if (!motionOk) {
+                                std::fprintf(stderr,
+                                             "  [diag] base=(sN=%zu sY=%.2f mN=%zu mY=%.2f) recoil=(sN=%zu sY=%.2f mN=%zu mY=%.2f) reload=(sN=%zu sY=%.2f mN=%zu mY=%.2f)\n",
+                                             baseSN, baseSY, baseMN, baseMY,
+                                             recoilSN, recoilSY, recoilMN, recoilMY,
+                                             reloadSN, reloadSY, reloadMN, reloadMY);
+                            }
+                            check(motionOk,
+                                  "viewmodel fire recoil kicks muzzle UP and reload dip lowers muzzle in offscreen pixels");
                         }
                     }
                 }
