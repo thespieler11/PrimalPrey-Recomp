@@ -21013,6 +21013,47 @@ void testMenusSavesHookDirectPlayAndSyncPhase() {
     hook.onRenderOverlay(ctx);
     require(!hook.hasDrawList(), "direct-play suppression skips menu draw list");
 
+    // Direct-play pause/resume via syncPhaseToMenu must stay Paused (never kick to MainMenu).
+    hook.syncPhaseToMenu(pp::GameLoopPhase::Paused);
+    require(hook.desiredPhase() == pp::GameLoopPhase::Paused,
+            "direct-play syncPhaseToMenu(Paused) keeps desiredPhase Paused");
+    ctx.phase = pp::GameLoopPhase::Paused;
+    pp::FieldTickInput pausedInput{};
+    pausedInput.focused = true;
+    pausedInput.requestExtract = true;
+    hook.onBeforeStep(ctx, pausedInput);
+    require(ctx.phase == pp::GameLoopPhase::Paused && ctx.paused,
+            "direct-play pause keeps ctx Paused");
+    require(!pausedInput.focused && !pausedInput.requestExtract,
+            "direct-play pause clears FieldTickInput");
+    hook.onRenderOverlay(ctx);
+    require(!hook.hasDrawList(),
+            "direct-play pause does not draw MainMenu overlay");
+
+    hook.syncPhaseToMenu(pp::GameLoopPhase::Playing);
+    require(hook.desiredPhase() == pp::GameLoopPhase::Playing ||
+                hook.desiredPhase() == pp::GameLoopPhase::Menu,
+            "direct-play syncPhaseToMenu(Playing) clears direct-play pause");
+    ctx.phase = pp::GameLoopPhase::Playing;
+    pp::FieldTickInput resumedInput{};
+    resumedInput.focused = true;
+    resumedInput.requestExtract = true;
+    hook.onBeforeStep(ctx, resumedInput);
+    require(ctx.phase == pp::GameLoopPhase::Playing && !ctx.paused,
+            "direct-play resume returns to Playing");
+    require(resumedInput.focused && resumedInput.requestExtract,
+            "direct-play resume preserves live FieldTickInput");
+
+    // Host-driven ctx.phase transition to Paused and back to Playing works identically.
+    ctx.phase = pp::GameLoopPhase::Paused;
+    hook.onBeforeStep(ctx, pausedInput);
+    require(ctx.phase == pp::GameLoopPhase::Paused && ctx.paused,
+            "direct-play host-driven pause stays Paused");
+    ctx.phase = pp::GameLoopPhase::Playing;
+    hook.onBeforeStep(ctx, resumedInput);
+    require(ctx.phase == pp::GameLoopPhase::Playing && !ctx.paused,
+            "direct-play host-driven resume returns to Playing");
+
     // Once the player enters a real menu hunt, syncPhaseToMenu pauses/resumes cleanly.
     require(integration.createAndSelectProfile("Alex"), "create profile");
     require(integration.openContractSelect(), "open contracts");
