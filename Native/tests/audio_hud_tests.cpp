@@ -629,7 +629,11 @@ void testHudReticleCompassAndLayout() {
         for (const auto& sp : binocLayout.sprites) {
             if (sp.id == "hud_ammo_icon") sawAmmoIcon = true;
             if (sp.id.rfind("hud_ammo_digit_", 0) == 0) sawAmmoDigit = true;
-            if (sp.id == "hud_binoc_bg") sawBinocBg = true;
+            if (sp.id == "hud_binoc_bg") {
+                sawBinocBg = true;
+                check(sp.tint.r == 255u && sp.tint.g == 255u && sp.tint.b == 255u,
+                      "hud_binoc_bg preserves authentic sprite RGB instead of dark pill tint");
+            }
             if (sp.id.rfind("hud_crosshair_bar_right_", 0) == 0) ++crosshairBarSprites;
         }
         bool sawAmmoText = false;
