@@ -1215,7 +1215,10 @@ public:
                     q.ndcMinY = 1.0f - (q.y + q.height) * invH;
                     q.layer = 100;
                     q.blendMode = pp::hud::CrosshairBlendMode::Additive;
-                    q.category = pp::hud::HudOverlayCategory::Other;
+                    // HudD3D11Overlay::draw skips untextured quads unless they are a
+                    // screen tint wash (HurtFlash / NightVision). Use HurtFlash so the
+                    // additive muzzle flash actually rasterizes instead of silently skipping.
+                    q.category = pp::hud::HudOverlayCategory::HurtFlash;
                     // D3D11Renderer's Additive blend uses ONE/ONE (ignores source alpha),
                     // so premultiply RGB by intensity for a smooth, bright muzzle flash fade.
                     q.color = pp::hud::HudOverlayColor{
@@ -1228,7 +1231,9 @@ public:
                 pushFlashQuad(190.0f * scale * pulse, 24.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
                 pushFlashQuad(24.0f * scale * pulse, 190.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
                 pushFlashQuad(72.0f * scale * pulse, 72.0f * scale * pulse, 1.0f, 0.98f, 0.78f, 1.00f);
-                if (!flashDl.quads.empty() && SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, flashDl))) {
+                if (!flashDl.quads.empty() &&
+                    SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, flashDl)) &&
+                    hudOverlay_.lastSubmittedQuadCount() > 0u) {
                     ++muzzleFlashDrawsSubmitted_;
                 }
             }
