@@ -175,6 +175,7 @@ private:
     bool prevHurtFlashActive_ = false;
     bool prevInputScopeActive_ = false;
     bool prevInputBinocActive_ = false;
+    bool prevInputNightVisionActive_ = false;
     std::string combatBannerText_;
     double combatBannerRemainingSec_ = 0.0;
     double reticleHitConfirmRemainingSec_ = 0.0;

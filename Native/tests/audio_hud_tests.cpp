@@ -13145,6 +13145,29 @@ static void testCombatBannersAndOpticsToggle() {
               rClear.snapshot.reticleMode == ReticleMode::Default &&
               !rClear.overlay.opticsActive,
           "Scope and binoculars optics overlays activate cleanly and hide when un-aiming");
+
+    // 9. Toggling night vision while binoculars stay active syncs OpticsState::mode().
+    in.scopeActive = false;
+    in.binocularsActive = true;
+    in.nightVisionActive = false;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::Binoculars &&
+              !bridge.session().hud().optics().isNightVisionActive(),
+          "Binoculars without night vision sets OpticsMode::Binoculars");
+    in.nightVisionActive = true;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::NightVisionBinocs &&
+              bridge.session().hud().optics().isNightVisionActive(),
+          "Enabling night vision while binoculars active switches to OpticsMode::NightVisionBinocs");
+    in.nightVisionActive = false;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::Binoculars &&
+              !bridge.session().hud().optics().isNightVisionActive(),
+          "Disabling night vision while binoculars active returns to OpticsMode::Binoculars");
+    in.binocularsActive = false;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::None,
+          "Turning binoculars off clears OpticsMode::None");
 }
 
 int main(int argc, char** argv) {

@@ -726,21 +726,23 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         out.snapshot.callboxText = combatBannerText_;
     }
 
-    // Sync live input optics toggles (RMB scope / binoculars) into HudRuntime's
-    // OpticsState on edge transitions so applyToSnapshot() preserves the active
-    // reticle/overlay mode without clobbering console-driven optics commands.
+    // Sync live input optics toggles (RMB scope / binoculars / night vision) into
+    // HudRuntime's OpticsState on edge transitions so applyToSnapshot() preserves
+    // the active reticle/overlay mode without clobbering console-driven optics commands.
     if (inputs.scopeActive != prevInputScopeActive_ ||
-        inputs.binocularsActive != prevInputBinocActive_) {
+        inputs.binocularsActive != prevInputBinocActive_ ||
+        inputs.nightVisionActive != prevInputNightVisionActive_) {
         auto& optics = session_->hud().optics();
         if (inputs.scopeActive) {
             optics.setScope(true);
         } else if (inputs.binocularsActive) {
             optics.setBinoc(true, inputs.nightVisionActive);
-        } else {
+        } else if (prevInputScopeActive_ || prevInputBinocActive_) {
             optics.clearOptics();
         }
         prevInputScopeActive_ = inputs.scopeActive;
         prevInputBinocActive_ = inputs.binocularsActive;
+        prevInputNightVisionActive_ = inputs.nightVisionActive;
     }
 
     out.sessionStep = session_->step(
@@ -912,6 +914,7 @@ void LiveAudioHudIntegration::reset() {
     prevHurtFlashActive_ = false;
     prevInputScopeActive_ = false;
     prevInputBinocActive_ = false;
+    prevInputNightVisionActive_ = false;
     combatBannerText_.clear();
     combatBannerRemainingSec_ = 0.0;
     reticleHitConfirmRemainingSec_ = 0.0;
