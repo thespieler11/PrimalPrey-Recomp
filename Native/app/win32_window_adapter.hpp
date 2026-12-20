@@ -33,7 +33,7 @@ namespace pp::app {
 
 struct Win32WindowAdapterConfig {
     std::wstring className = L"PreyNativeHostWindowClass";
-    std::wstring title = L"Prey Native";
+    std::wstring title = L"Primal Prey";
     DisplayConfig initialDisplay{};
     bool showWindow = true;
     bool enableDpiAwareness = true;
@@ -51,6 +51,7 @@ public:
     void attachHost(LiveGameHost& host) noexcept {
         attachedHost_ = &host;
         destroyed_ = false;
+        windowMaximized_ = false;
         const DisplayConfig clean = sanitizeDisplayConfig(
             host.host().driver().controller().shell().display());
         lastDisplayMode_ = clean.mode;
@@ -69,6 +70,23 @@ public:
     WindowPumpResult routeMessage(std::uint32_t msg,
                                   std::uintptr_t wParam,
                                   std::intptr_t lParam) noexcept {
+        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
+        // instead of leaking as AppKey::Enter / menu Confirm.
+        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du /* VK_RETURN */ &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            WindowPumpResult res{};
+            res.handled = true;
+            const bool isRepeat =
+                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+            if (!isRepeat) {
+                bool keepVisible = false;
+#ifdef _WIN32
+                keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
+#endif
+                toggleFullscreenBorderless(keepVisible);
+            }
+            return res;
+        }
         // Do not leak Alt+Tab / Alt+Space / Alt+Esc as gameplay ToggleRadar,
         // menu Confirm, or Pause before DefWindowProcW handles window switching
         // or the system menu. Return handled=false so WndProc forwards them.
@@ -85,6 +103,15 @@ public:
             res = attachedHost_->dispatchWindowMessage(msg, wParam, lParam);
         }
         if (res.sizeChanged && !res.minimized && res.width > 0 && res.height > 0) {
+            const bool isMaximized =
+                (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
+            const bool isRestored =
+                (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeRestored);
+            if (isMaximized) {
+                windowMaximized_ = true;
+            } else if (isRestored) {
+                windowMaximized_ = false;
+            }
             // Keep applied dimensions in sync with OS-driven WM_SIZE resizes so
             // syncDisplayIfChanged() does not call SetWindowPos and snap the window back.
             if (attachedHost_ != nullptr) {
@@ -92,14 +119,15 @@ public:
                     attachedHost_->host().driver().controller().shell().display());
                 lastAppliedWidth_ = clean.width;
                 lastAppliedHeight_ = clean.height;
-                if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
+                if (!isMaximized && clean.mode == DisplayMode::Windowed &&
+                    clean.width > 0 && clean.height > 0) {
                     savedWindowedWidth_ = clean.width;
                     savedWindowedHeight_ = clean.height;
                 }
             } else {
                 lastAppliedWidth_ = res.width;
                 lastAppliedHeight_ = res.height;
-                if (lastDisplayMode_ == DisplayMode::Windowed) {
+                if (!isMaximized && lastDisplayMode_ == DisplayMode::Windowed) {
                     savedWindowedWidth_ = res.width;
                     savedWindowedHeight_ = res.height;
                 }
@@ -159,6 +187,7 @@ public:
         (void)showWindow;
 #endif
         if (ok) {
+            windowMaximized_ = false;
             if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
                 savedWindowedWidth_ = clean.width;
                 savedWindowedHeight_ = clean.height;
@@ -193,13 +222,14 @@ public:
             next.vsync = lastAppliedVsync_;
         }
         if (next.mode == DisplayMode::Windowed) {
-            if (next.width > 0 && next.height > 0) {
+            if (!windowMaximized_ && next.width > 0 && next.height > 0) {
                 savedWindowedWidth_ = next.width;
                 savedWindowedHeight_ = next.height;
             }
             next.mode = DisplayMode::BorderlessFullscreen;
         } else {
             next.mode = DisplayMode::Windowed;
+            windowMaximized_ = false;
             if (savedWindowedWidth_ > 0 && savedWindowedHeight_ > 0) {
                 next.width = savedWindowedWidth_;
                 next.height = savedWindowedHeight_;
@@ -234,7 +264,7 @@ public:
         }
         hInstance_ = GetModuleHandleW(nullptr);
         className_ = config.className.empty() ? L"PreyNativeHostWindowClass" : config.className;
-        title_ = config.title.empty() ? L"Prey Native" : config.title;
+        title_ = config.title.empty() ? L"Primal Prey" : config.title;
 
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
@@ -289,6 +319,7 @@ public:
 
         attachedHost_ = &host;
         destroyed_ = false;
+        windowMaximized_ = false;
         applyDisplayMode(clean, config.showWindow);
         host.bindWin32Window(hwnd_);
         const int dpi = queryWindowDpi(hwnd_);
@@ -331,11 +362,21 @@ public:
 #endif
         attachedHost_ = nullptr;
         hasAppliedDisplay_ = false;
+        windowMaximized_ = false;
         destroyed_ = true;
     }
 
     bool hasAttachedHost() const noexcept { return attachedHost_ != nullptr; }
     bool isDestroyed() const noexcept { return destroyed_; }
+    const std::wstring& title() const noexcept { return title_; }
+    void setTitle(const std::wstring& title) noexcept {
+        title_ = title.empty() ? L"Primal Prey" : title;
+#ifdef _WIN32
+        if (hwnd_ != nullptr) {
+            SetWindowTextW(hwnd_, title_.c_str());
+        }
+#endif
+    }
     DisplayMode lastDisplayMode() const noexcept { return lastDisplayMode_; }
     std::int32_t lastAppliedWidth() const noexcept { return lastAppliedWidth_; }
     std::int32_t lastAppliedHeight() const noexcept { return lastAppliedHeight_; }
@@ -366,20 +407,14 @@ private:
         auto* self = reinterpret_cast<Win32WindowAdapter*>(
             GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self != nullptr) {
-            // Alt+Enter toggles Windowed <-> BorderlessFullscreen without firing menu Confirm.
-            if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
-                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
-                const bool isRepeat =
-                    (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0;
-                if (!isRepeat) {
-                    self->toggleFullscreenBorderless(true);
-                }
-                return 0;
-            }
             const WindowPumpResult res = self->routeMessage(
                 static_cast<std::uint32_t>(msg),
                 static_cast<std::uintptr_t>(wParam),
                 static_cast<std::intptr_t>(lParam));
+            if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
+                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
+                return 0;
+            }
             if (msg == WM_MENUCHAR) {
                 // Suppress the system beep Windows plays after TranslateMessage emits
                 // WM_SYSCHAR for our handled Alt+Enter toggle.
@@ -423,10 +458,10 @@ private:
     HWND hwnd_ = nullptr;
     HINSTANCE hInstance_ = nullptr;
     std::wstring className_;
-    std::wstring title_;
     bool classRegistered_ = false;
 #endif
 
+    std::wstring title_ = L"Primal Prey";
     LiveGameHost* attachedHost_ = nullptr;
     DisplayMode lastDisplayMode_ = DisplayMode::Windowed;
     std::int32_t lastAppliedWidth_ = 1280;
@@ -435,6 +470,7 @@ private:
     bool lastAppliedVsync_ = true;
     std::int32_t savedWindowedWidth_ = 1280;
     std::int32_t savedWindowedHeight_ = 720;
+    bool windowMaximized_ = false;
     std::int32_t lastDpi_ = kWin32DefaultDpi;
     std::size_t displayApplyCount_ = 0;
     bool hasAppliedDisplay_ = false;

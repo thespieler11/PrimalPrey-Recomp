@@ -32349,7 +32349,14 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     std::string err;
     CHECK(host.startup(cfg, &err));
 
+    Win32WindowAdapterConfig defaultWinCfg{};
+    CHECK(defaultWinCfg.title == L"Primal Prey");
     Win32WindowAdapter adapter;
+    CHECK(adapter.title() == L"Primal Prey");
+    adapter.setTitle(L"");
+    CHECK(adapter.title() == L"Primal Prey");
+    adapter.setTitle(L"Primal Prey - Hunt");
+    CHECK(adapter.title() == L"Primal Prey - Hunt");
     adapter.attachHost(host);
     CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
     CHECK(adapter.savedWindowedWidth() == 1280);
@@ -32404,13 +32411,39 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     CHECK(adapter.lastAppliedWidth() == 1600);
     CHECK(adapter.lastAppliedHeight() == 900);
 
+    // Alt+Enter in routeMessage toggles Windowed <-> BorderlessFullscreen without leaking Enter.
+    const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
+    const std::intptr_t altRepeat = static_cast<std::intptr_t>(
+        (std::uintptr_t{1} << 29) | (std::uintptr_t{1} << 30));
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altRepeat).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+
+    // Maximize in Windowed mode -> Alt+Enter -> Alt+Enter must restore pre-maximize 1600x900.
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packWH(1920, 1040));
+    CHECK(adapter.lastAppliedWidth() == 1920);
+    CHECK(adapter.lastAppliedHeight() == 1040);
+    CHECK(adapter.savedWindowedWidth() == 1600);
+    CHECK(adapter.savedWindowedHeight() == 900);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+
     // Alt+Tab / Alt+Space / Alt+Esc must return handled=false for DefWindowProcW
     // and must not leak Tab, Space, or Escape into LiveGameHost input state.
-    const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
     CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x09u, altDown).handled);
     CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x20u, altDown).handled);
     CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x1Bu, altDown).handled);
     const RawFrameInput leakedCheck = host.host().windowPump().consumeFrameInput();
+    CHECK(!leakedCheck.hasKey(AppKey::Enter));
     CHECK(!leakedCheck.hasKey(AppKey::Tab));
     CHECK(!leakedCheck.hasKey(AppKey::Space));
     CHECK(!leakedCheck.hasKey(AppKey::Escape));
@@ -32714,10 +32747,16 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
     CHECK(hook.windowPump().isFocused());
 
-    // Seed cursor anchor and re-clip before Alt+Enter so we can verify both
-    // stale clip release and no camera jump after mode toggle.
+    // Moving the cursor while unclipped (e.g. during menu/focus restore) must not produce
+    // a one-frame look jump when transitioning back to clipped gameplay.
+    hook.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        static_cast<std::intptr_t>((std::uint32_t{100} << 16) | std::uint32_t{100}));
+    CHECK(!hook.isCursorClipped());
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(hook.isCursorClipped());
+    CHECK(hook.lastSnapshot().lookYawDeltaRad == 0.0f);
+    CHECK(hook.lastSnapshot().lookPitchDeltaRad == 0.0f);
     hook.routeWindowMessage(
         win32_msg::kMouseMove, 0u,
         static_cast<std::intptr_t>((std::uint32_t{200} << 16) | std::uint32_t{300}));
@@ -32767,6 +32806,21 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(hook.display().height == 720);
     CHECK(hook.consumeFullscreenToggle());
 
+    // Maximize in Windowed mode -> Alt+Enter -> Alt+Enter must restore pre-maximize 1280x720.
+    const std::intptr_t maxWinSize = static_cast<std::intptr_t>(
+        (std::uint32_t{1040} << 16) | std::uint32_t{1920});
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, maxWinSize);
+    CHECK(hook.display().width == 1920);
+    CHECK(hook.display().height == 1040);
+    CHECK(hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hook.consumeFullscreenToggle());
+    CHECK(hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(hook.display().mode == DisplayMode::Windowed);
+    CHECK(hook.display().width == 1280);
+    CHECK(hook.display().height == 720);
+    CHECK(hook.consumeFullscreenToggle());
+
     // WM_DISPLAYCHANGE while Windowed must not clobber Windowed dimensions,
     // and must still release any stale cursor clip.
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
@@ -32792,6 +32846,20 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(hook.controls().radarEnabled() == radarBefore);
     CHECK(!hook.lastSnapshot().confirmPressed);
+
+    // Clamp stick-look dt on post-hitch frames (2.0s hitch must match 0.10s cap).
+    RawFrameInput stickHitch{};
+    stickHitch.focused = true;
+    stickHitch.padConnected = true;
+    stickHitch.lookStickX = 1.0f;
+    hook.setRawInputOverride(stickHitch);
+    stepper.runFrame(0.10, FieldTickInput{}, true, noop, noop);
+    const float cappedYaw = hook.lastSnapshot().lookYawDeltaRad;
+    stepper.runFrame(2.0, FieldTickInput{}, true, noop, noop);
+    const float hitchYaw = hook.lastSnapshot().lookYawDeltaRad;
+    CHECK(cappedYaw > 0.0f);
+    CHECK(approxEq(hitchYaw, cappedYaw, 1e-6));
+    hook.clearRawInputOverride();
     CHECK(!hook.lastSnapshot().pausePressed);
     CHECK(!hook.paused());
 
