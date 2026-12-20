@@ -344,7 +344,8 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                    std::sin(input.cameraPitchRad),
                    std::cos(input.cameraYawRad) * cp};
         }
-        // Build camera-right basis for hip-fire muzzle offset alignment (cross(up, fwd) in LH).
+        // Build camera-right and camera-up basis (LH: right = cross(up, fwd), camUp = cross(fwd, right))
+        // so hip/ADS muzzle flash offsets stay aligned with the barrel at steep pitch angles.
         std::array<float, 3> right{1.0f, 0.0f, 0.0f};
         {
             const float rx = fwd[2];
@@ -355,16 +356,21 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                 right = {rx * invRLen, 0.0f, rz * invRLen};
             }
         }
+        const std::array<float, 3> camUp{
+            fwd[1] * right[2] - fwd[2] * right[1],
+            fwd[2] * right[0] - fwd[0] * right[2],
+            fwd[0] * right[1] - fwd[1] * right[0],
+        };
         constexpr float kMuzzleForwardOffsetMeters = 0.85f;
         const float muzzleRightOffsetMeters = input.weaponAiming ? 0.0f : 0.16f;
         const float muzzleDownOffsetMeters = input.weaponAiming ? 0.08f : 0.14f;
         const std::array<float, 3> muzzlePos{
             input.cameraPos[0] + fwd[0] * kMuzzleForwardOffsetMeters +
-                right[0] * muzzleRightOffsetMeters,
-            input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters -
-                muzzleDownOffsetMeters,
+                right[0] * muzzleRightOffsetMeters - camUp[0] * muzzleDownOffsetMeters,
+            input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters +
+                right[1] * muzzleRightOffsetMeters - camUp[1] * muzzleDownOffsetMeters,
             input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
-                right[2] * muzzleRightOffsetMeters,
+                right[2] * muzzleRightOffsetMeters - camUp[2] * muzzleDownOffsetMeters,
         };
         spawned += emitWeaponFireFx(
             sess, weaponKey, muzzlePos, input.cameraYawRad, 1.0f, true,

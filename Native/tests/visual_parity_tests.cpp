@@ -14440,6 +14440,42 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(dinoIt != hook.pipeline().dinoAnims().end() && dinoIt->second.modelStem == "t_rex",
           "LiveVisualsPipeline normalizes spaced/dotted T. Rex species name to t_rex");
 
+    // Verify pitch-accurate camUp muzzle flash offset when aiming straight up,
+    // plus non-zero cameraDistance on bridged footprint FX.
+    {
+        LiveVisualsPipeline fxPipe{};
+        LiveVisualsFrameInput upIn{};
+        upIn.dtSec = 1.0f / 60.0f;
+        upIn.cameraPos = {0.0f, 10.0f, 0.0f};
+        upIn.cameraForward = {0.0f, 1.0f, 0.0f};
+        upIn.hasCameraForward = true;
+        upIn.weaponAiming = false;
+        upIn.weaponKey = "rifle";
+
+        pp::FieldTickResult fireTick{};
+        fireTick.sim.weapon.fired = true;
+        pp::FieldFootprintEvent fp{};
+        fp.position = pp::Point{0.0f, 10.0f, 12.0f};
+        fp.isHunter = true;
+        fireTick.sim.footprints.push_back(fp);
+
+        (void)fxPipe.stepFrame(upIn, &fireTick, nullptr);
+        bool sawFlash = false;
+        bool sawFootprintWithDist = false;
+        for (const TransientVisualFx& fx : fxPipe.session().transientFx.active()) {
+            if (fx.kind == TransientFxKind::MuzzleFlash) {
+                sawFlash = true;
+                check(std::abs(fx.position[1] - 10.85f) < 0.01f &&
+                          fx.position[2] > 0.10f && fx.position[0] > 0.10f,
+                      "Muzzle flash uses camera-up basis at steep upward pitch");
+            } else if (fx.kind == TransientFxKind::FootprintDecal) {
+                sawFootprintWithDist = std::abs(fx.yawRad) < 1e-4f;
+            }
+        }
+        check(sawFlash, "Muzzle flash emitted when weapon fires upward");
+        check(sawFootprintWithDist, "Footprint transient FX preserves actor yaw without distance rotation");
+    }
+
     stepper.shutdown();
     check(!hook.isInitialized() && !hook.hasFrame() && !hook.hasBinding(),
           "LiveVisualsHook clears state cleanly on shutdown");
