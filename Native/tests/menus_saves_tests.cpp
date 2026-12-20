@@ -21019,6 +21019,11 @@ void testMenusSavesHookDirectPlayAndSyncPhase() {
     ctx.phase = pp::GameLoopPhase::Menu;
     hook.onRenderOverlay(ctx);
     require(hook.hasDrawList(), "menu draw list built after returning to MainMenu");
+    require(hook.lastPrimitiveCount() == hook.lastDrawList().primitives.size() &&
+                hook.lastPrimitiveCount() > 0u,
+            "lastPrimitiveCount matches non-empty draw list");
+    require(hook.menuDrawsSubmitted() == hook.rasterFramesSubmitted(),
+            "menuDrawsSubmitted aliases rasterFramesSubmitted");
 
     hook.onShutdown();
     std::filesystem::remove_all(tempRoot, ec);

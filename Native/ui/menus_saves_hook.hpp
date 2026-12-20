@@ -156,6 +156,9 @@ public:
     }
     std::size_t lastRasterDrawCallCount() const noexcept { return lastRasterDrawCallCount_; }
     std::uint64_t rasterFramesSubmitted() const noexcept { return rasterFramesSubmitted_; }
+    // Host-contract aliases matching Native/main.cpp diagnostics.
+    std::size_t lastPrimitiveCount() const noexcept { return lastDrawList_.primitives.size(); }
+    std::uint64_t menuDrawsSubmitted() const noexcept { return rasterFramesSubmitted_; }
     const std::string& lastRasterError() const noexcept { return lastRasterError_; }
 #if defined(_WIN32) && defined(_WIN64)
     MenuD3D11Rasterizer& menuRasterizer() noexcept { return menuRasterizer_; }
