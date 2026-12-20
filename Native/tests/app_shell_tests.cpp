@@ -36865,9 +36865,30 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!host.isCursorHidden());
         CHECK(!host.isCursorClipped());
 
-        // Resume to LiveHunt, then Alt-Tab / WM_KILLFOCUS restores cursor.
+        // Resume to LiveHunt, verify mid-hunt non-minimized WM_SIZE and WM_DISPLAYCHANGE
+        // keep cursor hidden without flashing, while WM_SIZE(SIZE_MINIMIZED) and
+        // WM_KILLFOCUS unhide and unclip cleanly.
         CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
         host.host().driver().controller().syncAfterExternalTransition();
+        (void)host.stepFrame(1.0 / 60.0, 0.002);
+        CHECK(host.isCursorHidden());
+        const auto rSizeMidHunt = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packClientPos(1280, 960));
+        CHECK(rSizeMidHunt.sizeChanged && !rSizeMidHunt.minimized);
+        CHECK(host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+        const auto rDispMidHunt = host.dispatchWindowMessage(
+            win32_window_msg::kDisplayChange, 32u, packClientPos(1920, 1080));
+        CHECK(rDispMidHunt.displayChanged);
+        CHECK(host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+        const auto rMinMidHunt = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(rMinMidHunt.minimized);
+        CHECK(!host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+        (void)host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packClientPos(1280, 720));
         (void)host.stepFrame(1.0 / 60.0, 0.002);
         CHECK(host.isCursorHidden());
         host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
@@ -42340,6 +42361,66 @@ static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
 
     const RgbaBitmap scaled20 = scaleRgbaBitmapNearest(parsed, 2.0f);
     CHECK(scaled20.width == 22 && scaled20.height == 38);
+
+    // Out-of-range 8-bit palette index must fail cleanly and clear output bitmap.
+    {
+        const std::size_t palOffset = 54u;
+        const std::size_t palEntries = 2u;
+        const std::size_t pixOffset = palOffset + palEntries * 4u;
+        const std::size_t palBmpSize = pixOffset + 4u; // 1x1 8bpp row padded to 4 bytes
+        std::vector<std::uint8_t> badPalBmp(palBmpSize, 0u);
+        auto w16 = [&](std::size_t off, std::uint16_t v) {
+            badPalBmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+            badPalBmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        };
+        auto w32 = [&](std::size_t off, std::uint32_t v) {
+            badPalBmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+            badPalBmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+            badPalBmp[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+            badPalBmp[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+        };
+        badPalBmp[0] = 'B';
+        badPalBmp[1] = 'M';
+        w32(2, static_cast<std::uint32_t>(palBmpSize));
+        w32(10, static_cast<std::uint32_t>(pixOffset));
+        w32(14, 40u);
+        w32(18, 1u);
+        w32(22, 1u);
+        w16(26, 1u);
+        w16(28, 8u);
+        w32(34, 4u);
+        w32(46, static_cast<std::uint32_t>(palEntries));
+        badPalBmp[pixOffset] = 5u; // out of range (>= 2)
+        RgbaBitmap badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+
+        // colorsUsed > 256 (including values that would wrap paletteEntries * 4 on 32-bit)
+        // must fail cleanly and clear output bitmap.
+        badPalBmp[pixOffset] = 0u;
+        w32(46, 257u);
+        badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+        w32(46, 0x40000000u);
+        badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+
+        // 24-bit and 32-bit BMPs with pixelOffset inside the header (< 14 + dibSize)
+        // must be rejected cleanly and clear output bitmap.
+        w32(46, 0u);
+        w16(28, 24u);
+        w32(10, 14u);
+        badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+        w16(28, 32u);
+        w32(10, 53u);
+        badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+    }
     std::vector<std::uint8_t> premul(static_cast<std::size_t>(scaled20.width) *
                                          static_cast<std::size_t>(scaled20.height) * 4u,
                                      0xCCu);
@@ -42392,11 +42473,25 @@ static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
     CHECK(appShell.handleSetCursor());
 #endif
 
-    // System Alt chords in Menu must not leak Confirm or Cancel edges.
+    // System Alt chords in Menu must not leak Confirm or Cancel edges, and both
+    // WM_SYSKEYDOWN and WM_SYSKEYUP must return handled=false so DefWindowProcW
+    // receives the complete chord.
     const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
     CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyUp,   0x09u /* VK_TAB */, altBit).handled);
     CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyUp,   0x20u /* VK_SPACE */, altBit).handled);
     CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyUp,   0x1Bu /* VK_ESCAPE */, altBit).handled);
+    {
+        Win32WindowAdapter adapter;
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp,   0x09u /* VK_TAB */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp,   0x20u /* VK_SPACE */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp,   0x1Bu /* VK_ESCAPE */, altBit).handled);
+    }
     CHECK(appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altBit).handled);
     CHECK(appShell.consumeFullscreenToggle());
     CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);

@@ -100,8 +100,9 @@ public:
         }
         // Do not leak Alt+Tab / Alt+Space / Alt+Esc as gameplay ToggleRadar,
         // menu Confirm, or Pause before DefWindowProcW handles window switching
-        // or the system menu. Return handled=false so WndProc forwards them.
-        if (msg == win32_msg::kSysKeyDown &&
+        // or the system menu. Return handled=false on both key-down and key-up
+        // so WndProc forwards the complete chord.
+        if ((msg == win32_msg::kSysKeyDown || msg == win32_msg::kSysKeyUp) &&
             (wParam == 0x09u /* VK_TAB */ ||
              wParam == 0x20u /* VK_SPACE */ ||
              wParam == 0x1Bu /* VK_ESCAPE */) &&

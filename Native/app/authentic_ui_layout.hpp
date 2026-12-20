@@ -369,20 +369,24 @@ inline bool parseUncompressedBmpToRgba(const std::uint8_t* data,
         return false;
     }
 
+    const std::size_t headerEnd = 14u + static_cast<std::size_t>(dibSize);
     const std::size_t bytesPerPixel = static_cast<std::size_t>(bpp) / 8u;
     const std::size_t rowBytes = static_cast<std::size_t>(width) * bytesPerPixel;
     const std::size_t stride = (rowBytes + 3u) & ~static_cast<std::size_t>(3u);
     const std::size_t pixelBytes = stride * static_cast<std::size_t>(height);
-    if (pixelOffset > size || pixelBytes > (size - pixelOffset)) {
+    if (pixelOffset < headerEnd || pixelOffset > size || pixelBytes > (size - pixelOffset)) {
         return false;
     }
 
-    const std::uint8_t* palette = data + 14u + dibSize;
+    const std::uint8_t* palette = data + headerEnd;
     std::size_t paletteEntries = 0u;
     if (bpp == 8u) {
         const std::uint32_t colorsUsed = authentic_bmp_detail::readU32Le(data + 46);
+        if (colorsUsed > 256u) {
+            return false;
+        }
         paletteEntries = (colorsUsed > 0u) ? static_cast<std::size_t>(colorsUsed) : 256u;
-        if (14u + dibSize + paletteEntries * 4u > pixelOffset) {
+        if (paletteEntries * 4u > (pixelOffset - headerEnd)) {
             return false;
         }
     }
@@ -401,6 +405,7 @@ inline bool parseUncompressedBmpToRgba(const std::uint8_t* data,
             if (bpp == 8u) {
                 const std::size_t idx = srcRow[x];
                 if (idx >= paletteEntries) {
+                    out = RgbaBitmap{};
                     return false;
                 }
                 b = palette[idx * 4u + 0u];
