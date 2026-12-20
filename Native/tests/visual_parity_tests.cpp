@@ -7797,6 +7797,181 @@ object WeatherElementRain:WeatherElement
                 check(litN > static_cast<std::size_t>(kCW) * kCH / 2u,
                       "section 20 WeaponScope overlay covers majority of frame");
             }
+
+            // 21) WARP pixel checks for:
+            //     - +X oriented rifle viewmodel (barrelAxis == 0, barrelSign == +1)
+            //       through inferViewmodelBarrelOrientation + buildViewmodelCameraSpaceMvp
+            //       with submitCloudPlane = true
+            //     - Full-screen Binoculars overlay inside submitLiveVisualsFrame (no green NV leak)
+            {
+                auto makeBox21 = [](float x0, float y0, float z0,
+                                    float x1, float y1, float z1,
+                                    std::array<std::uint8_t, 3> rgb,
+                                    const pp::TextureRef& tex) {
+                    pp::DrawBatch b{};
+                    b.source = pp::BatchSourceKind::Custom;
+                    b.texture = tex;
+                    b.texture.bound = true;
+                    b.world = pp::identityMatrix();
+                    b.state.alpha = pp::AlphaMode::Opaque;
+                    b.state.depth = pp::DepthMode::ReadWrite;
+                    b.state.cull = pp::CullMode::None;
+                    b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                    b.vertices = {
+                        pp::SceneVertex{{x0, y0, z0}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z0}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z0}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z0}, 0.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y0, z1}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z1}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z1}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z1}, 0.0f, 1.0f, rgb, 255u},
+                    };
+                    b.indices = {
+                        0u, 1u, 2u, 0u, 2u, 3u,
+                        4u, 6u, 5u, 4u, 7u, 6u,
+                        0u, 4u, 5u, 0u, 5u, 1u,
+                        2u, 6u, 7u, 2u, 7u, 3u,
+                        0u, 3u, 7u, 0u, 7u, 4u,
+                        1u, 5u, 6u, 1u, 6u, 2u,
+                    };
+                    return b;
+                };
+
+                pp::DrawBatch backdrop =
+                    makeBox21(-2.0f, -2.0f, 0.20f, 2.0f, 2.0f, 0.21f, {10u, 80u, 20u}, t19);
+                backdrop.viewProjection = pp::identityMatrix();
+                LiveSceneBatchEntry bdEntry{};
+                bdEntry.batch = &backdrop;
+                bdEntry.textureSrv = whiteSrv.get();
+                bdEntry.item.materialStem = "no_fog";
+                std::vector<LiveSceneBatchEntry> bdEntries{bdEntry};
+
+                // +X barrel: wide blue stock at -X (-1.0..-0.45), narrow red barrel at +X (+0.35..+1.0).
+                pp::DrawBatch posXStock =
+                    makeBox21(-1.00f, -0.22f, -0.18f, -0.45f, 0.22f, 0.18f, {25u, 65u, 235u}, t19);
+                pp::DrawBatch posXBarrel =
+                    makeBox21(0.35f, -0.05f, -0.05f, 1.00f, 0.05f, 0.05f, {235u, 35u, 35u}, t19);
+                const ViewmodelBarrelOrientation posXOrient =
+                    inferViewmodelBarrelOrientation({&posXStock, &posXBarrel}, 0.58f);
+                check(posXOrient.valid && posXOrient.axis == 0 && posXOrient.sign == 1,
+                      "section 21 inferViewmodelBarrelOrientation detects +X barrel");
+
+                ViewmodelCameraSpaceParams posXParams{};
+                posXParams.boundsCenter = posXOrient.center;
+                posXParams.scale = posXOrient.normScale;
+                posXParams.barrelAxis = posXOrient.axis;
+                posXParams.barrelSign = posXOrient.sign;
+                posXParams.barrelHalfLength = posXOrient.barrelHalfLength;
+                posXParams.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                const pp::Matrix posXMvp = buildViewmodelCameraSpaceMvp(posXParams, {});
+                posXStock.viewProjection = posXMvp;
+                posXBarrel.viewProjection = posXMvp;
+
+                LiveVisualsFrameOutput vf{};
+                vf.celestial.daylightFactor = 1.0f;
+                vf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                vf.fog.fogStart = 20.0f;
+                vf.fog.fogEnd = 40.0f;
+                vf.fog.farClip = 45.0f;
+                std::vector<LiveViewmodelBatchEntry> posXParts{
+                    {&posXStock, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                    {&posXBarrel, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                };
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &vf;
+                pass.materials = &m19;
+                pass.submitCloudPlane = true;
+                pass.cloudSrv = whiteSrv.get();
+                pass.cloudTexture = t19;
+                pass.viewProjection = pp::identityMatrix();
+                pass.sceneBatches = &bdEntries;
+                pass.viewmodelBatches = &posXParts;
+                pass.viewmodelDepthClearContext = context.get();
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.cloudSubmitted && res.viewmodelSubmitted &&
+                      res.viewmodelBatchCount == 2u,
+                      "section 21 +X viewmodelBatches + cloud plane submit cleanly");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                double rSumX = 0.0, rSumY = 0.0, bSumX = 0.0, bSumY = 0.0;
+                std::size_t rN = 0u, bN = 0u;
+                for (UINT y = 0u; y < kCH; ++y) {
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                        const unsigned r = rgba[o + 0u], g = rgba[o + 1u], b = rgba[o + 2u];
+                        if (r > 150u && r > g + 80u && r > b + 80u) {
+                            rSumX += static_cast<double>(x);
+                            rSumY += static_cast<double>(y);
+                            ++rN;
+                        } else if (b > 150u && b > r + 80u && b > g + 60u) {
+                            bSumX += static_cast<double>(x);
+                            bSumY += static_cast<double>(y);
+                            ++bN;
+                        }
+                    }
+                }
+                check(rN > 0u && bN > 0u, "section 21 +X viewmodel renders both stock and barrel pixels");
+                if (rN > 0u && bN > 0u) {
+                    const double rMeanX = rSumX / static_cast<double>(rN);
+                    const double rMeanY = rSumY / static_cast<double>(rN);
+                    const double bMeanX = bSumX / static_cast<double>(bN);
+                    const double bMeanY = bSumY / static_cast<double>(bN);
+                    const double cx = static_cast<double>(kCW) * 0.5;
+                    check(rMeanY < bMeanY && std::fabs(rMeanX - cx) < std::fabs(bMeanX - cx),
+                          "section 21 +X barrel points upward and inward toward crosshair");
+                }
+            }
+
+            // (b) Binoculars overlay inside submitLiveVisualsFrame (no night-vision tint leak).
+            {
+                LiveVisualsFrameOutput bf{};
+                bf.celestial.daylightFactor = 0.25f;
+                bf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                bf.fog.fogStart = 20.0f;
+                bf.fog.fogEnd = 40.0f;
+                bf.fog.farClip = 45.0f;
+                bf.viewmodel.nightVisionActive = false;
+                bf.viewmodel.opticsOverlay =
+                    buildOpticsOverlayDraw(OpticsOverlayKind::Binoculars, 0.70f);
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &bf;
+                pass.materials = &m19;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = true;
+                pass.opticsOverlaySrv = whiteSrv.get();
+                pass.opticsOverlayTexture = t19;
+                pass.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.opticsOverlaySubmitted && !res.nightVisionActive,
+                      "section 21 Binoculars overlay pass succeeded without night vision active");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                std::size_t litN = 0u;
+                double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    const unsigned r = rgba[o + 0u], g = rgba[o + 1u], b = rgba[o + 2u];
+                    if (r > 40u || g > 40u || b > 40u) {
+                        ++litN;
+                    }
+                    sumR += static_cast<double>(r);
+                    sumG += static_cast<double>(g);
+                    sumB += static_cast<double>(b);
+                }
+                const double inv = 1.0 / static_cast<double>(kCW * kCH);
+                check(litN > static_cast<std::size_t>(kCW) * kCH / 2u,
+                      "section 21 Binoculars overlay covers majority of frame");
+                check((sumG * inv) <= (sumR * inv) + 20.0,
+                      "section 21 Binoculars overlay has no green night-vision tint leak");
+            }
         }
     }
     } catch (const std::exception& e) {
@@ -21988,6 +22163,14 @@ static void testUprezTextureResolverSynthetic() {
                   hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
                   hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
               "LiveVisualsHook::onAfterStep refreshes uprez on weapon switch to Shotgun");
+        hook.setWeaponKey("Models/Weapons/v_rifle.SSM");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_rifle" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips path and .SSM extension from viewmodel key");
         hook.attachUprezIndex(nullptr);
         check(hook.uprezIndex() == nullptr &&
                   hook.resolveWorldTexture("0007-Dirt.stx") == nullptr &&
