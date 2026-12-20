@@ -860,6 +860,8 @@ public:
         loadKey("choose_equipment:equip_select", iface / "choose_equipment" / "equip_select.bmp", false, factory);
         loadKey("choose_equipment:wep_weap_hi", iface / "choose_equipment" / "wep_weap_hi.bmp", false, factory);
         loadKey("choose_equipment:wep_equip_hi", iface / "choose_equipment" / "wep_equip_hi.bmp", false, factory);
+        loadKey("choose_equipment:green_bar", iface / "choose_equipment" / "green_bar.bmp", false, factory);
+        loadKey("choose_equipment:green_bar_bg", iface / "choose_equipment" / "green_bar_bg.bmp", false, factory);
 
         // create_hunter:
         loadKey("create_hunter:pp_02_newhunter", iface / "new_hunter" / "pp_02_newhunter.bmp", false, factory);
@@ -1302,19 +1304,60 @@ public:
                 if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                     p.itemIndex >= 0 && row < 9 && !p.text.empty()) {
                     const float ry = 178.0f + static_cast<float>(row) * 24.0f;
-                    const bool isHi = (p.focused || p.hovered || focused == row || hovered == row);
+                    const bool isHi = (p.focused || p.hovered || focused == row || hovered == row ||
+                                       (hoveredBtnId == "settings_row" && hoveredBtnIdx == row));
                     if (isHi) {
                         drawQuadNdc(whiteSrv_.get(),
                                     vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(20.0f),
                                     0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
                     }
+                    const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
+                    for (const auto& sp : uiFallback.primitives) {
+                        if (sp.kind == pp::ui::UiPrimitiveKind::SliderBar &&
+                            sp.itemIndex == p.itemIndex) {
+                            sliderPrim = &sp;
+                            break;
+                        }
+                    }
+                    const std::size_t maxChars = sliderPrim ? 32u : 58u;
                     drawText(isHi ? fBody : fSmall,
-                             p.text.substr(0u, 58u),
+                             p.text.substr(0u, maxChars),
                              56.0f, ry + 3.0f, false, 1.0f,
                              isHi ? 1.0f : 0.90f,
                              isHi ? 0.94f : 0.88f,
                              isHi ? 0.55f : 0.82f,
                              1.0f);
+                    if (sliderPrim) {
+                        const float prog = std::clamp(sliderPrim->progress, 0.0f, 1.0f);
+                        const float barX = 320.0f;
+                        const float barY = ry + 4.0f;
+                        const float barW = 240.0f;
+                        const float barH = 12.0f;
+                        if (hasKey("choose_equipment:green_bar_bg")) {
+                            drawImg("choose_equipment:green_bar_bg", barX, barY, barW, barH);
+                        } else {
+                            drawQuadNdc(whiteSrv_.get(),
+                                        vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(barW), vt.toPxH(barH),
+                                        0.0f, 0.0f, 1.0f, 1.0f, 0.12f, 0.16f, 0.12f, 0.90f);
+                        }
+                        if (prog > 0.0f) {
+                            const float fillW = barW * prog;
+                            if (const TexEntry* fillTe = findTex("choose_equipment:green_bar");
+                                fillTe && fillTe->srv) {
+                                drawQuadNdc(fillTe->srv.get(),
+                                            vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(fillW), vt.toPxH(barH),
+                                            0.0f, 0.0f, prog, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+                            } else {
+                                drawQuadNdc(whiteSrv_.get(),
+                                            vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(fillW), vt.toPxH(barH),
+                                            0.0f, 0.0f, 1.0f, 1.0f,
+                                            isHi ? 0.90f : 0.55f,
+                                            isHi ? 0.77f : 0.73f,
+                                            isHi ? 0.38f : 0.43f,
+                                            1.0f);
+                            }
+                        }
+                    }
                     ++row;
                 }
             }
@@ -1490,7 +1533,8 @@ public:
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 8 && !p.text.empty()) {
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
-                        if (p.focused || p.selected || p.hovered) {
+                        if (p.focused || p.selected || p.hovered ||
+                            (hoveredBtnId == "mission_row" && hoveredBtnIdx == row)) {
                             drawImg("choose_mission:mission_select", 39.0f, ry);
                         }
                         const pp::ui::ContractEntry* rowContract = nullptr;
@@ -1559,7 +1603,8 @@ public:
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 8 && !p.text.empty()) {
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
-                        if (p.focused || p.selected) {
+                        if (p.focused || p.selected || p.hovered ||
+                            (!confirmDeleteHunterOpen_ && hoveredBtnId == "hunter_row" && hoveredBtnIdx == row)) {
                             drawImg("create_hunter:selected_hunter", 33.0f, ry);
                         }
                         drawText(fBody, p.text.substr(0u, 24u), 40.0f, ry + 5.0f, false);
