@@ -7418,6 +7418,218 @@ object WeatherElementRain:WeatherElement
                       "NightVision optics overlay tints majority of frame green");
             }
         }
+
+        // 19. End-to-end WARP pixel test for:
+        //     - Multi-material viewmodelBatches (2 parts: stock + barrel) through submitLiveVisualsFrame
+        //       with depth clear over a close world occluder and barrel oriented upward/forward.
+        //     - Full-screen ThermalOptics overlay via buildOpticsOverlayDraw + white fallback SRV.
+        {
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache m19{};
+            pp::TextureRef t19{};
+            t19.id = 19u;
+            t19.bound = true;
+
+            auto readback19 = [&]() -> std::vector<std::uint8_t> {
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check(SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                      "section 19 WARP staging readback map succeeded");
+                std::vector<std::uint8_t> out(static_cast<std::size_t>(kCW) * kCH * 4u, 0u);
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                for (UINT y = 0u; y < kCH; ++y) {
+                    std::memcpy(out.data() + static_cast<std::size_t>(y) * kCW * 4u,
+                                base + y * mapped.RowPitch,
+                                static_cast<std::size_t>(kCW) * 4u);
+                }
+                context->Unmap(sTex.get(), 0u);
+                return out;
+            };
+
+            // (a) Multi-material 2-part viewmodelBatches (blue stock + red barrel) over green occluder.
+            {
+                pp::DrawBatch occ{};
+                occ.source = pp::BatchSourceKind::Custom;
+                occ.texture = t19;
+                occ.world = pp::identityMatrix();
+                occ.viewProjection = pp::identityMatrix();
+                occ.state.alpha = pp::AlphaMode::Opaque;
+                occ.state.depth = pp::DepthMode::ReadWrite;
+                occ.state.cull = pp::CullMode::None;
+                occ.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                occ.fog.enabled = false;
+                occ.vertices = {
+                    pp::SceneVertex{{-1.0f, -1.0f, 0.01f}, 0.0f, 1.0f, {20u, 150u, 20u}, 255u},
+                    pp::SceneVertex{{ 1.0f, -1.0f, 0.01f}, 1.0f, 1.0f, {20u, 150u, 20u}, 255u},
+                    pp::SceneVertex{{ 1.0f,  1.0f, 0.01f}, 1.0f, 0.0f, {20u, 150u, 20u}, 255u},
+                    pp::SceneVertex{{-1.0f,  1.0f, 0.01f}, 0.0f, 0.0f, {20u, 150u, 20u}, 255u},
+                };
+                occ.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                LiveSceneBatchEntry occEntry{};
+                occEntry.batch = &occ;
+                occEntry.textureSrv = whiteSrv.get();
+                std::vector<LiveSceneBatchEntry> occEntries{occEntry};
+
+                // Part 1: wide blue buttstock at +X (+0.45..+1.0).
+                pp::DrawBatch stockPart{};
+                stockPart.source = pp::BatchSourceKind::Custom;
+                stockPart.texture = t19;
+                stockPart.world = pp::identityMatrix();
+                stockPart.state.alpha = pp::AlphaMode::Opaque;
+                stockPart.state.depth = pp::DepthMode::ReadWrite;
+                stockPart.state.cull = pp::CullMode::None;
+                stockPart.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                stockPart.fog.enabled = false;
+                stockPart.vertices = {
+                    pp::SceneVertex{{0.45f, -0.22f, -0.18f}, 0.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f, -0.22f, -0.18f}, 1.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f,  0.22f, -0.18f}, 1.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{0.45f,  0.22f, -0.18f}, 0.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{0.45f, -0.22f,  0.18f}, 0.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f, -0.22f,  0.18f}, 1.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f,  0.22f,  0.18f}, 1.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{0.45f,  0.22f,  0.18f}, 0.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                };
+                stockPart.indices = {
+                    0u, 1u, 2u, 0u, 2u, 3u, 4u, 6u, 5u, 4u, 7u, 6u,
+                    0u, 4u, 5u, 0u, 5u, 1u, 2u, 6u, 7u, 2u, 7u, 3u,
+                    0u, 3u, 7u, 0u, 7u, 4u, 1u, 5u, 6u, 1u, 6u, 2u,
+                };
+
+                // Part 2: narrow red barrel at -X (-1.0..-0.35).
+                pp::DrawBatch barrelPart = stockPart;
+                barrelPart.vertices = {
+                    pp::SceneVertex{{-1.00f, -0.05f, -0.05f}, 0.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f, -0.05f, -0.05f}, 1.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f,  0.05f, -0.05f}, 1.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-1.00f,  0.05f, -0.05f}, 0.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-1.00f, -0.05f,  0.05f}, 0.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f, -0.05f,  0.05f}, 1.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f,  0.05f,  0.05f}, 1.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-1.00f,  0.05f,  0.05f}, 0.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                };
+
+                const ViewmodelBarrelOrientation multiOrient =
+                    inferViewmodelBarrelOrientation({&stockPart, &barrelPart}, 0.58f);
+                check(multiOrient.valid && multiOrient.axis == 0 && multiOrient.sign == -1,
+                      "multi-material inferViewmodelBarrelOrientation detects -X barrel across parts");
+                ViewmodelCameraSpaceParams mp{};
+                mp.boundsCenter = multiOrient.center;
+                mp.scale = multiOrient.normScale;
+                mp.barrelAxis = multiOrient.axis;
+                mp.barrelSign = multiOrient.sign;
+                mp.barrelHalfLength = multiOrient.barrelHalfLength;
+                mp.aiming = false;
+                mp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                const pp::Matrix multiVp = buildViewmodelCameraSpaceMvp(mp);
+                stockPart.viewProjection = multiVp;
+                barrelPart.viewProjection = multiVp;
+
+                LiveViewmodelBatchEntry vmStock{};
+                vmStock.batch = &stockPart;
+                vmStock.textureSrv = whiteSrv.get();
+                vmStock.applyFog = false;
+                vmStock.blendMode = pp::d3d11::BlendMode::Standard;
+                vmStock.applyTransform = false;
+                LiveViewmodelBatchEntry vmBarrel = vmStock;
+                vmBarrel.batch = &barrelPart;
+                std::vector<LiveViewmodelBatchEntry> vmParts{vmStock, vmBarrel};
+
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 1.0f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m19;
+                pass.viewProjection = pp::identityMatrix();
+                pass.sceneBatches = &occEntries;
+                pass.viewmodelBatches = &vmParts;
+                pass.viewmodelDepthClearContext = context.get();
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = false;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.viewmodelSubmitted && res.viewmodelBatchCount == 2u,
+                      "submitLiveVisualsFrame multi-material viewmodelBatches submits both parts");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                double sX = 0.0, sY = 0.0, bX = 0.0, bY = 0.0;
+                std::size_t sN = 0u, bN = 0u;
+                for (UINT y = 0u; y < kCH; ++y) {
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                        const std::uint8_t r = rgba[o + 0u];
+                        const std::uint8_t g = rgba[o + 1u];
+                        const std::uint8_t b = rgba[o + 2u];
+                        if (b > 120u && r < 80u && g < 120u) {
+                            sX += static_cast<double>(x);
+                            sY += static_cast<double>(y);
+                            ++sN;
+                        } else if (r > 120u && b < 80u && g < 120u) {
+                            bX += static_cast<double>(x);
+                            bY += static_cast<double>(y);
+                            ++bN;
+                        }
+                    }
+                }
+                check(sN > 0u && bN > 0u,
+                      "multi-material stock and barrel both render in front of occluder");
+                if (sN > 0u && bN > 0u) {
+                    const double stockMeanX = sX / static_cast<double>(sN);
+                    const double stockMeanY = sY / static_cast<double>(sN);
+                    const double barrelMeanX = bX / static_cast<double>(bN);
+                    const double barrelMeanY = bY / static_cast<double>(bN);
+                    const double cx = static_cast<double>(kCW) * 0.5;
+                    check(barrelMeanY < stockMeanY &&
+                              std::fabs(barrelMeanX - cx) < std::fabs(stockMeanX - cx),
+                          "multi-material barrel renders upward and inward toward crosshair");
+                }
+            }
+
+            // (b) Full-screen ThermalOptics overlay inside submitLiveVisualsFrame.
+            {
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 0.25f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+                ff.viewmodel.opticsOverlay =
+                    buildOpticsOverlayDraw(OpticsOverlayKind::ThermalOptics, 0.65f);
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m19;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = true;
+                pass.opticsOverlaySrv = whiteSrv.get();
+                pass.opticsOverlayTexture = t19;
+                pass.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.opticsOverlaySubmitted,
+                      "submitLiveVisualsFrame ThermalOptics overlay pass succeeded");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                std::size_t warmN = 0u;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    if (rgba[o + 0u] > 100u && rgba[o + 0u] > rgba[o + 2u] + 60u) {
+                        ++warmN;
+                    }
+                }
+                check(warmN > static_cast<std::size_t>(kCW) * kCH / 2u,
+                      "ThermalOptics overlay tints majority of frame warm orange/amber");
+            }
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
@@ -20767,8 +20979,28 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(hook.binocularsActive() &&
               hook.lastBinding().activeOptic == OpticsOverlayKind::Binoculars,
           "LiveVisualsHook binoculars setter takes precedence over nightvision");
+    hook.setBinocularsActive(false);
+    hook.setNightVisionActive(false);
+    hook.setThermalActive(true);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.thermalActive() && hook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+              hook.lastFrame().viewmodel.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics,
+          "LiveVisualsHook setThermalActive drives ThermalOptics overlay");
+
+    hook.setThermalActive(false);
+    hook.setScopeActive(true);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.scopeActive() && hook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+              hook.lastFrame().viewmodel.opticsOverlay->kind == OpticsOverlayKind::WeaponScope,
+          "LiveVisualsHook setScopeActive drives WeaponScope overlay");
+
     hook.clearOpticsState();
-    check(!hook.binocularsActive() && !hook.nightVisionActive(),
+    check(!hook.binocularsActive() && !hook.scopeActive() &&
+              !hook.nightVisionActive() && !hook.thermalActive(),
           "LiveVisualsHook clearOpticsState resets active optics flags");
 
     // Verify snake_case, kebab-case, and spaced weapon/dino names route cleanly.
