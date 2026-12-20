@@ -36992,6 +36992,77 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         (void)host.shutdown(false);
     }
 
+    // 38. Regression: Win32WindowAdapter::loadAuthenticCursor called before attachHost()
+    // must immediately rescale c_menu.bmp to the attached host's viewport (e.g. 1280x960 -> 2.0x)
+    // and sync the rescaled HCURSOR onto LiveGameHost without waiting for WM_SIZE.
+#ifdef _WIN32
+    {
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path() / "pp_cursor_preattach_test";
+        const std::filesystem::path curDir = tmpRoot / "2d art" / "Interface" / "cursors";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpRoot, ec);
+        std::filesystem::create_directories(curDir, ec);
+        CHECK(!ec);
+        constexpr std::size_t kStride = ((11u * 3u) + 3u) & ~std::size_t{3u};
+        const std::size_t fileSize = 54u + kStride * 19u;
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u; bmp[14] = 40u; bmp[18] = 11u; bmp[22] = 19u; bmp[26] = 1u; bmp[28] = 24u;
+        {
+            std::ofstream out(curDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+        }
+
+        Win32WindowAdapter adapter;
+        CHECK(adapter.loadAuthenticCursor(tmpRoot));
+        CHECK(adapter.hasAuthenticCursor());
+        CHECK(approxEq(adapter.authenticCursorScale(), 1.5f, 1e-4));
+
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.displayModeOverride = DisplayMode::Windowed;
+        cfg.enableCursorClip = false;
+        cfg.persistSettingsOnShutdown = false;
+        LiveGameHost host;
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+
+        DisplayConfig disp960{};
+        disp960.mode = DisplayMode::Windowed;
+        disp960.width = 1280;
+        disp960.height = 960;
+        disp960.refreshHz = 60;
+        disp960.vsync = true;
+        host.host().driver().controller().shell().setDisplay(disp960);
+
+        adapter.attachHost(host);
+        adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(host.authenticMenuCursor() != nullptr);
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        CHECK(adapter.handleSetCursor());
+
+        const HCURSOR cursorAt960 = host.authenticMenuCursor();
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packClientPos(1280, 720));
+        CHECK(approxEq(adapter.authenticCursorScale(), 1.5f, 1e-4));
+        CHECK(host.authenticMenuCursor() != nullptr);
+        CHECK(host.authenticMenuCursor() != cursorAt960);
+
+        adapter.destroy();
+        CHECK(host.authenticMenuCursor() == nullptr);
+        (void)host.shutdown(false);
+        std::filesystem::remove_all(tmpRoot, ec);
+    }
+#endif
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
