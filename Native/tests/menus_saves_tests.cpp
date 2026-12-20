@@ -21442,11 +21442,30 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::parseEquipmentScript(equipText));
 
     LiveMenuIntegration live(store, catalog, nullptr, nullptr, nullptr, false);
+    pp::require(live.openProfileSelect(), "openProfileSelect failed");
+    {
+        const UiDrawList pDl = live.buildDrawList(640.0f, 480.0f);
+        const UiHitRegion* createHit = pDl.findHitById("create");
+        pp::require(createHit != nullptr && createHit->rect.w >= 120.0f,
+                    "ProfileSelect Create Hunter button must be wide enough for label");
+    }
     pp::require(live.createAndSelectProfile("Tester"), "createAndSelectProfile failed");
 
     // 1. ContractSelect: clicking "Art Research" when "Random Mission" is selected
     //    switches selection, focus, and preview title to "Art Research".
     pp::require(live.openContractSelect(), "openContractSelect failed");
+    {
+        const UiDrawList c640 = live.buildDrawList(640.0f, 480.0f);
+        const UiHitRegion* loadoutBtn = c640.findHitById("loadout");
+        const UiHitRegion* trophyBtn = c640.findHitById("trophy_room");
+        const UiHitRegion* nextBtn = c640.findHitById("briefing");
+        pp::require(loadoutBtn != nullptr && loadoutBtn->rect.w >= 120.0f,
+                    "ContractSelect Loadout / Store button must be wide enough for label");
+        pp::require(trophyBtn != nullptr && trophyBtn->rect.w >= 110.0f,
+                    "ContractSelect Trophy Room button must be wide enough for label");
+        pp::require(nextBtn != nullptr && trophyBtn->rect.x + trophyBtn->rect.w <= nextBtn->rect.x,
+                    "ContractSelect Trophy Room button must not overlap NEXT button");
+    }
     pp::require(live.selectContract("RandomMission"), "selectContract RandomMission failed");
     {
         const UiDrawList cDl = live.buildDrawList(1280.0f, 720.0f);

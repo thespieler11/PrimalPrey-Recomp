@@ -2073,8 +2073,9 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
                          UiColor{240, 232, 220, 255}, true, true, a.id, navIdx, 11.0f);
             pushHitRegion(dl, rect640(t, 453.0f, 396.0f, 138.0f, 21.0f), a.id, navIdx, a.enabled);
         } else {
-            pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
-            extraX += 86.0f;
+            const float btnW = (a.id == "create" || a.id == "cancel_delete") ? 132.0f : 116.0f;
+            pushAuthTextButton(dl, t, extraX, 425.0f, btnW, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
+            extraX += btnW + 8.0f;
         }
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         ++navIdx;
@@ -2173,8 +2174,10 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         } else if (a.id == "next" || a.id == "briefing" || a.id == "select_contract") {
             pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, "NEXT", a.id, navIdx, focused, hovered, a.enabled);
         } else {
-            pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
-            extraX += 86.0f;
+            const float btnW = (a.id == "loadout") ? 138.0f
+                : ((a.id == "trophy_room") ? 116.0f : 96.0f);
+            pushAuthTextButton(dl, t, extraX, 425.0f, btnW, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
+            extraX += btnW + 8.0f;
         }
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         ++navIdx;
