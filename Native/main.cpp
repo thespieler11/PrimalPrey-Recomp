@@ -595,6 +595,39 @@ SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
 }
 
 struct LiveGameApp;
+static std::optional<pp::ui::TrophyRecord> buildHuntTrophyRecord(
+    const FieldRuntime& runtime,
+    const std::string& activeZoneName) {
+    if (!runtime.hasSession()) {
+        return std::nullopt;
+    }
+    const FieldMissionSnapshot& snap = runtime.missionSnapshot();
+    if (snap.status != MissionStatus::Succeeded) {
+        return std::nullopt;
+    }
+    const FieldActorSyncState* taken = nullptr;
+    for (const FieldActorSyncState& fa : runtime.actors()) {
+        if ((fa.incapacitated || fa.vitalStatus != ActorVitalStatus::Awake) &&
+            !fa.speciesName.empty()) {
+            taken = &fa;
+            break;
+        }
+    }
+    if (!taken) {
+        return std::nullopt;
+    }
+    pp::ui::TrophyRecord rec{};
+    rec.species = taken->speciesName;
+    rec.sex = "unknown";
+    const double weightLbs = std::isfinite(snap.totalWeightTaken) && snap.totalWeightTaken > 0.0
+        ? snap.totalWeightTaken
+        : 0.0;
+    rec.weight = static_cast<std::int32_t>(std::floor(weightLbs));
+    rec.mapName = snap.mapName.empty() ? activeZoneName : snap.mapName;
+    rec.missionName = snap.missionName;
+    return rec;
+}
+
 static void applyMenuStepResult(LiveGameApp& app,
                                 pp::ui::LiveMenuIntegration& menu,
                                 const pp::ui::LiveMenuStepResult& res);
@@ -2120,7 +2153,9 @@ struct LiveGameApp {
                 audioHudHook.clearOpticsState();
                 visualsHook.clearOpticsState();
                 if (auto* menu = menusSavesHook.menu()) {
-                    (void)menu->completeHuntFromFieldRuntime(fieldRuntime);
+                    (void)menu->completeHuntFromFieldRuntime(
+                        fieldRuntime,
+                        buildHuntTrophyRecord(fieldRuntime, activeZoneName));
                 }
                 stepper.setPaused(false);
                 stepper.setPhase(GameLoopPhase::Menu);
@@ -2813,9 +2848,26 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "restart_hunt did not clear huntCompletionRouted");
                 app.stepOneFrame(app.config.fixedDtSeconds);
             }
-            (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime);
+            const std::optional<pp::ui::TrophyRecord> autoTrophy =
+                buildHuntTrophyRecord(app.fieldRuntime, app.activeZoneName);
+            require(!autoTrophy.has_value(),
+                    "expected no auto trophy before hunt success");
+            pp::ui::TrophyRecord smokeTrophy{};
+            smokeTrophy.species = "T_Rex";
+            smokeTrophy.sex = "unknown";
+            smokeTrophy.weight = 12000;
+            smokeTrophy.mapName = app.activeZoneName;
+            smokeTrophy.missionName = app.activeMissionName.empty()
+                ? "Tyrannosaur Hunt"
+                : app.activeMissionName;
+            const std::size_t trophiesBefore =
+                menu->flow().activeProfile() ? menu->flow().activeProfile()->trophies.size() : 0u;
+            (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime, smokeTrophy);
             require(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
                     "post-hunt summary screen did not activate");
+            require(menu->flow().activeProfile() &&
+                        menu->flow().activeProfile()->trophies.size() == trophiesBefore + 1u,
+                    "trophy record was not persisted into profile");
             require(menu->openTrophyRoom(), "openTrophyRoom failed");
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "trophy room draw list empty");
