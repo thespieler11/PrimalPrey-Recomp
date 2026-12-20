@@ -12694,6 +12694,22 @@ void testHudD3D11OverlayWarp() {
                 "hud_icon_health", 430.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::Other, 40u);
             const std::size_t digit0Changed = verifySpritePixels(
                 "hud_icon_0", 390.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+            std::size_t digit1to9MinChanged = std::numeric_limits<std::size_t>::max();
+            for (int d = 1; d <= 9; ++d) {
+                const std::string stem = "hud_icon_" + std::to_string(d);
+                const std::size_t changed = verifySpritePixels(
+                    stem, 32.0f * static_cast<float>(d), 430.0f, 32.0f, 32.0f,
+                    pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+                digit1to9MinChanged = std::min(digit1to9MinChanged, changed);
+            }
+            const std::size_t tsuBlipGoalChanged = verifySpritePixels(
+                "tsu_blip_goal", 530.0f, 90.0f, 24.0f, 24.0f, pp::hud::HudOverlayCategory::Radar, 50u);
+            const std::size_t tsuBlipItemChanged = verifySpritePixels(
+                "tsu_blip_item", 530.0f, 120.0f, 24.0f, 24.0f, pp::hud::HudOverlayCategory::Radar, 50u);
+            const std::size_t tsuCompassEqChanged = verifySpritePixels(
+                "tsu_compass", 460.0f, 20.0f, 160.0f, 160.0f, pp::hud::HudOverlayCategory::Compass, 100u);
+            const std::size_t tsuKeyChanged = verifySpritePixels(
+                "tsu_key", 360.0f, 240.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
 
             // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
@@ -12766,6 +12782,11 @@ void testHudD3D11OverlayWarp() {
                       << " batteryIconChanged=" << batteryIconChanged
                       << " healthIconChanged=" << healthIconChanged
                       << " digit0Changed=" << digit0Changed
+                      << " digit1to9MinChanged=" << digit1to9MinChanged
+                      << " tsuBlipGoalChanged=" << tsuBlipGoalChanged
+                      << " tsuBlipItemChanged=" << tsuBlipItemChanged
+                      << " tsuCompassEqChanged=" << tsuCompassEqChanged
+                      << " tsuKeyChanged=" << tsuKeyChanged
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
