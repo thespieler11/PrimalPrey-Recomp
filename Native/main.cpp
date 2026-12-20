@@ -2765,12 +2765,32 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     return 0;
                 }
                 if (isDown && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
-                    if (wParam == VK_ESCAPE && app->menusSavesHook.isConfirmDeleteHunterOpen()) {
-                        app->menusSavesHook.setConfirmDeleteHunterOpen(false);
+                    if (app->menusSavesHook.isConfirmDeleteHunterOpen()) {
+                        if (wParam == VK_ESCAPE) {
+                            app->menusSavesHook.setConfirmDeleteHunterOpen(false);
+                        } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
+                            auto* menu = app->menusSavesHook.menu();
+                            if (menu && menu->focusedIndex() == 0) {
+                                (void)app->menusSavesHook.confirmDeleteActiveHunter();
+                            } else {
+                                app->menusSavesHook.setConfirmDeleteHunterOpen(false);
+                            }
+                        }
                         return 0;
                     }
-                    if (wParam == VK_ESCAPE && app->menusSavesHook.isQuickExitDialogOpen()) {
-                        app->menusSavesHook.setQuickExitDialogOpen(false);
+                    if (app->menusSavesHook.isQuickExitDialogOpen()) {
+                        if (wParam == VK_ESCAPE) {
+                            app->menusSavesHook.setQuickExitDialogOpen(false);
+                        } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
+                            auto* menu = app->menusSavesHook.menu();
+                            if (menu && menu->focusedIndex() == 0) {
+                                pp::ui::LiveMenuStepResult res{};
+                                res.exitedApp = true;
+                                applyMenuStepResult(*app, *menu, res);
+                            } else {
+                                app->menusSavesHook.setQuickExitDialogOpen(false);
+                            }
+                        }
                         return 0;
                     }
                     if (auto* menu = app->menusSavesHook.menu()) {
