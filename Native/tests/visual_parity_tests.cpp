@@ -18465,6 +18465,36 @@ static void testUprezTextureResolverSynthetic() {
                   pipeWorldPick->dimensions.height == 2048u,
               "resolveWorldTexture picks 2048x2048 Topaz Terrain Dirt over 4096x4096 Particle Dirt");
 
+        // Folder-qualified unprefixed paths must preserve their directory category
+        // instead of dropping the folder prefix and colliding on duplicate stems.
+        const UprezTextureEntry* pipeParticleDirPick =
+            pipeIdx.resolveWorldTexture("2D Art/Particles/Dirt.stx");
+        check(pipeParticleDirPick != nullptr &&
+                  pipeParticleDirPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeParticleDirPick->category == TextureVisualCategory::Particle &&
+                  pipeParticleDirPick->dimensions.valid &&
+                  pipeParticleDirPick->dimensions.width == 4096u &&
+                  pipeParticleDirPick->dimensions.height == 4096u,
+              "resolveWorldTexture preserves Particles folder hint for 4096x4096 Dirt.png");
+        const UprezTextureEntry* pipeGroundDirPick =
+            pipeIdx.resolveWorldTexture("2D Art/Ground Textures/Dirt.stx");
+        check(pipeGroundDirPick != nullptr &&
+                  pipeGroundDirPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeGroundDirPick->category == TextureVisualCategory::Terrain &&
+                  pipeGroundDirPick->dimensions.valid &&
+                  pipeGroundDirPick->dimensions.width == 2048u &&
+                  pipeGroundDirPick->dimensions.height == 2048u,
+              "resolveWorldTexture preserves Ground Textures folder hint for 2048x2048 Dirt.png");
+        const UprezTextureEntry* pipeParticlePrefixPick =
+            pipeIdx.resolveWorldTexture("0048-Dirt.stx");
+        check(pipeParticlePrefixPick != nullptr &&
+                  pipeParticlePrefixPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeParticlePrefixPick->category == TextureVisualCategory::Particle &&
+                  pipeParticlePrefixPick->dimensions.valid &&
+                  pipeParticlePrefixPick->dimensions.width == 4096u &&
+                  pipeParticlePrefixPick->dimensions.height == 4096u,
+              "resolveWorldTexture preserves 0048- Particle prefix for 4096x4096 Dirt.png");
+
         const UprezTextureEntry* pipeDinoPick = pipeIdx.resolveDinoSkin("trex_m_body");
         check(pipeDinoPick != nullptr && pipeDinoPick->tier == UprezTextureTier::TopazEmbeddedPng &&
                   pipeDinoPick->category == TextureVisualCategory::DinoSkin &&
@@ -18525,6 +18555,8 @@ static void testUprezTextureResolverSynthetic() {
         check(hook.uprezIndex() == &pipeIdx && hook.pipeline().uprezIndex() == &pipeIdx,
               "LiveVisualsHook::attachUprezIndex forwards to pipeline");
         const UprezTextureEntry* hookWorld = hook.resolveWorldTexture("0007-Dirt.stx");
+        const UprezTextureEntry* hookParticleDir =
+            hook.resolveWorldTexture("2D Art/Particles/Dirt.stx");
         const UprezTextureEntry* hookDino = hook.resolveDinoSkin("trex_m_body");
         const UprezTextureEntry* hookWeapon = hook.resolveWeaponOrViewmodel("v_rifle");
         check(hookWorld != nullptr && hookWorld->isUprez() &&
@@ -18532,6 +18564,11 @@ static void testUprezTextureResolverSynthetic() {
                   hookWorld->dimensions.valid && hookWorld->dimensions.width == 2048u &&
                   hookWorld->dimensions.height == 2048u,
               "LiveVisualsHook::resolveWorldTexture resolves 2048x2048 Topaz Terrain Dirt");
+        check(hookParticleDir != nullptr && hookParticleDir->isUprez() &&
+                  hookParticleDir->category == TextureVisualCategory::Particle &&
+                  hookParticleDir->dimensions.valid && hookParticleDir->dimensions.width == 4096u &&
+                  hookParticleDir->dimensions.height == 4096u,
+              "LiveVisualsHook::resolveWorldTexture preserves Particles folder for 4096x4096 Dirt.png");
         check(hookDino != nullptr && hookDino->isUprez() &&
                   hookDino->category == TextureVisualCategory::DinoSkin &&
                   hookDino->dimensions.valid && hookDino->dimensions.width == 2048u &&

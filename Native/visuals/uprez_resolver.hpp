@@ -589,14 +589,23 @@ public:
     }
 
     // Resolves a live world/terrain/water/skybox/flora texture with an optional
-    // category hint (defaults to the route inferred by resolveTextureVisualRoute).
+    // category hint (defaults to folder-aware + archive-prefix-aware inference
+    // so relative paths like "2D Art/Particles/Dirt.stx" keep their category).
     [[nodiscard]] const UprezTextureEntry* resolveWorldTexture(
         std::string_view stemOrRelPath,
         TextureVisualCategory preferredCategory = TextureVisualCategory::Unknown) const noexcept {
-        const TextureVisualCategory cat =
-            (preferredCategory != TextureVisualCategory::Unknown)
-                ? preferredCategory
-                : resolveTextureVisualRoute(stemOrRelPath).category;
+        TextureVisualCategory cat = preferredCategory;
+        if (cat == TextureVisualCategory::Unknown) {
+            const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
+            const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
+            const std::string rawNorm = detail::normalizeSlashesLower(stemOrRelPath);
+            const std::size_t rawSlash = rawNorm.find_last_of('/');
+            const std::string rawFileStem =
+                detail::stripExtensionLower((rawSlash == std::string::npos)
+                                                ? std::string_view(rawNorm)
+                                                : std::string_view(rawNorm).substr(rawSlash + 1u));
+            cat = detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
+        }
         return resolve(stemOrRelPath, cat);
     }
 
