@@ -1460,6 +1460,7 @@ struct LiveGameApp {
         if (!offscreen && hasRealCatalog) {
             menusSavesHook.setCatalog(realCatalog);
         }
+        menusSavesHook.setSuppressMenuWhenDirectPlay(config.startInPlaying);
         if (!audioAssetDir.empty() || !scriptsAssetDir.empty() || !hudStxAssetDir.empty()) {
             audioHudHook.setAssetPaths(audioAssetDir, scriptsAssetDir, hudStxAssetDir);
         }

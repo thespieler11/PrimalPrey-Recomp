@@ -423,6 +423,12 @@ public:
         hasCustomCatalog_ = true;
     }
 
+    // When true (e.g. bare --headless-frames starting directly in Playing),
+    // do not draw the un-entered menu chrome over an active Playing frame.
+    void setSuppressMenuWhenDirectPlay(bool suppress) noexcept {
+        suppressMenuWhenDirectPlay_ = suppress;
+    }
+
     static pp::ui::CareerCatalog makeDefaultSyntheticCatalog() {
         pp::MissionScript ms{};
         pp::MissionSpec m{};
@@ -502,10 +508,15 @@ public:
         lastPrimitiveCount_ = lastDrawList_.primitives.size();
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
-        const bool shouldDrawMenu = !menu_->isInLiveHunt() ||
-                                    (ctx.phase != GameLoopPhase::Playing) ||
-                                    menu_->isPauseMenuOpen() ||
-                                    menu_->isSettingsOpen();
+        const bool shouldDrawMenu =
+            suppressMenuWhenDirectPlay_
+                ? ((ctx.phase != GameLoopPhase::Playing) ||
+                   menu_->isPauseMenuOpen() ||
+                   menu_->isSettingsOpen())
+                : (!menu_->isInLiveHunt() ||
+                   (ctx.phase != GameLoopPhase::Playing) ||
+                   menu_->isPauseMenuOpen() ||
+                   menu_->isSettingsOpen());
         if (shouldDrawMenu &&
             menuOverlayInitialized_ &&
             ctx.rendererSubmitter != nullptr &&
@@ -593,6 +604,7 @@ private:
     pp::hud::HudD3D11Overlay menuOverlay_{};
     bool menuOverlayInitialized_ = false;
 #endif
+    bool suppressMenuWhenDirectPlay_ = false;
     bool initialized_ = false;
     std::uint64_t overlayFrames_ = 0u;
     std::uint64_t menuDrawsSubmitted_ = 0u;

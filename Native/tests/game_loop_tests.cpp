@@ -819,6 +819,65 @@ void testLiveSubsystemHooksFullRoute() {
 #endif
 }
 
+#if defined(_WIN32) && defined(_WIN64)
+void testDirectPlaySuppressesMenuOverlay() {
+    pp::d3d11::ComRef<ID3D11Device> device;
+    pp::d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    if (FAILED(pp::d3d11::createD3D11Device(device, context, level, true, nullptr))) {
+        return;
+    }
+
+    pp::GameLoopConfig cfg{};
+    cfg.width = 320u;
+    cfg.height = 180u;
+    cfg.startInPlaying = true; // Matches bare --headless-frames launch mode.
+
+    pp::d3d11::SwapChainTarget target;
+    GL_REQUIRE(SUCCEEDED(target.initializeOffscreen(device.get(), context.get(), cfg.width, cfg.height)));
+    pp::d3d11::ProductionD3D11Submitter submitter;
+    GL_REQUIRE(SUCCEEDED(submitter.initialize(device.get(), context.get())));
+
+    pp::MenusSavesHook menusSavesHook;
+    menusSavesHook.setSuppressMenuWhenDirectPlay(true);
+    pp::GameLoopStepper stepper;
+    stepper.hooks().menusSaves = &menusSavesHook;
+
+    pp::GameLoopFrameContext initCtx{};
+    initCtx.viewportWidth = cfg.width;
+    initCtx.viewportHeight = cfg.height;
+    initCtx.d3dDevice = device.get();
+    initCtx.d3dContext = context.get();
+    initCtx.backBufferRtv = target.rtv();
+    initCtx.depthDsv = target.dsv();
+    initCtx.rendererSubmitter = &submitter;
+
+    GL_REQUIRE(stepper.initialize(cfg, nullptr, nullptr, nullptr, initCtx));
+    GL_REQUIRE(menusSavesHook.isInitialized());
+    GL_REQUIRE(menusSavesHook.isMenuOverlayInitialized());
+    GL_REQUIRE(menusSavesHook.menu() != nullptr);
+    GL_REQUIRE(!menusSavesHook.menu()->isInLiveHunt());
+
+    const pp::FieldTickInput idleIn{};
+    stepper.runFrame(
+        1.0 / 60.0,
+        idleIn,
+        true,
+        [&](const pp::GameLoopFrameContext&) {
+            GL_REQUIRE(SUCCEEDED(target.beginFrame(cfg.clearColor)));
+        },
+        [&](const pp::GameLoopFrameContext&) {
+            GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));
+        },
+        device.get(), context.get(), target.rtv(), target.dsv(), &submitter);
+
+    GL_REQUIRE(stepper.phase() == pp::GameLoopPhase::Playing);
+    GL_REQUIRE(menusSavesHook.menuDrawsSubmitted() == 0u);
+
+    stepper.shutdown();
+}
+#endif
+
 int main() {
     try {
         std::cout << "game_loop_tests: cli\n" << std::flush;
@@ -828,6 +887,8 @@ int main() {
         std::cout << "game_loop_tests: live_route\n" << std::flush;
         testLiveSubsystemHooksFullRoute();
 #if defined(_WIN32) && defined(_WIN64)
+        std::cout << "game_loop_tests: direct_play_menu\n" << std::flush;
+        testDirectPlaySuppressesMenuOverlay();
         std::cout << "game_loop_tests: swap_chain\n" << std::flush;
         testSwapChainOffscreenAndFramePipeline();
 #endif
