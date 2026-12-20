@@ -636,13 +636,20 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         out.stateBefore == AppState::LiveHunt &&
         !host_.driver().controller().isSettingsOpen() &&
         controls.actionHeld(combinedInput, AppAction::SecondaryAim)) {
-        if (combinedInput.hasMouse(AppMouseBtn::WheelUp)) {
-            frameZoomDelta += 1.0f;
+        if (combinedInput.wheelNotches != 0) {
+            frameZoomDelta += static_cast<float>(combinedInput.wheelNotches);
+            combinedInput.wheelNotches = 0;
             combinedInput.setMouse(AppMouseBtn::WheelUp, false);
-        }
-        if (combinedInput.hasMouse(AppMouseBtn::WheelDown)) {
-            frameZoomDelta -= 1.0f;
             combinedInput.setMouse(AppMouseBtn::WheelDown, false);
+        } else {
+            if (combinedInput.hasMouse(AppMouseBtn::WheelUp)) {
+                frameZoomDelta += 1.0f;
+                combinedInput.setMouse(AppMouseBtn::WheelUp, false);
+            }
+            if (combinedInput.hasMouse(AppMouseBtn::WheelDown)) {
+                frameZoomDelta -= 1.0f;
+                combinedInput.setMouse(AppMouseBtn::WheelDown, false);
+            }
         }
     }
     if (combinedInput.focused &&

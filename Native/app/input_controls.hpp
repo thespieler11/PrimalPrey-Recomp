@@ -249,6 +249,7 @@ struct RawFrameInput {
     float moveStickY = 0.0f;        // [-1, +1]
     float lookStickX = 0.0f;        // [-1, +1]
     float lookStickY = 0.0f;        // [-1, +1]
+    std::int32_t wheelNotches = 0;  // + up / - down full WHEEL_DELTA notches this frame
     bool focused = true;
     bool padConnected = false;
 

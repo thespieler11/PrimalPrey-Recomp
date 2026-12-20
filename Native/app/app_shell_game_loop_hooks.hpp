@@ -347,13 +347,20 @@ public:
         // While holding SecondaryAim (RMB scope/aim) during live gameplay, route
         // mouse-wheel notches to scope zoom instead of accidentally cycling weapons.
         if (allowGameplay && controls_.actionHeld(raw, AppAction::SecondaryAim)) {
-            if (raw.hasMouse(AppMouseBtn::WheelUp)) {
-                zoomDelta += 1.0f;
+            if (raw.wheelNotches != 0) {
+                zoomDelta += static_cast<float>(raw.wheelNotches);
+                raw.wheelNotches = 0;
                 raw.setMouse(AppMouseBtn::WheelUp, false);
-            }
-            if (raw.hasMouse(AppMouseBtn::WheelDown)) {
-                zoomDelta -= 1.0f;
                 raw.setMouse(AppMouseBtn::WheelDown, false);
+            } else {
+                if (raw.hasMouse(AppMouseBtn::WheelUp)) {
+                    zoomDelta += 1.0f;
+                    raw.setMouse(AppMouseBtn::WheelUp, false);
+                }
+                if (raw.hasMouse(AppMouseBtn::WheelDown)) {
+                    zoomDelta -= 1.0f;
+                    raw.setMouse(AppMouseBtn::WheelDown, false);
+                }
             }
         }
 

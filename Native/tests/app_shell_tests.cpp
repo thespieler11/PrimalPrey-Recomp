@@ -33080,6 +33080,44 @@ static void testAppShellGameLoopHooksHighRefreshCarry() {
     ctx3.simStepsThisFrame = 1u;
     hook.onAfterStep(ctx3);
 
+    // Multi-notch WM_MOUSEWHEEL accumulation while holding RMB must forward all notches
+    // to scope zoomDelta instead of dropping extra notches on fast wheel flicks.
+    hook.clearRawInputOverride();
+    hook.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hook.routeWindowMessage(win32_msg::kRButtonDown, 0, 0);
+    const std::uintptr_t wUp2 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(240)) << 16;
+    const std::uintptr_t wUp1 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(120)) << 16;
+    const std::uintptr_t wDown1 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(-120))) << 16;
+    const std::uintptr_t wDown2 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(-240))) << 16;
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp2, 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inWheelMultiUp{};
+    hook.onBeforeStep(ctx3, inWheelMultiUp);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(inWheelMultiUp.weapon.aimHeld);
+    CHECK(std::fabs(inWheelMultiUp.weapon.zoomDelta - 3.0f) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    // Opposing notches within the same frame cancel to zero instead of leaving a stale pulse.
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wDown1, 0);
+    FieldTickInput inWheelCancel{};
+    hook.onBeforeStep(ctx3, inWheelCancel);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(std::fabs(inWheelCancel.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    // WM_CAPTURECHANGED clears queued wheel notches cleanly.
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wDown2, 0);
+    hook.routeWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+    FieldTickInput inWheelCleared{};
+    hook.onBeforeStep(ctx3, inWheelCleared);
+    CHECK(std::fabs(inWheelCleared.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
     stepper.shutdown();
     (void)noop;
 }
