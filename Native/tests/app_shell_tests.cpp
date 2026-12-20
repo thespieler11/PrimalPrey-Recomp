@@ -36165,6 +36165,197 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
 #endif
     }
 
+    // 31. Options/CreateHunter/ChooseMission/ChooseEquipment secondary controls
+    //     at 1280x720 (pillarboxed) & 1280x960 (2.0x), plus AppShellGameLoopHooks
+    //     c_menu.bmp dynamic rescaling (1.5x -> 2.0x -> 1.0x) and hide/restore
+    //     cursor policy with enableCursorClip = false.
+    {
+        AppShellGameLoopHooksConfig curCfg{};
+        curCfg.display.mode = DisplayMode::Windowed;
+        curCfg.display.width = 1280;
+        curCfg.display.height = 720;
+        curCfg.enableCursorClip = false;
+        curCfg.applyFramePacing = false;
+        AppShellGameLoopHooks curHooks(curCfg);
+        GameLoopFrameContext curCtx{};
+        curCtx.phase = GameLoopPhase::Menu;
+        curCtx.focused = true;
+        curCtx.viewportWidth = 1280u;
+        curCtx.viewportHeight = 720u;
+        curCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(curHooks.onInit(curCtx));
+        FieldTickInput ti{};
+
+        auto checkSecondaryAt = [&](std::int32_t w, std::int32_t h) {
+            DisplayConfig d = curHooks.display();
+            d.mode = DisplayMode::Windowed;
+            d.width = w;
+            d.height = h;
+            curHooks.setDisplay(d);
+            const CanvasViewport640x480 vp = curHooks.canvasViewport();
+
+            auto moveVirt = [&](float vx, float vy) {
+                const CanvasPoint cp = vp.virtualToClient(vx, vy);
+                curHooks.routeWindowMessage(
+                    win32_msg::kMouseMove, 0,
+                    packClientPos(static_cast<std::int32_t>(std::lround(cp.x)),
+                                  static_cast<std::int32_t>(std::lround(cp.y))));
+                curHooks.onBeforeStep(curCtx, ti);
+                curHooks.onAfterStep(curCtx);
+            };
+
+            // Options: apply (150), back (151), settings (0)
+            moveVirt(566.0f, 435.0f);
+            const ScreenButtonRect* optApply = curHooks.hitTestCursorOnScreen(AuthenticScreen::Options);
+            CHECK(optApply != nullptr && optApply->id == 150 && optApply->name == "apply");
+            moveVirt(72.0f, 435.0f);
+            const ScreenButtonRect* optBack = curHooks.hitTestCursorOnScreen(AuthenticScreen::Options);
+            CHECK(optBack != nullptr && optBack->id == 151 && optBack->name == "back");
+            moveVirt(320.0f, 435.0f);
+            const ScreenButtonRect* optSettings = curHooks.hitTestCursorOnScreen(AuthenticScreen::Options);
+            CHECK(optSettings != nullptr && optSettings->name == "settings");
+
+            // CreateHunter: delete_hunter (450)
+            moveVirt(522.0f, 406.0f);
+            const ScreenButtonRect* chDel = curHooks.hitTestCursorOnScreen(AuthenticScreen::CreateHunter);
+            CHECK(chDel != nullptr && chDel->id == 450 && chDel->name == "delete_hunter");
+
+            // ChooseMission: episode_2 (201), episode_3 (202), episode_4 (203)
+            moveVirt(143.0f, 164.0f);
+            const ScreenButtonRect* ep2 = curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseMission);
+            CHECK(ep2 != nullptr && ep2->id == 201 && ep2->name == "episode_2");
+            moveVirt(162.0f, 164.0f);
+            const ScreenButtonRect* ep3 = curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseMission);
+            CHECK(ep3 != nullptr && ep3->id == 202 && ep3->name == "episode_3");
+            moveVirt(183.0f, 164.0f);
+            const ScreenButtonRect* ep4 = curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseMission);
+            CHECK(ep4 != nullptr && ep4->id == 203 && ep4->name == "episode_4");
+
+            // ChooseEquipment: tab_equip (351), buy (380), back (176)
+            moveVirt(165.0f, 164.0f);
+            const ScreenButtonRect* tabEq = curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+            CHECK(tabEq != nullptr && tabEq->id == 351 && tabEq->name == "tab_equip");
+            moveVirt(547.0f, 397.0f);
+            const ScreenButtonRect* eqBuy = curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+            CHECK(eqBuy != nullptr && eqBuy->id == 380 && eqBuy->name == "buy");
+            moveVirt(72.0f, 435.0f);
+            const ScreenButtonRect* eqBack = curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+            CHECK(eqBack != nullptr && eqBack->id == 176 && eqBack->name == "back");
+
+            if (vp.isPillarboxed()) {
+                curHooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(40, 435));
+                curHooks.onBeforeStep(curCtx, ti);
+                curHooks.onAfterStep(curCtx);
+                CHECK(!curHooks.lastMenuInput().cursorInsideCanvas);
+                CHECK(curHooks.hitTestCursorOnScreen(AuthenticScreen::Options) == nullptr);
+                CHECK(curHooks.hitTestCursorOnScreen(AuthenticScreen::CreateHunter) == nullptr);
+                CHECK(curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseMission) == nullptr);
+                CHECK(curHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment) == nullptr);
+            }
+        };
+
+        checkSecondaryAt(1280, 720);
+        checkSecondaryAt(1280, 960);
+
+#ifdef _WIN32
+        std::error_code ec;
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path(ec) / "pp_hooks_cursor_rescale_test";
+        std::filesystem::remove_all(tmpRoot, ec);
+        const std::filesystem::path curDir = tmpRoot / "2d art" / "Interface" / "cursors";
+        std::filesystem::create_directories(curDir, ec);
+        CHECK(!ec);
+        const std::size_t rowStride = ((11u * 3u) + 3u) & ~static_cast<std::size_t>(3u);
+        const std::size_t fileSize = 54u + rowStride * 19u;
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u; bmp[14] = 40u; bmp[18] = 11u; bmp[22] = 19u; bmp[26] = 1u; bmp[28] = 24u;
+        // Fill with magenta colorkey (BGR: 255, 0, 255)
+        for (std::size_t y = 0; y < 19u; ++y) {
+            for (std::size_t x = 0; x < 11u; ++x) {
+                const std::size_t off = 54u + y * rowStride + x * 3u;
+                bmp[off + 0u] = 255u;
+                bmp[off + 1u] = 0u;
+                bmp[off + 2u] = 255u;
+            }
+        }
+        {
+            std::ofstream out(curDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+        }
+
+        curHooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                    packClientPos(1280, 720));
+        CHECK(curHooks.loadAuthenticCursor(tmpRoot));
+        CHECK(curHooks.hasAuthenticCursor());
+        CHECK(approxEq(curHooks.authenticCursorScale(), 1.5f, 1e-4));
+        CHECK(!curHooks.isCursorHidden());
+        CHECK(curHooks.handleSetCursor()); // Menu shows authentic c_menu.bmp
+
+        // Dynamic WM_SIZE rescaling: 1280x960 -> 2.0x, 640x480 -> 1.0x
+        curHooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                    packClientPos(1280, 960));
+        CHECK(approxEq(curHooks.authenticCursorScale(), 2.0f, 1e-4));
+        curHooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                    packClientPos(640, 480));
+        CHECK(approxEq(curHooks.authenticCursorScale(), 1.0f, 1e-4));
+
+        // Playing hides OS cursor even when enableCursorClip is false.
+        curCtx.phase = GameLoopPhase::Playing;
+        curCtx.paused = false;
+        curHooks.onBeforeStep(curCtx, ti);
+        curHooks.onAfterStep(curCtx);
+        CHECK(curHooks.isCursorHidden());
+        CHECK(!curHooks.isCursorClipped());
+        CHECK(curHooks.handleSetCursor());
+
+        // Escape opens Pause and restores authentic menu cursor.
+        curHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        curHooks.onBeforeStep(curCtx, ti);
+        curHooks.onAfterStep(curCtx);
+        CHECK(curCtx.phase == GameLoopPhase::Paused);
+        CHECK(!curHooks.isCursorHidden());
+        CHECK(curHooks.handleSetCursor());
+        curHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+        curHooks.onBeforeStep(curCtx, ti);
+        curHooks.onAfterStep(curCtx);
+
+        // Escape resumes Playing and hides OS cursor again.
+        curHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+        curHooks.onBeforeStep(curCtx, ti);
+        curHooks.onAfterStep(curCtx);
+        CHECK(curCtx.phase == GameLoopPhase::Playing);
+        CHECK(curHooks.isCursorHidden());
+        CHECK(curHooks.handleSetCursor());
+        curHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+        // Alt-Tab (WA_INACTIVE) during Playing yields to OS cursor.
+        curHooks.routeWindowMessage(win32_window_msg::kActivate,
+                                    win32_window_msg::kActivateInactive, 0);
+        CHECK(!curHooks.isCursorHidden());
+        CHECK(!curHooks.handleSetCursor());
+
+        // Restoring focus in Menu phase restores authentic menu cursor.
+        curCtx.phase = GameLoopPhase::Menu;
+        curHooks.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+        curHooks.onBeforeStep(curCtx, ti);
+        curHooks.onAfterStep(curCtx);
+        CHECK(!curHooks.isCursorHidden());
+        CHECK(curHooks.handleSetCursor());
+
+        curHooks.onShutdown();
+        CHECK(!curHooks.hasAuthenticCursor());
+        CHECK(!curHooks.handleSetCursor());
+        std::filesystem::remove_all(tmpRoot, ec);
+#else
+        curHooks.onShutdown();
+#endif
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
