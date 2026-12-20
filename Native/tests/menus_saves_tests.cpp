@@ -21094,6 +21094,9 @@ void testMenusSavesHookOwningMode() {
         ctx.viewportHeight = 720u;
         ctx.phase = pp::GameLoopPhase::Menu;
         require(hook.onInit(ctx), "owning hook onInit with auto temp sandbox succeeded");
+        const std::filesystem::path autoSandbox = hook.sandboxDir();
+        require(!autoSandbox.empty() && std::filesystem::exists(autoSandbox),
+                "owning hook sandboxDir() must exist after onInit()");
         auto* menu = hook.menu();
         require(menu != nullptr, "auto temp sandbox hook has valid menu()");
         require(menu->openProfileSelect(), "default hook openProfileSelect failed");
@@ -21114,6 +21117,8 @@ void testMenusSavesHookOwningMode() {
         require(hook.lastPrimitiveCount() > 0u,
                 "auto temp sandbox hook builds non-empty draw list");
         hook.onShutdown();
+        require(hook.sandboxDir().empty() && !std::filesystem::exists(autoSandbox),
+                "owning hook onShutdown() must clean up auto temp sandbox");
     }
 
     std::filesystem::remove_all(tempRoot, ec);

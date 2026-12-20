@@ -104,6 +104,7 @@ public:
         return integration_ ? integration_->currentScreen() : ScreenId::MainMenu;
     }
     const std::string& lastError() const noexcept { return lastError_; }
+    const std::filesystem::path& sandboxDir() const noexcept { return ownedSandboxDir_; }
 
     // When true (e.g. bare --headless-frames starting directly in Playing),
     // do not force Menu phase or draw un-entered menu chrome over an active Playing frame.
