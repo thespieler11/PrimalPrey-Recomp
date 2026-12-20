@@ -37264,6 +37264,104 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     }
 #endif
 
+    // 41. Regression: AppShellGameLoopHooks maximize -> Alt+Enter -> restore preserves
+    //     pre-maximize 1280x960 windowed dimensions and rescales c_menu.bmp (2.0x -> 2.25x -> 2.0x);
+    //     minimize during Playing restores OS cursor (handleSetCursor()==false) and clears
+    //     hide/clip flags; restore resumes Playing cursor hiding cleanly.
+#ifdef _WIN32
+    {
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path() / "pp_hooks_max_min_cursor_test";
+        const std::filesystem::path curDir = tmpRoot / "2d art" / "Interface" / "cursors";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpRoot, ec);
+        std::filesystem::create_directories(curDir, ec);
+        CHECK(!ec);
+        constexpr std::size_t kStride = ((11u * 3u) + 3u) & ~std::size_t{3u};
+        const std::size_t fileSize = 54u + kStride * 19u;
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u; bmp[14] = 40u; bmp[18] = 11u; bmp[22] = 19u; bmp[26] = 1u; bmp[28] = 24u;
+        {
+            std::ofstream out(curDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+        }
+
+        AppShellGameLoopHooksConfig hkCfg{};
+        hkCfg.display.mode = DisplayMode::Windowed;
+        hkCfg.display.width = 1280;
+        hkCfg.display.height = 960;
+        hkCfg.enableCursorClip = false;
+        hkCfg.applyFramePacing = false;
+        AppShellGameLoopHooks hk(hkCfg);
+
+        GameLoopFrameContext hkCtx{};
+        hkCtx.viewportWidth = 1280u;
+        hkCtx.viewportHeight = 960u;
+        hkCtx.phase = GameLoopPhase::Menu;
+        hkCtx.focused = true;
+        hkCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(hk.onInit(hkCtx));
+        hk.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(hk.loadAuthenticCursor(tmpRoot));
+        CHECK(approxEq(hk.authenticCursorScale(), 2.0f, 1e-4));
+
+        // Maximize to 1920x1080 -> cursor rescales to 2.25x while saved size remains 1280x960.
+        hk.routeWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packClientPos(1920, 1080));
+        CHECK(hk.display().width == 1920);
+        CHECK(hk.display().height == 1080);
+        CHECK(approxEq(hk.authenticCursorScale(), 2.25f, 1e-4));
+
+        const std::intptr_t kAltDownLParam = static_cast<std::intptr_t>(1) << 29;
+        // Alt+Enter to BorderlessFullscreen keeps 1920x1080 and 2.25x cursor.
+        hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(hk.display().mode == DisplayMode::BorderlessFullscreen);
+        CHECK(hk.consumeFullscreenToggle());
+        CHECK(approxEq(hk.authenticCursorScale(), 2.25f, 1e-4));
+
+        // Alt+Enter back to Windowed restores pre-maximize 1280x960 and 2.0x cursor.
+        hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(hk.display().mode == DisplayMode::Windowed);
+        CHECK(hk.display().width == 1280);
+        CHECK(hk.display().height == 960);
+        CHECK(hk.consumeFullscreenToggle());
+        CHECK(approxEq(hk.authenticCursorScale(), 2.0f, 1e-4));
+
+        // Transition into Playing hides cursor cleanly.
+        hkCtx.phase = GameLoopPhase::Playing;
+        FieldTickInput ti{};
+        hk.onBeforeStep(hkCtx, ti);
+        hk.onAfterStep(hkCtx);
+        CHECK(hk.isCursorHidden());
+        CHECK(hk.handleSetCursor());
+
+        // Minimize during Playing restores OS cursor (handleSetCursor() == false).
+        hk.routeWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packClientPos(0, 0));
+        CHECK(hk.isMinimized());
+        CHECK(!hk.isCursorHidden());
+        CHECK(!hk.handleSetCursor());
+
+        // Restore resumes Playing cursor hiding without leaking stale edges.
+        hk.routeWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packClientPos(1280, 960));
+        CHECK(!hk.isMinimized());
+        hk.onBeforeStep(hkCtx, ti);
+        hk.onAfterStep(hkCtx);
+        CHECK(hk.isCursorHidden());
+        CHECK(hk.handleSetCursor());
+
+        hk.onShutdown();
+        CHECK(!hk.hasAuthenticCursor());
+        std::filesystem::remove_all(tmpRoot, ec);
+    }
+#endif
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
