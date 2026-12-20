@@ -115,6 +115,7 @@ public:
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
         if (res.closeRequested || res.destroyReceived) {
             quitRequested_ = true;
+            effectiveFocused_ = false;
             windowPump_.clearTransientState();
             controls_.releaseAll();
             resetMenuInputState();
@@ -122,10 +123,13 @@ public:
             updateCursorClip(false, false);
         }
         if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
+            effectiveFocused_ = false;
             controls_.releaseAll();
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
+        } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
+            effectiveFocused_ = !minimized_;
         }
         if (res.modalLoopEntered) {
             controls_.releaseAll();
@@ -136,12 +140,14 @@ public:
         if (res.sizeChanged) {
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
+                effectiveFocused_ = false;
                 controls_.releaseAll();
                 resetMenuInputState();
                 clearCarriedInput();
                 updateCursorClip(false, false);
             } else {
                 minimized_ = false;
+                effectiveFocused_ = windowPump_.accumulator().isFocused();
                 const bool isMaximized =
                     (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
                 const bool isRestored =
@@ -322,7 +328,7 @@ public:
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
         if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
-            !cursorHidden_ && windowPump_.accumulator().isFocused()) {
+            !cursorHidden_ && effectiveFocused_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -333,10 +339,10 @@ public:
     // Call from WM_SETCURSOR (when LOWORD(lParam) == HTCLIENT).
     // During active FPS gameplay (cursorHidden_), hides the OS cursor cleanly
     // without ShowCursor refcount drift. In menus/pause, shows c_menu.bmp.
-    // When unfocused (Alt-Tab / WM_KILLFOCUS), returns false so DefWindowProcW
-    // restores the standard OS cursor over the background window.
+    // When unfocused (Alt-Tab / WM_KILLFOCUS / ctx.focused==false) or minimized,
+    // returns false so DefWindowProcW restores the standard OS cursor.
     bool handleSetCursor() const noexcept {
-        if (!windowPump_.accumulator().isFocused()) {
+        if (!effectiveFocused_ || minimized_) {
             return false;
         }
         if (cursorHidden_) {
@@ -368,6 +374,7 @@ public:
         fullscreenTogglePending_ = false;
         minimized_ = false;
         maximized_ = false;
+        effectiveFocused_ = ctx.focused && windowPump_.accumulator().isFocused();
         cursorClipped_ = false;
         cursorHidden_ = false;
         pendingZoomDelta_ = 0.0f;
@@ -412,6 +419,7 @@ public:
 #endif
 
         const bool effectiveFocused = ctx.focused && raw.focused && !minimized_;
+        effectiveFocused_ = effectiveFocused;
         raw.focused = effectiveFocused;
         lastRawInput_ = raw;
 
@@ -704,7 +712,7 @@ private:
         if (hwnd_ == nullptr) {
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && windowPump_.accumulator().isFocused()) {
+            } else if (!wantHide && wasHidden && effectiveFocused_) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -728,7 +736,7 @@ private:
                 cursorClipped_ = false;
                 cursorHidden_ = false;
                 ClipCursor(nullptr);
-                if (wasHidden && windowPump_.accumulator().isFocused()) {
+                if (wasHidden && effectiveFocused_) {
                     SetCursor(authenticCursor_ != nullptr
                                   ? authenticCursor_
                                   : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -738,7 +746,7 @@ private:
             ClipCursor(nullptr);
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && windowPump_.accumulator().isFocused()) {
+            } else if (!wantHide && wasHidden && effectiveFocused_) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -756,7 +764,7 @@ private:
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
                 if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
-                    !cursorHidden_ && windowPump_.accumulator().isFocused()) {
+                    !cursorHidden_ && effectiveFocused_) {
                     SetCursor(authenticCursor_);
                 }
             }
@@ -915,6 +923,7 @@ private:
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
     bool maximized_ = false;
+    bool effectiveFocused_ = true;
     bool paused_ = false;
     GameLoopPhase lastSeenPhase_ = GameLoopPhase::Menu;
     bool pauseTogglePending_ = false;

@@ -34221,6 +34221,27 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.handleSetCursor());
         hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
         CHECK(hooks.handleSetCursor());
+
+        // Host-driven focus loss (ctx.focused == false without WM_KILLFOCUS) and
+        // minimize also yield WM_SETCURSOR to DefWindowProcW.
+        ctx.focused = false;
+        {
+            FieldTickInput ti{};
+            hooks.onBeforeStep(ctx, ti);
+            CHECK(!hooks.isCursorHidden());
+            CHECK(!hooks.handleSetCursor());
+        }
+        ctx.focused = true;
+        {
+            FieldTickInput ti{};
+            hooks.onBeforeStep(ctx, ti);
+            CHECK(hooks.handleSetCursor());
+        }
+        hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(!hooks.handleSetCursor());
+        hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                 packClientPos(640, 480));
+        CHECK(hooks.handleSetCursor());
 #endif
         std::filesystem::remove_all(tmpRoot, ec);
     }
