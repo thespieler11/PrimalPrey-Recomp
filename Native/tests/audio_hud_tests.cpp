@@ -19166,6 +19166,46 @@ void testAudioHudGameLoopHook() {
                                                               << " changed=" << (hurtRightEdgeChanged ? 1 : 0) << "\n";
                                                     check(hurtRightEdgeChanged,
                                                           "hurtFlashOverlay covers resized 1280x720 right edge (x=1200, y=360)");
+
+                                                    // Verify sim-only hurtFlash (sessionStep expired while tick.sim.hurtFlash stays active) also survives resize.
+                                                    callboxHook.integration().session().reset();
+                                                    callboxHook.onResize(1024u, 768u);
+                                                    pp::FieldTickResult simHurtTick = callboxTick;
+                                                    simHurtTick.sim.hurtFlash.active = true;
+                                                    simHurtTick.sim.hurtFlash.alpha = 0.6f;
+                                                    pp::GameLoopFrameContext simHurtCtx = callboxCtx;
+                                                    simHurtCtx.lastTick = &simHurtTick;
+                                                    callboxHook.onAfterStep(simHurtCtx);
+                                                    check(!callboxHook.lastFrameResult().sessionStep.hasHurtFlashOverlay &&
+                                                              callboxHook.lastFrameResult().hurtFlashActive,
+                                                          "sim-only hurtFlashActive set at 1024x768");
+                                                    callboxHook.onResize(1280u, 720u);
+                                                    check(callboxHook.lastFrameResult().overlay.hurtFlashActive,
+                                                          "sim-only hurtFlash remains active after onResize(1280, 720)");
+                                                    warpContext->ClearRenderTargetView(rtv1280.get(), cbBgColor);
+                                                    callboxHook.onRenderOverlay(implicitResizeCtx);
+                                                    bool simHurtRightEdgeChanged = false;
+                                                    std::uint8_t simHurtR = 0u, simHurtG = 0u, simHurtB = 0u;
+                                                    warpContext->CopyResource(st1280.get(), rt1280.get());
+                                                    D3D11_MAPPED_SUBRESOURCE mapSimHurt{};
+                                                    if (SUCCEEDED(warpContext->Map(st1280.get(), 0u, D3D11_MAP_READ, 0u, &mapSimHurt))) {
+                                                        const auto* srcSimHurt = static_cast<const std::uint8_t*>(mapSimHurt.pData);
+                                                        const std::uint8_t* row = srcSimHurt + static_cast<std::size_t>(360u) * mapSimHurt.RowPitch;
+                                                        const std::size_t idx = static_cast<std::size_t>(1200u) * 4u;
+                                                        simHurtR = row[idx + 0];
+                                                        simHurtG = row[idx + 1];
+                                                        simHurtB = row[idx + 2];
+                                                        simHurtRightEdgeChanged = (simHurtR > 40u && simHurtR > simHurtB);
+                                                        warpContext->Unmap(st1280.get(), 0u);
+                                                    }
+                                                    std::cout << "SIM_HURT_FLASH_RESIZE_1280x720_PIXEL_CHECK"
+                                                              << " rightEdgeRGB=" << static_cast<int>(simHurtR) << ","
+                                                              << static_cast<int>(simHurtG) << ","
+                                                              << static_cast<int>(simHurtB)
+                                                              << " changed=" << (simHurtRightEdgeChanged ? 1 : 0) << "\n";
+                                                    check(simHurtRightEdgeChanged,
+                                                          "sim-only hurtFlash covers resized 1280x720 right edge (x=1200, y=360)");
+
                                                     callboxHook.integration().session().hud().config().clHud = true;
                                                     callboxHook.mutableFrameInputs().hudInputs.showTsuKeyLegend = false;
                                                 }

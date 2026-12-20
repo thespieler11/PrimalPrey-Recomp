@@ -284,9 +284,18 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
 
         pp::hud::sortHudSpritesByLayer(resizedFrame.mergedSprites);
 
-        const float hurtAlpha = lastFrame_.hurtFlashActive
-                                    ? lastFrame_.sessionStep.hurtFlashAlpha
-                                    : 0.0f;
+        float hurtAlpha = lastFrame_.hurtFlashActive
+                              ? lastFrame_.sessionStep.hurtFlashAlpha
+                              : 0.0f;
+        if (lastFrame_.hurtFlashActive && !lastFrame_.sessionStep.hasHurtFlashOverlay &&
+            !(hurtAlpha > 0.0f)) {
+            for (const auto& q : lastFrame_.overlay.quads) {
+                if (q.category == pp::hud::HudOverlayCategory::HurtFlash && q.color.a > 0.0f) {
+                    hurtAlpha = q.color.a;
+                    break;
+                }
+            }
+        }
         if (lastFrame_.sessionStep.hasHurtFlashOverlay) {
             lastFrame_.sessionStep.hurtFlashOverlay.rect = {0.0f, 0.0f, w, h};
         }
