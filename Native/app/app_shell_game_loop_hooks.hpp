@@ -274,6 +274,7 @@ public:
             savedWindowedHeight_ = display_.height;
         }
         windowPump_.resetCursorAnchor();
+        updateCursorClip(false, false);
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {

@@ -32797,6 +32797,14 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(hook.lastSnapshot().moveForward > 0.5f);
     CHECK(hook.isCursorClipped());
+    // Non-minimized resize releases any stale cursor-clip rect until the next frame re-clips.
+    hook.routeWindowMessage(
+        win32_window_msg::kSize,
+        win32_window_msg::kSizeRestored,
+        static_cast<std::intptr_t>((720u << 16) | 1280u));
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.isCursorClipped());
     const auto rMenuLoop = hook.routeWindowMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
     CHECK(rMenuLoop.modalLoopEntered);
     CHECK(!rMenuLoop.handled);

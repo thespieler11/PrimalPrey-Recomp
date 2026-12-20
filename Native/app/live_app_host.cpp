@@ -431,7 +431,8 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
     if (msg == win32_msg::kKillFocus || !host_.windowPump().accumulator().isFocused()) {
         updateCursorClipState(false);
     }
-    if (res.minimized || res.closeRequested || res.destroyReceived || res.modalLoopEntered) {
+    if (res.minimized || res.closeRequested || res.destroyReceived ||
+        res.modalLoopEntered || res.sizeChanged || res.displayChanged) {
         updateCursorClipState(false);
     }
     return res;
