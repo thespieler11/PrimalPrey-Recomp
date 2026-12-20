@@ -2010,7 +2010,7 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, navIdx, focused, hovered, a.enabled);
         } else if (a.id == "ok" || a.id == "continue" || a.id == "select_hunter") {
             pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, "OK", a.id, navIdx, focused, hovered, a.enabled);
-        } else if (a.id == "delete_hunter" || a.id == "confirm_delete") {
+        } else if (a.id == "delete" || a.id == "delete_hunter" || a.id == "confirm_delete") {
             const std::string_view tex = focused ? "create_hunter:delete_hunter_down"
                 : (hovered ? "create_hunter:delete_hunter_over" : "create_hunter:delete_hunter_up");
             pushAuthImage(dl, t, 453.0f, 396.0f, 138.0f, 21.0f, tex, a.id, navIdx);
@@ -2107,7 +2107,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         const bool hovered = (hoveredIndex_ == navIdx);
         if (a.id == "back" || a.id == "main_menu") {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, navIdx, focused, hovered, a.enabled);
-        } else if (a.id == "next" || a.id == "briefing" || a.id == "loadout" || a.id == "select_contract") {
+        } else if (a.id == "next" || a.id == "briefing" || a.id == "select_contract") {
             pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, "NEXT", a.id, navIdx, focused, hovered, a.enabled);
         } else {
             pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
@@ -2223,8 +2223,13 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
         if (a.id == "back" || a.id == "loadout" || a.id == "contracts") {
-            pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, idx, focused, hovered, a.enabled);
-        } else if (a.id == "launch_hunt" || a.id == "start_hunt" || a.id == "hunt") {
+            if (a.id == "back") {
+                pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, idx, focused, hovered, a.enabled);
+            } else {
+                pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
+                extraX += 86.0f;
+            }
+        } else if (a.id == "launch" || a.id == "launch_hunt" || a.id == "start_hunt" || a.id == "hunt") {
             pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, "HUNT", a.id, idx, focused, hovered, a.enabled);
         } else {
             pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);

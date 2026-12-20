@@ -21220,6 +21220,92 @@ void testMenusSavesHookOwningMode() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testNoOverlappingButtonHitRegions() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("menu_hit_region_overlaps");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"First Hunt\"\n"
+        "  set map \"cretaceous11.zon\"\n"
+        "  set episode 1\n"
+        "  set pay 500\n"
+        "}\n";
+    const std::string projText =
+        "object Weapon\n{\n}\n"
+        "object Rifle1:Weapon\n{\n"
+        "  set name \"Rifle\"\n"
+        "  set price 0\n"
+        "  set episode 1\n"
+        "}\n";
+    const CareerCatalog catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projText),
+        pp::parseEquipmentScript(""));
+
+    LiveMenuIntegration live(store, catalog, nullptr, nullptr, nullptr, false);
+
+    auto assertCleanHits = [&](const char* label, float w, float h) {
+        const UiDrawList dl = live.buildDrawList(w, h);
+        for (std::size_t i = 0; i < dl.hitRegions.size(); ++i) {
+            const auto& a = dl.hitRegions[i];
+            pp::require(a.rect.x >= -0.5f && a.rect.y >= -0.5f &&
+                            a.rect.x + a.rect.w <= w + 0.5f &&
+                            a.rect.y + a.rect.h <= h + 0.5f,
+                        (std::string(label) + " hit region out of viewport: " + a.itemId).c_str());
+            for (std::size_t j = i + 1u; j < dl.hitRegions.size(); ++j) {
+                const auto& b = dl.hitRegions[j];
+                const float ox = std::min(a.rect.x + a.rect.w, b.rect.x + b.rect.w) -
+                                 std::max(a.rect.x, b.rect.x);
+                const float oy = std::min(a.rect.y + a.rect.h, b.rect.y + b.rect.h) -
+                                 std::max(a.rect.y, b.rect.y);
+                pp::require(!(ox > 0.5f && oy > 0.5f),
+                            (std::string(label) + " overlapping hit regions: " + a.itemId +
+                             " vs " + b.itemId).c_str());
+            }
+        }
+    };
+
+    auto assertAllViewports = [&](const char* label) {
+        assertCleanHits(label, 1280.0f, 720.0f);
+        assertCleanHits(label, 640.0f, 480.0f);
+    };
+
+    assertAllViewports("MainMenu");
+    pp::require(live.openProfileSelect(), "openProfileSelect failed");
+    assertAllViewports("ProfileSelect");
+    pp::require(live.createAndSelectProfile("LayoutHunter"), "createAndSelectProfile failed");
+    assertAllViewports("ProfileSelect(active)");
+    pp::require(live.openContractSelect(), "openContractSelect failed");
+    assertAllViewports("ContractSelect");
+    pp::require(live.selectContract("Mission11"), "selectContract failed");
+    pp::require(live.openLoadoutStore(), "openLoadoutStore failed");
+    assertAllViewports("LoadoutStore");
+    pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
+    assertAllViewports("HuntBriefing");
+    pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
+    assertAllViewports("Loading");
+    pp::require(live.finishHuntLoad(), "finishHuntLoad failed");
+    pp::require(live.openPauseMenu(), "openPauseMenu failed");
+    assertAllViewports("PauseMenu");
+    pp::require(live.openSettings(), "openSettings failed");
+    assertAllViewports("Settings");
+    pp::require(live.closeSettings(false), "closeSettings failed");
+    pp::require(live.returnToMainMenu(), "returnToMainMenu failed");
+    pp::require(live.openTrophyRoom(), "openTrophyRoom failed");
+    assertAllViewports("TrophyRoom");
+    pp::require(live.openDinopedia(), "openDinopedia failed");
+    assertAllViewports("Dinopedia");
+    pp::require(live.returnToMainMenu(), "returnToMainMenu before credits failed");
+    pp::require(live.openCredits(), "openCredits failed");
+    assertAllViewports("Credits");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -21410,6 +21496,7 @@ int main(int argc, char** argv) {
         testLoadoutHuntSettingsAndPersistenceRoundTrip();
         testMenusSavesHookDirectPlayAndSyncPhase();
         testMenusSavesHookOwningMode();
+        testNoOverlappingButtonHitRegions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
