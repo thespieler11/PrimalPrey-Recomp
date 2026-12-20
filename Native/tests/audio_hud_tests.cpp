@@ -18694,7 +18694,103 @@ void testAudioHudGameLoopHook() {
                                                           std::abs(clearCornerG - 64) <= 4 &&
                                                           std::abs(clearCornerB - 96) <= 4,
                                                       "clearOpticsState() removes optics/NVG wash and preserves authentic in-hunt HUD pixels at 1024x768");
+
+                                                // Capture baseline pixel buffer from clearOpticsHook for delta comparison.
+                                                std::vector<std::uint8_t> clearBaseline(1024u * 768u * 4u, 0u);
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; ++y) {
+                                                        std::memcpy(clearBaseline.data() + static_cast<std::size_t>(y) * 1024u * 4u,
+                                                                    srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch,
+                                                                    1024u * 4u);
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
                                                 clearOpticsHook.onShutdown();
+
+                                                // cl_hud=0 must suppress all HUD rendering in Playing even when
+                                                // enableHudOverlayD3D11 is true.
+                                                SoftwareAudioMixer clHudZeroMixer(44100u);
+                                                AudioHudGameLoopHook clHudZeroHook(clHudZeroMixer, cleanHook.hookConfig());
+                                                clHudZeroHook.integration().session().hud().config().clHud = false;
+                                                clHudZeroHook.onInit(clearCtx);
+                                                clHudZeroHook.setFrameInputs(fullIn);
+                                                clHudZeroHook.onAfterStep(clearCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                clHudZeroHook.onRenderOverlay(clearCtx);
+
+                                                std::uint32_t clHudZeroChg = 0u;
+                                                std::uint32_t clHudZeroOuterChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 4u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 4u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++clHudZeroChg;
+                                                                if (x < 400u || x > 624u || y < 280u || y > 488u) {
+                                                                    ++clHudZeroOuterChg;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "CL_HUD_ZERO_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " changedPixels=" << clHudZeroChg
+                                                          << " outerChanged=" << clHudZeroOuterChg << "\n";
+                                                check(clHudZeroOuterChg == 0u && clHudZeroChg > 0u && clHudZeroChg < 50u,
+                                                      "cl_hud=0 hides outer HUD chrome while retaining only the center reticle at 1024x768");
+                                                clHudZeroHook.onShutdown();
+
+                                                // Active callbox, mission timer, wind, and cover scent must visibly
+                                                // change rendered pixels relative to the baseline in-hunt hook frame.
+                                                pp::FieldTickResult callboxTick = clearTick;
+                                                callboxTick.mission.elapsedSeconds = 125.0;
+                                                pp::GameLoopFrameContext callboxCtx = clearCtx;
+                                                callboxCtx.lastTick = &callboxTick;
+                                                LiveAudioHudFrameInputs callboxIn = fullIn;
+                                                callboxIn.callboxActive = true;
+                                                callboxIn.callboxText = "Raptor Call";
+                                                callboxIn.windDirDeg = 45.0f;
+                                                callboxIn.windSpeedMps = 6.5f;
+                                                callboxIn.coverScentActive = true;
+                                                callboxIn.coverScentRemaining = 42.0f;
+                                                SoftwareAudioMixer callboxMixer(44100u);
+                                                AudioHudGameLoopHook callboxHook(callboxMixer, cleanHook.hookConfig());
+                                                callboxHook.onInit(callboxCtx);
+                                                callboxHook.setFrameInputs(callboxIn);
+                                                callboxHook.onAfterStep(callboxCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                callboxHook.onRenderOverlay(callboxCtx);
+
+                                                std::uint32_t callboxDiff = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 2u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        const std::uint8_t* baseRow = clearBaseline.data() + static_cast<std::size_t>(y) * 1024u * 4u;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 2u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - static_cast<int>(baseRow[idx + 0])) > 6 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - static_cast<int>(baseRow[idx + 1])) > 6 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - static_cast<int>(baseRow[idx + 2])) > 6) {
+                                                                ++callboxDiff;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "CALLBOX_TIME_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " diffPixels=" << callboxDiff << "\n";
+                                                check(callboxDiff > 50u,
+                                                      "Active callbox, mission time, wind, and cover scent change AudioHudGameLoopHook pixels at 1024x768");
+                                                callboxHook.onShutdown();
                                             }
                                         }
                                     }
