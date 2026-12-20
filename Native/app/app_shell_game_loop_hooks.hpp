@@ -422,7 +422,9 @@ public:
         // Populate MenuInputSnapshot on every frame before gameplay gating so
         // Menu/Paused screens always receive Up/Down/Left/Right/Enter/Escape
         // and mouse move/click edges in uniform 640x480 coordinates.
-        updateMenuInputSnapshot(raw, effectiveFocused);
+        const bool sameFrameLeftPress =
+            !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftPress();
+        updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress);
 
         // If external caller changed phase directly, keep paused_ in sync.
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
@@ -713,7 +715,9 @@ private:
         lastMenuInput_ = MenuInputSnapshot{};
     }
 
-    void updateMenuInputSnapshot(const RawFrameInput& raw, bool focused) noexcept {
+    void updateMenuInputSnapshot(const RawFrameInput& raw,
+                                 bool focused,
+                                 bool sameFrameLeftPress = false) noexcept {
         MenuInputSnapshot out{};
         out.focused = focused;
         const bool hasPos = hasCursorPos();
@@ -756,6 +760,7 @@ private:
                             controls_.actionHeld(raw, AppAction::Pause) ||
                             raw.hasKey(AppKey::Escape);
         const bool mouseLeft = raw.hasMouse(AppMouseBtn::Left);
+        const bool mouseLeftPulse = sameFrameLeftPress && !mouseLeft && !prevMenuMouseLeft_;
 
         out.upPressed = up && !prevMenuUp_;
         out.downPressed = down && !prevMenuDown_;
@@ -764,8 +769,8 @@ private:
         out.confirmPressed = confirm && !prevMenuConfirm_;
         out.cancelPressed = cancel && !prevMenuCancel_;
         out.mouseLeftDown = mouseLeft;
-        out.mouseLeftPressed = mouseLeft && !prevMenuMouseLeft_;
-        out.mouseLeftReleased = !mouseLeft && prevMenuMouseLeft_;
+        out.mouseLeftPressed = (mouseLeft || sameFrameLeftPress) && !prevMenuMouseLeft_;
+        out.mouseLeftReleased = (!mouseLeft && prevMenuMouseLeft_) || mouseLeftPulse;
 
         prevMenuUp_ = up;
         prevMenuDown_ = down;

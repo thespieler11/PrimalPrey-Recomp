@@ -34183,6 +34183,51 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         std::filesystem::remove_all(tmpRoot, ec);
     }
 
+    // 7. Fast same-frame click (WM_LBUTTONDOWN + WM_LBUTTONUP before polling)
+    //    must still deliver a click pulse to Menu screens without double-firing,
+    //    and WM_KILLFOCUS before polling must discard it cleanly.
+    hooks.onResize(1280u, 720u);
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    hooks.setPaused(false);
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    {
+        const CanvasPoint cp = vp720.virtualToClient(320.0f, 206.0f);
+        const std::int32_t cx = static_cast<std::int32_t>(std::lround(cp.x));
+        const std::int32_t cy = static_cast<std::int32_t>(std::lround(cp.y));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx, cy));
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        const MenuInputSnapshot& mi = hooks.lastMenuInput();
+        CHECK(mi.focused && mi.hasCursorPos && mi.cursorInsideCanvas);
+        CHECK(mi.mouseLeftPressed && mi.mouseLeftReleased && !mi.mouseLeftDown);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit != nullptr && hit->id == 500 && hit->name == "hunt");
+
+        // Following frame must not re-fire the pulse.
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+
+        // Same-frame click discarded by WM_KILLFOCUS before frame polling.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().focused);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

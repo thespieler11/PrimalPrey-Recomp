@@ -143,6 +143,7 @@ public:
 
         case win32_msg::kLButtonDown:
             state_.setMouse(AppMouseBtn::Left, true);
+            pendingLeftPress_ = true;
             return true;
         case win32_msg::kLButtonUp:
             state_.setMouse(AppMouseBtn::Left, false);
@@ -298,6 +299,8 @@ public:
         state_.wheelNotches = 0;
         wheelDeltaAccum_ = 0;
         wheelNotches_ = 0;
+        pendingLeftPress_ = false;
+        lastConsumedLeftPress_ = false;
         hasLastCursor_ = false;
     }
 
@@ -317,11 +320,17 @@ public:
     std::int32_t cursorX() const noexcept { return static_cast<std::int32_t>(lastCursorX_); }
     std::int32_t cursorY() const noexcept { return static_cast<std::int32_t>(lastCursorY_); }
 
+    // True if WM_LBUTTONDOWN was observed during the most recently consumed frame,
+    // including fast same-frame clicks where WM_LBUTTONUP arrived before polling.
+    bool lastConsumedLeftPress() const noexcept { return lastConsumedLeftPress_; }
+
     // Returns the current frame's RawFrameInput snapshot and clears one-shot
     // per-frame mouse deltas and wheel pulses.
     RawFrameInput consumeFrameInput() noexcept {
         RawFrameInput out = state_;
         out.wheelNotches = wheelNotches_;
+        lastConsumedLeftPress_ = pendingLeftPress_;
+        pendingLeftPress_ = false;
         state_.mouseDeltaX = 0.0f;
         state_.mouseDeltaY = 0.0f;
         state_.wheelNotches = 0;
@@ -340,6 +349,8 @@ private:
     std::int16_t lastCursorY_ = 0;
     bool hasLastCursor_ = false;
     bool rawMousePreferred_ = false;
+    bool pendingLeftPress_ = false;
+    bool lastConsumedLeftPress_ = false;
 };
 
 } // namespace pp::app
