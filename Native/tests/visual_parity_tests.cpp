@@ -2445,6 +2445,237 @@ object WeatherElementRain:WeatherElement
                           "submitLiveVisualsFrame MuzzleFlash FX bypasses boundary fog at 90m");
                     check(nfBypassOk,
                           "submitLiveVisualsFrame no_fog scene batch bypasses boundary fog at 90m");
+
+                    // Verify unfogged RailTrail FX bypasses boundary fog at 90m.
+                    {
+                        LiveVisualsFrameOutput rf = snowFrame;
+                        rf.submission.celestialDraws.clear();
+                        rf.celestial.daylightFactor = 1.0f;
+                        rf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        rf.weatherParticles.clear();
+                        rf.viewmodel.opticsOverlay.reset();
+
+                        pp::CameraPose camPose{};
+                        camPose.eye = {0.0f, 0.0f, 0.0f};
+                        camPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        camPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams persp{};
+                        persp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        persp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        persp.nearPlane = 0.1f;
+                        persp.farPlane = 200.0f;
+                        const pp::CameraMatrices cam = pp::buildCameraMatrices(camPose, persp);
+
+                        TransientVisualFx rail{};
+                        rail.kind = TransientFxKind::RailTrail;
+                        rail.position = {0.0f, 0.0f, 90.0f};
+                        rail.scale = 20.0f;
+                        rail.remainingLifeSec = kStockRailTrailLifeSec;
+                        rail.initialLifeSec = kStockRailTrailLifeSec;
+                        const std::vector<TransientVisualFx> railList{rail};
+
+                        LiveVisualsFramePassInput ri{};
+                        ri.frame = &rf;
+                        ri.materials = &windPipe.session().rig.materials;
+                        ri.viewProjection = cam.viewProjection;
+                        ri.cameraPos = {0.0f, 0.0f, 0.0f};
+                        ri.cameraRight = {1.0f, 0.0f, 0.0f};
+                        ri.cameraUp = {0.0f, 1.0f, 0.0f};
+                        ri.transientFx = &railList;
+                        ri.fxSrv = whiteSrv.get();
+
+                        const float clearSky[4]{0.05f, 0.08f, 0.16f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearSky);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, ri);
+                        check(pr.succeeded() && pr.fxSubmitted == 1u,
+                              "submitLiveVisualsFrame RailTrail FX pass succeeded");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map RailTrail readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        double rSum = 0.0, gSum = 0.0, bSum = 0.0;
+                        std::size_t n = 0u;
+                        for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                rSum += row[x * 4u + 0u];
+                                gSum += row[x * 4u + 1u];
+                                bSum += row[x * 4u + 2u];
+                                ++n;
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        const double rtR = rSum / static_cast<double>(n);
+                        const double rtG = gSum / static_cast<double>(n);
+                        const double rtB = bSum / static_cast<double>(n);
+                        check(rtR > fbBaseR + 60.0 && rtG > fbBaseG + 60.0 && rtB > fbBaseB + 40.0,
+                              "submitLiveVisualsFrame RailTrail FX bypasses boundary fog at 90m");
+                    }
+
+                    // Verify horizontal FootprintDecal lifts above ground plane (y=0) without z-fighting.
+                    {
+                        auto renderDecalCheck = [&](bool withDecal, double& outR, double& outG, double& outB) {
+                            LiveVisualsFrameOutput df = snowFrame;
+                            df.submission.celestialDraws.clear();
+                            df.celestial.daylightFactor = 1.0f;
+                            df.submission.uniforms.weather.lightningFlash = 0.0f;
+                            df.weatherParticles.clear();
+                            df.viewmodel.opticsOverlay.reset();
+
+                            pp::CameraPose camPose{};
+                            camPose.eye = {0.0f, 3.0f, 0.0f};
+                            camPose.lookDirection = {0.0f, -0.8f, 0.6f};
+                            camPose.up = {0.0f, 0.6f, 0.8f};
+                            pp::PerspectiveParams persp{};
+                            persp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                            persp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                            persp.nearPlane = 0.1f;
+                            persp.farPlane = 100.0f;
+                            const pp::CameraMatrices cam = pp::buildCameraMatrices(camPose, persp);
+
+                            pp::DrawBatch ground =
+                                makeQuadBatch(0.0f, -10.0f, 10.0f, AlphaMode::Opaque, DepthMode::ReadWrite);
+                            ground.viewProjection = cam.viewProjection;
+                            ground.world = pp::identityMatrix();
+                            ground.vertices[0].position = {-10.0f, 0.0f, -10.0f};
+                            ground.vertices[1].position = {-10.0f, 0.0f, 10.0f};
+                            ground.vertices[2].position = {10.0f, 0.0f, 10.0f};
+                            ground.vertices[3].position = {10.0f, 0.0f, -10.0f};
+                            for (auto& v : ground.vertices) {
+                                v.color = {200u, 200u, 200u};
+                                v.alpha = 255u;
+                            }
+                            ground.state.vertexColor = VertexColorMode::ModulateRgb;
+                            ground.state.cull = CullMode::None;
+                            ground.texture.bound = true;
+                            LiveSceneBatchEntry ge{};
+                            ge.batch = &ground;
+                            ge.textureSrv = whiteSrv.get();
+                            ge.item.materialStem = "no_fog";
+                            const std::vector<LiveSceneBatchEntry> gEntries{ge};
+
+                            std::vector<TransientVisualFx> decals;
+                            if (withDecal) {
+                                TransientVisualFx fp{};
+                                fp.kind = TransientFxKind::FootprintDecal;
+                                fp.position = {0.0f, 0.0f, 2.25f};
+                                fp.scale = 6.0f;
+                                fp.remainingLifeSec = 5.0f;
+                                fp.initialLifeSec = 5.0f;
+                                decals.push_back(fp);
+                            }
+
+                            VisualMaterialCache decalMats = windPipe.session().rig.materials;
+                            VisualMaterialTags noFogTags{};
+                            noFogTags.fogEnabled = false;
+                            decalMats.setFromTags("no_fog", noFogTags);
+
+                            LiveVisualsFramePassInput di{};
+                            di.frame = &df;
+                            di.materials = &decalMats;
+                            di.viewProjection = cam.viewProjection;
+                            di.cameraPos = {0.0f, 3.0f, 0.0f};
+                            di.cameraRight = {1.0f, 0.0f, 0.0f};
+                            di.cameraUp = {0.0f, 0.6f, 0.8f};
+                            di.sceneBatches = &gEntries;
+                            di.transientFx = withDecal ? &decals : nullptr;
+                            di.fxSrv = withDecal ? whiteSrv.get() : nullptr;
+                            di.fxSrvIsFallbackWhite = true;
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, di);
+                            check(pr.succeeded() && pr.sceneSubmitted == 1u &&
+                                      pr.fxSubmitted == (withDecal ? 1u : 0u),
+                                  "submitLiveVisualsFrame FootprintDecal ground check succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map FootprintDecal readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double rSum = 0.0, gSum = 0.0, bSum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    rSum += row[x * 4u + 0u];
+                                    gSum += row[x * 4u + 1u];
+                                    bSum += row[x * 4u + 2u];
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outR = rSum / static_cast<double>(n);
+                            outG = gSum / static_cast<double>(n);
+                            outB = bSum / static_cast<double>(n);
+                        };
+                        double gR = 0.0, gG = 0.0, gB = 0.0;
+                        double dR = 0.0, dG = 0.0, dB = 0.0;
+                        renderDecalCheck(false, gR, gG, gB);
+                        renderDecalCheck(true, dR, dG, dB);
+                        check(dR < gR - 40.0 && dG < gG - 40.0 && dB < gB - 40.0,
+                              "submitLiveVisualsFrame FootprintDecal renders cleanly above ground plane");
+                    }
+
+                    // Verify ThermalOptics overlay renders warm tint without triggering NightVision.
+                    {
+                        LiveVisualsFrameOutput tf = snowFrame;
+                        tf.submission.celestialDraws.clear();
+                        tf.celestial.daylightFactor = 0.0f;
+                        tf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        tf.weatherParticles.clear();
+                        OpticsOverlayDrawDesc therm{};
+                        therm.active = true;
+                        therm.kind = OpticsOverlayKind::ThermalOptics;
+                        therm.opacity01 = 0.6f;
+                        therm.tintRgb = {240u, 110u, 20u};
+                        therm.disablesFog = true;
+                        tf.viewmodel.opticsOverlay = therm;
+
+                        LiveVisualsFramePassInput ti{};
+                        ti.frame = &tf;
+                        ti.materials = &windPipe.session().rig.materials;
+                        ti.submitOpticsOverlay = true;
+                        ti.opticsOverlaySrv = whiteSrv.get();
+
+                        const float clearDark[4]{0.08f, 0.08f, 0.08f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearDark);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, ti);
+                        check(pr.succeeded() && pr.opticsOverlaySubmitted && !pr.nightVisionActive,
+                              "submitLiveVisualsFrame Thermal overlay leaves nightVisionActive false");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map Thermal overlay readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                        std::size_t n = 0u;
+                        for (UINT y = kH / 4u; y < (kH * 3u) / 4u; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = kW / 4u; x < (kW * 3u) / 4u; ++x) {
+                                sumR += row[x * 4u + 0u];
+                                sumG += row[x * 4u + 1u];
+                                sumB += row[x * 4u + 2u];
+                                ++n;
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        const double tR = sumR / static_cast<double>(n);
+                        const double tG = sumG / static_cast<double>(n);
+                        const double tB = sumB / static_cast<double>(n);
+                        check(tR > baseR + 40.0 && tR > tG + 30.0 && tR > tB + 60.0,
+                              "submitLiveVisualsFrame renders warm Thermal optics overlay pixels");
+                    }
                 }
             }
 
