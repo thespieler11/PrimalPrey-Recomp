@@ -3100,11 +3100,13 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             (void)menu->handleInput(mev, vw, vh);
                         }
                     }
-                    pp::ui::LiveMenuInputEvent mev{};
-                    mev.hasMousePos = true;
-                    mev.mouseX = mx;
-                    mev.mouseY = my;
-                    (void)menu->handleInput(mev, vw, vh);
+                    if (!app->menusSavesHook.isAuthenticUiReady()) {
+                        pp::ui::LiveMenuInputEvent mev{};
+                        mev.hasMousePos = true;
+                        mev.mouseX = mx;
+                        mev.mouseY = my;
+                        (void)menu->handleInput(mev, vw, vh);
+                    }
                 }
                 return 0;
             }
