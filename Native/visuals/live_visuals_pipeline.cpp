@@ -53,6 +53,14 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (weaponKey.empty()) {
         return "v_rifle";
     }
+    if (weaponKey.size() >= 5u &&
+        (weaponKey[0] == 'f' || weaponKey[0] == 'F') &&
+        (weaponKey[1] == 'i' || weaponKey[1] == 'I') &&
+        (weaponKey[2] == 'l' || weaponKey[2] == 'L') &&
+        (weaponKey[3] == 'e' || weaponKey[3] == 'E') &&
+        weaponKey[4] == ';') {
+        weaponKey.remove_prefix(5u);
+    }
     std::string low = detail::normalizeTextureStem(weaponKey);
     const std::size_t dot = low.find_last_of('.');
     if (dot != std::string::npos) {

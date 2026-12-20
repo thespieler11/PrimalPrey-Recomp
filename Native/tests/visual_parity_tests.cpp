@@ -22556,6 +22556,24 @@ static void testUprezTextureResolverSynthetic() {
                   hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
                   hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
               "LiveVisualsHook::onAfterStep canonicalizes v_-prefixed weapon class alias v_sdwshotgun to v_shotgun");
+        hook.setWeaponKey("file;v_shotgun.ssm");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips slashless file; prefix from v_shotgun.ssm and keeps shotgun uprez");
+        hook.setWeaponKey("FILE;0276-shotgun.stx");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips slashless FILE; and 4-digit archive prefix from 0276-shotgun.stx");
         hook.setWeaponKey("v_tranq_rifle");
         hook.onAfterStep(hookCtx);
         check(hook.lastFrame().viewmodel.modelStem == "v_tranquilizer_rifle",
