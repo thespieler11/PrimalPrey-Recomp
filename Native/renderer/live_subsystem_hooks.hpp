@@ -1074,8 +1074,10 @@ public:
                     if (!uprezDir.empty()) {
                         (void)embedded.scan(uprezDir);
                     }
+                    boundHudUprezEntries_.clear();
                     const std::size_t authenticCount =
-                        pp::authentic::loadAuthenticHudSprites(hudOverlay_, dev, homePath_, embedded);
+                        pp::authentic::loadAuthenticHudSprites(
+                            hudOverlay_, dev, homePath_, embedded, &boundHudUprezEntries_);
                     loadedHudTextures_ += authenticCount;
                     authenticHudLoaded_ = (authenticCount > 0u);
                     if (authenticHudLoaded_) {
@@ -1272,6 +1274,9 @@ public:
     bool isInitialized() const noexcept { return initialized_; }
     bool isCorpusLoaded() const noexcept { return corpusLoaded_; }
     std::size_t loadedHudTextures() const noexcept { return loadedHudTextures_; }
+    const std::vector<std::string>& boundHudUprezEntries() const noexcept {
+        return boundHudUprezEntries_;
+    }
     bool isOverlayInitialized() const noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         return overlayInitialized_;
@@ -1307,6 +1312,7 @@ private:
     pp::hud::HudAmmoIcon activeAmmoIcon_ = pp::hud::HudAmmoIcon::Bullet;
     bool corpusLoaded_ = false;
     std::size_t loadedHudTextures_ = 0u;
+    std::vector<std::string> boundHudUprezEntries_;
     pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
     bool viewmodelAiming_ = false;
     bool binocularsActive_ = false;

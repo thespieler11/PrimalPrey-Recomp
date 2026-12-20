@@ -657,7 +657,8 @@ struct AuthenticBitmapFont {
 inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
                                            ID3D11Device* device,
                                            const std::filesystem::path& homePath,
-                                           const UprezEmbeddedIndex& embedded) {
+                                           const UprezEmbeddedIndex& embedded,
+                                           std::vector<std::string>* outBoundUprez = nullptr) {
     if (!device || homePath.empty() || !overlay.isInitialized()) return 0u;
     std::size_t loaded = 0u;
     pp::WicImageDecoderSession wic;
@@ -666,7 +667,8 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
     auto uploadFromFile = [&](std::string_view stem,
                               const std::filesystem::path& rgbPath,
                               const std::filesystem::path* alphaPath,
-                              bool magentaKey = false) -> bool {
+                              bool magentaKey = false,
+                              bool isUprez = false) -> bool {
         if (rgbPath.empty()) return false;
         std::uint32_t w = 0u, h = 0u;
         std::vector<std::uint8_t> rgba;
@@ -688,6 +690,12 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
             detail::buildFullMipPlanFromRgba(w, h, std::move(rgba), hasAlpha, false);
         if (SUCCEEDED(overlay.registerTexturePlan(stem, plan))) {
             ++loaded;
+            if (isUprez && outBoundUprez) {
+                const std::string entry = rgbPath.string() + "(" + std::to_string(w) + "x" + std::to_string(h) + ")";
+                if (std::find(outBoundUprez->begin(), outBoundUprez->end(), entry) == outBoundUprez->end()) {
+                    outBoundUprez->push_back(entry);
+                }
+            }
             return true;
         }
         return false;
@@ -708,12 +716,12 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
 
         if (!embedded.empty()) {
             const std::filesystem::path uprez = embedded.findByRelStem(embeddedRel);
-            if (!uprez.empty() && uploadFromFile(stem, uprez, alphaPtr, false)) {
+            if (!uprez.empty() && uploadFromFile(stem, uprez, alphaPtr, false, true)) {
                 return;
             }
         }
         if (std::filesystem::is_regular_file(fallbackRgb)) {
-            (void)uploadFromFile(stem, fallbackRgb, alphaPtr, false);
+            (void)uploadFromFile(stem, fallbackRgb, alphaPtr, false, false);
         }
     };
 

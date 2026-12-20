@@ -1923,6 +1923,7 @@ struct LiveGameApp {
             " skyFaces=" + std::to_string(loadedSkyboxFaces) +
             " terrainSrvs=" + std::to_string(terrainTextureSrvs.size()) +
             " hudTextures=" + std::to_string(audioHudHook.loadedHudTextures()) +
+            " hudUprezBound=" + std::to_string(audioHudHook.boundHudUprezEntries().size()) +
             " menuReady=" + std::to_string(menusSavesHook.isAuthenticUiReady() ? 1 : 0) +
             " paths=";
         for (std::size_t i = 0u; i < boundUprezPaths.size(); ++i) {
@@ -1933,6 +1934,12 @@ struct LiveGameApp {
                 line += "(" + std::to_string(dit->second.first) + "x" +
                         std::to_string(dit->second.second) + ")";
             }
+        }
+        line += " hudUprez=";
+        const auto& hudUprez = audioHudHook.boundHudUprezEntries();
+        for (std::size_t i = 0u; i < hudUprez.size(); ++i) {
+            if (i > 0u) line.push_back(';');
+            line += hudUprez[i];
         }
         line.push_back('\n');
         std::cerr << line;
@@ -3316,6 +3323,19 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 auto clickVirt = [&](float vx, float vy) {
                     (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
                 };
+                // Verify simulated mission_row click changes the selected contract.
+                clickVirt(120.0f, 193.0f); // mission_row 0
+                const std::string row0Contract =
+                    menu->flow().selectedContract().has_value()
+                        ? menu->flow().selectedContract()->objectName
+                        : std::string{};
+                clickVirt(120.0f, 223.0f); // mission_row 1
+                const std::string row1Contract =
+                    menu->flow().selectedContract().has_value()
+                        ? menu->flow().selectedContract()->objectName
+                        : std::string{};
+                require(!row0Contract.empty() && !row1Contract.empty() && row1Contract != row0Contract,
+                        "ContractSelect mission_row 1 click did not change selected contract");
                 // ContractSelect NEXT click -> HuntBriefing
                 clickVirt(560.0f, 435.0f);
                 require(menu->currentScreen() == pp::ui::ScreenId::HuntBriefing,
