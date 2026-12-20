@@ -16663,6 +16663,95 @@ void testAudioHudGameLoopHook() {
                                     check(SUCCEEDED(hrSuppTimeCb) && !suppHasTime && !suppHasCb &&
                                               suppTimeDiff == 0u && suppCbDiff == 0u,
                                           "showHudTime=false and callboxActive=false suppress their pixels at 640x480");
+
+                                    // Verify HurtFlash full-screen red wash, NightVision additive green wash,
+                                    // and Scope/Binoculars centered reticle substitution (no opaque UV atlas).
+                                    auto renderAndRead640Ex = [&](const pp::hud::HudConfig& cfgEx,
+                                                                  const pp::hud::HudSnapshot& snapEx,
+                                                                  bool nvgActive,
+                                                                  float hurtAlpha,
+                                                                  std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        const pp::hud::HudLayout layEx = pp::hud::computeHudLayout(cfgEx, snapEx);
+                                        pp::hud::HudFrameOutput foEx{};
+                                        foEx.baseLayout = layEx;
+                                        foEx.mergedSprites = layEx.sprites;
+                                        foEx.mergedTexts = layEx.texts;
+                                        pp::hud::HudOverlayBuildOptions optEx{};
+                                        optEx.includeNightVisionTint = true;
+                                        optEx.includeHurtFlash = true;
+                                        const pp::hud::HudOverlayDrawList dlEx =
+                                            pp::hud::buildHudOverlayDrawList(foEx, 640.0f, 480.0f,
+                                                                             nvgActive, hurtAlpha, nullptr, optEx);
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hrEx = cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dlEx);
+                                        outBuf.clear();
+                                        if (SUCCEEDED(hrEx)) {
+                                            warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                            D3D11_MAPPED_SUBRESOURCE mappedEx{};
+                                            if (SUCCEEDED(warpContext->Map(stageCb.get(), 0, D3D11_MAP_READ, 0, &mappedEx))) {
+                                                outBuf.resize(640u * 480u * 4u);
+                                                const auto* srcEx = static_cast<const std::uint8_t*>(mappedEx.pData);
+                                                for (std::uint32_t y = 0; y < 480u; ++y) {
+                                                    std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                                srcEx + static_cast<std::size_t>(y) * mappedEx.RowPitch,
+                                                                640u * 4u);
+                                                }
+                                                warpContext->Unmap(stageCb.get(), 0);
+                                            }
+                                        }
+                                        return hrEx;
+                                    };
+
+                                    auto samplePx = [](const std::vector<std::uint8_t>& buf, std::uint32_t x, std::uint32_t y,
+                                                       std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) {
+                                        const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                        r = buf[idx + 0u];
+                                        g = buf[idx + 1u];
+                                        b = buf[idx + 2u];
+                                    };
+
+                                    pp::hud::HudConfig reticleOnlyCfg = cvarCfg;
+                                    reticleOnlyCfg.clHud = false;
+                                    pp::hud::HudSnapshot fxSnap = iconBaseSnap;
+                                    fxSnap.reticleMode = pp::hud::ReticleMode::Default;
+                                    fxSnap.reticleColor = pp::hud::ReticleColor::Neutral;
+
+                                    std::vector<std::uint8_t> hurtBuf, nvgBuf, scopeBuf, binocBuf;
+                                    const HRESULT hrHurt = renderAndRead640Ex(reticleOnlyCfg, fxSnap, false, 0.50f, hurtBuf);
+                                    const HRESULT hrNvg = renderAndRead640Ex(reticleOnlyCfg, fxSnap, true, 0.0f, nvgBuf);
+
+                                    std::uint8_t hR = 0, hG = 0, hB = 0;
+                                    std::uint8_t nR = 0, nG = 0, nB = 0;
+                                    if (hurtBuf.size() >= 640u * 480u * 4u) samplePx(hurtBuf, 8u, 8u, hR, hG, hB);
+                                    if (nvgBuf.size() >= 640u * 480u * 4u) samplePx(nvgBuf, 8u, 8u, nR, nG, nB);
+
+                                    pp::hud::HudSnapshot scopeSnap = fxSnap;
+                                    scopeSnap.reticleMode = pp::hud::ReticleMode::Scope;
+                                    const HRESULT hrScope = renderAndRead640Ex(reticleOnlyCfg, scopeSnap, false, 0.0f, scopeBuf);
+
+                                    pp::hud::HudSnapshot binocSnap = fxSnap;
+                                    binocSnap.reticleMode = pp::hud::ReticleMode::Binoculars;
+                                    const HRESULT hrBinoc = renderAndRead640Ex(reticleOnlyCfg, binocSnap, false, 0.0f, binocBuf);
+
+                                    const pp::hud::HudRect centerReticleRect{200.0f, 120.0f, 240.0f, 240.0f};
+                                    const pp::hud::HudRect cornerBgRect{0.0f, 0.0f, 40.0f, 40.0f};
+                                    const std::uint32_t scopeCenterDiff = (scopeBuf.size() >= 640u * 480u * 4u) ? countRectBuf640(scopeBuf, centerReticleRect) : 0u;
+                                    const std::uint32_t scopeCornerDiff = (scopeBuf.size() >= 640u * 480u * 4u) ? countRectBuf640(scopeBuf, cornerBgRect) : 0u;
+                                    const std::uint32_t binocCenterDiff = (binocBuf.size() >= 640u * 480u * 4u) ? countRectBuf640(binocBuf, centerReticleRect) : 0u;
+                                    const std::uint32_t binocCornerDiff = (binocBuf.size() >= 640u * 480u * 4u) ? countRectBuf640(binocBuf, cornerBgRect) : 0u;
+
+                                    std::cout << "HURT_NVG_OPTICS_640_PIXEL_CHECK hurtRGB=" << static_cast<int>(hR) << "," << static_cast<int>(hG) << "," << static_cast<int>(hB)
+                                              << " nvgRGB=" << static_cast<int>(nR) << "," << static_cast<int>(nG) << "," << static_cast<int>(nB)
+                                              << " scopeCenter=" << scopeCenterDiff << " scopeCorner=" << scopeCornerDiff
+                                              << " binocCenter=" << binocCenterDiff << " binocCorner=" << binocCornerDiff << "\n";
+                                    check(SUCCEEDED(hrHurt) && hR > 100u && hG < 60u && hB < 65u,
+                                          "HurtFlash renders red full-screen wash over (32,64,96) at 640x480");
+                                    check(SUCCEEDED(hrNvg) && nG > 90u && nG > nR + 40u,
+                                          "NightVision renders additive green screen tint over (32,64,96) at 640x480");
+                                    check(SUCCEEDED(hrScope) && scopeCenterDiff > 200u && scopeCornerDiff == 0u,
+                                          "Scope optics substitutes centered reticle and leaves corners clear at 640x480");
+                                    check(SUCCEEDED(hrBinoc) && binocCenterDiff > 200u && binocCornerDiff == 0u,
+                                          "Binoculars optics substitutes centered reticle and leaves corners clear at 640x480");
                                 }
                             }
                         }
