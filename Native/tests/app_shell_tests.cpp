@@ -35735,6 +35735,76 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
     }
 
+    // 26. Paused -> Menu while releasing a held LMB clears suppressMenuMouseRelease_
+    //     so no stale latch survives, and a same-frame release+reclick pulse on
+    //     Paused -> Menu still delivers mouseLeftPressed + mouseLeftReleased.
+    {
+        const CanvasPoint yesBtn = vp720.virtualToClient(258.0f, 282.0f);
+        const std::int32_t yx = static_cast<std::int32_t>(std::lround(yesBtn.x));
+        const std::int32_t yy = static_cast<std::int32_t>(std::lround(yesBtn.y));
+        FieldTickInput ti{};
+
+        // Playing (LMB held) -> Paused -> Menu (LMB released on transition frame).
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Return to Menu and release held LMB on the same frame: trailing release suppressed.
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Re-enter Paused with a fresh click and release: must NOT be swallowed by stale latch.
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+
+        // Hold LMB in Paused (QuickQuitDialog "yes"), then release + fresh click pulse on Menu.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

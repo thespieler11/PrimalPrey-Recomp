@@ -471,8 +471,11 @@ public:
                     // (e.g. QuickQuitDialog "yes" overlaps MainMenu "trophy_room") must
                     // not leak the trailing mouseLeftReleased edge into MainMenu.
                     lastMenuInput_.mouseLeftReleased = false;
+                    suppressMenuMouseRelease_ = false;
                 } else if (lastMenuInput_.mouseLeftDown) {
                     suppressMenuMouseRelease_ = true;
+                } else {
+                    suppressMenuMouseRelease_ = false;
                 }
             } else if (suppressMenuMouseRelease_) {
                 if (lastMenuInput_.mouseLeftPressed ||
