@@ -917,6 +917,10 @@ public:
         cfg.enforceMandatoryFogWall = true;
         cfg.defaultFarClip = 128.0f;
         cfg.enableWeatherParticles = true;
+        cfg.recoilPitchKickRad = 0.14f;
+        cfg.recoilRollKickRad = 0.025f;
+        cfg.recoilBackOffsetMeters = 0.18f;
+        cfg.recoilRecoveryRate = 7.5f;
         pipeline_.configure(cfg);
         initialized_ = true;
         framesStepped_ = 0u;
