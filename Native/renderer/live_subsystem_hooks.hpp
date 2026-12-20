@@ -899,9 +899,59 @@ public:
                     ++viewmodelDrawsSubmitted_;
                 }
             }
-            if (!lastResult_.overlay.quads.empty() &&
-                SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, lastResult_.overlay))) {
-                ++overlayDrawsSubmitted_;
+            if (!lastResult_.overlay.quads.empty()) {
+                pp::hud::HudOverlayDrawList overlayToDraw = lastResult_.overlay;
+                // Add a subtle dark backing pill and 1px drop shadow behind top-left
+                // wind readout text so white glyphs stay legible over bright sky clouds.
+                const bool hasWindQuad = std::any_of(
+                    overlayToDraw.quads.begin(),
+                    overlayToDraw.quads.end(),
+                    [](const pp::hud::HudOverlayQuad& q) {
+                        return q.stem == "hud_wind" || q.label.rfind("WIND ", 0u) == 0u;
+                    });
+                if (hasWindQuad) {
+                    std::vector<pp::hud::HudOverlayQuad> augmented;
+                    augmented.reserve(overlayToDraw.quads.size() + 2u);
+                    const float invW = (vw > 0.0f) ? (2.0f / vw) : 0.0f;
+                    const float invH = (vh > 0.0f) ? (2.0f / vh) : 0.0f;
+                    for (const pp::hud::HudOverlayQuad& q : overlayToDraw.quads) {
+                        if (q.stem == "hud_wind" || q.label.rfind("WIND ", 0u) == 0u) {
+                            const float padX = 6.0f;
+                            const float padY = 3.0f;
+                            pp::hud::HudOverlayQuad pill{};
+                            pill.x = q.x - padX;
+                            pill.y = q.y - padY;
+                            pill.width = q.width + padX * 2.0f;
+                            pill.height = q.height + padY * 2.0f;
+                            pill.ndcMinX = pill.x * invW - 1.0f;
+                            pill.ndcMaxX = (pill.x + pill.width) * invW - 1.0f;
+                            pill.ndcMaxY = 1.0f - pill.y * invH;
+                            pill.ndcMinY = 1.0f - (pill.y + pill.height) * invH;
+                            pill.layer = q.layer;
+                            pill.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                            pill.category = pp::hud::HudOverlayCategory::Other;
+                            pill.color = pp::hud::HudOverlayColor{0.0f, 0.0f, 0.0f, 0.50f};
+                            pill.spriteTint = pill.color;
+                            augmented.push_back(std::move(pill));
+
+                            pp::hud::HudOverlayQuad shadow = q;
+                            shadow.x += 1.0f;
+                            shadow.y += 1.0f;
+                            shadow.ndcMinX += invW;
+                            shadow.ndcMaxX += invW;
+                            shadow.ndcMinY -= invH;
+                            shadow.ndcMaxY -= invH;
+                            shadow.color = pp::hud::HudOverlayColor{0.0f, 0.0f, 0.0f, 0.85f};
+                            shadow.spriteTint = shadow.color;
+                            augmented.push_back(std::move(shadow));
+                        }
+                        augmented.push_back(q);
+                    }
+                    overlayToDraw.quads = std::move(augmented);
+                }
+                if (SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, overlayToDraw))) {
+                    ++overlayDrawsSubmitted_;
+                }
             }
         }
 #else
