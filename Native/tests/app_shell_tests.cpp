@@ -35495,6 +35495,51 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(nx, ny));
     }
 
+    // 23. Returning Paused -> Menu (e.g. clicking QuickQuitDialog "yes" which
+    //     overlaps MainMenu "trophy_room") must suppress trailing LMB release /
+    //     key edges on the transition frame so MainMenu does not trigger them.
+    {
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        ctx.focused = true;
+        hooks.setPaused(true);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        const CanvasPoint yesBtn = vp720.virtualToClient(258.0f, 282.0f);
+        const std::int32_t yx = static_cast<std::int32_t>(std::lround(yesBtn.x));
+        const std::int32_t yy = static_cast<std::int32_t>(std::lround(yesBtn.y));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        const ScreenButtonRect* yesHit = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+        CHECK(yesHit != nullptr && yesHit->name == "yes");
+        const ScreenButtonRect* overlapMain = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(overlapMain != nullptr && overlapMain->name == "trophy_room");
+
+        // External transition Paused -> Menu with trailing LMB release on same frame.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+
+        // Fresh click on MainMenu works normally on subsequent frame.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

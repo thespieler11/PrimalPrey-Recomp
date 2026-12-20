@@ -442,6 +442,7 @@ public:
             !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftRelease();
         const std::uint64_t sameFrameKeyPressMask =
             !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyPressMask() : 0ULL;
+        const bool wasMenuMouseLeftHeld = prevMenuMouseLeft_;
         updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress,
                                 sameFrameLeftRelease, sameFrameKeyPressMask);
 
@@ -455,6 +456,14 @@ public:
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
+            } else if (prevPhase == GameLoopPhase::Paused &&
+                       wasMenuMouseLeftHeld &&
+                       !lastMenuInput_.mouseLeftDown &&
+                       !lastMenuInput_.mouseLeftPressed) {
+                // Returning Paused -> Menu while releasing a held pause-dialog click
+                // (e.g. QuickQuitDialog "yes" overlaps MainMenu "trophy_room") must
+                // not leak the trailing mouseLeftReleased edge into MainMenu.
+                lastMenuInput_.mouseLeftReleased = false;
             }
             suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
