@@ -2486,28 +2486,62 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
     emitAuthShell640(dl, t, "options_screen:Options_bg", "OPTIONS", 152.0f, 296.0f);
 
     const auto items = buildNavItemsForCurrentView();
-    const float rowStep = items.empty() ? 22.0f : std::min(22.0f, 232.0f / static_cast<float>(items.size()));
+    std::size_t rowCount = 0u;
+    for (const auto& item : items) {
+        if (item.id != "apply_settings" && item.id != "apply" && item.id != "save_settings" &&
+            item.id != "back" && item.id != "cancel") {
+            ++rowCount;
+        }
+    }
+    const float rowStep = rowCount == 0u
+        ? 20.0f
+        : std::min(20.0f, 232.0f / static_cast<float>(rowCount));
+    std::size_t visualRow = 0u;
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        const float ry = 178.0f + static_cast<float>(i) * rowStep;
         const bool isSlider = (items[i].id == "fov_slider" ||
                                items[i].id == "volume_slider" ||
                                items[i].id == "sensitivity_slider");
-        if (items[i].id == "apply" || items[i].id == "save_settings") {
+        if (items[i].id == "apply_settings" || items[i].id == "apply" || items[i].id == "save_settings") {
             pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, "APPLY", items[i].id, idx, focused, hovered, items[i].enabled);
         } else if (items[i].id == "back" || items[i].id == "cancel") {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", items[i].id, idx, focused, hovered, items[i].enabled);
         } else {
+            const float ry = 178.0f + static_cast<float>(visualRow++) * rowStep;
             if (focused || hovered) {
-                pushAuthImage(dl, t, 48.0f, ry + 2.0f, 245.0f, 11.0f, "options_screen:Keys_focused", items[i].id, idx);
+                pushAuthImage(dl, t, 48.0f, ry + 3.0f, 245.0f, 11.0f, "options_screen:Keys_focused", items[i].id, idx);
             }
-            pushAuthText(dl, t, 52.0f, ry, 520.0f, rowStep,
+            pushAuthText(dl, t, 52.0f, ry, isSlider ? 260.0f : 520.0f, rowStep,
                          buildSettingsRowText(items[i].id), "font:f_11",
                          focused ? UiColor{255, 240, 175, 255} : UiColor{230, 232, 220, 255},
                          false, true, items[i].id, idx, 11.0f);
-            pushHitRegion(dl, rect640(t, 48.0f, ry, 520.0f, rowStep), items[i].id, idx, items[i].enabled, isSlider);
+            if (isSlider) {
+                float frac = 0.0f;
+                if (items[i].id == "fov_slider") {
+                    frac = clampFloat((static_cast<float>(workingSettings_.fov) - 60.0f) / 60.0f, 0.0f, 1.0f);
+                } else if (items[i].id == "volume_slider") {
+                    frac = clampFloat(static_cast<float>(workingSettings_.masterVolume) / 100.0f, 0.0f, 1.0f);
+                } else if (items[i].id == "sensitivity_slider") {
+                    frac = clampFloat((static_cast<float>(workingSettings_.mouseSensitivity) - 20.0f) / 280.0f, 0.0f, 1.0f);
+                }
+                UiDrawPrimitive sb;
+                sb.kind = UiPrimitiveKind::SliderBar;
+                sb.rect = rect640(t, 320.0f, ry + 4.0f, 240.0f, std::max(8.0f, rowStep - 8.0f));
+                sb.color = focused ? UiColor{230, 196, 98, 255} : UiColor{140, 185, 110, 255};
+                sb.borderColor = UiColor{185, 180, 155, 230};
+                sb.progress = frac;
+                sb.focused = focused;
+                sb.hovered = hovered;
+                sb.disabled = !items[i].enabled;
+                sb.itemId = items[i].id;
+                sb.itemIndex = idx;
+                dl.primitives.push_back(std::move(sb));
+                pushHitRegion(dl, rect640(t, 320.0f, ry, 240.0f, rowStep), items[i].id, idx, items[i].enabled, true);
+            } else {
+                pushHitRegion(dl, rect640(t, 48.0f, ry, 520.0f, rowStep), items[i].id, idx, items[i].enabled, false);
+            }
         }
         if (focused) {
             dl.activeTooltip = buildSettingsRowTooltip(items[i].id);

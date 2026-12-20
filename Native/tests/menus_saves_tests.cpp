@@ -21295,6 +21295,24 @@ void testNoOverlappingButtonHitRegions() {
     assertAllViewports("PauseMenu");
     pp::require(live.openSettings(), "openSettings failed");
     assertAllViewports("Settings");
+    {
+        const UiDrawList sDl = live.buildDrawList(640.0f, 480.0f);
+        const UiHitRegion* applyHit = sDl.findHitById("apply_settings");
+        const UiHitRegion* backHit = sDl.findHitById("back");
+        pp::require(applyHit != nullptr && backHit != nullptr,
+                    "Settings must emit apply_settings and back hit regions");
+        pp::require(std::fabs(applyHit->rect.y - backHit->rect.y) < 1.0f &&
+                        applyHit->rect.x > backHit->rect.x + 200.0f,
+                    "Settings apply_settings must align on bottom-right rail opposite back");
+        int sliderBars = 0;
+        for (const auto& p : sDl.primitives) {
+            if (p.kind == UiPrimitiveKind::SliderBar) {
+                ++sliderBars;
+            }
+        }
+        pp::require(sliderBars == 3,
+                    "Settings must emit 3 SliderBar primitives (fov, volume, sensitivity)");
+    }
     pp::require(live.closeSettings(false), "closeSettings failed");
     pp::require(live.returnToMainMenu(), "returnToMainMenu failed");
     pp::require(live.openTrophyRoom(), "openTrophyRoom failed");
