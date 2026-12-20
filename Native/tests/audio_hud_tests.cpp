@@ -17559,6 +17559,699 @@ void testAudioHudGameLoopHook() {
                                             check(SUCCEEDED(hrT1) && SUCCEEDED(hrT2) &&
                                                       timeTickDelta > 20u && areaChg > 40u && equipChg > 15u,
                                                   "hud_time tick, hud_area_limits, and equipment text render authentic pixels at 1024x768");
+
+                                            // Verify alpha-mask transparency preservation on Clint's 24bpp Topaz PNGs at 1024x768:
+                                            // each sprite must BOTH draw authentic ink pixels AND preserve transparent background pixels
+                                            // matching the known (32, 64, 96) clear color (no opaque rectangular boxes over the 3D scene).
+                                            auto checkSpriteAlpha = [&](const char* stem,
+                                                                        std::uint32_t& outChanged,
+                                                                        std::uint32_t& outPreserved) -> HRESULT {
+                                                outChanged = 0u;
+                                                outPreserved = 0u;
+                                                pp::hud::HudOverlayDrawList singleDl{};
+                                                pp::hud::HudOverlayQuad q{};
+                                                q.category = pp::hud::HudOverlayCategory::Reticle;
+                                                q.stem = stem;
+                                                q.ndcMinX = -0.25f;
+                                                q.ndcMaxX = 0.25f;
+                                                q.ndcMinY = -0.25f;
+                                                q.ndcMaxY = 0.25f;
+                                                q.uvMinX = 0.0f;
+                                                q.uvMinY = 0.0f;
+                                                q.uvMaxX = 1.0f;
+                                                q.uvMaxY = 1.0f;
+                                                q.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                                singleDl.quads.push_back(q);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, singleDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapA{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapA))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapA.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapA.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            } else {
+                                                                ++outPreserved;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t xgChg = 0u, xgPre = 0u;
+                                            std::uint32_t xrChg = 0u, xrPre = 0u;
+                                            std::uint32_t tsChg = 0u, tsPre = 0u;
+                                            std::uint32_t tbChg = 0u, tbPre = 0u;
+                                            std::uint32_t tmChg = 0u, tmPre = 0u;
+                                            std::uint32_t hcChg = 0u, hcPre = 0u;
+                                            std::uint32_t bfChg = 0u, bfPre = 0u;
+                                            std::uint32_t beChg = 0u, bePre = 0u;
+                                            std::uint32_t buChg = 0u, buPre = 0u;
+                                            std::uint32_t bsfChg = 0u, bsfPre = 0u;
+                                            std::uint32_t bseChg = 0u, bsePre = 0u;
+                                            std::uint32_t bsuChg = 0u, bsuPre = 0u;
+                                            const HRESULT hrXg = checkSpriteAlpha("crosshair_green", xgChg, xgPre);
+                                            const HRESULT hrXr = checkSpriteAlpha("crosshair_red", xrChg, xrPre);
+                                            const HRESULT hrTs = checkSpriteAlpha("tsu", tsChg, tsPre);
+                                            const HRESULT hrTb = checkSpriteAlpha("tsu_beam", tbChg, tbPre);
+                                            const HRESULT hrTm = checkSpriteAlpha("tsu_map", tmChg, tmPre);
+                                            const HRESULT hrHc = checkSpriteAlpha("hud_compass", hcChg, hcPre);
+                                            const HRESULT hrBf = checkSpriteAlpha("hud_bar_full", bfChg, bfPre);
+                                            const HRESULT hrBe = checkSpriteAlpha("hud_bar_empty", beChg, bePre);
+                                            const HRESULT hrBu = checkSpriteAlpha("hud_bar_unavailable", buChg, buPre);
+                                            const HRESULT hrBsf = checkSpriteAlpha("hud_bar_solid_full", bsfChg, bsfPre);
+                                            const HRESULT hrBse = checkSpriteAlpha("hud_bar_solid_empty", bseChg, bsePre);
+                                            const HRESULT hrBsu = checkSpriteAlpha("hud_bar_solid_unavailable", bsuChg, bsuPre);
+                                            std::cout << "TOPAZ_ALPHA_PRESERVE_1024_PIXEL_CHECK"
+                                                      << " xhairGreen=(" << xgChg << "," << xgPre << ")"
+                                                      << " xhairRed=(" << xrChg << "," << xrPre << ")"
+                                                      << " tsu=(" << tsChg << "," << tsPre << ")"
+                                                      << " tsuBeam=(" << tbChg << "," << tbPre << ")"
+                                                      << " tsuMap=(" << tmChg << "," << tmPre << ")"
+                                                      << " compass=(" << hcChg << "," << hcPre << ")"
+                                                      << " barFull=(" << bfChg << "," << bfPre << ")"
+                                                      << " barEmpty=(" << beChg << "," << bePre << ")"
+                                                      << " barUnavail=(" << buChg << "," << buPre << ")"
+                                                      << " barSolidFull=(" << bsfChg << "," << bsfPre << ")"
+                                                      << " barSolidEmpty=(" << bseChg << "," << bsePre << ")"
+                                                      << " barSolidUnavail=(" << bsuChg << "," << bsuPre << ")\n";
+                                            check(SUCCEEDED(hrXg) && SUCCEEDED(hrXr) && SUCCEEDED(hrTs) &&
+                                                      SUCCEEDED(hrTb) && SUCCEEDED(hrTm) &&
+                                                      SUCCEEDED(hrHc) && SUCCEEDED(hrBf) && SUCCEEDED(hrBe) &&
+                                                      SUCCEEDED(hrBu) && SUCCEEDED(hrBsf) && SUCCEEDED(hrBse) &&
+                                                      SUCCEEDED(hrBsu) &&
+                                                      xgChg > 100u && xgPre > 1000u &&
+                                                      xrChg > 100u && xrPre > 1000u &&
+                                                      tsChg > 1000u && tbChg > 1000u && tmChg > 1000u &&
+                                                      hcChg > 500u && hcPre > 1000u &&
+                                                      bfChg > 500u && bfPre > 1000u &&
+                                                      beChg > 500u && bePre > 1000u &&
+                                                      buChg > 500u && buPre > 1000u &&
+                                                      bsfChg > 500u && bsfPre > 1000u &&
+                                                      bseChg > 500u && bsePre > 1000u &&
+                                                      bsuChg > 500u && bsuPre > 1000u,
+                                                  "All 12 Topaz HUD sprites render ink AND alpha-masked sprites preserve transparent background pixels at 1024x768");
+
+                                            // Verify tsu_beam with its actual Additive blend mode preserves dark background pixels
+                                            // while illuminating beam ink, and verify authentic hud_icon_* STX sprites render ink
+                                            // AND preserve transparent background pixels at 1024x768.
+                                            auto checkSpriteAlphaMode = [&](const char* stem,
+                                                                            pp::hud::CrosshairBlendMode mode,
+                                                                            std::uint32_t& outChanged,
+                                                                            std::uint32_t& outPreserved) -> HRESULT {
+                                                outChanged = 0u;
+                                                outPreserved = 0u;
+                                                pp::hud::HudOverlayDrawList singleDl{};
+                                                pp::hud::HudOverlayQuad q{};
+                                                q.category = pp::hud::HudOverlayCategory::Reticle;
+                                                q.stem = stem;
+                                                q.ndcMinX = -0.25f;
+                                                q.ndcMaxX = 0.25f;
+                                                q.ndcMinY = -0.25f;
+                                                q.ndcMaxY = 0.25f;
+                                                q.uvMinX = 0.0f;
+                                                q.uvMinY = 0.0f;
+                                                q.uvMaxX = 1.0f;
+                                                q.uvMaxY = 1.0f;
+                                                q.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.blendMode = mode;
+                                                singleDl.quads.push_back(q);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, singleDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapA{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapA))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapA.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapA.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            } else {
+                                                                ++outPreserved;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t beamAddChg = 0u, beamAddPre = 0u;
+                                            const HRESULT hrBeamAdd = checkSpriteAlphaMode(
+                                                "tsu_beam", pp::hud::CrosshairBlendMode::Additive, beamAddChg, beamAddPre);
+
+                                            const char* kHudIcons[] = {
+                                                "hud_icon_0", "hud_icon_1", "hud_icon_2", "hud_icon_3", "hud_icon_4",
+                                                "hud_icon_5", "hud_icon_6", "hud_icon_7", "hud_icon_8", "hud_icon_9",
+                                                "hud_icon_back", "hud_icon_battery", "hud_icon_bullet",
+                                                "hud_icon_health", "hud_icon_shell", "hud_icon_tranq"
+                                            };
+                                            bool allIconsOk = true;
+                                            std::uint32_t minIconChg = 0xFFFFFFFFu;
+                                            std::uint32_t minIconPre = 0xFFFFFFFFu;
+                                            std::cout << "HUD_ICON_AND_BEAM_ALPHA_1024_PIXEL_CHECK tsuBeamAdd=("
+                                                      << beamAddChg << "," << beamAddPre << ")";
+                                            for (const char* iconStem : kHudIcons) {
+                                                std::uint32_t iChg = 0u, iPre = 0u;
+                                                const HRESULT hrI = checkSpriteAlphaMode(
+                                                    iconStem, pp::hud::CrosshairBlendMode::AlphaBlend, iChg, iPre);
+                                                std::cout << " " << iconStem << "=(" << iChg << "," << iPre << ")";
+                                                const bool isSolidBackdrop = (std::string_view(iconStem) == "hud_icon_back");
+                                                if (isSolidBackdrop) {
+                                                    if (FAILED(hrI) || iChg < 1000u) {
+                                                        allIconsOk = false;
+                                                    }
+                                                } else {
+                                                    minIconChg = std::min(minIconChg, iChg);
+                                                    minIconPre = std::min(minIconPre, iPre);
+                                                    if (FAILED(hrI) || iChg < 100u || iPre < 1000u) {
+                                                        allIconsOk = false;
+                                                    }
+                                                }
+                                            }
+                                            std::cout << "\n";
+                                            check(SUCCEEDED(hrBeamAdd) && beamAddChg > 100u && beamAddPre > 1000u && allIconsOk,
+                                                  "tsu_beam (Additive) preserves dark background, hud_icon_back draws solid backdrop, and 15 hud_icon_* STX sprites render ink + preserve transparent background at 1024x768");
+
+                                            // Verify authentic equipment optics JPEGs, radar blips, and wrapped
+                                            // hud_compass UV scrolling render authentic ink pixels at 1024x768.
+                                            auto checkSpriteUvPixels = [&](const char* stem,
+                                                                           float u0,
+                                                                           float u1,
+                                                                           pp::hud::CrosshairBlendMode mode,
+                                                                           std::uint32_t& outChanged,
+                                                                           std::uint32_t& outPreserved) -> HRESULT {
+                                                outChanged = 0u;
+                                                outPreserved = 0u;
+                                                pp::hud::HudOverlayDrawList singleDl{};
+                                                pp::hud::HudOverlayQuad q{};
+                                                q.category = pp::hud::HudOverlayCategory::Reticle;
+                                                q.stem = stem;
+                                                q.ndcMinX = -0.25f;
+                                                q.ndcMaxX = 0.25f;
+                                                q.ndcMinY = -0.25f;
+                                                q.ndcMaxY = 0.25f;
+                                                q.uvMinX = u0;
+                                                q.uvMinY = 0.0f;
+                                                q.uvMaxX = u1;
+                                                q.uvMaxY = 1.0f;
+                                                q.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.blendMode = mode;
+                                                singleDl.quads.push_back(q);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, singleDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapE{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapE))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapE.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapE.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            } else {
+                                                                ++outPreserved;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            const char* kEquipStems[] = {
+                                                "scope", "binoculars", "night_vision", "thermal_optics",
+                                                "tsu_blip_player", "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item"
+                                            };
+                                            bool equipOk = true;
+                                            std::cout << "EQUIPMENT_OPTICS_BLIPS_COMPASS_WRAP_1024_PIXEL_CHECK";
+                                            for (const char* eqStem : kEquipStems) {
+                                                std::uint32_t eChg = 0u, ePre = 0u;
+                                                const HRESULT hrE = checkSpriteUvPixels(
+                                                    eqStem, 0.0f, 1.0f, pp::hud::CrosshairBlendMode::AlphaBlend, eChg, ePre);
+                                                std::cout << " " << eqStem << "=(" << eChg << "," << ePre << ")";
+                                                if (FAILED(hrE) || eChg < 500u) {
+                                                    equipOk = false;
+                                                }
+                                            }
+                                            std::uint32_t compWrapChg = 0u, compWrapPre = 0u;
+                                            const HRESULT hrCompWrap = checkSpriteUvPixels(
+                                                "hud_compass", 0.85f, 1.15f, pp::hud::CrosshairBlendMode::AlphaBlend,
+                                                compWrapChg, compWrapPre);
+                                            std::cout << " hud_compass_wrap=(" << compWrapChg << "," << compWrapPre << ")\n";
+                                            check(equipOk && SUCCEEDED(hrCompWrap) && compWrapChg > 500u && compWrapPre > 1000u,
+                                                  "Authentic optics/blip textures and wrapped hud_compass scrolling render ink pixels at 1024x768");
+
+                                            // Verify authentic Interface/fonts TGA font renders glyph ink pixels
+                                            // with no dark pill backdrop (margin and gaps stay at background RGB).
+                                            pp::hud::HudOverlayDrawList fontDl{};
+                                            pp::hud::HudOverlayQuad tq{};
+                                            tq.category = pp::hud::HudOverlayCategory::HudText;
+                                            tq.label = "02:05";
+                                            tq.ndcMinX = -0.15f;
+                                            tq.ndcMaxX = 0.15f;
+                                            tq.ndcMinY = -0.05f;
+                                            tq.ndcMaxY = 0.05f;
+                                            tq.color = {1.0f, 1.0f, 0.9f, 1.0f};
+                                            tq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                            fontDl.quads.push_back(tq);
+                                            warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                            const HRESULT hrFont = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, fontDl);
+                                            std::uint32_t fontChg = 0u, fontPre = 0u, marginChg = 0u;
+                                            if (SUCCEEDED(hrFont)) {
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapF{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapF))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapF.pData);
+                                                    // Quad NDC [-0.15, 0.15] x [-0.05, 0.05] -> [435..589] x [365..403]
+                                                    for (std::uint32_t y = 365u; y < 403u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapF.RowPitch;
+                                                        for (std::uint32_t x = 435u; x < 589u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++fontChg;
+                                                            } else {
+                                                                ++fontPre;
+                                                            }
+                                                        }
+                                                    }
+                                                    // 4px margin above quad (y=360..363) must remain completely untouched (no dark pill).
+                                                    for (std::uint32_t y = 360u; y < 363u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapF.RowPitch;
+                                                        for (std::uint32_t x = 435u; x < 589u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++marginChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                            }
+                                            std::cout << "AUTHENTIC_TGA_FONT_NO_PILL_1024_PIXEL_CHECK"
+                                                      << " font=" << cleanHook.overlay().loadedFontName()
+                                                      << " glyphQuads=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                                      << " inkChanged=" << fontChg
+                                                      << " bgPreserved=" << fontPre
+                                                      << " marginChanged=" << marginChg << "\n";
+                                            check(SUCCEEDED(hrFont) &&
+                                                      !cleanHook.overlay().loadedFontName().empty() &&
+                                                      cleanHook.overlay().lastTextGlyphQuadCount() == 5u &&
+                                                      fontChg > 100u && fontPre > 1000u && marginChg == 0u,
+                                                  "Authentic Interface/fonts TGA font renders 5 glyph quads with ink, preserved background, and zero dark-pill margin bleed at 1024x768");
+
+                                            // Verify authentic crosshair variants: green/red have alpha-masked
+                                            // transparent backgrounds; crosshair_black is an opaque RGB mask
+                                            // texture (used with Modulate2X/Multiply blend in crosshair.sss).
+                                            const char* kCrosshairStems[] = {
+                                                "crosshair_green", "crosshair_red", "crosshair_black"
+                                            };
+                                            bool crosshairsOk = true;
+                                            std::cout << "CROSSHAIR_VARIANTS_1024_PIXEL_CHECK";
+                                            for (const char* chStem : kCrosshairStems) {
+                                                std::uint32_t cChg = 0u, cPre = 0u;
+                                                const HRESULT hrC = checkSpriteUvPixels(
+                                                    chStem, 0.0f, 1.0f, pp::hud::CrosshairBlendMode::AlphaBlend, cChg, cPre);
+                                                std::cout << " " << chStem << "=(" << cChg << "," << cPre << ")";
+                                                const bool isOpaqueMask = (std::string_view(chStem) == "crosshair_black");
+                                                if (FAILED(hrC) || cChg < 100u || (!isOpaqueMask && cPre < 1000u)) {
+                                                    crosshairsOk = false;
+                                                }
+                                            }
+                                            std::cout << "\n";
+                                            check(crosshairsOk,
+                                                  "Authentic crosshair_green/red preserve transparent background and crosshair_black renders opaque RGB mask at 1024x768");
+
+                                            // Verify multi-line callbox text renders authentic Interface/fonts TGA
+                                            // glyphs on both top and bottom lines with zero dark-pill margin bleed.
+                                            pp::hud::HudOverlayDrawList cbFontDl{};
+                                            pp::hud::HudOverlayQuad cbTq{};
+                                            cbTq.category = pp::hud::HudOverlayCategory::HudText;
+                                            cbTq.label = "WOUND:\nUTAHRAPTOR";
+                                            cbTq.ndcMinX = -0.30f;
+                                            cbTq.ndcMaxX = 0.30f;
+                                            cbTq.ndcMinY = -0.10f;
+                                            cbTq.ndcMaxY = 0.10f;
+                                            cbTq.color = {1.0f, 0.9f, 0.5f, 1.0f};
+                                            cbTq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                            cbFontDl.quads.push_back(cbTq);
+                                            warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                            const HRESULT hrCbFont = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, cbFontDl);
+                                            std::uint32_t cbTopChg = 0u, cbBotChg = 0u, cbMarginChg = 0u;
+                                            if (SUCCEEDED(hrCbFont)) {
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapCb{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapCb))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapCb.pData);
+                                                    // Quad NDC [-0.30, 0.30] x [-0.10, 0.10] -> [358..665] x [345..422], midY=384
+                                                    for (std::uint32_t y = 345u; y < 384u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapCb.RowPitch;
+                                                        for (std::uint32_t x = 358u; x < 665u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++cbTopChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    for (std::uint32_t y = 384u; y < 422u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapCb.RowPitch;
+                                                        for (std::uint32_t x = 358u; x < 665u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++cbBotChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    // 4px margin above quad (y=340..343) must remain untouched (no dark pill).
+                                                    for (std::uint32_t y = 340u; y < 343u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapCb.RowPitch;
+                                                        for (std::uint32_t x = 358u; x < 665u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++cbMarginChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                            }
+                                            std::cout << "MULTILINE_CALLBOX_TGA_FONT_1024_PIXEL_CHECK"
+                                                      << " glyphQuads=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                                      << " topRowChanged=" << cbTopChg
+                                                      << " bottomRowChanged=" << cbBotChg
+                                                      << " marginChanged=" << cbMarginChg << "\n";
+                                            check(SUCCEEDED(hrCbFont) &&
+                                                      cleanHook.overlay().lastTextGlyphQuadCount() == 16u &&
+                                                      cbTopChg > 100u && cbBotChg > 100u && cbMarginChg == 0u,
+                                                  "Multi-line callbox text renders authentic TGA glyphs on both rows with zero dark-pill margin bleed at 1024x768");
+
+                                            // Verify HurtFlash and NightVision screen tint washes blend cleanly
+                                            // across the viewport without wiping out the underlying scene.
+                                            auto checkWashPixels = [&](pp::hud::HudOverlayCategory cat,
+                                                                       const pp::hud::HudOverlayColor& col,
+                                                                       std::uint32_t& outChanged,
+                                                                       bool& outBlended) -> HRESULT {
+                                                outChanged = 0u;
+                                                outBlended = false;
+                                                pp::hud::HudOverlayDrawList wDl{};
+                                                pp::hud::HudOverlayQuad wq{};
+                                                wq.category = cat;
+                                                wq.ndcMinX = -1.0f;
+                                                wq.ndcMaxX = 1.0f;
+                                                wq.ndcMinY = -1.0f;
+                                                wq.ndcMaxY = 1.0f;
+                                                wq.color = col;
+                                                wq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                                wDl.quads.push_back(wq);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, wDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapW{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapW))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapW.pData);
+                                                    // Sample center pixel to verify partial blend (neither pure bg nor pure wash).
+                                                    const std::uint8_t* mid = srcBytes + 384u * mapW.RowPitch + 512u * 4u;
+                                                    const int mr = mid[0], mg = mid[1], mb = mid[2];
+                                                    const int wr = static_cast<int>(std::lround(col.r * 255.0f));
+                                                    const int wg = static_cast<int>(std::lround(col.g * 255.0f));
+                                                    const int wb = static_cast<int>(std::lround(col.b * 255.0f));
+                                                    const bool diffFromBg = (std::abs(mr - 32) > 4 || std::abs(mg - 64) > 4 || std::abs(mb - 96) > 4);
+                                                    const bool diffFromSolid = (std::abs(mr - wr) > 4 || std::abs(mg - wg) > 4 || std::abs(mb - wb) > 4);
+                                                    outBlended = diffFromBg && diffFromSolid;
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 16u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapW.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 16u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t hurtChg = 0u, nvgWashChg = 0u;
+                                            bool hurtBlend = false, nvgWashBlend = false;
+                                            const HRESULT hrHurt = checkWashPixels(
+                                                pp::hud::HudOverlayCategory::HurtFlash, {0.9f, 0.1f, 0.1f, 0.45f},
+                                                hurtChg, hurtBlend);
+                                            const HRESULT hrNvgWash = checkWashPixels(
+                                                pp::hud::HudOverlayCategory::NightVision, {0.1f, 0.85f, 0.2f, 0.35f},
+                                                nvgWashChg, nvgWashBlend);
+                                            std::cout << "SCREEN_WASH_1024_PIXEL_CHECK"
+                                                      << " hurt=(" << hurtChg << "," << (hurtBlend ? 1 : 0) << ")"
+                                                      << " nvg=(" << nvgWashChg << "," << (nvgWashBlend ? 1 : 0) << ")\n";
+                                            check(SUCCEEDED(hrHurt) && SUCCEEDED(hrNvgWash) &&
+                                                      hurtChg == 3072u && hurtBlend &&
+                                                      nvgWashChg == 3072u && nvgWashBlend,
+                                                  "HurtFlash and NightVision washes blend across 1024x768 without wiping out scene RGB");
+
+                                            // Verify missing/unknown HUD sprite stems are skipped with zero pixels
+                                            // changed (never drawing fake white placeholder squares).
+                                            pp::hud::HudOverlayDrawList missDl{};
+                                            pp::hud::HudOverlayQuad mq{};
+                                            mq.category = pp::hud::HudOverlayCategory::Reticle;
+                                            mq.stem = "nonexistent_hud_sprite_xyz";
+                                            mq.ndcMinX = -0.25f;
+                                            mq.ndcMaxX = 0.25f;
+                                            mq.ndcMinY = -0.25f;
+                                            mq.ndcMaxY = 0.25f;
+                                            mq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                            mq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                            mq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                            missDl.quads.push_back(mq);
+                                            warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                            const HRESULT hrMiss = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, missDl);
+                                            std::uint32_t missChg = 0u;
+                                            if (SUCCEEDED(hrMiss)) {
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapM{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapM))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapM.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapM.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++missChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                            }
+                                            std::cout << "MISSING_SPRITE_SKIP_1024_PIXEL_CHECK"
+                                                      << " skipped=" << cleanHook.overlay().lastSkippedQuadCount()
+                                                      << " changed=" << missChg << "\n";
+                                            check(SUCCEEDED(hrMiss) &&
+                                                      cleanHook.overlay().lastSkippedQuadCount() == 1u &&
+                                                      missChg == 0u,
+                                                  "Unknown HUD sprite stem is skipped with zero pixels changed (no white placeholder square) at 1024x768");
+
+                                            // Verify Optics quads for scope and binoculars substitute the centered
+                                            // crosshair_green reticle at 1024x768 while keeping viewport corners intact.
+                                            auto checkOpticsSub = [&](const char* stem,
+                                                                      std::uint32_t& outCenterChg,
+                                                                      bool& outCornersIntact) -> HRESULT {
+                                                outCenterChg = 0u;
+                                                outCornersIntact = true;
+                                                pp::hud::HudOverlayDrawList oDl{};
+                                                pp::hud::HudOverlayQuad oq{};
+                                                oq.category = pp::hud::HudOverlayCategory::Optics;
+                                                oq.stem = stem;
+                                                oq.ndcMinX = -1.0f;
+                                                oq.ndcMaxX = 1.0f;
+                                                oq.ndcMinY = -1.0f;
+                                                oq.ndcMaxY = 1.0f;
+                                                oq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                oq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                oq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                                oDl.quads.push_back(oq);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, oDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapO{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapO))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapO.pData);
+                                                    const std::uint32_t corners[4][2] = {{16u, 16u}, {1008u, 16u}, {16u, 752u}, {1008u, 752u}};
+                                                    for (const auto& c : corners) {
+                                                        const std::uint8_t* p = srcBytes + static_cast<std::size_t>(c[1]) * mapO.RowPitch + static_cast<std::size_t>(c[0]) * 4u;
+                                                        if (std::abs(static_cast<int>(p[0]) - 32) > 4 ||
+                                                            std::abs(static_cast<int>(p[1]) - 64) > 4 ||
+                                                            std::abs(static_cast<int>(p[2]) - 96) > 4) {
+                                                            outCornersIntact = false;
+                                                        }
+                                                    }
+                                                    for (std::uint32_t y = 192u; y < 576u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapO.RowPitch;
+                                                        for (std::uint32_t x = 320u; x < 704u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outCenterChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t scopeSubChg = 0u, binocSubChg = 0u;
+                                            bool scopeCorners = false, binocCorners = false;
+                                            const HRESULT hrScopeSub = checkOpticsSub("scope", scopeSubChg, scopeCorners);
+                                            const HRESULT hrBinocSub = checkOpticsSub("binoculars", binocSubChg, binocCorners);
+                                            std::cout << "OPTICS_SUBSTITUTION_1024_PIXEL_CHECK"
+                                                      << " scope=(" << scopeSubChg << "," << (scopeCorners ? 1 : 0) << ")"
+                                                      << " binoculars=(" << binocSubChg << "," << (binocCorners ? 1 : 0) << ")\n";
+                                            check(SUCCEEDED(hrScopeSub) && SUCCEEDED(hrBinocSub) &&
+                                                      scopeSubChg > 100u && scopeCorners &&
+                                                      binocSubChg > 100u && binocCorners,
+                                                  "Optics scope and binoculars substitute centered crosshair_green keeping viewport corners intact at 1024x768");
+
+                                            // End-to-end full in-hunt frame through AudioHudGameLoopHook::onAfterStep
+                                            // -> onRenderOverlay at 1024x768 using authentic Home + Topaz assets.
+                                            {
+                                                cleanHook.onResize(1024u, 768u);
+                                                pp::FieldTickResult fullTick{};
+                                                fullTick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+                                                fullTick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+                                                fullTick.sim.playerHealth = 1800.0f;
+                                                fullTick.ammoInMagazine = 4u;
+                                                fullTick.magazineCapacity = 5u;
+                                                fullTick.reserveAmmo = 20u;
+
+                                                LiveAudioHudFrameInputs fullIn{};
+                                                fullIn.dtSec = 1.0 / 60.0;
+                                                fullIn.callboxActive = true;
+                                                fullIn.callboxText = "Raptor Call";
+                                                fullIn.windDirDeg = 45.0f;
+                                                fullIn.windSpeedMps = 3.0f;
+                                                fullIn.coverScentActive = true;
+                                                fullIn.coverScentRemaining = 0.75f;
+                                                cleanHook.setFrameInputs(fullIn);
+
+                                                pp::GameLoopFrameContext fullCtx{};
+                                                fullCtx.phase = pp::GameLoopPhase::Playing;
+                                                fullCtx.paused = false;
+                                                fullCtx.simStepsThisFrame = 1u;
+                                                fullCtx.simDtSeconds = 1.0 / 60.0;
+                                                fullCtx.rawDtSeconds = 1.0 / 60.0;
+                                                fullCtx.lastTick = &fullTick;
+                                                fullCtx.viewportWidth = 1024u;
+                                                fullCtx.viewportHeight = 768u;
+                                                fullCtx.d3dDevice = warpDevice.get();
+                                                fullCtx.rendererSubmitter = &submitter;
+                                                fullCtx.backBufferRtv = rtvS.get();
+
+                                                cleanHook.onAfterStep(fullCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(fullCtx);
+
+                                                std::uint32_t centerChg = 0u;
+                                                std::uint32_t compassChg = 0u;
+                                                std::uint32_t topLeftChg = 0u;
+                                                std::uint32_t topRightChg = 0u;
+                                                std::uint32_t botLeftChg = 0u;
+                                                std::uint32_t midRightChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapFull{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    auto countBox = [&](std::uint32_t x0, std::uint32_t y0,
+                                                                        std::uint32_t x1, std::uint32_t y1) -> std::uint32_t {
+                                                        std::uint32_t c = 0u;
+                                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                                            const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++c;
+                                                                }
+                                                            }
+                                                        }
+                                                        return c;
+                                                    };
+                                                    centerChg = countBox(448u, 320u, 576u, 448u);
+                                                    compassChg = countBox(360u, 0u, 664u, 112u);
+                                                    topLeftChg = countBox(0u, 0u, 220u, 220u);
+                                                    topRightChg = countBox(804u, 0u, 1024u, 220u);
+                                                    botLeftChg = countBox(0u, 650u, 260u, 768u);
+                                                    midRightChg = countBox(880u, 300u, 1000u, 460u);
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                const std::uint32_t radarCornerChg = std::max(topLeftChg, topRightChg);
+                                                std::cout << "FULL_IN_HUNT_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " font=" << cleanHook.overlay().loadedFontName()
+                                                          << " submitted=" << cleanHook.overlay().lastSubmittedQuadCount()
+                                                          << " glyphs=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                                          << " center=" << centerChg
+                                                          << " compass=" << compassChg
+                                                          << " radarCorner=" << radarCornerChg
+                                                          << " botLeft=" << botLeftChg
+                                                          << " midRightBg=" << midRightChg << "\n";
+                                                check(!cleanHook.overlay().loadedFontName().empty() &&
+                                                          cleanHook.overlay().lastTextGlyphQuadCount() > 0u &&
+                                                          centerChg >= 64u &&
+                                                          compassChg > 100u &&
+                                                          radarCornerChg > 1000u &&
+                                                          botLeftChg > 100u &&
+                                                          midRightChg == 0u,
+                                                      "Full in-hunt AudioHudGameLoopHook frame renders reticle, compass, TSU radar, bottom-left slot, and TGA text over preserved background at 1024x768");
+                                            }
                                         }
                                     }
                                 }
