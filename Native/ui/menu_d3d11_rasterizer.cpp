@@ -897,6 +897,85 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                                    kSolidU, kSolidV, kSolidU, kSolidV,
                                    p.color, false);
                 }
+            } else if (p.kind == UiPrimitiveKind::SliderBar) {
+                const float prog = std::isfinite(p.progress)
+                    ? std::max(0.0f, std::min(1.0f, p.progress))
+                    : 0.0f;
+                const auto appendSolid = [&](float sx, float sy, float sw, float sh, const UiColor& sc) {
+                    appendSpanQuad(atlasSrv_, samplerState_, sx, sy, sw, sh,
+                                   kSolidU, kSolidV, kSolidU, kSolidV, sc, false);
+                };
+                const auto appendBorder = [&](const UiRect& r, const UiColor& bc, float thickness) {
+                    if (bc.a == 0u || r.w <= 0.0f || r.h <= 0.0f || thickness <= 0.0f) {
+                        return;
+                    }
+                    const float bt = std::min({thickness, r.w * 0.5f, r.h * 0.5f});
+                    appendSolid(r.x, r.y, r.w, bt, bc);
+                    appendSolid(r.x, r.y + r.h - bt, r.w, bt, bc);
+                    appendSolid(r.x, r.y + bt, bt, r.h - 2.0f * bt, bc);
+                    appendSolid(r.x + r.w - bt, r.y + bt, bt, r.h - 2.0f * bt, bc);
+                };
+                const UiColor trackBg{18, 24, 28, 230};
+                appendSolid(p.rect.x, p.rect.y, p.rect.w, p.rect.h, trackBg);
+                const float fillW = p.rect.w * prog;
+                if (fillW > 0.0f) {
+                    appendSolid(p.rect.x, p.rect.y, fillW, p.rect.h, p.color);
+                }
+                const float thumbW = std::min(6.0f, std::max(3.0f, p.rect.h * 0.4f));
+                const float thumbX = std::max(
+                    p.rect.x,
+                    std::min(p.rect.x + p.rect.w - thumbW, p.rect.x + fillW - thumbW * 0.5f));
+                appendSolid(thumbX, p.rect.y - 2.0f, thumbW, p.rect.h + 4.0f,
+                            p.focused ? UiColor{255, 224, 130, 255} : UiColor{235, 240, 242, 255});
+                appendBorder(p.rect, p.borderColor, p.focused ? 2.0f : 1.0f);
+            } else if (p.kind == UiPrimitiveKind::Badge) {
+                const auto appendSolid = [&](float sx, float sy, float sw, float sh, const UiColor& sc) {
+                    appendSpanQuad(atlasSrv_, samplerState_, sx, sy, sw, sh,
+                                   kSolidU, kSolidV, kSolidU, kSolidV, sc, false);
+                };
+                appendSolid(p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
+                const UiColor fg = (p.borderColor.a > 0u) ? p.borderColor : UiColor{240, 244, 246, 255};
+                const float bt = std::min({1.0f, p.rect.w * 0.5f, p.rect.h * 0.5f});
+                if (bt > 0.0f) {
+                    appendSolid(p.rect.x, p.rect.y, p.rect.w, bt, fg);
+                    appendSolid(p.rect.x, p.rect.y + p.rect.h - bt, p.rect.w, bt, fg);
+                    appendSolid(p.rect.x, p.rect.y + bt, bt, p.rect.h - 2.0f * bt, fg);
+                    appendSolid(p.rect.x + p.rect.w - bt, p.rect.y + bt, bt, p.rect.h - 2.0f * bt, fg);
+                }
+                if (!p.text.empty()) {
+                    const AuthenticBitmapFont* font = assetCache_.getFont(
+                        p.fontAlias.empty() ? std::string_view("font:f_11") : std::string_view(p.fontAlias));
+                    if (font && font->valid()) {
+                        ID3D11ShaderResourceView* fontSrv = getOrLoadFontSrv(*font);
+                        if (fontSrv) {
+                            const float drawScale = std::max(0.25f, t.scale);
+                            const float textW = font->measureText(p.text, drawScale);
+                            const float fitScale = (p.rect.w > 4.0f && textW > p.rect.w - 2.0f)
+                                ? drawScale * ((p.rect.w - 2.0f) / textW)
+                                : drawScale;
+                            const float fittedW = font->measureText(p.text, fitScale);
+                            const float fittedH = font->lineHeight * fitScale;
+                            float cx = p.rect.x + std::max(0.0f, (p.rect.w - fittedW) * 0.5f);
+                            const float cy = p.rect.y + std::max(0.0f, (p.rect.h - fittedH) * 0.5f);
+                            for (unsigned char rawCh : p.text) {
+                                if (rawCh < 32u || rawCh > 127u) {
+                                    cx += font->spaceAdvance * fitScale;
+                                    continue;
+                                }
+                                const AuthenticGlyphMetrics& g = font->glyphs[rawCh - 32u];
+                                if (rawCh == ' ' || !g.valid) {
+                                    cx += (g.valid ? g.advance : font->spaceAdvance) * fitScale;
+                                    continue;
+                                }
+                                appendSpanQuad(fontSrv, linearSamplerState_,
+                                               cx, cy, g.width * fitScale, fittedH,
+                                               g.u0, g.v0, g.u1, g.v1,
+                                               fg, true);
+                                cx += g.advance * fitScale;
+                            }
+                        }
+                    }
+                }
             }
         }
     }

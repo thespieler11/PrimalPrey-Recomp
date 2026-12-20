@@ -20430,11 +20430,25 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
     pp::require(countDiffPixels(frameAfterHover, frameDinopedia) > 1000u,
                 "navigating to Dinopedia via mouse click must visibly change the screen");
 
-    // Frame E: opening Settings overlay changes pixels dramatically.
+    // Frame E: opening Settings overlay changes pixels dramatically, and clicking
+    // the FOV slider visually updates the rendered SliderBar track/fill/thumb.
     pp::require(live.openSettings(), "openSettings must succeed");
-    const auto frameSettings = renderToPixels(live.buildDrawList(kW, kH));
+    const UiDrawList settingsDlBefore = live.buildDrawList(kW, kH);
+    const auto frameSettings = renderToPixels(settingsDlBefore);
     pp::require(countDiffPixels(frameDinopedia, frameSettings) > 1000u,
                 "opening Settings overlay must visibly change the screen");
+    const UiHitRegion* fovHit = settingsDlBefore.findHitById("fov_slider");
+    pp::require(fovHit != nullptr && fovHit->isSlider && fovHit->enabled,
+                "Settings must expose clickable fov_slider hit region");
+    LiveMenuInputEvent clickFov{};
+    clickFov.hasMousePos = true;
+    clickFov.mouseClick = true;
+    clickFov.mouseX = fovHit->rect.x + fovHit->rect.w * 0.90f;
+    clickFov.mouseY = fovHit->rect.y + fovHit->rect.h * 0.50f;
+    (void)live.handleInput(clickFov, kW, kH);
+    const auto frameSettingsAfterFov = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameSettings, frameSettingsAfterFov) > 20u,
+                "clicking Settings fov_slider must visibly update rendered pixels");
 
     rasterizer.shutdown();
 
