@@ -43215,6 +43215,271 @@ static void testMenuPadPauseKillFocusAndFullEquipmentMissionFlow() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+static void testAuthenticMenuStateFlowPillarboxEdgesAndSettingsCursor() {
+    using namespace pp::app;
+
+    auto packPos = [](int x, int y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks appShell(cfg);
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    GameLoopConfig loopCfg{};
+    loopCfg.startInPlaying = false;
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    // 1. Exact 1280x720 pillarbox boundaries (offsetX=160, scaledWidth=960 -> inside [160, 1119]).
+    const CanvasViewport640x480 vp720 = appShell.canvasViewport();
+    CHECK(vp720.isPillarboxed());
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.01f);
+    CHECK(std::fabs(vp720.scale - 1.5f) < 0.01f);
+    for (const auto& sample : std::array<std::pair<int, bool>, 4>{{
+             {159, false}, {160, true}, {1119, true}, {1120, false}}}) {
+        appShell.routeWindowMessage(win32_msg::kMouseMove, 0u, packPos(sample.first, 360));
+        (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+        CHECK(appShell.lastMenuInput().cursorInsideCanvas == sample.second);
+        if (!sample.second) {
+            CHECK(appShell.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+        }
+    }
+
+    // 2. Stateful MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment -> Playing -> Paused -> MainMenu
+    //    driven solely by AppShellGameLoopHooks::lastMenuInput() + hitTestCursorOnScreen().
+    enum class DemoScreen { Main, Hunter, Mission, Equipment, Playing, Paused };
+    DemoScreen screen = DemoScreen::Main;
+    int selectedEpisode = 0;
+    int selectedTab = 0;
+    int mainFocus = 0;
+
+    auto stepDemo = [&]() {
+        (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+        const MenuInputSnapshot& mi = appShell.lastMenuInput();
+        switch (screen) {
+        case DemoScreen::Main:
+            if (mi.downPressed) mainFocus = (mainFocus + 1) % 5;
+            if (mi.upPressed) mainFocus = (mainFocus + 4) % 5;
+            if (mi.confirmPressed && mainFocus == 0) screen = DemoScreen::Mission;
+            if (mi.mouseLeftPressed && mi.cursorInsideCanvas) {
+                if (const ScreenButtonRect* b = appShell.hitTestCursorOnScreen(AuthenticScreen::MainMenu)) {
+                    if (b->id == 501) screen = DemoScreen::Hunter;
+                    if (b->id == 500) screen = DemoScreen::Mission;
+                }
+            }
+            break;
+        case DemoScreen::Hunter:
+            if (mi.cancelPressed) screen = DemoScreen::Main;
+            if (mi.mouseLeftPressed && mi.cursorInsideCanvas) {
+                if (const ScreenButtonRect* b = appShell.hitTestCursorOnScreen(AuthenticScreen::CreateHunter)) {
+                    if (b->id == 185) screen = DemoScreen::Main;
+                }
+            }
+            break;
+        case DemoScreen::Mission:
+            if (mi.rightPressed) selectedEpisode = (selectedEpisode + 1) % 4;
+            if (mi.leftPressed) selectedEpisode = (selectedEpisode + 3) % 4;
+            if (mi.cancelPressed) screen = DemoScreen::Main;
+            if (mi.confirmPressed) screen = DemoScreen::Equipment;
+            if (mi.mouseLeftPressed && mi.cursorInsideCanvas) {
+                if (const ScreenButtonRect* b = appShell.hitTestCursorOnScreen(AuthenticScreen::ChooseMission)) {
+                    if (b->id == 150) screen = DemoScreen::Equipment;
+                    if (b->id == 151) screen = DemoScreen::Main;
+                }
+            }
+            break;
+        case DemoScreen::Equipment:
+            if (mi.rightPressed) selectedTab = 1;
+            if (mi.leftPressed) selectedTab = 0;
+            if (mi.cancelPressed) screen = DemoScreen::Mission;
+            if (mi.mouseLeftPressed && mi.cursorInsideCanvas) {
+                if (const ScreenButtonRect* b = appShell.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment)) {
+                    if (b->id == 175) {
+                        screen = DemoScreen::Playing;
+                        stepper.setPhase(GameLoopPhase::Playing);
+                    } else if (b->id == 176) {
+                        screen = DemoScreen::Mission;
+                    }
+                }
+            }
+            break;
+        case DemoScreen::Playing:
+            if (appShell.consumePauseToggle() && appShell.paused()) {
+                screen = DemoScreen::Paused;
+                stepper.setPaused(true);
+            }
+            break;
+        case DemoScreen::Paused:
+            if (appShell.consumePauseToggle() && !appShell.paused()) {
+                CHECK(!mi.cancelPressed);
+                screen = DemoScreen::Playing;
+                stepper.setPaused(false);
+            } else if (mi.mouseLeftPressed && mi.cursorInsideCanvas) {
+                if (const ScreenButtonRect* b = appShell.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog)) {
+                    if (b->name == "yes") {
+                        screen = DemoScreen::Main;
+                        stepper.setPaused(false);
+                        stepper.setPhase(GameLoopPhase::Menu);
+                    }
+                }
+            }
+            break;
+        }
+    };
+
+    auto clickBtn = [&](AuthenticScreen scr, std::int32_t id) {
+        const ScreenButtonRect* btn = findButtonById(scr, id);
+        CHECK(btn != nullptr);
+        if (btn == nullptr) return;
+        const CanvasPoint pt = appShell.canvasViewport().virtualToClient(
+            btn->rect.x + btn->rect.w * 0.5f,
+            btn->rect.y + btn->rect.h * 0.5f);
+        const auto cx = static_cast<std::int32_t>(std::lround(pt.x));
+        const auto cy = static_cast<std::int32_t>(std::lround(pt.y));
+        appShell.routeWindowMessage(win32_msg::kMouseMove, 0u, packPos(cx, cy));
+        appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, packPos(cx, cy));
+        stepDemo();
+        appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, packPos(cx, cy));
+        stepDemo();
+    };
+    auto tapKey = [&](std::uintptr_t vk) {
+        appShell.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+        stepDemo();
+        appShell.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        stepDemo();
+    };
+
+    // Click inside pillarbox does not navigate.
+    appShell.routeWindowMessage(win32_msg::kMouseMove, 0u, packPos(80, 360));
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, packPos(80, 360));
+    stepDemo();
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, packPos(80, 360));
+    stepDemo();
+    CHECK(screen == DemoScreen::Main);
+
+    // Keyboard Up/Down moves focus, then mouse enters Hunter -> OK -> Main -> Hunt -> Mission.
+    tapKey(0x28u /* VK_DOWN */);
+    CHECK(mainFocus == 1);
+    tapKey(0x26u /* VK_UP */);
+    CHECK(mainFocus == 0);
+    clickBtn(AuthenticScreen::MainMenu, 501);
+    CHECK(screen == DemoScreen::Hunter);
+    clickBtn(AuthenticScreen::CreateHunter, 185);
+    CHECK(screen == DemoScreen::Main);
+    clickBtn(AuthenticScreen::MainMenu, 500);
+    CHECK(screen == DemoScreen::Mission);
+
+    // Left/Right episode cycling in Mission, then Enter -> Equipment, Left/Right tab cycling, click Hunt -> Playing.
+    tapKey(0x27u /* VK_RIGHT */);
+    CHECK(selectedEpisode == 1);
+    tapKey(0x25u /* VK_LEFT */);
+    CHECK(selectedEpisode == 0);
+    tapKey(0x0Du /* VK_RETURN */);
+    CHECK(screen == DemoScreen::Equipment);
+    tapKey(0x27u /* VK_RIGHT */);
+    CHECK(selectedTab == 1);
+    tapKey(0x25u /* VK_LEFT */);
+    CHECK(selectedTab == 0);
+    clickBtn(AuthenticScreen::ChooseEquipment, 175);
+    CHECK(screen == DemoScreen::Playing);
+    stepDemo();
+    CHECK(appShell.isCursorHidden());
+
+    // Escape from hunt opens Paused (restoring cursor); second Escape resumes Playing (hiding cursor, no cancelPressed).
+    tapKey(0x1Bu /* VK_ESCAPE */);
+    CHECK(screen == DemoScreen::Paused);
+    CHECK(!appShell.isCursorHidden());
+    tapKey(0x1Bu /* VK_ESCAPE */);
+    CHECK(screen == DemoScreen::Playing);
+    CHECK(appShell.isCursorHidden());
+
+    // Third Escape re-opens Paused; clicking QuickQuitDialog "yes" returns to MainMenu.
+    tapKey(0x1Bu /* VK_ESCAPE */);
+    CHECK(screen == DemoScreen::Paused);
+    CHECK(!appShell.isCursorHidden());
+    {
+        const ScreenButtonRect* yesBtn = nullptr;
+        for (const ScreenButtonRect& b : buttonsForScreen(AuthenticScreen::QuickQuitDialog)) {
+            if (b.name == "yes") {
+                yesBtn = &b;
+                break;
+            }
+        }
+        CHECK(yesBtn != nullptr);
+        if (yesBtn != nullptr) {
+            const CanvasPoint pt = appShell.canvasViewport().virtualToClient(
+                yesBtn->rect.x + yesBtn->rect.w * 0.5f,
+                yesBtn->rect.y + yesBtn->rect.h * 0.5f);
+            const auto cx = static_cast<std::int32_t>(std::lround(pt.x));
+            const auto cy = static_cast<std::int32_t>(std::lround(pt.y));
+            appShell.routeWindowMessage(win32_msg::kMouseMove, 0u, packPos(cx, cy));
+            appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, packPos(cx, cy));
+            stepDemo();
+            appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, packPos(cx, cy));
+            stepDemo();
+        }
+    }
+    CHECK(screen == DemoScreen::Main);
+    CHECK(!appShell.isCursorHidden());
+
+    stepper.shutdown();
+
+    // 3. LiveGameHost + Win32WindowAdapter cursorAction() with settings overlay and minimize/restore.
+    LiveGameHost host;
+    LiveGameHostConfig hCfg{};
+    hCfg.headless = true;
+    hCfg.enableCursorClip = false;
+    hCfg.cliArgs = {"--headless", "--width", "1280", "--height", "720"};
+    CHECK(host.startup(hCfg));
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    ContractSelection sel{};
+    sel.contractId = "w5_settings_cursor";
+    sel.title = "W5 Settings Cursor";
+    sel.zoneFile = "synthetic.zon";
+    CHECK(host.host().driver().controller().shell().router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+    CHECK(host.shouldHideCursor(true));
+
+    // Pause -> open settings overlay -> cursor must show authentic menu cursor (not hidden).
+    CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(host.host().driver().openSettings());
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(!host.shouldHideCursor(true));
+    host.host().driver().controller().closeSettings();
+    CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+    // Minimize -> UseOsDefault; restore -> HideCursor; kill focus -> UseOsDefault.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.shouldHideCursor(true));
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packPos(1280, 720));
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -43581,6 +43846,7 @@ int main(int argc, char** argv) {
             testAuthenticMenuRoutingAndCursorLifecycleW5();
             testMenuSameFrameTapsActivateFocusAndPauseSelfCloseGuard();
             testMenuPadPauseKillFocusAndFullEquipmentMissionFlow();
+            testAuthenticMenuStateFlowPillarboxEdgesAndSettingsCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
