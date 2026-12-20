@@ -324,7 +324,9 @@ public:
 private:
     std::size_t syncFieldActors(const std::vector<FieldActorSyncState>& actors,
                                 float dtSec,
-                                const std::array<float, 3>& cameraPos);
+                                const std::array<float, 3>& cameraPos,
+                                std::string_view projectileKey,
+                                bool isSleepPayload);
     std::size_t consumeFieldEvents(const FieldTickResult& tick,
                                    const std::vector<FieldActorSyncState>* actors,
                                    const LiveVisualsFrameInput& input,

@@ -21743,6 +21743,56 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             check(sawDryDirtParticle && sawDryDirtDecal && !sawDrySplash,
                   "World shot hitting dry ground above water emits Dirt particle and decal");
         }
+
+        // Verify tranquilizer/sleep payloads do not emit synthetic Blood fallback FX
+        // when Projectiles.sss is unloaded, and shrunken actor hits scale fallback Blood decals.
+        {
+            LiveVisualsPipeline payloadPipe{};
+            LiveVisualsFrameInput sleepIn = upIn;
+            sleepIn.dtSec = 0.016f;
+            sleepIn.weaponKey = "TranquilizerRifle";
+            sleepIn.weaponIsSleepPayload = true;
+
+            pp::FieldTickResult sleepShotTick{};
+            sleepShotTick.sim.weapon.fired = true;
+            sleepShotTick.sim.weapon.shotResolved = true;
+            sleepShotTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::Actor;
+            sleepShotTick.sim.weapon.shot.trace.hitPoint = pp::Point{1.0f, 10.0f, 12.0f};
+
+            pp::FieldActorSyncState hitDino{};
+            hitDino.actorId = 710u;
+            hitDino.speciesName = "Triceratops";
+            hitDino.position = pp::Point{1.0f, 10.0f, 12.0f};
+            hitDino.hitThisTick = true;
+            hitDino.shrinkScale = 0.4f;
+            std::vector<pp::FieldActorSyncState> hitVec{hitDino};
+
+            (void)payloadPipe.stepFrame(sleepIn, &sleepShotTick, &hitVec);
+            bool sawSleepBlood = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.assetStem == "Blood") {
+                    sawSleepBlood = true;
+                }
+            }
+            check(!sawSleepBlood,
+                  "Sleep payload hit does not emit synthetic Blood fallback when Projectiles.sss is unloaded");
+
+            payloadPipe.session().transientFx.clear();
+            LiveVisualsFrameInput dmgIn = upIn;
+            dmgIn.dtSec = 0.016f;
+            dmgIn.weaponKey = "Rifle";
+            dmgIn.weaponIsSleepPayload = false;
+            (void)payloadPipe.stepFrame(dmgIn, nullptr, &hitVec);
+            bool sawScaledHitBlood = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.4f) < 1e-4f) {
+                    sawScaledHitBlood = true;
+                }
+            }
+            check(sawScaledHitBlood,
+                  "Damage hit fallback Blood decal scales by actor shrinkScale");
+        }
         const auto normIt = fxPipe.dinoAnims().find(701u);
         const auto slowIt = fxPipe.dinoAnims().find(702u);
         check(normIt != fxPipe.dinoAnims().end() && slowIt != fxPipe.dinoAnims().end() &&

@@ -331,7 +331,9 @@ DinoAnimState LiveVisualsPipeline::classifyDinoAnimState(
 std::size_t LiveVisualsPipeline::syncFieldActors(
     const std::vector<FieldActorSyncState>& actors,
     float dtSec,
-    const std::array<float, 3>& cameraPos) {
+    const std::array<float, 3>& cameraPos,
+    std::string_view projectileKey,
+    bool isSleepPayload) {
     ZoneVisualSession& sess = session();
     std::size_t transitions = 0u;
 
@@ -424,22 +426,23 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                 ? std::clamp(actor.shrinkScale, 0.1f, 1.0f)
                 : 1.0f;
 
-        // Bridge actor hit flags into blood impact FX (with fallback when Projectiles.sss is unloaded).
+        // Bridge actor hit flags into impact FX (routing sleep payloads through
+        // the sleep projectile spec and avoiding synthetic Blood fallback on tranq hits).
         if (actor.hitThisTick) {
             const float camDist = vec3Dist(inst.lastWorldPos, cameraPos);
             std::size_t spawned = 0u;
             if (sess.projectiles != nullptr) {
                 spawned = emitProjectileImpactFx(
-                    sess, config_.defaultDamageProjectileKey,
+                    sess, projectileKey,
                     ImpactSurfaceKind::Animal, inst.lastWorldPos,
                     actor.yawRadians, false, camDist);
             }
-            if (spawned == 0u) {
+            if (spawned == 0u && !isSleepPayload) {
                 ImpactFxSpawnDesc fallback{};
                 fallback.surface = ImpactSurfaceKind::Animal;
                 fallback.particleTexture = "Blood";
                 fallback.decalClassId = "Blood";
-                fallback.decalScale = config_.bloodImpactScale;
+                fallback.decalScale = config_.bloodImpactScale * inst.lastShrinkScale;
                 fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                 (void)sess.transientFx.spawnImpact(
                     fallback, inst.lastWorldPos, actor.yawRadians, camDist);
@@ -531,7 +534,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                     sess, projKey, ImpactSurfaceKind::Animal, hitPos,
                     input.cameraYawRad, false, camDist);
                 spawned += impactCount;
-                if (impactCount == 0u) {
+                if (impactCount == 0u && !input.weaponIsSleepPayload) {
                     ImpactFxSpawnDesc fallback{};
                     fallback.surface = ImpactSurfaceKind::Animal;
                     fallback.particleTexture = "Blood";
@@ -742,9 +745,13 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
     out.wasReloadingPrevFrame = wasReloading_;
 
     // 1. Sync dinosaur animation machines from gameplay actors.
+    const std::string_view activeProjKey = input.weaponIsSleepPayload
+        ? std::string_view(config_.defaultSleepProjectileKey)
+        : std::string_view(config_.defaultDamageProjectileKey);
     if (actors != nullptr) {
         out.dinoStateTransitionsThisFrame =
-            syncFieldActors(*actors, dt, input.cameraPos);
+            syncFieldActors(*actors, dt, input.cameraPos, activeProjKey,
+                            input.weaponIsSleepPayload);
     }
 
     // 2. Consume gameplay tick events (shots, reloads, blood drops, footprints).
