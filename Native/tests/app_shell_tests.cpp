@@ -41159,6 +41159,152 @@ static void testMenuPlayingResizeCursorScaleAndEscapeFocusRecovery() {
     std::filesystem::remove_all(tmpRoot, ec);
 }
 
+static void testMenuScreensBoundaryScaleAndCursorMask17x29() {
+    auto noop = [](const GameLoopFrameContext&) {};
+    auto packLp = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    // Build a synthetic 11x19 24-bit c_menu.bmp and verify nearest-neighbor scaling
+    // + premultiplied BGRA / 1bpp AND mask at both 1.5x (17x29, 1280x720) and 2.0x (22x38, 1280x960).
+    RgbaBitmap src{};
+    src.width = kAuthenticCursorWidth;
+    src.height = kAuthenticCursorHeight;
+    src.rgba.assign(static_cast<std::size_t>(src.width) * static_cast<std::size_t>(src.height) * 4u, 0u);
+    for (std::int32_t y = 0; y < src.height; ++y) {
+        for (std::int32_t x = 0; x < src.width; ++x) {
+            const std::size_t i =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(src.width) +
+                 static_cast<std::size_t>(x)) * 4u;
+            if (x == 0 && y < 10) {
+                // Opaque black outline pixel.
+                src.rgba[i + 0u] = 0u;
+                src.rgba[i + 1u] = 0u;
+                src.rgba[i + 2u] = 0u;
+                src.rgba[i + 3u] = 255u;
+            } else {
+                // Keyed-out magenta background pixel (non-zero RGB, alpha 0).
+                src.rgba[i + 0u] = 255u;
+                src.rgba[i + 1u] = 0u;
+                src.rgba[i + 2u] = 255u;
+                src.rgba[i + 3u] = 0u;
+            }
+        }
+    }
+
+    const RgbaBitmap scaled15 = scaleRgbaBitmapNearest(src, 1.5f);
+    CHECK(scaled15.valid());
+    CHECK(scaled15.width == 17 && scaled15.height == 29);
+    std::vector<std::uint8_t> bgra15(static_cast<std::size_t>(17 * 29 * 4), 0xAAu);
+    std::vector<std::uint8_t> mask15;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(scaled15, bgra15.data(), mask15);
+    // Width 17 -> 1bpp mask stride is 4 bytes (padded to 16-bit WORD boundary).
+    CHECK(mask15.size() == 4u * 29u);
+    // (0, 0) is opaque black outline: alpha=255, mask bit=0.
+    CHECK(bgra15[3u] == 255u);
+    CHECK((mask15[0u] & 0x80u) == 0u);
+    // (16, 0) is keyed magenta: premultiplied RGB=0, alpha=0, mask bit=1.
+    const std::size_t p16 = 16u * 4u;
+    CHECK(bgra15[p16 + 0u] == 0u && bgra15[p16 + 1u] == 0u &&
+          bgra15[p16 + 2u] == 0u && bgra15[p16 + 3u] == 0u);
+    CHECK((mask15[2u] & 0x80u) != 0u);
+
+    const RgbaBitmap scaled20 = scaleRgbaBitmapNearest(src, 2.0f);
+    CHECK(scaled20.valid());
+    CHECK(scaled20.width == 22 && scaled20.height == 38);
+
+    // Check screens.scr button boundary precision at 1280x720 (1.5x, offsetX=160)
+    // and walk MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment -> Play -> Paused.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = true;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks appShell(cfg);
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+
+    const CanvasViewport640x480 vp720 = appShell.canvasViewport();
+    CHECK(vp720.isPillarboxed());
+    CHECK(std::fabs(vp720.scale - 1.5f) < 0.001f);
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.001f);
+
+    // Pillarboxed left/right margins must never hit any button.
+    CHECK(appShell.hitTestScreenPoint(AuthenticScreen::MainMenu, 159, 360) == nullptr);
+    CHECK(appShell.hitTestScreenPoint(AuthenticScreen::MainMenu, 1120, 360) == nullptr);
+
+    auto clickVirtual = [&](AuthenticScreen screen, std::int32_t btnId, std::string_view expectedName) {
+        const ScreenButtonRect* btn = findButtonById(screen, btnId);
+        CHECK(btn != nullptr);
+        CHECK(btn->name == expectedName);
+        const CanvasPoint cp = vp720.virtualToClient(btn->rect.x + btn->rect.w * 0.5f,
+                                                     btn->rect.y + btn->rect.h * 0.5f);
+        appShell.routeWindowMessage(win32_msg::kMouseMove, 0u,
+                                    packLp(static_cast<std::int32_t>(std::lround(cp.x)),
+                                           static_cast<std::int32_t>(std::lround(cp.y))));
+        appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u,
+                                    packLp(static_cast<std::int32_t>(std::lround(cp.x)),
+                                           static_cast<std::int32_t>(std::lround(cp.y))));
+        appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u,
+                                    packLp(static_cast<std::int32_t>(std::lround(cp.x)),
+                                           static_cast<std::int32_t>(std::lround(cp.y))));
+        (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+        CHECK(appShell.lastMenuInput().cursorInsideCanvas);
+        CHECK(appShell.lastMenuInput().mouseLeftPressed);
+        CHECK(appShell.lastMenuInput().mouseLeftReleased);
+        const ScreenButtonRect* hit = appShell.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->id == btnId && hit->name == expectedName);
+    };
+
+    clickVirtual(AuthenticScreen::MainMenu, 501, "new_hunter");
+    clickVirtual(AuthenticScreen::CreateHunter, 185, "ok");
+    clickVirtual(AuthenticScreen::ChooseMission, 150, "next");
+    clickVirtual(AuthenticScreen::ChooseEquipment, 175, "hunt");
+
+    // Verify QuickQuitDialog buttons are reachable while paused.
+    stepper.setPhase(GameLoopPhase::Playing);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.paused());
+    stepper.setPaused(true);
+    CHECK(!appShell.isCursorHidden());
+
+    const ScreenButtonRect* yesHit = appShell.hitTestScreenPoint(
+        AuthenticScreen::QuickQuitDialog,
+        static_cast<std::int32_t>(std::lround(vp720.virtualToClient(258.0f, 282.0f).x)),
+        static_cast<std::int32_t>(std::lround(vp720.virtualToClient(258.0f, 282.0f).y)));
+    CHECK(yesHit != nullptr && yesHit->name == "yes");
+    const ScreenButtonRect* noHit = appShell.hitTestScreenPoint(
+        AuthenticScreen::QuickQuitDialog,
+        static_cast<std::int32_t>(std::lround(vp720.virtualToClient(383.0f, 282.0f).x)),
+        static_cast<std::int32_t>(std::lround(vp720.virtualToClient(383.0f, 282.0f).y)));
+    CHECK(noHit != nullptr && noHit->name == "no");
+    const ScreenButtonRect* optHit = appShell.hitTestScreenPoint(
+        AuthenticScreen::QuickQuitDialog,
+        static_cast<std::int32_t>(std::lround(vp720.virtualToClient(320.0f, 316.0f).x)),
+        static_cast<std::int32_t>(std::lround(vp720.virtualToClient(320.0f, 316.0f).y)));
+    CHECK(optHit != nullptr && optHit->name == "options");
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -41514,6 +41660,7 @@ int main(int argc, char** argv) {
             testMenuFullFlowCaptureRecoveryAndAltEnterIsolation();
             testMenuNavHeldEscapeGuardAndCursorLifecycle();
             testMenuPlayingResizeCursorScaleAndEscapeFocusRecovery();
+            testMenuScreensBoundaryScaleAndCursorMask17x29();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
