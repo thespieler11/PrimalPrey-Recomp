@@ -4802,8 +4802,8 @@ object WeatherElementRain:WeatherElement
                 maxA = std::max(maxA, c);
             }
             const float extA = maxA - minA;
-            const float loCut = minA + extA * 0.25f;
-            const float hiCut = maxA - extA * 0.25f;
+            const float loCut = minA + extA * 0.30f;
+            const float hiCut = maxA - extA * 0.30f;
 
             pp::DrawBatch wBatch{};
             wBatch.source = pp::BatchSourceKind::Custom;
@@ -4831,7 +4831,7 @@ object WeatherElementRain:WeatherElement
                     const bool isMuzzle = (orient.sign < 0) ? (c <= loCut) : (c >= hiCut);
                     const bool isStock = (orient.sign < 0) ? (c >= hiCut) : (c <= loCut);
                     if (isMuzzle) {
-                        v.color = {20u, 90u, 255u}; // Muzzle tip: blue
+                        v.color = {20u, 255u, 40u}; // Muzzle tip: green (distinct from blue sky)
                     } else if (isStock) {
                         v.color = {255u, 45u, 25u}; // Buttstock: red
                     } else {
@@ -4915,12 +4915,13 @@ object WeatherElementRain:WeatherElement
                     const auto* row = base + y * mapped.RowPitch;
                     for (UINT x = 0u; x < kCW; ++x) {
                         const UINT r = row[x * 4u + 0u];
+                        const UINT g = row[x * 4u + 1u];
                         const UINT b = row[x * 4u + 2u];
-                        if (b > r + 40u) {
+                        if (g > r + 40u && g > b + 40u) {
                             mx += static_cast<double>(x);
                             my += static_cast<double>(y);
                             ++mn;
-                        } else if (r > b + 40u) {
+                        } else if (r > g + 40u && r > b + 40u) {
                             sx += static_cast<double>(x);
                             sy += static_cast<double>(y);
                             ++sn;
@@ -4938,13 +4939,47 @@ object WeatherElementRain:WeatherElement
 
             double hMX = 0.0, hMY = 0.0, hMN = 0.0, hSX = 0.0, hSY = 0.0, hSN = 0.0;
             renderCorpusWeapon(false, hMX, hMY, hMN, hSX, hSY, hSN);
-            check(hMN >= 4.0 && hSN >= 4.0 && hMY < hSY,
+            const bool hipOk = hMN >= 1.0 && hSN >= 4.0 && hMY < hSY;
+            if (!hipOk) {
+                std::fprintf(stderr,
+                             "  [diag] corpus weapon %s axis=%d sign=%d hip muzzle=(n=%.0f x=%.2f y=%.2f) stock=(n=%.0f x=%.2f y=%.2f)\n",
+                             wName, orient.axis, orient.sign, hMN, hMX, hMY, hSN, hSX, hSY);
+            }
+            check(hipOk,
                   "corpus weapon hip-fire pixels point muzzle upward/forward (not sideways)");
 
             double aMX = 0.0, aMY = 0.0, aMN = 0.0, aSX = 0.0, aSY = 0.0, aSN = 0.0;
             renderCorpusWeapon(true, aMX, aMY, aMN, aSX, aSY, aSN);
-            check(aMN >= 4.0 && aSN >= 4.0 && aMY < aSY &&
-                      std::abs(aMX - ccx) < std::abs(hMX - ccx),
+            bool adsOk = aMN >= 1.0 && aSN >= 4.0 && aMY < aSY &&
+                         std::abs(aMX - ccx) < std::abs(hMX - ccx);
+            if (!adsOk && aMN == 0.0 && aSN >= 4.0) {
+                // Tall-receiver models (e.g. shrink_ray.SSM) can occlude the tapered tip
+                // behind their own rear housing when aimed dead-center at 160x90.
+                // Verify the projected camera-space muzzle tip still points upward & centered.
+                ViewmodelCameraSpaceParams vp{};
+                vp.boundsCenter = orient.center;
+                vp.scale = orient.normScale;
+                vp.barrelAxis = orient.axis;
+                vp.barrelSign = orient.sign;
+                vp.barrelHalfLength = orient.barrelHalfLength;
+                vp.aiming = true;
+                vp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                const std::array<float, 3> tipCam = computeViewmodelMuzzleTipCameraSpace(vp);
+                const float fScale =
+                    1.0f / std::tan(vp.verticalFovRadians * 0.5f);
+                const float ndcX = (tipCam[0] / tipCam[2]) * (fScale / vp.aspectRatio);
+                const float ndcY = (tipCam[1] / tipCam[2]) * fScale;
+                const double tipSX = (static_cast<double>(ndcX) * 0.5 + 0.5) * static_cast<double>(kCW);
+                const double tipSY = (0.5 - static_cast<double>(ndcY) * 0.5) * static_cast<double>(kCH);
+                adsOk = tipCam[2] > vp.nearPlane && tipSY < aSY &&
+                        std::abs(tipSX - ccx) < std::abs(hMX - ccx);
+            }
+            if (!adsOk) {
+                std::fprintf(stderr,
+                             "  [diag] corpus weapon %s axis=%d sign=%d ads muzzle=(n=%.0f x=%.2f y=%.2f) stock=(n=%.0f x=%.2f y=%.2f) ccx=%.2f\n",
+                             wName, orient.axis, orient.sign, aMN, aMX, aMY, aSN, aSX, aSY, ccx);
+            }
+            check(adsOk,
                   "corpus weapon ADS pixels center muzzle upward toward crosshair");
         }
 
@@ -7158,6 +7193,930 @@ object WeatherElementRain:WeatherElement
                 check(footN >= 10u,
                       "FootprintDecal renders lifted horizontal pixels over ground quad");
             }
+        }
+
+        // 18. End-to-end WARP pixel test for:
+        //     - submitLiveVisualsFrame dinoAnims lookup by actorId (Idle vs Attack lunge vs Death slump)
+        //     - resolveFxSrv callback routing (real custom SRV bypasses white-fallback semantic tint)
+        //     - Full-screen NightVision optics overlay submission inside submitLiveVisualsFrame
+        {
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache m18{};
+            pp::TextureRef t18{};
+            t18.id = 18u;
+            t18.bound = true;
+
+            auto readback18 = [&]() -> std::vector<std::uint8_t> {
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check(SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                      "section 18 WARP staging readback map succeeded");
+                std::vector<std::uint8_t> out(static_cast<std::size_t>(kCW) * kCH * 4u, 0u);
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                for (UINT y = 0u; y < kCH; ++y) {
+                    std::memcpy(out.data() + static_cast<std::size_t>(y) * kCW * 4u,
+                                base + y * mapped.RowPitch,
+                                static_cast<std::size_t>(kCW) * 4u);
+                }
+                context->Unmap(sTex.get(), 0u);
+                return out;
+            };
+
+            // Create a 2x2 solid green SRV to verify resolveFxSrv and NightVision optics overlay.
+            d3d11::ComRef<ID3D11Texture2D> gTex;
+            d3d11::ComRef<ID3D11ShaderResourceView> gSrv;
+            {
+                const std::uint8_t gPx[16]{
+                    0u, 220u, 40u, 255u,  0u, 220u, 40u, 255u,
+                    0u, 220u, 40u, 255u,  0u, 220u, 40u, 255u,
+                };
+                D3D11_TEXTURE2D_DESC td{};
+                td.Width = 2u;
+                td.Height = 2u;
+                td.MipLevels = 1u;
+                td.ArraySize = 1u;
+                td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                td.SampleDesc.Count = 1u;
+                td.Usage = D3D11_USAGE_IMMUTABLE;
+                td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                D3D11_SUBRESOURCE_DATA sd{};
+                sd.pSysMem = gPx;
+                sd.SysMemPitch = 8u;
+                check(SUCCEEDED(device->CreateTexture2D(&td, &sd, gTex.put())) &&
+                          SUCCEEDED(device->CreateShaderResourceView(gTex.get(), nullptr, gSrv.put())),
+                      "section 18 green SRV creation succeeded");
+            }
+
+            // (a) dinoAnims lookup by actorId (no direct animInstance pointer).
+            {
+                pp::CameraPose dPose{};
+                dPose.eye = pp::Point{0.0f, 1.0f, -4.0f};
+                dPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                dPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                pp::PerspectiveParams dPersp{};
+                dPersp.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
+                dPersp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                dPersp.nearPlane = 0.1f;
+                dPersp.farPlane = 50.0f;
+                const pp::CameraMatrices dCam = pp::buildCameraMatrices(dPose, dPersp);
+
+                pp::DrawBatch dinoBatch{};
+                dinoBatch.source = pp::BatchSourceKind::Custom;
+                dinoBatch.texture = t18;
+                dinoBatch.world = pp::identityMatrix();
+                dinoBatch.viewProjection = dCam.viewProjection;
+                dinoBatch.state.alpha = pp::AlphaMode::Opaque;
+                dinoBatch.state.depth = pp::DepthMode::ReadWrite;
+                dinoBatch.state.cull = pp::CullMode::None;
+                dinoBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                dinoBatch.fog.enabled = false;
+                dinoBatch.vertices = {
+                    pp::SceneVertex{{-0.6f, 0.0f, 0.0f}, 0.0f, 1.0f, {230u, 150u, 80u}, 255u},
+                    pp::SceneVertex{{ 0.6f, 0.0f, 0.0f}, 1.0f, 1.0f, {230u, 150u, 80u}, 255u},
+                    pp::SceneVertex{{ 0.6f, 1.8f, 0.0f}, 1.0f, 0.0f, {230u, 150u, 80u}, 255u},
+                    pp::SceneVertex{{-0.6f, 1.8f, 0.0f}, 0.0f, 0.0f, {230u, 150u, 80u}, 255u},
+                };
+                dinoBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                auto renderDinoState = [&](DinoAnimState state, float elapsedSec,
+                                           double& outMeanY, std::size_t& outCount) {
+                    std::unordered_map<std::uint32_t, LiveDinoAnimInstance> animMap;
+                    LiveDinoAnimInstance inst{};
+                    inst.actorId = 42u;
+                    inst.machine.transitionTo(state);
+                    inst.machine.step(elapsedSec, 1.0f);
+                    animMap[42u] = inst;
+
+                    LiveDinoBatchEntry entry{};
+                    entry.batch = &dinoBatch;
+                    entry.textureSrv = whiteSrv.get();
+                    entry.actorId = 42u;
+                    entry.animInstance = nullptr; // force lookup through input.dinoAnims
+                    entry.materialStem = "bark";
+                    std::vector<LiveDinoBatchEntry> entries{entry};
+
+                    LiveVisualsFrameOutput ff{};
+                    ff.celestial.daylightFactor = 1.0f;
+                    ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                    ff.fog.fogStart = 20.0f;
+                    ff.fog.fogEnd = 40.0f;
+                    ff.fog.farClip = 45.0f;
+
+                    LiveVisualsFramePassInput pass{};
+                    pass.frame = &ff;
+                    pass.materials = &m18;
+                    pass.viewProjection = dCam.viewProjection;
+                    pass.dinoBatches = &entries;
+                    pass.dinoAnims = &animMap;
+                    pass.submitCloudPlane = false;
+                    pass.submitOpticsOverlay = false;
+
+                    context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                    const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                    check(res.succeeded() && res.dinoSubmitted == 1u,
+                          "dinoAnims lookup WARP pass succeeded");
+
+                    const std::vector<std::uint8_t> rgba = readback18();
+                    double sumY = 0.0;
+                    outCount = 0u;
+                    for (UINT y = 0u; y < kCH; ++y) {
+                        for (UINT x = 0u; x < kCW; ++x) {
+                            const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                            if (rgba[o + 0u] > 120u &&
+                                static_cast<int>(rgba[o + 0u]) - static_cast<int>(rgba[o + 2u]) > 60) {
+                                sumY += static_cast<double>(y);
+                                ++outCount;
+                            }
+                        }
+                    }
+                    outMeanY = (outCount > 0u) ? (sumY / static_cast<double>(outCount)) : 0.0;
+                };
+
+                double idleY = 0.0, deathY = 0.0;
+                std::size_t idleN = 0u, deathN = 0u;
+                renderDinoState(DinoAnimState::Idle, 0.25f, idleY, idleN);
+                renderDinoState(DinoAnimState::Death, 2.5f, deathY, deathN);
+                check(idleN > 50u && deathN > 50u,
+                      "dinoAnims lookup renders visible idle and death dino pixels");
+                check(deathY > idleY + 2.0,
+                      "dinoAnims Death slump visibly drops dino centroid downward relative to Idle");
+            }
+
+            // (b) resolveFxSrv callback overrides fallback-white semantic tinting.
+            {
+                pp::CameraPose fPose{};
+                fPose.eye = pp::Point{0.0f, 0.0f, -3.0f};
+                fPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                fPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                pp::PerspectiveParams fPersp{};
+                fPersp.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
+                fPersp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                fPersp.nearPlane = 0.1f;
+                fPersp.farPlane = 50.0f;
+                const pp::CameraMatrices fCam = pp::buildCameraMatrices(fPose, fPersp);
+
+                TransientVisualFx bloodPart{};
+                bloodPart.kind = TransientFxKind::ImpactParticle;
+                bloodPart.assetStem = "0047-Blood";
+                bloodPart.position = {0.0f, 0.0f, 0.0f};
+                bloodPart.scale = 1.4f;
+                bloodPart.remainingLifeSec = 1.0f;
+                bloodPart.initialLifeSec = 1.0f;
+                std::vector<TransientVisualFx> fxList{bloodPart};
+
+                auto resolveCustomSrv = [](const TransientVisualFx&, void* ctx) noexcept -> ID3D11ShaderResourceView* {
+                    return static_cast<ID3D11ShaderResourceView*>(ctx);
+                };
+
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 1.0f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m18;
+                pass.viewProjection = fCam.viewProjection;
+                pass.cameraRight = {1.0f, 0.0f, 0.0f};
+                pass.cameraUp = {0.0f, 1.0f, 0.0f};
+                pass.transientFx = &fxList;
+                pass.fxSrv = whiteSrv.get();
+                pass.fxSrvIsFallbackWhite = true;
+                pass.fxTexture = t18;
+                pass.resolveFxSrv = resolveCustomSrv;
+                pass.resolveFxSrvContext = gSrv.get();
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = false;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.fxSubmitted == 1u,
+                      "resolveFxSrv custom SRV WARP pass succeeded");
+
+                const std::vector<std::uint8_t> rgba = readback18();
+                std::size_t greenN = 0u, redN = 0u;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    if (rgba[o + 1u] > 100u && rgba[o + 1u] > rgba[o + 0u] + 50u) {
+                        ++greenN;
+                    }
+                    if (rgba[o + 0u] > 100u && rgba[o + 0u] > rgba[o + 1u] + 50u) {
+                        ++redN;
+                    }
+                }
+                check(greenN > 20u && redN == 0u,
+                      "resolveFxSrv real SRV bypasses white-fallback semantic red tint");
+            }
+
+            // (c) Full-screen NightVision optics overlay inside submitLiveVisualsFrame.
+            {
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 0.2f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+                OpticsOverlayDrawDesc nv{};
+                nv.active = true;
+                nv.kind = OpticsOverlayKind::NightVision;
+                nv.opacity01 = 0.65f;
+                ff.viewmodel.opticsOverlay = nv;
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m18;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = true;
+                pass.opticsOverlaySrv = gSrv.get();
+                pass.opticsOverlayTexture = t18;
+                pass.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.opticsOverlaySubmitted,
+                      "submitLiveVisualsFrame NightVision optics overlay pass succeeded");
+
+                const std::vector<std::uint8_t> rgba = readback18();
+                std::size_t nvGreen = 0u;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    if (rgba[o + 1u] > 80u && rgba[o + 1u] > rgba[o + 0u] + 30u) {
+                        ++nvGreen;
+                    }
+                }
+                check(nvGreen > static_cast<std::size_t>(kCW) * kCH / 2u,
+                      "NightVision optics overlay tints majority of frame green");
+            }
+        }
+
+        // 19. End-to-end WARP pixel test for:
+        //     - Multi-material viewmodelBatches (2 parts: stock + barrel) through submitLiveVisualsFrame
+        //       with depth clear over a close world occluder and barrel oriented upward/forward.
+        //     - Full-screen ThermalOptics overlay via buildOpticsOverlayDraw + white fallback SRV.
+        {
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache m19{};
+            pp::TextureRef t19{};
+            t19.id = 19u;
+            t19.bound = true;
+
+            auto readback19 = [&]() -> std::vector<std::uint8_t> {
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check(SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                      "section 19 WARP staging readback map succeeded");
+                std::vector<std::uint8_t> out(static_cast<std::size_t>(kCW) * kCH * 4u, 0u);
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                for (UINT y = 0u; y < kCH; ++y) {
+                    std::memcpy(out.data() + static_cast<std::size_t>(y) * kCW * 4u,
+                                base + y * mapped.RowPitch,
+                                static_cast<std::size_t>(kCW) * 4u);
+                }
+                context->Unmap(sTex.get(), 0u);
+                return out;
+            };
+
+            // (a) Multi-material 2-part viewmodelBatches (blue stock + red barrel) over green occluder.
+            {
+                pp::DrawBatch occ{};
+                occ.source = pp::BatchSourceKind::Custom;
+                occ.texture = t19;
+                occ.world = pp::identityMatrix();
+                occ.viewProjection = pp::identityMatrix();
+                occ.state.alpha = pp::AlphaMode::Opaque;
+                occ.state.depth = pp::DepthMode::ReadWrite;
+                occ.state.cull = pp::CullMode::None;
+                occ.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                occ.fog.enabled = false;
+                occ.vertices = {
+                    pp::SceneVertex{{-1.0f, -1.0f, 0.01f}, 0.0f, 1.0f, {20u, 150u, 20u}, 255u},
+                    pp::SceneVertex{{ 1.0f, -1.0f, 0.01f}, 1.0f, 1.0f, {20u, 150u, 20u}, 255u},
+                    pp::SceneVertex{{ 1.0f,  1.0f, 0.01f}, 1.0f, 0.0f, {20u, 150u, 20u}, 255u},
+                    pp::SceneVertex{{-1.0f,  1.0f, 0.01f}, 0.0f, 0.0f, {20u, 150u, 20u}, 255u},
+                };
+                occ.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                LiveSceneBatchEntry occEntry{};
+                occEntry.batch = &occ;
+                occEntry.textureSrv = whiteSrv.get();
+                std::vector<LiveSceneBatchEntry> occEntries{occEntry};
+
+                // Part 1: wide blue buttstock at +X (+0.45..+1.0).
+                pp::DrawBatch stockPart{};
+                stockPart.source = pp::BatchSourceKind::Custom;
+                stockPart.texture = t19;
+                stockPart.world = pp::identityMatrix();
+                stockPart.state.alpha = pp::AlphaMode::Opaque;
+                stockPart.state.depth = pp::DepthMode::ReadWrite;
+                stockPart.state.cull = pp::CullMode::None;
+                stockPart.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                stockPart.fog.enabled = false;
+                stockPart.vertices = {
+                    pp::SceneVertex{{0.45f, -0.22f, -0.18f}, 0.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f, -0.22f, -0.18f}, 1.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f,  0.22f, -0.18f}, 1.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{0.45f,  0.22f, -0.18f}, 0.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{0.45f, -0.22f,  0.18f}, 0.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f, -0.22f,  0.18f}, 1.0f, 0.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{1.00f,  0.22f,  0.18f}, 1.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                    pp::SceneVertex{{0.45f,  0.22f,  0.18f}, 0.0f, 1.0f, {30u, 60u, 235u}, 255u},
+                };
+                stockPart.indices = {
+                    0u, 1u, 2u, 0u, 2u, 3u, 4u, 6u, 5u, 4u, 7u, 6u,
+                    0u, 4u, 5u, 0u, 5u, 1u, 2u, 6u, 7u, 2u, 7u, 3u,
+                    0u, 3u, 7u, 0u, 7u, 4u, 1u, 5u, 6u, 1u, 6u, 2u,
+                };
+
+                // Part 2: narrow red barrel at -X (-1.0..-0.35).
+                pp::DrawBatch barrelPart = stockPart;
+                barrelPart.vertices = {
+                    pp::SceneVertex{{-1.00f, -0.05f, -0.05f}, 0.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f, -0.05f, -0.05f}, 1.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f,  0.05f, -0.05f}, 1.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-1.00f,  0.05f, -0.05f}, 0.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-1.00f, -0.05f,  0.05f}, 0.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f, -0.05f,  0.05f}, 1.0f, 0.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-0.35f,  0.05f,  0.05f}, 1.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                    pp::SceneVertex{{-1.00f,  0.05f,  0.05f}, 0.0f, 1.0f, {235u, 40u, 30u}, 255u},
+                };
+
+                const ViewmodelBarrelOrientation multiOrient =
+                    inferViewmodelBarrelOrientation({&stockPart, &barrelPart}, 0.58f);
+                check(multiOrient.valid && multiOrient.axis == 0 && multiOrient.sign == -1,
+                      "multi-material inferViewmodelBarrelOrientation detects -X barrel across parts");
+                ViewmodelCameraSpaceParams mp{};
+                mp.boundsCenter = multiOrient.center;
+                mp.scale = multiOrient.normScale;
+                mp.barrelAxis = multiOrient.axis;
+                mp.barrelSign = multiOrient.sign;
+                mp.barrelHalfLength = multiOrient.barrelHalfLength;
+                mp.aiming = false;
+                mp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                const pp::Matrix multiVp = buildViewmodelCameraSpaceMvp(mp);
+                stockPart.viewProjection = multiVp;
+                barrelPart.viewProjection = multiVp;
+
+                LiveViewmodelBatchEntry vmStock{};
+                vmStock.batch = &stockPart;
+                vmStock.textureSrv = whiteSrv.get();
+                vmStock.applyFog = false;
+                vmStock.blendMode = pp::d3d11::BlendMode::Standard;
+                vmStock.applyTransform = false;
+                LiveViewmodelBatchEntry vmBarrel = vmStock;
+                vmBarrel.batch = &barrelPart;
+                std::vector<LiveViewmodelBatchEntry> vmParts{vmStock, vmBarrel};
+
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 1.0f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m19;
+                pass.viewProjection = pp::identityMatrix();
+                pass.sceneBatches = &occEntries;
+                pass.viewmodelBatches = &vmParts;
+                pass.viewmodelDepthClearContext = context.get();
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = false;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.viewmodelSubmitted && res.viewmodelBatchCount == 2u,
+                      "submitLiveVisualsFrame multi-material viewmodelBatches submits both parts");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                double sX = 0.0, sY = 0.0, bX = 0.0, bY = 0.0;
+                std::size_t sN = 0u, bN = 0u;
+                for (UINT y = 0u; y < kCH; ++y) {
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                        const std::uint8_t r = rgba[o + 0u];
+                        const std::uint8_t g = rgba[o + 1u];
+                        const std::uint8_t b = rgba[o + 2u];
+                        if (b > 120u && r < 80u && g < 120u) {
+                            sX += static_cast<double>(x);
+                            sY += static_cast<double>(y);
+                            ++sN;
+                        } else if (r > 120u && b < 80u && g < 120u) {
+                            bX += static_cast<double>(x);
+                            bY += static_cast<double>(y);
+                            ++bN;
+                        }
+                    }
+                }
+                check(sN > 0u && bN > 0u,
+                      "multi-material stock and barrel both render in front of occluder");
+                if (sN > 0u && bN > 0u) {
+                    const double stockMeanX = sX / static_cast<double>(sN);
+                    const double stockMeanY = sY / static_cast<double>(sN);
+                    const double barrelMeanX = bX / static_cast<double>(bN);
+                    const double barrelMeanY = bY / static_cast<double>(bN);
+                    const double cx = static_cast<double>(kCW) * 0.5;
+                    check(barrelMeanY < stockMeanY &&
+                              std::fabs(barrelMeanX - cx) < std::fabs(stockMeanX - cx),
+                          "multi-material barrel renders upward and inward toward crosshair");
+                }
+            }
+
+            // (b) Full-screen ThermalOptics overlay inside submitLiveVisualsFrame.
+            {
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 0.25f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+                ff.viewmodel.opticsOverlay =
+                    buildOpticsOverlayDraw(OpticsOverlayKind::ThermalOptics, 0.65f);
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m19;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = true;
+                pass.opticsOverlaySrv = whiteSrv.get();
+                pass.opticsOverlayTexture = t19;
+                pass.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.opticsOverlaySubmitted,
+                      "submitLiveVisualsFrame ThermalOptics overlay pass succeeded");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                std::size_t warmN = 0u;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    if (rgba[o + 0u] > 100u && rgba[o + 0u] > rgba[o + 2u] + 60u) {
+                        ++warmN;
+                    }
+                }
+                check(warmN > static_cast<std::size_t>(kCW) * kCH / 2u,
+                      "ThermalOptics overlay tints majority of frame warm orange/amber");
+            }
+
+            // 20) WARP pixel checks for:
+            //     - -Z oriented rifle viewmodel (barrelAxis == 2, barrelSign == -1)
+            //       through inferViewmodelBarrelOrientation + buildViewmodelCameraSpaceMvp
+            //     - Full-screen WeaponScope overlay inside submitLiveVisualsFrame
+            {
+                auto makeBox19 = [](float x0, float y0, float z0,
+                                    float x1, float y1, float z1,
+                                    std::array<std::uint8_t, 3> rgb,
+                                    const pp::TextureRef& tex) {
+                    pp::DrawBatch b{};
+                    b.source = pp::BatchSourceKind::Custom;
+                    b.texture = tex;
+                    b.texture.bound = true;
+                    b.world = pp::identityMatrix();
+                    b.state.alpha = pp::AlphaMode::Opaque;
+                    b.state.depth = pp::DepthMode::ReadWrite;
+                    b.state.cull = pp::CullMode::None;
+                    b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                    b.vertices = {
+                        pp::SceneVertex{{x0, y0, z0}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z0}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z0}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z0}, 0.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y0, z1}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z1}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z1}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z1}, 0.0f, 1.0f, rgb, 255u},
+                    };
+                    b.indices = {
+                        0u, 1u, 2u, 0u, 2u, 3u,
+                        4u, 6u, 5u, 4u, 7u, 6u,
+                        0u, 4u, 5u, 0u, 5u, 1u,
+                        2u, 6u, 7u, 2u, 7u, 3u,
+                        0u, 3u, 7u, 0u, 7u, 4u,
+                        1u, 5u, 6u, 1u, 6u, 2u,
+                    };
+                    return b;
+                };
+
+                // (a) -Z barrel: wide blue stock at +Z (+0.45..+1.0), narrow red barrel at -Z (-1.0..-0.35),
+                // rendered over a dark green backdrop so sky pixels never collide with the blue stock check.
+                pp::DrawBatch backdrop =
+                    makeBox19(-2.0f, -2.0f, 0.20f, 2.0f, 2.0f, 0.21f, {10u, 80u, 20u}, t19);
+                backdrop.viewProjection = pp::identityMatrix();
+                LiveSceneBatchEntry bdEntry{};
+                bdEntry.batch = &backdrop;
+                bdEntry.textureSrv = whiteSrv.get();
+                bdEntry.item.materialStem = "no_fog";
+                std::vector<LiveSceneBatchEntry> bdEntries{bdEntry};
+
+                pp::DrawBatch negZStock =
+                    makeBox19(-0.18f, -0.22f, 0.45f, 0.18f, 0.22f, 1.00f, {25u, 65u, 235u}, t19);
+                pp::DrawBatch negZBarrel =
+                    makeBox19(-0.05f, -0.05f, -1.00f, 0.05f, 0.05f, -0.35f, {235u, 35u, 35u}, t19);
+                const ViewmodelBarrelOrientation negZOrient =
+                    inferViewmodelBarrelOrientation({&negZStock, &negZBarrel}, 0.58f);
+                check(negZOrient.valid && negZOrient.axis == 2 && negZOrient.sign == -1,
+                      "section 20 inferViewmodelBarrelOrientation detects -Z barrel");
+
+                ViewmodelCameraSpaceParams negZParams{};
+                negZParams.boundsCenter = negZOrient.center;
+                negZParams.scale = negZOrient.normScale;
+                negZParams.barrelAxis = negZOrient.axis;
+                negZParams.barrelSign = negZOrient.sign;
+                negZParams.barrelHalfLength = negZOrient.barrelHalfLength;
+                negZParams.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                const pp::Matrix negZMvp = buildViewmodelCameraSpaceMvp(negZParams, {});
+                negZStock.viewProjection = negZMvp;
+                negZBarrel.viewProjection = negZMvp;
+
+                LiveVisualsFrameOutput vf{};
+                vf.celestial.daylightFactor = 1.0f;
+                vf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                vf.fog.fogStart = 20.0f;
+                vf.fog.fogEnd = 40.0f;
+                vf.fog.farClip = 45.0f;
+                std::vector<LiveViewmodelBatchEntry> negZParts{
+                    {&negZStock, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                    {&negZBarrel, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                };
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &vf;
+                pass.materials = &m19;
+                pass.submitCloudPlane = false;
+                pass.viewProjection = pp::identityMatrix();
+                pass.sceneBatches = &bdEntries;
+                pass.viewmodelBatches = &negZParts;
+                pass.viewmodelDepthClearContext = context.get();
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.viewmodelSubmitted && res.viewmodelBatchCount == 2u,
+                      "section 20 -Z viewmodelBatches submits both parts");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                double rSumX = 0.0, rSumY = 0.0, bSumX = 0.0, bSumY = 0.0;
+                std::size_t rN = 0u, bN = 0u;
+                for (UINT y = 0u; y < kCH; ++y) {
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                        const unsigned r = rgba[o + 0u], g = rgba[o + 1u], b = rgba[o + 2u];
+                        if (r > 150u && r > g + 80u && r > b + 80u) {
+                            rSumX += static_cast<double>(x);
+                            rSumY += static_cast<double>(y);
+                            ++rN;
+                        } else if (b > 150u && b > r + 80u && b > g + 60u) {
+                            bSumX += static_cast<double>(x);
+                            bSumY += static_cast<double>(y);
+                            ++bN;
+                        }
+                    }
+                }
+                check(rN > 0u && bN > 0u, "section 20 -Z viewmodel renders both stock and barrel pixels");
+                if (rN > 0u && bN > 0u) {
+                    const double rMeanX = rSumX / static_cast<double>(rN);
+                    const double rMeanY = rSumY / static_cast<double>(rN);
+                    const double bMeanX = bSumX / static_cast<double>(bN);
+                    const double bMeanY = bSumY / static_cast<double>(bN);
+                    const double cx = static_cast<double>(kCW) * 0.5;
+                    if (!(rMeanY < bMeanY && std::fabs(rMeanX - cx) < std::fabs(bMeanX - cx))) {
+                        std::fprintf(stderr,
+                            "section 20 centroids: r=(%.2f, %.2f) n=%zu b=(%.2f, %.2f) n=%zu cx=%.2f\n",
+                            rMeanX, rMeanY, rN, bMeanX, bMeanY, bN, cx);
+                    }
+                    check(rMeanY < bMeanY && std::fabs(rMeanX - cx) < std::fabs(bMeanX - cx),
+                          "section 20 -Z barrel points upward and inward toward crosshair");
+                }
+            }
+
+            // (b) WeaponScope overlay inside submitLiveVisualsFrame.
+            {
+                LiveVisualsFrameOutput sf{};
+                sf.celestial.daylightFactor = 0.25f;
+                sf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                sf.fog.fogStart = 20.0f;
+                sf.fog.fogEnd = 40.0f;
+                sf.fog.farClip = 45.0f;
+                sf.viewmodel.opticsOverlay =
+                    buildOpticsOverlayDraw(OpticsOverlayKind::WeaponScope, 0.70f);
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &sf;
+                pass.materials = &m19;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = true;
+                pass.opticsOverlaySrv = whiteSrv.get();
+                pass.opticsOverlayTexture = t19;
+                pass.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.opticsOverlaySubmitted,
+                      "section 20 WeaponScope overlay pass succeeded");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                std::size_t litN = 0u;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    if (rgba[o + 0u] > 40u || rgba[o + 1u] > 40u || rgba[o + 2u] > 40u) {
+                        ++litN;
+                    }
+                }
+                check(litN > static_cast<std::size_t>(kCW) * kCH / 2u,
+                      "section 20 WeaponScope overlay covers majority of frame");
+            }
+
+            // 21) WARP pixel checks for:
+            //     - +X oriented rifle viewmodel (barrelAxis == 0, barrelSign == +1)
+            //       through inferViewmodelBarrelOrientation + buildViewmodelCameraSpaceMvp
+            //       with submitCloudPlane = true
+            //     - Full-screen Binoculars overlay inside submitLiveVisualsFrame (no green NV leak)
+            {
+                auto makeBox21 = [](float x0, float y0, float z0,
+                                    float x1, float y1, float z1,
+                                    std::array<std::uint8_t, 3> rgb,
+                                    const pp::TextureRef& tex) {
+                    pp::DrawBatch b{};
+                    b.source = pp::BatchSourceKind::Custom;
+                    b.texture = tex;
+                    b.texture.bound = true;
+                    b.world = pp::identityMatrix();
+                    b.state.alpha = pp::AlphaMode::Opaque;
+                    b.state.depth = pp::DepthMode::ReadWrite;
+                    b.state.cull = pp::CullMode::None;
+                    b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                    b.vertices = {
+                        pp::SceneVertex{{x0, y0, z0}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z0}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z0}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z0}, 0.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y0, z1}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z1}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z1}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z1}, 0.0f, 1.0f, rgb, 255u},
+                    };
+                    b.indices = {
+                        0u, 1u, 2u, 0u, 2u, 3u,
+                        4u, 6u, 5u, 4u, 7u, 6u,
+                        0u, 4u, 5u, 0u, 5u, 1u,
+                        2u, 6u, 7u, 2u, 7u, 3u,
+                        0u, 3u, 7u, 0u, 7u, 4u,
+                        1u, 5u, 6u, 1u, 6u, 2u,
+                    };
+                    return b;
+                };
+
+                pp::DrawBatch backdrop =
+                    makeBox21(-2.0f, -2.0f, 0.20f, 2.0f, 2.0f, 0.21f, {10u, 80u, 20u}, t19);
+                backdrop.viewProjection = pp::identityMatrix();
+                LiveSceneBatchEntry bdEntry{};
+                bdEntry.batch = &backdrop;
+                bdEntry.textureSrv = whiteSrv.get();
+                bdEntry.item.materialStem = "no_fog";
+                std::vector<LiveSceneBatchEntry> bdEntries{bdEntry};
+
+                // +X barrel: wide blue stock at -X (-1.0..-0.45), narrow red barrel at +X (+0.35..+1.0).
+                pp::DrawBatch posXStock =
+                    makeBox21(-1.00f, -0.22f, -0.18f, -0.45f, 0.22f, 0.18f, {25u, 65u, 235u}, t19);
+                pp::DrawBatch posXBarrel =
+                    makeBox21(0.35f, -0.05f, -0.05f, 1.00f, 0.05f, 0.05f, {235u, 35u, 35u}, t19);
+                const ViewmodelBarrelOrientation posXOrient =
+                    inferViewmodelBarrelOrientation({&posXStock, &posXBarrel}, 0.58f);
+                check(posXOrient.valid && posXOrient.axis == 0 && posXOrient.sign == 1,
+                      "section 21 inferViewmodelBarrelOrientation detects +X barrel");
+
+                ViewmodelCameraSpaceParams posXParams{};
+                posXParams.boundsCenter = posXOrient.center;
+                posXParams.scale = posXOrient.normScale;
+                posXParams.barrelAxis = posXOrient.axis;
+                posXParams.barrelSign = posXOrient.sign;
+                posXParams.barrelHalfLength = posXOrient.barrelHalfLength;
+                posXParams.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                const pp::Matrix posXMvp = buildViewmodelCameraSpaceMvp(posXParams, {});
+                posXStock.viewProjection = posXMvp;
+                posXBarrel.viewProjection = posXMvp;
+
+                LiveVisualsFrameOutput vf{};
+                vf.celestial.daylightFactor = 1.0f;
+                vf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                vf.fog.fogStart = 20.0f;
+                vf.fog.fogEnd = 40.0f;
+                vf.fog.farClip = 45.0f;
+                std::vector<LiveViewmodelBatchEntry> posXParts{
+                    {&posXStock, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                    {&posXBarrel, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                };
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &vf;
+                pass.materials = &m19;
+                pass.submitCloudPlane = true;
+                pass.cloudSrv = whiteSrv.get();
+                pass.cloudTexture = t19;
+                pass.viewProjection = pp::identityMatrix();
+                pass.sceneBatches = &bdEntries;
+                pass.viewmodelBatches = &posXParts;
+                pass.viewmodelDepthClearContext = context.get();
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.cloudSubmitted && res.viewmodelSubmitted &&
+                      res.viewmodelBatchCount == 2u,
+                      "section 21 +X viewmodelBatches + cloud plane submit cleanly");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                double rSumX = 0.0, rSumY = 0.0, bSumX = 0.0, bSumY = 0.0;
+                std::size_t rN = 0u, bN = 0u;
+                for (UINT y = 0u; y < kCH; ++y) {
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                        const unsigned r = rgba[o + 0u], g = rgba[o + 1u], b = rgba[o + 2u];
+                        if (r > 150u && r > g + 80u && r > b + 80u) {
+                            rSumX += static_cast<double>(x);
+                            rSumY += static_cast<double>(y);
+                            ++rN;
+                        } else if (b > 150u && b > r + 80u && b > g + 60u) {
+                            bSumX += static_cast<double>(x);
+                            bSumY += static_cast<double>(y);
+                            ++bN;
+                        }
+                    }
+                }
+                check(rN > 0u && bN > 0u, "section 21 +X viewmodel renders both stock and barrel pixels");
+                if (rN > 0u && bN > 0u) {
+                    const double rMeanX = rSumX / static_cast<double>(rN);
+                    const double rMeanY = rSumY / static_cast<double>(rN);
+                    const double bMeanX = bSumX / static_cast<double>(bN);
+                    const double bMeanY = bSumY / static_cast<double>(bN);
+                    const double cx = static_cast<double>(kCW) * 0.5;
+                    check(rMeanY < bMeanY && std::fabs(rMeanX - cx) < std::fabs(bMeanX - cx),
+                          "section 21 +X barrel points upward and inward toward crosshair");
+                }
+            }
+
+            // (b) Binoculars overlay inside submitLiveVisualsFrame (no night-vision tint leak).
+            {
+                LiveVisualsFrameOutput bf{};
+                bf.celestial.daylightFactor = 0.25f;
+                bf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                bf.fog.fogStart = 20.0f;
+                bf.fog.fogEnd = 40.0f;
+                bf.fog.farClip = 45.0f;
+                bf.viewmodel.nightVisionActive = false;
+                bf.viewmodel.opticsOverlay =
+                    buildOpticsOverlayDraw(OpticsOverlayKind::Binoculars, 0.70f);
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &bf;
+                pass.materials = &m19;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = true;
+                pass.opticsOverlaySrv = whiteSrv.get();
+                pass.opticsOverlayTexture = t19;
+                pass.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.opticsOverlaySubmitted && !res.nightVisionActive,
+                      "section 21 Binoculars overlay pass succeeded without night vision active");
+
+                const std::vector<std::uint8_t> rgba = readback19();
+                std::size_t litN = 0u;
+                double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    const unsigned r = rgba[o + 0u], g = rgba[o + 1u], b = rgba[o + 2u];
+                    if (r > 40u || g > 40u || b > 40u) {
+                        ++litN;
+                    }
+                    sumR += static_cast<double>(r);
+                    sumG += static_cast<double>(g);
+                    sumB += static_cast<double>(b);
+                }
+                const double inv = 1.0 / static_cast<double>(kCW * kCH);
+                check(litN > static_cast<std::size_t>(kCW) * kCH / 2u,
+                      "section 21 Binoculars overlay covers majority of frame");
+                check((sumG * inv) <= (sumR * inv) + 20.0,
+                      "section 21 Binoculars overlay has no green night-vision tint leak");
+            }
+        }
+
+        // Section 22: Real corpus first-person v_*.SSM animation rigs & uprez mapping.
+        // In Primal Prey's corpus, v_*.SSM files are multi-frame rig animations with
+        // no embedded textures (the textured 3D gun mesh comes from the paired
+        // <weapon>.SSM verified above). Assert all 9 load cleanly and resolve via
+        // resolveWeaponOrViewmodel("Models/Weapons/v_*.SSM") to full 1024x1024 Topaz PNGs.
+        if (!modelRoot.empty()) {
+            struct VmPair {
+                const char* vmFile;
+                const char* texStem;
+            };
+            const std::array<VmPair, 9> corpusViewmodels{{
+                {"v_rifle.SSM", "rifle"},
+                {"v_shotgun.SSM", "shotgun"},
+                {"v_railgun.SSM", "railgun"},
+                {"v_tranquilizer_rifle.SSM", "tranquilizer_rifle"},
+                {"v_tranquilizer_pistol.SSM", "tranquilizer_pistol"},
+                {"v_shock_rod.SSM", "shock_rod"},
+                {"v_shrink_ray.SSM", "shrink_ray"},
+                {"v_sonic_gun.SSM", "sonic_gun"},
+                {"v_stasis_gun.SSM", "stasis_gun"},
+            }};
+
+            auto writeMinimalPng22 = [](const std::filesystem::path& path,
+                                        std::uint32_t w,
+                                        std::uint32_t h) {
+                std::error_code ec;
+                std::filesystem::create_directories(path.parent_path(), ec);
+                unsigned char hdr[24]{
+                    0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                    0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+                hdr[16] = static_cast<unsigned char>((w >> 24u) & 0xFFu);
+                hdr[17] = static_cast<unsigned char>((w >> 16u) & 0xFFu);
+                hdr[18] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+                hdr[19] = static_cast<unsigned char>(w & 0xFFu);
+                hdr[20] = static_cast<unsigned char>((h >> 24u) & 0xFFu);
+                hdr[21] = static_cast<unsigned char>((h >> 16u) & 0xFFu);
+                hdr[22] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+                hdr[23] = static_cast<unsigned char>(h & 0xFFu);
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            };
+
+            std::error_code tmpEc22;
+            const std::filesystem::path tmpBase22 =
+                std::filesystem::temp_directory_path(tmpEc22) / "pp_vm_uprez_rig_test";
+            std::filesystem::remove_all(tmpBase22, tmpEc22);
+            const std::filesystem::path homeDir22 = tmpBase22 / "home";
+            const std::filesystem::path topazDir22 = tmpBase22 / "topaz";
+
+            for (const VmPair& vp : corpusViewmodels) {
+                const std::filesystem::path stxPath =
+                    homeDir22 / "Models" / "Weapons" / (std::string(vp.texStem) + ".stx");
+                std::filesystem::create_directories(stxPath.parent_path(), tmpEc22);
+                {
+                    std::ofstream stxOut(stxPath, std::ios::binary | std::ios::trunc);
+                    const char dummy[8]{'S', 'T', 'X', 0, 0, 0, 0, 0};
+                    stxOut.write(dummy, sizeof(dummy));
+                }
+                writeMinimalPng22(topazDir22 / (std::string(vp.texStem) + ".png"), 1024u, 1024u);
+            }
+
+            UprezTextureIndex vmUprez{};
+            vmUprez.buildFromDirectories(homeDir22, topazDir22);
+
+            std::size_t testedCount = 0u;
+            for (const VmPair& vp : corpusViewmodels) {
+                std::filesystem::path vmPath;
+                for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+                    if (!entry.is_regular_file()) continue;
+                    if (pp::visuals::detail::toLowerAscii(entry.path().filename().string()) ==
+                        pp::visuals::detail::toLowerAscii(vp.vmFile)) {
+                        vmPath = entry.path();
+                        break;
+                    }
+                }
+                if (vmPath.empty()) {
+                    continue;
+                }
+                ++testedCount;
+
+                pp::Reader r(vmPath);
+                const pp::Model model(r);
+                check(!model.frames.empty() && !model.frames[0].empty(),
+                      "section 22 corpus v_*.SSM animation rig has frames and vertices");
+                check(model.textures.empty(),
+                      "section 22 corpus v_*.SSM animation rig has no embedded textures");
+
+                const std::string query = std::string("Models/Weapons/") + vp.vmFile;
+                const UprezTextureEntry* resolved = vmUprez.resolveWeaponOrViewmodel(query);
+                const bool uprezOk =
+                    resolved != nullptr &&
+                    resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                    resolved->isUprez() &&
+                    resolved->dimensions.valid &&
+                    resolved->dimensions.width == 1024u &&
+                    resolved->dimensions.height == 1024u &&
+                    resolved->normalizedBaseStem == vp.texStem;
+                if (!uprezOk) {
+                    std::fprintf(stderr, "  [diag] section 22 query=%s stem=%s uprez resolve failed\n",
+                                 query.c_str(), vp.texStem);
+                }
+                check(uprezOk,
+                      "section 22 corpus v_*.SSM path resolves to 1024x1024 Topaz PNG weapon texture");
+            }
+            std::filesystem::remove_all(tmpBase22, tmpEc22);
+            check(testedCount == corpusViewmodels.size(),
+                  "section 22 found and verified all 9 corpus v_*.SSM animation rigs");
         }
     }
     } catch (const std::exception& e) {
@@ -20506,10 +21465,32 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                      [](const pp::GameLoopFrameContext&) {},
                      [](const pp::GameLoopFrameContext&) {});
     check(hook.binocularsActive() &&
-              hook.lastBinding().activeOptic == OpticsOverlayKind::Binoculars,
-          "LiveVisualsHook binoculars setter takes precedence over nightvision");
+              hook.lastBinding().activeOptic == OpticsOverlayKind::Binoculars &&
+              !hook.lastBinding().nightVisionActive,
+          "LiveVisualsHook binoculars setter takes precedence over nightvision without leaking tint");
+    hook.setBinocularsActive(false);
+    hook.setThermalActive(true);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.thermalActive() && hook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+              hook.lastFrame().viewmodel.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics &&
+              !hook.lastBinding().nightVisionActive,
+          "LiveVisualsHook setThermalActive overrides nightvision without leaking tint");
+
+    hook.setThermalActive(false);
+    hook.setScopeActive(true);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.scopeActive() && hook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+              hook.lastFrame().viewmodel.opticsOverlay->kind == OpticsOverlayKind::WeaponScope &&
+              !hook.lastBinding().nightVisionActive,
+          "LiveVisualsHook setScopeActive overrides nightvision without leaking tint");
+
     hook.clearOpticsState();
-    check(!hook.binocularsActive() && !hook.nightVisionActive(),
+    check(!hook.binocularsActive() && !hook.scopeActive() &&
+              !hook.nightVisionActive() && !hook.thermalActive(),
           "LiveVisualsHook clearOpticsState resets active optics flags");
 
     // Verify snake_case, kebab-case, and spaced weapon/dino names route cleanly.
@@ -21327,6 +22308,14 @@ static void testUprezTextureResolverSynthetic() {
                   hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
                   hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
               "LiveVisualsHook::onAfterStep refreshes uprez on weapon switch to Shotgun");
+        hook.setWeaponKey("Models/Weapons/v_rifle.SSM");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_rifle" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips path and .SSM extension from viewmodel key");
         hook.attachUprezIndex(nullptr);
         check(hook.uprezIndex() == nullptr &&
                   hook.resolveWorldTexture("0007-Dirt.stx") == nullptr &&

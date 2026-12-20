@@ -168,16 +168,26 @@ public:
     void setBinocularsActive(bool active) noexcept {
         binocularsActive_ = active;
     }
+    void setScopeActive(bool active) noexcept {
+        scopeActive_ = active;
+    }
     void setNightVisionActive(bool active) noexcept {
         nightVisionActive_ = active;
     }
+    void setThermalActive(bool active) noexcept {
+        thermalActive_ = active;
+    }
     void clearOpticsState() noexcept {
         binocularsActive_ = false;
+        scopeActive_ = false;
         nightVisionActive_ = false;
+        thermalActive_ = false;
     }
     [[nodiscard]] const std::string& activeWeaponKey() const noexcept { return activeWeaponKey_; }
     [[nodiscard]] bool binocularsActive() const noexcept { return binocularsActive_; }
+    [[nodiscard]] bool scopeActive() const noexcept { return scopeActive_; }
     [[nodiscard]] bool nightVisionActive() const noexcept { return nightVisionActive_; }
+    [[nodiscard]] bool thermalActive() const noexcept { return thermalActive_; }
 
     void onAfterStep(const GameLoopFrameContext& ctx) override {
         LiveVisualsFrameInput input =
@@ -185,14 +195,19 @@ public:
         if (!activeWeaponKey_.empty()) {
             input.weaponKey = activeWeaponKey_;
         }
-        input.nightVisionActive = nightVisionActive_;
         if (binocularsActive_) {
             input.activeOptic = OpticsOverlayKind::Binoculars;
+        } else if (scopeActive_) {
+            input.activeOptic = OpticsOverlayKind::WeaponScope;
+        } else if (thermalActive_) {
+            input.activeOptic = OpticsOverlayKind::ThermalOptics;
         } else if (nightVisionActive_) {
             input.activeOptic = OpticsOverlayKind::NightVision;
         } else {
             input.activeOptic = OpticsOverlayKind::None;
         }
+        input.nightVisionActive =
+            (input.activeOptic == OpticsOverlayKind::NightVision);
         if (frameInputProvider_) {
             frameInputProvider_(ctx, input);
         }
@@ -270,7 +285,9 @@ private:
     std::uint64_t lastPresentFrameIndex_ = 0u;
     std::string activeWeaponKey_;
     bool binocularsActive_ = false;
+    bool scopeActive_ = false;
     bool nightVisionActive_ = false;
+    bool thermalActive_ = false;
     bool hasFrame_ = false;
     bool initialized_ = false;
 };
