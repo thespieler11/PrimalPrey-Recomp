@@ -16274,6 +16274,111 @@ void testAudioHudGameLoopHook() {
                                               hdRadarDiff > 500u && hdCompassDiff > 100u &&
                                               hdReticleDiff > 50u && hdCallboxDiff > 200u,
                                           "1280x720 widescreen HUD renders radar, compass, reticle, and callbox clear of ammo/equip");
+
+                                    // Paused phase visibility, suppressOverlay gating, cl_hud=0 suppression,
+                                    // and 1280x720 hud_time / hud_health_bar pixel check.
+                                    std::vector<std::uint8_t> bufPaused, bufSuppressed, bufRestored;
+                                    const HRESULT hrPaused = capturePhase640(pp::GameLoopPhase::Paused, bufPaused);
+                                    cleanHook.setSuppressOverlay(true);
+                                    const HRESULT hrSuppressed = capturePhase640(pp::GameLoopPhase::Playing, bufSuppressed);
+                                    cleanHook.setSuppressOverlay(false);
+                                    const HRESULT hrRestored = capturePhase640(pp::GameLoopPhase::Playing, bufRestored);
+                                    const std::uint32_t pausedDiff = countChanged640(bufPaused);
+                                    const std::uint32_t suppressedDiff = countChanged640(bufSuppressed);
+                                    const std::uint32_t restoredDiff = countChanged640(bufRestored);
+
+                                    pp::hud::HudConfig offCfg{};
+                                    offCfg.viewportWidth = 640.0f;
+                                    offCfg.viewportHeight = 480.0f;
+                                    offCfg.clHud = false;
+                                    const pp::hud::HudLayout offLay = pp::hud::computeHudLayout(offCfg, hdSnap);
+                                    pp::hud::HudFrameOutput fOff{};
+                                    fOff.baseLayout = offLay;
+                                    fOff.mergedSprites = offLay.sprites;
+                                    fOff.mergedTexts = offLay.texts;
+                                    const pp::hud::HudOverlayDrawList dlOff =
+                                        pp::hud::buildHudOverlayDrawList(fOff, 640.0f, 480.0f);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT hrOff = cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dlOff);
+                                    std::uint32_t clHudOffDiff = 0u;
+                                    if (SUCCEEDED(hrOff)) {
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE mOff{};
+                                        if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &mOff))) {
+                                            std::vector<std::uint8_t> bufOff(640u * 480u * 4u);
+                                            for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                                const auto* src = static_cast<const std::uint8_t*>(mOff.pData) +
+                                                                  static_cast<std::size_t>(y) * mOff.RowPitch;
+                                                std::memcpy(bufOff.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                            src, 640u * 4u);
+                                            }
+                                            warpContext->Unmap(stageCb.get(), 0u);
+                                            clHudOffDiff = countChanged640(bufOff);
+                                        }
+                                    }
+
+                                    bool hdHasTime = false, hdHasHealthBar = false;
+                                    pp::hud::HudRect hdTimeRect{}, hdHealthBarRect{};
+                                    for (const auto& sp : hdLay.sprites) {
+                                        if (sp.id == "hud_health_bar_fill") {
+                                            hdHasHealthBar = true;
+                                            hdHealthBarRect = sp.rect;
+                                        }
+                                    }
+                                    for (const auto& tx : hdLay.texts) {
+                                        if (tx.id == "hud_time") {
+                                            hdHasTime = true;
+                                            hdTimeRect = {tx.x, tx.y, hdCfg.font.measureTextWidth(tx.text), hdCfg.font.glyphHeight};
+                                        }
+                                    }
+                                    const bool hdTimeClear = hdHasTime && hdHasRadar && hdHasCallbox &&
+                                                             rectsDisjointHd(hdTimeRect, hdRadar) &&
+                                                             rectsDisjointHd(hdTimeRect, hdCallbox);
+                                    std::uint32_t hdTimeDiff = 0u, hdHealthDiff = 0u;
+                                    if (SUCCEEDED(hrHd)) {
+                                        D3D11_MAPPED_SUBRESOURCE mHd{};
+                                        if (SUCCEEDED(warpContext->Map(stageHd.get(), 0u, D3D11_MAP_READ, 0u, &mHd))) {
+                                            auto countRectHd2 = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                                const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                                const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                                const std::uint32_t x1 = std::min(1280u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                                const std::uint32_t y1 = std::min(720u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                                std::uint32_t diffs = 0u;
+                                                for (std::uint32_t y = y0; y < y1; ++y) {
+                                                    const auto* row = static_cast<const std::uint8_t*>(mHd.pData) +
+                                                                      static_cast<std::size_t>(y) * mHd.RowPitch;
+                                                    for (std::uint32_t x = x0; x < x1; ++x) {
+                                                        const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                        if (row[idx + 0u] != 32u || row[idx + 1u] != 64u || row[idx + 2u] != 96u) {
+                                                            ++diffs;
+                                                        }
+                                                    }
+                                                }
+                                                return diffs;
+                                            };
+                                            hdTimeDiff = countRectHd2(hdTimeRect);
+                                            hdHealthDiff = countRectHd2(hdHealthBarRect);
+                                            warpContext->Unmap(stageHd.get(), 0u);
+                                        }
+                                    }
+
+                                    std::cout << "PAUSED_SUPPRESS_CLHUD_640_HD_VITALS_PIXEL_CHECK pausedDiff=" << pausedDiff
+                                              << " suppressedDiff=" << suppressedDiff
+                                              << " restoredDiff=" << restoredDiff
+                                              << " clHudOffDiff=" << clHudOffDiff
+                                              << " hdTimeDiff=" << hdTimeDiff
+                                              << " hdHealthDiff=" << hdHealthDiff
+                                              << " hdTimeClear=" << (hdTimeClear ? 1 : 0) << "\n";
+                                    check(SUCCEEDED(hrPaused) && SUCCEEDED(hrSuppressed) && SUCCEEDED(hrRestored) &&
+                                              pausedDiff == playingDiff && suppressedDiff == 0u && restoredDiff == playingDiff,
+                                          "onRenderOverlay renders HUD in Paused when renderWhenPaused=true and obeys setSuppressOverlay");
+                                    check(SUCCEEDED(hrOff) && clHudOffDiff > 0u && clHudOffDiff < playingDiff &&
+                                              offLay.texts.empty() && !offLay.sprites.empty() &&
+                                              offLay.sprites.size() == offLay.reticle.sprites.size(),
+                                          "cl_hud=0 keeps only reticle sprites and suppresses HUD sprites/text at 640x480");
+                                    check(SUCCEEDED(hrHd) && hdHasTime && hdHasHealthBar && hdTimeClear &&
+                                              hdTimeDiff > 10u && hdHealthDiff > 50u,
+                                          "1280x720 hud_time and hud_health_bar_fill render visibly with hud_time clear of radar and callbox");
                                 }
                             }
                         }
