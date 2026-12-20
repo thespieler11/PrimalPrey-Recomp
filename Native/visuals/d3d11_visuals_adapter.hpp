@@ -443,6 +443,20 @@ struct ViewmodelCameraSpaceParams {
     scaledVm.offsetLocal[2] *= offScale;
     const pp::Matrix animLocal = composeViewmodelLocalMatrix(scaledVm);
 
+    // Pivot recoil/reload pitch and roll around the rear stock (-barrelHalfLength)
+    // so recoil kicks the muzzle up while anchoring the buttstock, and reload
+    // lowers the whole weapon instead of flipping the stock up into the camera.
+    const float pivotBack =
+        (std::isfinite(params.barrelHalfLength) && params.barrelHalfLength > 0.0f)
+            ? params.barrelHalfLength
+            : 0.0f;
+    pp::Matrix toPivot = pp::identityMatrix();
+    toPivot[3][2] = pivotBack;
+    pp::Matrix fromPivot = pp::identityMatrix();
+    fromPivot[3][2] = -pivotBack;
+    const pp::Matrix animPivoted =
+        multiplyRowMajor(multiplyRowMajor(toPivot, animLocal), fromPivot);
+
     const std::array<float, 3>& baseOffset =
         params.aiming ? params.adsOffset : params.hipOffset;
     pp::Matrix place = pp::identityMatrix();
@@ -453,7 +467,7 @@ struct ViewmodelCameraSpaceParams {
     pp::Matrix model = multiplyRowMajor(shift, orient);
     model = multiplyRowMajor(model, rotY);
     model = multiplyRowMajor(model, rotX);
-    model = multiplyRowMajor(model, animLocal);
+    model = multiplyRowMajor(model, animPivoted);
     model = multiplyRowMajor(model, place);
     return model;
 }

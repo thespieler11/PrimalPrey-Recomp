@@ -1210,12 +1210,6 @@ object WeatherElementRain:WeatherElement
                     vmTarget.boundaryFog = nullptr;
                     vmTarget.boundaryFogRangePolicy =
                         d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
-                    LiveViewmodelBatchEntry e{};
-                    e.batch = &rifle;
-                    e.textureSrv = whiteSrv.get();
-                    e.applyFog = false;
-                    e.blendMode = d3d11::BlendMode::Standard;
-                    e.applyTransform = false;
                     const HRESULT subHr = submitViewmodelBatchWithVisualFrame(
                         submitter, vmTarget, D3D11VisualFrameBinding{}, rifle, whiteSrv.get(),
                         /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
@@ -1332,6 +1326,310 @@ object WeatherElementRain:WeatherElement
                             check(muzzleMeanY < stockMeanY &&
                                       std::fabs(muzzleMeanX - centerX) <= 3.0,
                                   "offscreen ADS rifle barrel points straight up/forward at crosshair");
+                        }
+                    }
+                }
+
+                // Live submitLiveVisualsFrame path: verify viewmodelBatches + depth clear renders
+                // the oriented rifle over a closer green world occluder with muzzle above stock.
+                {
+                    pp::DrawBatch occluder =
+                        makeQuadBatch(0.0f, 0.0f, 0.01f, AlphaMode::Opaque, DepthMode::ReadWrite);
+                    occluder.viewProjection = pp::identityMatrix();
+                    occluder.state.vertexColor = VertexColorMode::ModulateRgb;
+                    for (pp::SceneVertex& v : occluder.vertices) {
+                        v.color = {20u, 140u, 20u};
+                    }
+                    occluder.vertices[0].position = {-1.0f, -1.0f, 0.01f};
+                    occluder.vertices[1].position = {1.0f, -1.0f, 0.01f};
+                    occluder.vertices[2].position = {1.0f, 1.0f, 0.01f};
+                    occluder.vertices[3].position = {-1.0f, 1.0f, 0.01f};
+                    LiveSceneBatchEntry occEntry{};
+                    occEntry.batch = &occluder;
+                    occEntry.textureSrv = whiteSrv.get();
+                    const std::vector<LiveSceneBatchEntry> occEntries{occEntry};
+
+                    pp::DrawBatch liveRifle = baseRifle;
+                    const ViewmodelBarrelOrientation liveOrient =
+                        inferViewmodelBarrelOrientation({&liveRifle}, 0.58f);
+                    ViewmodelCameraSpaceParams liveParams{};
+                    liveParams.boundsCenter = liveOrient.center;
+                    liveParams.scale = liveOrient.normScale;
+                    liveParams.barrelAxis = liveOrient.axis;
+                    liveParams.barrelSign = liveOrient.sign;
+                    liveParams.barrelHalfLength = liveOrient.barrelHalfLength;
+                    liveParams.aiming = false;
+                    liveParams.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                    liveRifle.viewProjection = buildViewmodelCameraSpaceMvp(liveParams);
+                    LiveViewmodelBatchEntry liveVmEntry{};
+                    liveVmEntry.batch = &liveRifle;
+                    liveVmEntry.textureSrv = whiteSrv.get();
+                    liveVmEntry.applyFog = false;
+                    liveVmEntry.blendMode = d3d11::BlendMode::Standard;
+                    liveVmEntry.applyTransform = false;
+                    const std::vector<LiveViewmodelBatchEntry> liveVmEntries{liveVmEntry};
+
+                    LiveVisualsFramePassInput liveIn{};
+                    liveIn.frame = &snowFrame;
+                    liveIn.materials = &windPipe.session().rig.materials;
+                    liveIn.viewProjection = pp::identityMatrix();
+                    liveIn.sceneBatches = &occEntries;
+                    liveIn.viewmodelBatches = &liveVmEntries;
+                    liveIn.viewmodelDepthClearContext = context.get();
+
+                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    const LiveVisualsFramePassResult liveRes =
+                        submitLiveVisualsFrame(submitter, target, liveIn);
+                    check(liveRes.succeeded() && liveRes.sceneSubmitted == 1u &&
+                              liveRes.viewmodelSubmitted && liveRes.viewmodelBatchCount == 1u,
+                          "submitLiveVisualsFrame renders occluder and depth-cleared viewmodel");
+
+                    context->CopyResource(stagingTex.get(), colorTex.get());
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    const HRESULT mapHr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                    check(SUCCEEDED(mapHr) && m.pData != nullptr,
+                          "map live submitLiveVisualsFrame viewmodel readback");
+                    if (SUCCEEDED(mapHr) && m.pData != nullptr) {
+                        double blueX = 0.0, blueY = 0.0;
+                        double redX = 0.0, redY = 0.0;
+                        std::size_t blueCount = 0u, redCount = 0u;
+                        const auto* baseBytes = static_cast<const std::uint8_t*>(m.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = baseBytes + static_cast<std::size_t>(y) * m.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > 120u && r < 80u && g < 120u) {
+                                    blueX += static_cast<double>(x);
+                                    blueY += static_cast<double>(y);
+                                    ++blueCount;
+                                } else if (r > 120u && b < 80u && g < 120u) {
+                                    redX += static_cast<double>(x);
+                                    redY += static_cast<double>(y);
+                                    ++redCount;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(blueCount > 0u && redCount > 0u,
+                              "live submitLiveVisualsFrame rifle renders in front of world occluder");
+                        if (blueCount > 0u && redCount > 0u) {
+                            const double stockMeanX = blueX / static_cast<double>(blueCount);
+                            const double stockMeanY = blueY / static_cast<double>(blueCount);
+                            const double muzzleMeanX = redX / static_cast<double>(redCount);
+                            const double muzzleMeanY = redY / static_cast<double>(redCount);
+                            const double centerX = static_cast<double>(kW) * 0.5;
+                            const double dx = muzzleMeanX - stockMeanX;
+                            const double dy = muzzleMeanY - stockMeanY;
+                            check(muzzleMeanY < stockMeanY &&
+                                      std::fabs(muzzleMeanX - centerX) < std::fabs(stockMeanX - centerX) &&
+                                      std::fabs(dy) > 0.25 * std::fabs(dx),
+                                  "live submitLiveVisualsFrame rifle barrel points upward/forward toward crosshair");
+
+                            // Verify fire recoil kicks muzzle UP and reload dip lowers rifle in offscreen pixels.
+                            auto renderVmCentroids = [&](const LiveViewmodelState& vmState,
+                                                         double& outStockY,
+                                                         double& outMuzzleY,
+                                                         std::size_t& outStockN,
+                                                         std::size_t& outMuzzleN) {
+                                outStockY = 0.0;
+                                outMuzzleY = 0.0;
+                                outStockN = 0u;
+                                outMuzzleN = 0u;
+                                const LiveViewmodelTransform vmTf = computeViewmodelTransform(vmState);
+                                pp::DrawBatch animRifle = baseRifle;
+                                animRifle.viewProjection = buildViewmodelCameraSpaceMvp(liveParams, vmTf);
+                                LiveViewmodelBatchEntry vmEntry{};
+                                vmEntry.batch = &animRifle;
+                                vmEntry.textureSrv = whiteSrv.get();
+                                vmEntry.applyFog = false;
+                                vmEntry.blendMode = d3d11::BlendMode::Standard;
+                                vmEntry.applyTransform = false;
+                                const std::vector<LiveViewmodelBatchEntry> entries{vmEntry};
+
+                                LiveVisualsFramePassInput passIn{};
+                                passIn.frame = &snowFrame;
+                                passIn.materials = &windPipe.session().rig.materials;
+                                passIn.viewProjection = pp::identityMatrix();
+                                passIn.viewmodelBatches = &entries;
+                                passIn.viewmodelDepthClearContext = context.get();
+
+                                context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                const LiveVisualsFramePassResult res =
+                                    submitLiveVisualsFrame(submitter, target, passIn);
+                                if (!res.succeeded() || !res.viewmodelSubmitted) {
+                                    return;
+                                }
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE mm{};
+                                if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mm)) ||
+                                    mm.pData == nullptr) {
+                                    return;
+                                }
+                                double sY = 0.0, mY = 0.0;
+                                std::size_t sN = 0u, mN = 0u;
+                                const auto* bytes = static_cast<const std::uint8_t*>(mm.pData);
+                                for (UINT y = 0u; y < kH; ++y) {
+                                    const auto* row = bytes + static_cast<std::size_t>(y) * mm.RowPitch;
+                                    for (UINT x = 0u; x < kW; ++x) {
+                                        const std::uint8_t r = row[x * 4u + 0u];
+                                        const std::uint8_t g = row[x * 4u + 1u];
+                                        const std::uint8_t b = row[x * 4u + 2u];
+                                        if (b > 120u && r < 80u && g < 120u) {
+                                            sY += static_cast<double>(y);
+                                            ++sN;
+                                        } else if (r > 120u && b < 80u && g < 120u) {
+                                            mY += static_cast<double>(y);
+                                            ++mN;
+                                        }
+                                    }
+                                }
+                                context->Unmap(stagingTex.get(), 0u);
+                                outStockN = sN;
+                                outMuzzleN = mN;
+                                if (sN > 0u) {
+                                    outStockY = sY / static_cast<double>(sN);
+                                }
+                                if (mN > 0u) {
+                                    outMuzzleY = mY / static_cast<double>(mN);
+                                }
+                            };
+
+                            LiveViewmodelState baseVmState{};
+                            double baseSY = 0.0, baseMY = 0.0;
+                            std::size_t baseSN = 0u, baseMN = 0u;
+                            renderVmCentroids(baseVmState, baseSY, baseMY, baseSN, baseMN);
+
+                            LiveViewmodelState recoilVmState{};
+                            recoilVmState.recoilPitchRad = 0.05f;
+                            recoilVmState.recoilOffsetZ = -0.06f;
+                            double recoilSY = 0.0, recoilMY = 0.0;
+                            std::size_t recoilSN = 0u, recoilMN = 0u;
+                            renderVmCentroids(recoilVmState, recoilSY, recoilMY, recoilSN, recoilMN);
+
+                            LiveViewmodelState reloadVmState{};
+                            reloadVmState.reloading = true;
+                            reloadVmState.reloadProgress01 = 0.20f;
+                            double reloadSY = 0.0, reloadMY = 0.0;
+                            std::size_t reloadSN = 0u, reloadMN = 0u;
+                            renderVmCentroids(reloadVmState, reloadSY, reloadMY, reloadSN, reloadMN);
+
+                            const bool motionOk = baseSN > 0u && baseMN > 0u &&
+                                                  recoilMN > 0u && reloadSN > 0u && reloadMN > 0u &&
+                                                  recoilMY < baseMY &&
+                                                  reloadMY > baseMY &&
+                                                  reloadSY >= baseSY;
+                            if (!motionOk) {
+                                std::fprintf(stderr,
+                                             "  [diag] base=(sN=%zu sY=%.2f mN=%zu mY=%.2f) recoil=(sN=%zu sY=%.2f mN=%zu mY=%.2f) reload=(sN=%zu sY=%.2f mN=%zu mY=%.2f)\n",
+                                             baseSN, baseSY, baseMN, baseMY,
+                                             recoilSN, recoilSY, recoilMN, recoilMY,
+                                             reloadSN, reloadSY, reloadMN, reloadMY);
+                            }
+                            check(motionOk,
+                                  "viewmodel fire recoil kicks muzzle UP and reload dip lowers muzzle and stock in offscreen pixels");
+
+                            // Verify ADS rifle aligns with crosshair center and computeViewmodelMuzzleTipCameraSpace
+                            // matches the rendered muzzle tip centroid in offscreen D3D11 pixels.
+                            ViewmodelCameraSpaceParams adsParams = liveParams;
+                            adsParams.aiming = true;
+                            const std::array<float, 3> muzzleCam =
+                                computeViewmodelMuzzleTipCameraSpace(adsParams);
+                            pp::CameraPose vmPose{};
+                            vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                            vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                            vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                            pp::PerspectiveParams vmPersp{};
+                            vmPersp.verticalFovRadians = adsParams.verticalFovRadians;
+                            vmPersp.aspectRatio = adsParams.aspectRatio;
+                            vmPersp.nearPlane = adsParams.nearPlane;
+                            vmPersp.farPlane = adsParams.farPlane;
+                            const pp::CameraMatrices vmCam = pp::buildCameraMatrices(vmPose, vmPersp);
+                            const pp::Matrix& vp = vmCam.viewProjection;
+                            const float clipX = muzzleCam[0] * vp[0][0] + muzzleCam[1] * vp[1][0] + muzzleCam[2] * vp[2][0] + vp[3][0];
+                            const float clipY = muzzleCam[0] * vp[0][1] + muzzleCam[1] * vp[1][1] + muzzleCam[2] * vp[2][1] + vp[3][1];
+                            const float clipW = muzzleCam[0] * vp[0][3] + muzzleCam[1] * vp[1][3] + muzzleCam[2] * vp[2][3] + vp[3][3];
+                            const double projTipX = (clipW > 1e-4f)
+                                ? ((static_cast<double>(clipX / clipW) * 0.5 + 0.5) * static_cast<double>(kW))
+                                : -1.0;
+                            const double projTipY = (clipW > 1e-4f)
+                                ? ((0.5 - static_cast<double>(clipY / clipW) * 0.5) * static_cast<double>(kH))
+                                : -1.0;
+
+                            pp::DrawBatch adsRifle = baseRifle;
+                            adsRifle.viewProjection = buildViewmodelCameraSpaceMvp(adsParams);
+                            LiveViewmodelBatchEntry adsEntry{};
+                            adsEntry.batch = &adsRifle;
+                            adsEntry.textureSrv = whiteSrv.get();
+                            adsEntry.applyFog = false;
+                            adsEntry.blendMode = d3d11::BlendMode::Standard;
+                            adsEntry.applyTransform = false;
+                            const std::vector<LiveViewmodelBatchEntry> adsEntries{adsEntry};
+
+                            LiveVisualsFramePassInput adsIn{};
+                            adsIn.frame = &snowFrame;
+                            adsIn.materials = &windPipe.session().rig.materials;
+                            adsIn.viewProjection = pp::identityMatrix();
+                            adsIn.viewmodelBatches = &adsEntries;
+                            adsIn.viewmodelDepthClearContext = context.get();
+
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult adsRes =
+                                submitLiveVisualsFrame(submitter, target, adsIn);
+                            check(adsRes.succeeded() && adsRes.viewmodelSubmitted,
+                                  "ADS rifle submits cleanly through submitLiveVisualsFrame");
+                            if (adsRes.succeeded() && adsRes.viewmodelSubmitted) {
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE am{};
+                                if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &am)) &&
+                                    am.pData != nullptr) {
+                                    double aSX = 0.0, aSY = 0.0, aMX = 0.0, aMY = 0.0;
+                                    std::size_t aSN = 0u, aMN = 0u;
+                                    const auto* bytes = static_cast<const std::uint8_t*>(am.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = bytes + static_cast<std::size_t>(y) * am.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            const std::uint8_t r = row[x * 4u + 0u];
+                                            const std::uint8_t g = row[x * 4u + 1u];
+                                            const std::uint8_t b = row[x * 4u + 2u];
+                                            if (b > 120u && r < 80u && g < 120u) {
+                                                aSX += static_cast<double>(x);
+                                                aSY += static_cast<double>(y);
+                                                ++aSN;
+                                            } else if (r > 120u && b < 80u && g < 120u) {
+                                                aMX += static_cast<double>(x);
+                                                aMY += static_cast<double>(y);
+                                                ++aMN;
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                    const double aStockY = (aSN > 0u) ? (aSY / static_cast<double>(aSN)) : 0.0;
+                                    const double aMuzzleX = (aMN > 0u) ? (aMX / static_cast<double>(aMN)) : -100.0;
+                                    const double aMuzzleY = (aMN > 0u) ? (aMY / static_cast<double>(aMN)) : -100.0;
+                                    const double tipErrX = std::fabs(aMuzzleX - projTipX);
+                                    const double tipErrY = std::fabs(aMuzzleY - projTipY);
+                                    const bool adsOk = aSN > 0u && aMN > 0u &&
+                                                       clipW > 1e-4f &&
+                                                       std::fabs(aMuzzleX - centerX) <= 2.0 &&
+                                                       aMuzzleY < aStockY &&
+                                                       tipErrX <= 3.0 &&
+                                                       tipErrY <= 6.0;
+                                    if (!adsOk) {
+                                        std::fprintf(stderr,
+                                                     "  [diag] ads=(sN=%zu sY=%.2f mN=%zu mX=%.2f mY=%.2f) projTip=(%.2f,%.2f) err=(%.2f,%.2f) centerX=%.2f\n",
+                                                     aSN, aStockY, aMN, aMuzzleX, aMuzzleY,
+                                                     projTipX, projTipY, tipErrX, tipErrY, centerX);
+                                    }
+                                    check(adsOk,
+                                          "ADS rifle centers on crosshair and computeViewmodelMuzzleTipCameraSpace matches muzzle pixels");
+                                }
+                            }
                         }
                     }
                 }
@@ -15134,6 +15432,55 @@ static void testUprezTextureResolverSynthetic() {
                   waterParticlePick->dimensions.width == 2048u &&
                   waterParticlePick->dimensions.height == 2048u,
               "uprez flat Topaz preserves 0054-Water as Particle");
+
+        // When a flat Topaz directory contains ONLY a Particle PNG (no matching
+        // decal/terrain/water counterpart), flat relStem matching must NOT
+        // cross-match it to a different category.
+        const fs::path flatMissingHome = tempRoot / "flat_missing_home";
+        const fs::path flatMissingTopaz = tempRoot / "flat_missing_topaz";
+        writeFakePng(flatMissingTopaz / "0047-Blood.png", 2048u, 2048u); // Particle only
+        writeFakePng(flatMissingTopaz / "0048-Dirt.png", 2048u, 2048u);  // Particle only
+        writeFakePng(flatMissingTopaz / "0054-Water.png", 2048u, 2048u); // Particle only
+        touch(flatMissingHome / "0030-Blood.stx");
+        touch(flatMissingHome / "0007-Dirt.stx");
+        touch(flatMissingHome / "0096-water.stx");
+        UprezTextureIndex flatMissingIdx;
+        flatMissingIdx.buildFromDirectories(flatMissingHome, flatMissingTopaz);
+
+        const UprezTextureEntry* bloodNoCross = flatMissingIdx.resolve("0030-Blood.stx");
+        check(bloodNoCross != nullptr &&
+                  bloodNoCross->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  bloodNoCross->category == TextureVisualCategory::ImpactDecal,
+              "uprez flat Topaz does not cross-match 0047-Blood Particle to 0030-Blood ImpactDecal");
+        const UprezTextureEntry* dirtNoCross = flatMissingIdx.resolve("0007-Dirt.stx");
+        check(dirtNoCross != nullptr &&
+                  dirtNoCross->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  dirtNoCross->category == TextureVisualCategory::Terrain,
+              "uprez flat Topaz does not cross-match 0048-Dirt Particle to 0007-Dirt Terrain");
+        const UprezTextureEntry* waterNoCross = flatMissingIdx.resolve("0096-water.stx");
+        check(waterNoCross != nullptr &&
+                  waterNoCross->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  waterNoCross->category == TextureVisualCategory::WaterSurface,
+              "uprez flat Topaz does not cross-match 0054-Water Particle to 0096-water WaterSurface");
+
+        // When a flat wrong-category .stx sits beside a nested matching-category .stx,
+        // the fallback must upgrade to the matching-category .stx instead of keeping the
+        // wrong-category flat match.
+        const fs::path stxCatHome = tempRoot / "stx_cat_home";
+        touch(stxCatHome / "0047-Blood.stx");                        // Flat Particle
+        touch(stxCatHome / "2D Art/Overlays/0030-Blood.stx");        // Nested ImpactDecal
+        touch(stxCatHome / "2D Art/Particles/rifle.stx");            // Mismatched Particle .stx
+        UprezTextureIndex stxCatIdx;
+        stxCatIdx.buildFromDirectories(stxCatHome);
+        const UprezTextureEntry* vRifleMismatchStx =
+            stxCatIdx.resolve("models/weapons/v_rifle.stx");
+        check(vRifleMismatchStx == nullptr,
+              "uprez v_rifle viewmodel fallback does not bind mismatched-category Particle rifle.stx");
+        const UprezTextureEntry* decalStx = stxCatIdx.resolve("0030-Blood.stx");
+        check(decalStx != nullptr &&
+                  decalStx->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  decalStx->category == TextureVisualCategory::ImpactDecal,
+              "uprez .stx fallback prefers matching-category nested 0030-Blood over flat 0047-Blood");
     }
 
     fs::remove_all(tempRoot, ec);
