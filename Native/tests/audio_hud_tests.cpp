@@ -13721,8 +13721,8 @@ void testAudioHudGameLoopHook() {
         if (device &&
             SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
             SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put()))) {
-            const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-            warpContext->ClearRenderTargetView(rtv.get(), clearBlack);
+            const float clearBg[4] = {32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f};
+            warpContext->ClearRenderTargetView(rtv.get(), clearBg);
 
             pp::GameLoopFrameContext renderCtx = stepCtx;
             renderCtx.viewportWidth = 256u;
@@ -13735,10 +13735,12 @@ void testAudioHudGameLoopHook() {
             std::error_code hookFsEc;
             const std::filesystem::path hookHome("H:\\PP-playtest-unified\\Home");
             const std::filesystem::path hookUprez("H:\\PP-lanes\\textures\\topaz-out-clint\\embedded");
-            if (std::filesystem::is_directory(hookHome / "2d art" / "Interface" / "fonts", hookFsEc)) {
+            const bool hasHookHome = std::filesystem::is_directory(hookHome / "2d art" / "Interface" / "fonts", hookFsEc);
+            const bool hasHookUprez = std::filesystem::is_directory(hookUprez, hookFsEc);
+            if (hasHookHome) {
                 hook.setAuthenticAssetRoots(
                     hookHome,
-                    std::filesystem::is_directory(hookUprez, hookFsEc) ? hookUprez : std::filesystem::path{});
+                    hasHookUprez ? hookUprez : std::filesystem::path{});
             }
 
             registry.forEach([&](pp::IGameLoopHooks& h) { h.onRenderOverlay(renderCtx); });
@@ -13746,19 +13748,29 @@ void testAudioHudGameLoopHook() {
                   "AudioHudGameLoopHook lazily initializes HudD3D11Overlay");
             check(hook.overlay().renderTextGlyphs(),
                   "AudioHudGameLoopHook enables text glyph rendering by default");
-            if (std::filesystem::is_directory(hookHome / "2d art" / "Interface" / "fonts", hookFsEc)) {
+            check(!hook.overlay().textBackdrop(),
+                  "AudioHudGameLoopHook disables dark text backdrop pills by default");
+            if (hasHookHome) {
                 check(hook.overlay().hasFontAtlas(),
                       "AudioHudGameLoopHook loads authentic Interface/fonts TGA bitmap font");
+                check(hook.overlay().loadedFontName() == "f_info_14.tga",
+                      "AudioHudGameLoopHook selects f_info_14.tga as active HUD font");
                 check(hook.overlayDrawSuccesses() == 1u && hook.lastOverlaySubmittedQuads() > 0u,
                       "AudioHudGameLoopHook::onRenderOverlay draws authentic HUD onto live back-buffer RTV");
                 check(hook.lastOverlayGlyphQuads() > 0u,
                       "AudioHudGameLoopHook::onRenderOverlay submits authentic TGA font glyph quads");
+                if (hasHookUprez) {
+                    check(hook.overlay().loadedTextureWidth("tsu") > 256u &&
+                              hook.overlay().loadedTextureHeight("tsu") > 256u,
+                          "AudioHudGameLoopHook loads full-res Topaz TSU radar PNG");
+                }
             } else {
                 check(!hook.overlay().hasFontAtlas(),
                       "AudioHudGameLoopHook has no fake generated font when authentic TGA fonts are absent");
             }
 
-            // Read back the RTV to confirm HUD quads and glyphs actually produce visible pixels.
+            // Read back the RTV to confirm HUD quads and glyphs actually change
+            // pixels over a non-black (32, 64, 96) background.
             D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
             stageDesc.Usage = D3D11_USAGE_STAGING;
             stageDesc.BindFlags = 0u;
@@ -13768,20 +13780,30 @@ void testAudioHudGameLoopHook() {
                 warpContext->CopyResource(stageTex.get(), rtTex.get());
                 D3D11_MAPPED_SUBRESOURCE mapped{};
                 if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
-                    std::size_t litPixels = 0u;
+                    std::size_t changedPixels = 0u;
                     const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
                     for (std::uint32_t y = 0u; y < 256u; ++y) {
                         const auto* row = base + y * mapped.RowPitch;
                         for (std::uint32_t x = 0u; x < 256u; ++x) {
-                            if (row[x * 4u + 0u] > 0u || row[x * 4u + 1u] > 0u || row[x * 4u + 2u] > 0u) {
-                                ++litPixels;
+                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                            if (dr > 1 || dg > 1 || db > 1) {
+                                ++changedPixels;
                             }
                         }
                     }
                     warpContext->Unmap(stageTex.get(), 0u);
                     if (hook.overlay().hasFontAtlas()) {
-                        check(litPixels > 100u,
-                              "AudioHudGameLoopHook::onRenderOverlay renders visible non-zero pixels on back buffer");
+                        std::cout << "HOOK_OVERLAY_PIXEL_CHECK font=" << hook.overlay().loadedFontName()
+                                  << " tsuDim=" << hook.overlay().loadedTextureWidth("tsu")
+                                  << "x" << hook.overlay().loadedTextureHeight("tsu")
+                                  << " changedPixels=" << changedPixels
+                                  << " glyphQuads=" << hook.lastOverlayGlyphQuads()
+                                  << " submittedQuads=" << hook.lastOverlaySubmittedQuads()
+                                  << "\n";
+                        check(changedPixels > 1000u,
+                              "AudioHudGameLoopHook::onRenderOverlay changes visible pixels over known background");
                     }
                 }
             }
