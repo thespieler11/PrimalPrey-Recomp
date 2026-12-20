@@ -35538,6 +35538,44 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.onBeforeStep(ctx, ti);
         hooks.onAfterStep(ctx);
         CHECK(hooks.lastMenuInput().mouseLeftReleased);
+
+        // Multi-frame held LMB across Paused -> Menu (released on frame 2 of Menu)
+        // must also suppress the trailing mouseLeftReleased edge.
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        hooks.setPaused(true);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed && hooks.lastMenuInput().mouseLeftDown);
+
+        // Transition Paused -> Menu with LMB still held on frame 1.
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Release LMB on frame 2 of Menu: trailing release must still be suppressed.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Fresh click on frame 3 of Menu works normally.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
     }
 
     hooks.onShutdown();

@@ -456,14 +456,23 @@ public:
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
-            } else if (prevPhase == GameLoopPhase::Paused &&
-                       wasMenuMouseLeftHeld &&
-                       !lastMenuInput_.mouseLeftDown &&
-                       !lastMenuInput_.mouseLeftPressed) {
-                // Returning Paused -> Menu while releasing a held pause-dialog click
-                // (e.g. QuickQuitDialog "yes" overlaps MainMenu "trophy_room") must
-                // not leak the trailing mouseLeftReleased edge into MainMenu.
-                lastMenuInput_.mouseLeftReleased = false;
+                suppressMenuMouseRelease_ = lastMenuInput_.mouseLeftDown;
+            } else if (prevPhase == GameLoopPhase::Paused && wasMenuMouseLeftHeld) {
+                if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
+                    // Returning Paused -> Menu while releasing a held pause-dialog click
+                    // (e.g. QuickQuitDialog "yes" overlaps MainMenu "trophy_room") must
+                    // not leak the trailing mouseLeftReleased edge into MainMenu.
+                    lastMenuInput_.mouseLeftReleased = false;
+                } else if (lastMenuInput_.mouseLeftDown) {
+                    suppressMenuMouseRelease_ = true;
+                }
+            } else if (suppressMenuMouseRelease_) {
+                if (sameFrameLeftPress && sameFrameLeftRelease) {
+                    suppressMenuMouseRelease_ = false;
+                } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
+                    lastMenuInput_.mouseLeftReleased = false;
+                    suppressMenuMouseRelease_ = false;
+                }
             }
             suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
@@ -828,6 +837,7 @@ private:
         prevMenuConfirm_ = false;
         prevMenuCancel_ = false;
         prevMenuMouseLeft_ = false;
+        suppressMenuMouseRelease_ = false;
         lastMenuInput_ = MenuInputSnapshot{};
     }
 
@@ -949,6 +959,7 @@ private:
     bool prevMenuConfirm_ = false;
     bool prevMenuCancel_ = false;
     bool prevMenuMouseLeft_ = false;
+    bool suppressMenuMouseRelease_ = false;
     float authenticCursorScale_ = 1.0f;
     RawFrameInput rawInputOverride_{};
     bool hasRawInputOverride_ = false;
