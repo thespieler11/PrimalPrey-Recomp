@@ -42392,11 +42392,25 @@ static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
     CHECK(appShell.handleSetCursor());
 #endif
 
-    // System Alt chords in Menu must not leak Confirm or Cancel edges.
+    // System Alt chords in Menu must not leak Confirm or Cancel edges, and both
+    // WM_SYSKEYDOWN and WM_SYSKEYUP must return handled=false so DefWindowProcW
+    // receives the complete chord.
     const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
     CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyUp,   0x09u /* VK_TAB */, altBit).handled);
     CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyUp,   0x20u /* VK_SPACE */, altBit).handled);
     CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyUp,   0x1Bu /* VK_ESCAPE */, altBit).handled);
+    {
+        Win32WindowAdapter adapter;
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp,   0x09u /* VK_TAB */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp,   0x20u /* VK_SPACE */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+        CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp,   0x1Bu /* VK_ESCAPE */, altBit).handled);
+    }
     CHECK(appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altBit).handled);
     CHECK(appShell.consumeFullscreenToggle());
     CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
