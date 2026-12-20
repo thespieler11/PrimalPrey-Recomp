@@ -388,7 +388,21 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
             ++transitions;
         }
 
-        const float animSpeed = actor.freezeAnimation ? 0.0f : 1.0f;
+        const float stunScale =
+            (std::isfinite(actor.stunDelaySpeedScale) && actor.stunDelaySpeedScale > 0.0f)
+                ? actor.stunDelaySpeedScale
+                : 1.0f;
+        const float foamScale =
+            (std::isfinite(actor.foamSpeedScale) && actor.foamSpeedScale > 0.0f)
+                ? actor.foamSpeedScale
+                : 1.0f;
+        const float tranqScale =
+            (std::isfinite(actor.tranqSpeedScale) && actor.tranqSpeedScale > 0.0f)
+                ? actor.tranqSpeedScale
+                : 1.0f;
+        const float animSpeed = actor.freezeAnimation
+            ? 0.0f
+            : std::clamp(stunScale * foamScale * tranqScale, 0.0f, 1.0f);
         inst.machine.step(dtSec, animSpeed);
 
         inst.lastBehavior = actor.behavior;
@@ -413,6 +427,7 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                 fallback.particleTexture = "Blood";
                 fallback.decalClassId = "Blood";
                 fallback.decalScale = config_.bloodImpactScale;
+                fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                 (void)sess.transientFx.spawnImpact(
                     fallback, inst.lastWorldPos, actor.yawRadians, camDist);
             }
@@ -509,6 +524,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                     fallback.particleTexture = "Blood";
                     fallback.decalClassId = "Blood";
                     fallback.decalScale = config_.bloodImpactScale;
+                    fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                     spawned += sess.transientFx.spawnImpact(
                         fallback, hitPos, input.cameraYawRad, camDist);
                 }
@@ -523,6 +539,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                     fallback.particleTexture = "Dirt";
                     fallback.decalClassId = "Dirt";
                     fallback.decalScale = config_.dustImpactScale;
+                    fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                     spawned += sess.transientFx.spawnImpact(
                         fallback, hitPos, input.cameraYawRad, camDist);
                 }
@@ -539,11 +556,14 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         const std::array<float, 3> pos{
             drop.position.x, drop.position.y, drop.position.z};
         const float camDist = vec3Dist(pos, input.cameraPos);
+        const float rawScale =
+            (std::isfinite(drop.scale) && drop.scale > 0.0f) ? drop.scale : 1.0f;
         ImpactFxSpawnDesc blood{};
         blood.surface = ImpactSurfaceKind::Animal;
         blood.particleTexture = "Blood";
         blood.decalClassId = "Blood";
-        blood.decalScale = config_.bloodImpactScale;
+        blood.decalScale = config_.bloodImpactScale * rawScale;
+        blood.decalLifeSpanSec = kPlaceholderFootprintLifeSec;
         spawned += sess.transientFx.spawnImpact(blood, pos, 0.0f, camDist);
     }
 

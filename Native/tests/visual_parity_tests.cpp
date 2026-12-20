@@ -21602,6 +21602,45 @@ void testLiveVisualsHookAndMotionsSynthetic() {
         check(sawUtahFp, "Footprint FX routes Utahraptor species and preserves fp.scale");
         check(sawTriFallbackFp, "Footprint FX falls back to tracked actorId species (Triceratops) when enum is Unknown");
         check(!sawQuetzFp, "Footprint FX does not stamp a dry ground decal for flying Quetzalcoatlus");
+
+        // Verify blood drop scale propagation and status-effect animation speed scaling.
+        pp::FieldActorSyncState normalActor{};
+        normalActor.actorId = 701u;
+        normalActor.speciesName = "Utahraptor";
+        normalActor.behavior = pp::WildlifeBehaviorState::Wander;
+        normalActor.velocity = pp::Point{0.0f, 0.0f, 2.0f};
+        normalActor.position = pp::Point{0.0f, 10.0f, 10.0f};
+        pp::FieldActorSyncState slowedActor = normalActor;
+        slowedActor.actorId = 702u;
+        slowedActor.stunDelaySpeedScale = 0.5f;
+        slowedActor.foamSpeedScale = 0.5f;
+        slowedActor.tranqSpeedScale = 0.8f; // combined 0.2x speed
+        std::vector<pp::FieldActorSyncState> scaleActors{normalActor, slowedActor};
+
+        pp::FieldTickResult bloodTick{};
+        pp::FieldBloodDropEvent scaledDrop{};
+        scaledDrop.actorId = 701u;
+        scaledDrop.position = pp::Point{0.0f, 10.0f, 10.0f};
+        scaledDrop.scale = 1.75f;
+        bloodTick.sim.bloodDrops.push_back(scaledDrop);
+
+        LiveVisualsFrameInput stepIn = upIn;
+        stepIn.dtSec = 0.2f;
+        (void)fxPipe.stepFrame(stepIn, &bloodTick, &scaleActors);
+        bool sawScaledBlood = false;
+        for (const TransientVisualFx& fx : fxPipe.session().transientFx.active()) {
+            if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood" &&
+                std::abs(fx.scale - 1.75f) < 1e-4f) {
+                sawScaledBlood = true;
+            }
+        }
+        check(sawScaledBlood, "Blood drop transient FX preserves drop.scale multiplier");
+        const auto normIt = fxPipe.dinoAnims().find(701u);
+        const auto slowIt = fxPipe.dinoAnims().find(702u);
+        check(normIt != fxPipe.dinoAnims().end() && slowIt != fxPipe.dinoAnims().end() &&
+                  slowIt->second.machine.clipTimeSec > 0.0f &&
+                  slowIt->second.machine.clipTimeSec < normIt->second.machine.clipTimeSec * 0.25f,
+              "Dinosaur animation speed scales with stun/foam/tranq speed multipliers");
     }
 
     stepper.shutdown();
