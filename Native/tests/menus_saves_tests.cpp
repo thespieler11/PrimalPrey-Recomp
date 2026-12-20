@@ -21346,6 +21346,21 @@ void testMenusSavesHookOwningMode() {
         hook.onAfterStep(ctx);
         require(completeCallbacks == 0 && menu->isInLiveHunt(),
                 "onAfterStep must not auto-complete/fail when ctx.field has no session");
+
+        // Verify completeHuntFromFieldRuntime clears stale PauseMenu/Settings overlays.
+        require(menu->openPauseMenu() && menu->openSettings() && menu->isSettingsOpen(),
+                "opened PauseMenu -> Settings overlay before hunt completion");
+        const auto completeFromOverlay = menu->completeHuntFromFieldRuntime(emptyField);
+        require(completeFromOverlay.handled &&
+                    menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary &&
+                    !menu->isPauseMenuOpen() &&
+                    !menu->isSettingsOpen(),
+                "completeHuntFromFieldRuntime clears PauseMenu/Settings overlays for PostHuntSummary");
+        require(menu->returnToMainMenu() &&
+                    menu->currentScreen() == pp::ui::ScreenId::MainMenu &&
+                    !menu->isPauseMenuOpen() &&
+                    !menu->isSettingsOpen(),
+                "returnToMainMenu exits PostHuntSummary cleanly");
         hook.onShutdown();
     }
 

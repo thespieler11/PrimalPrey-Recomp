@@ -1053,6 +1053,7 @@ bool LiveMenuIntegration::openCredits() {
 bool LiveMenuIntegration::returnToMainMenu() {
     pauseMenuOpen_ = false;
     settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     inspectedTrophy_.reset();
     inspectedSpecies_.reset();
     if (menu_.currentScreen() == ScreenId::Loading ||
@@ -1198,13 +1199,19 @@ std::optional<TrophyRecord> LiveMenuIntegration::buildTrophyRecordFromFieldRunti
         return rec;
     }
 
-    // Fall back to the first incapacitated / non-awake actor in the runtime.
+    // Fall back to a defeated actor first, otherwise the first incapacitated / non-awake actor.
     const pp::FieldActorSyncState* taken = nullptr;
     for (const pp::FieldActorSyncState& fa : runtime.actors()) {
-        if ((fa.incapacitated || fa.vitalStatus != pp::ActorVitalStatus::Awake) &&
-            !fa.speciesName.empty()) {
+        if (fa.speciesName.empty()) {
+            continue;
+        }
+        if (fa.vitalStatus == pp::ActorVitalStatus::Defeated) {
             taken = &fa;
             break;
+        }
+        if (taken == nullptr &&
+            (fa.incapacitated || fa.vitalStatus != pp::ActorVitalStatus::Awake)) {
+            taken = &fa;
         }
     }
     if (taken == nullptr) {
@@ -1229,8 +1236,10 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     const bool succeeded = (runtime.missionStatus() == pp::MissionStatus::Succeeded) ||
                            (sum.status == pp::MissionStatus::Succeeded);
 
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     if (shell_->router().state() == pp::app::AppState::PauseMenu) {
-        pauseMenuOpen_ = false;
         shell_->router().resume();
     }
 
