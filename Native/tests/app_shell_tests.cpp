@@ -34714,6 +34714,63 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
     }
 
+    // 14. Rapid same-frame LMB release+re-press while held (double-click / fast
+    //     re-click in Menu) must emit both mouseLeftReleased and mouseLeftPressed
+    //     at the new authentic screens.scr coordinates instead of dropping the click.
+    {
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        // Settle the Playing -> Menu transition frame (menu edges are suppressed on exit frame).
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        const CanvasPoint huntPt = vp720.virtualToClient(320.0f, 206.0f);
+        const std::int32_t hx = static_cast<std::int32_t>(std::lround(huntPt.x));
+        const std::int32_t hy = static_cast<std::int32_t>(std::lround(huntPt.y));
+        const CanvasPoint optPt = vp720.virtualToClient(320.0f, 341.0f);
+        const std::int32_t ox = static_cast<std::int32_t>(std::lround(optPt.x));
+        const std::int32_t oy = static_cast<std::int32_t>(std::lround(optPt.y));
+
+        // Frame 1: press and hold LMB on HUNT (500).
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(hx, hy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed && hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        const ScreenButtonRect* hit1 = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit1 != nullptr && hit1->id == 500);
+
+        // Frame 2: rapid WM_LBUTTONUP + WM_LBUTTONDOWN on OPTIONS (503) before poll.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(hx, hy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(ox, oy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        const ScreenButtonRect* hit2 = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit2 != nullptr && hit2->id == 503);
+
+        // Frame 3: normal release emits mouseLeftReleased without spurious press.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(ox, oy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+
+        // Frame 4: WM_CAPTURECHANGED clears pending left release/press cleanly.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(ox, oy));
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(ox, oy));
+        hooks.routeWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+        CHECK(!hooks.windowPump().accumulator().lastConsumedLeftPress());
+        CHECK(!hooks.windowPump().accumulator().lastConsumedLeftRelease());
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

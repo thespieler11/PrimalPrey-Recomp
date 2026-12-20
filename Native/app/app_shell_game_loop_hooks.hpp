@@ -414,9 +414,12 @@ public:
         // and mouse move/click edges in uniform 640x480 coordinates.
         const bool sameFrameLeftPress =
             !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftPress();
+        const bool sameFrameLeftRelease =
+            !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftRelease();
         const std::uint64_t sameFrameKeyPressMask =
             !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyPressMask() : 0ULL;
-        updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress, sameFrameKeyPressMask);
+        updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress,
+                                sameFrameLeftRelease, sameFrameKeyPressMask);
 
         // If external caller changed phase directly, keep paused_ and held-input
         // latches in sync so entering Playing from Menu/Loading/Paused never
@@ -778,6 +781,7 @@ private:
     void updateMenuInputSnapshot(const RawFrameInput& raw,
                                  bool focused,
                                  bool sameFrameLeftPress = false,
+                                 bool sameFrameLeftRelease = false,
                                  std::uint64_t sameFrameKeyPressMask = 0ULL) noexcept {
         MenuInputSnapshot out{};
         out.focused = focused;
@@ -841,6 +845,8 @@ private:
                                tap(pauseBinding.secondaryKey);
         const bool mouseLeft = raw.hasMouse(AppMouseBtn::Left);
         const bool mouseLeftPulse = sameFrameLeftPress && !mouseLeft && !prevMenuMouseLeft_;
+        const bool mouseLeftReclick =
+            sameFrameLeftPress && sameFrameLeftRelease && prevMenuMouseLeft_;
 
         out.upPressed = (up || upTap) && !prevMenuUp_;
         out.downPressed = (down || downTap) && !prevMenuDown_;
@@ -849,8 +855,10 @@ private:
         out.confirmPressed = (confirm || confirmTap) && !prevMenuConfirm_;
         out.cancelPressed = (cancel || cancelTap) && !prevMenuCancel_;
         out.mouseLeftDown = mouseLeft;
-        out.mouseLeftPressed = (mouseLeft || sameFrameLeftPress) && !prevMenuMouseLeft_;
-        out.mouseLeftReleased = (!mouseLeft && prevMenuMouseLeft_) || mouseLeftPulse;
+        out.mouseLeftPressed =
+            ((mouseLeft || sameFrameLeftPress) && !prevMenuMouseLeft_) || mouseLeftReclick;
+        out.mouseLeftReleased =
+            (!mouseLeft && prevMenuMouseLeft_) || mouseLeftPulse || mouseLeftReclick;
 
         prevMenuUp_ = up;
         prevMenuDown_ = down;
