@@ -289,8 +289,7 @@ public:
         if (integration_.isInLiveHunt() &&
             !activeHuntCompleted_ &&
             ctx.field != nullptr &&
-            ctx.mission != nullptr &&
-            ctx.mission->status != pp::MissionStatus::Active) {
+            ctx.field->missionStatus() != pp::MissionStatus::Active) {
             const LiveMenuStepResult res =
                 integration_.completeHuntFromFieldRuntime(*ctx.field);
             activeHuntCompleted_ = true;

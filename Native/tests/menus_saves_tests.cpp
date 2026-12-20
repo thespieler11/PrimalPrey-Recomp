@@ -19956,6 +19956,30 @@ void testMenusSavesGameLoopHook() {
                     "phase must return to Menu after leaving PostHuntSummary");
     }
 
+    // Re-launching a second hunt with a fresh active FieldRuntime must not falsely
+    // auto-complete on a zero-step frame due to GameLoopStepper's stale lastMission_.
+    {
+        pp::require(live.openContractSelect(), "re-launch openContractSelect failed");
+        pp::require(live.selectContract("E1M1_HookHunt"), "re-launch selectContract failed");
+        pp::require(live.openHuntBriefing(), "re-launch openHuntBriefing failed");
+        pp::require(live.beginHuntLoad(), "re-launch beginHuntLoad failed");
+        pp::FieldRuntime field2 = pp::FieldRuntime::create(walk);
+        stepper.setFieldRuntime(&field2);
+        hook.markHuntStarted();
+        stepper.setPhase(hook.desiredPhase());
+        const auto fRelaunch =
+            stepper.runFrame(0.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(fRelaunch.simStepsThisFrame == 0u,
+                    "zero-dt re-launch frame must exercise stale ctx.mission path");
+        pp::require(completeCallbacks == 1,
+                    "fresh active FieldRuntime must not auto-complete from stale stepper mission snapshot");
+        pp::require(live.isInLiveHunt() && stepper.phase() == pp::GameLoopPhase::Playing,
+                    "re-launched hunt must stay in LiveHunt/Playing");
+        stepper.setFieldRuntime(&field);
+        pp::require(live.returnToMainMenu(), "returnToMainMenu after re-launch check failed");
+        stepper.setPhase(hook.desiredPhase());
+    }
+
     // MainMenu must expose clickable Settings and Exit Game buttons in the live loop.
     {
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
