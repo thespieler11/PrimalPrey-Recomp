@@ -179,6 +179,7 @@ private:
     std::string combatBannerText_;
     double combatBannerRemainingSec_ = 0.0;
     double reticleHitConfirmRemainingSec_ = 0.0;
+    pp::MissionStatus prevMissionStatus_ = pp::MissionStatus::Active;
 };
 
 } // namespace pp::audio

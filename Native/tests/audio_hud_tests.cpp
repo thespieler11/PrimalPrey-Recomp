@@ -19530,8 +19530,10 @@ static void testCombatBannersAndOpticsToggle() {
         };
         bank.addClip(makeTone("raptor_pain", AudioCueCategory::DinoPain));
         bank.addClip(makeTone("raptor_death", AudioCueCategory::DinoDeath));
+        bank.addClip(makeTone("raptor_vocal", AudioCueCategory::DinoVocal));
         dinoBridge.session().sound().cues().bind("dino:utahraptor:pain", "raptor_pain");
         dinoBridge.session().sound().cues().bind("dino:utahraptor:death", "raptor_death");
+        dinoBridge.session().sound().cues().bind("dino:utahraptor:vocal", "raptor_vocal");
 
         pp::FieldTickResult dTick{};
         dTick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
@@ -19581,6 +19583,59 @@ static void testCombatBannersAndOpticsToggle() {
                   dinoBridge.session().sound().stats().playedDinoCues == 3u &&
                   dinoBridge.session().sound().stats().pendingScheduled == 0u,
               "Dino sedation dispatches spatial DinoPain cue without scheduling death drop");
+
+        // 12d. Provoked / Charge transition / wake-up dispatch spatial DinoVocal;
+        //      hit + provoked in the same tick dispatches only DinoPain (no duplicate vocal).
+        target.asleep = false;
+        target.incapacitatedThisTick = false;
+        target.hitThisTick = false;
+        target.provokedThisTick = true;
+        auto rProv = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rProv.fieldSoundEvents.size() == 1u &&
+                  rProv.fieldSoundEvents[0].stem == "raptor_vocal" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 4u,
+              "Dino provokedThisTick dispatches spatial DinoVocal cue");
+
+        target.provokedThisTick = false;
+        target.behaviorChangedThisTick = true;
+        target.behavior = pp::WildlifeBehaviorState::Charge;
+        auto rCharge = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rCharge.fieldSoundEvents.size() == 1u &&
+                  rCharge.fieldSoundEvents[0].stem == "raptor_vocal" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 5u,
+              "Dino Charge transition dispatches spatial DinoVocal cue");
+
+        target.behaviorChangedThisTick = false;
+        target.wokeThisTick = true;
+        auto rWake = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rWake.fieldSoundEvents.size() == 1u &&
+                  rWake.fieldSoundEvents[0].stem == "raptor_vocal" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 6u,
+              "Dino wokeThisTick dispatches spatial DinoVocal cue");
+
+        target.wokeThisTick = false;
+        target.hitThisTick = true;
+        target.provokedThisTick = true;
+        auto rHitProv = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rHitProv.fieldSoundEvents.size() == 1u &&
+                  rHitProv.fieldSoundEvents[0].stem == "raptor_pain" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 7u,
+              "Dino hit + provoked in same tick dispatches only DinoPain");
+
+        // 12e. Mission status edge transitions display HUNT COMPLETE / MISSION FAILED banners.
+        target.hitThisTick = false;
+        target.provokedThisTick = false;
+        dTick.mission.status = pp::MissionStatus::Succeeded;
+        auto rWin = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rWin.snapshot.callboxActive && rWin.snapshot.callboxText == "HUNT COMPLETE",
+              "Mission Succeeded edge transition shows HUNT COMPLETE callbox banner");
+
+        dTick.mission.status = pp::MissionStatus::Failed;
+        dTick.mission.failureDetail = "TIME EXPIRED";
+        auto rFail = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rFail.snapshot.callboxActive &&
+                  rFail.snapshot.callboxText == "MISSION FAILED: TIME EXPIRED",
+              "Mission Failed edge transition shows MISSION FAILED callbox banner with detail");
     }
 }
 

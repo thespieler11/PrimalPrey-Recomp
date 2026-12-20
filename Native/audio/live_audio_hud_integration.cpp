@@ -700,6 +700,19 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         }
     }
 
+    if (tick.mission.status != prevMissionStatus_) {
+        if (tick.mission.status == pp::MissionStatus::Succeeded) {
+            combatBannerText_ = "HUNT COMPLETE";
+            combatBannerRemainingSec_ = 4.0;
+        } else if (tick.mission.status == pp::MissionStatus::Failed) {
+            combatBannerText_ = tick.mission.failureDetail.empty()
+                                    ? std::string("MISSION FAILED")
+                                    : ("MISSION FAILED: " + tick.mission.failureDetail);
+            combatBannerRemainingSec_ = 4.0;
+        }
+        prevMissionStatus_ = tick.mission.status;
+    }
+
     if (downedActor != nullptr) {
         const std::string label = formatActorLabel(downedActor);
         if (downedActor->defeated) {
@@ -776,7 +789,13 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 (tick.sim.shotHitAnimal &&
                  tick.sim.hitAnimalId != pp::kInvalidActorId &&
                  actor.actorId == tick.sim.hitAnimalId);
-            if (!actor.incapacitatedThisTick && !isHitTarget) {
+            const bool isVocalReaction =
+                actor.provokedThisTick ||
+                actor.wokeThisTick ||
+                (actor.behaviorChangedThisTick &&
+                 (actor.behavior == pp::WildlifeBehaviorState::Charge ||
+                  actor.behavior == pp::WildlifeBehaviorState::Alert));
+            if (!actor.incapacitatedThisTick && !isHitTarget && !isVocalReaction) {
                 continue;
             }
             const std::string_view speciesOrName =
@@ -799,9 +818,16 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                     out.fieldSoundEvents.push_back(res);
                     ++stats_.fieldAudioCuesDispatched;
                 }
-            } else {
+            } else if (actor.incapacitatedThisTick || isHitTarget) {
                 const CuePlayResult res =
                     sr.playDinoCueAt(speciesOrName, DinoCueKind::Pain, dinoParams, variant);
+                if (res.ok()) {
+                    out.fieldSoundEvents.push_back(res);
+                    ++stats_.fieldAudioCuesDispatched;
+                }
+            } else if (isVocalReaction) {
+                const CuePlayResult res =
+                    sr.playDinoCueAt(speciesOrName, DinoCueKind::Vocal, dinoParams, variant);
                 if (res.ok()) {
                     out.fieldSoundEvents.push_back(res);
                     ++stats_.fieldAudioCuesDispatched;
