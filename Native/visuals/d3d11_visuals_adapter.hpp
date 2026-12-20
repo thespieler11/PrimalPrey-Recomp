@@ -800,6 +800,14 @@ struct LiveDinoBatchEntry {
     const LiveDinoAnimInstance* animInstance = nullptr;
 };
 
+// Per-material batch entry for multi-batch first-person weapon/equipment viewmodels.
+struct LiveViewmodelBatchEntry {
+    const pp::DrawBatch* batch = nullptr;
+    ID3D11ShaderResourceView* textureSrv = nullptr;
+    bool applyFog = true;
+    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard;
+};
+
 // Per-item batch entry for caller-supplied world or flora geometry submitted through
 // submitLiveVisualsFrame in deterministic pass order.
 struct LiveSceneBatchEntry {
@@ -873,6 +881,9 @@ struct LiveVisualsFramePassInput {
     ID3D11ShaderResourceView* viewmodelSrv = nullptr;
     bool viewmodelApplyFog = true;
     pp::d3d11::BlendMode viewmodelBlendMode = pp::d3d11::BlendMode::Standard;
+    // Optional multi-material viewmodel batches (e.g. PlacedModelScene::batches for
+    // v_rifle/v_shotgun). All entries receive the same recoil/reload/sway/lighting/fog.
+    const std::vector<LiveViewmodelBatchEntry>* viewmodelBatches = nullptr;
 
     pp::TextureRef opticsOverlayTexture{};
     ID3D11ShaderResourceView* opticsOverlaySrv = nullptr;
@@ -893,6 +904,7 @@ struct LiveVisualsFramePassResult {
     bool weatherSubmitted = false;
     std::size_t fxSubmitted = 0u;
     bool viewmodelSubmitted = false;
+    std::size_t viewmodelBatchCount = 0u;
     bool opticsOverlaySubmitted = false;
     bool nightVisionActive = false;
     bool fogClampedToWall = false;
@@ -1096,7 +1108,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
         }
     }
 
-    // 7. First-person weapon/equipment viewmodel.
+    // 7. First-person weapon/equipment viewmodel (single-batch and/or multi-material batches).
     if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
         hr = submitViewmodelBatchWithVisualFrame(
             submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
@@ -1106,6 +1118,23 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             return result;
         }
         result.viewmodelSubmitted = true;
+        ++result.viewmodelBatchCount;
+    }
+    if (input.viewmodelBatches != nullptr) {
+        for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
+            if (entry.batch == nullptr || entry.textureSrv == nullptr) {
+                continue;
+            }
+            hr = submitViewmodelBatchWithVisualFrame(
+                submitter, target, binding, *entry.batch, entry.textureSrv,
+                entry.applyFog, entry.blendMode);
+            if (FAILED(hr)) {
+                result.firstError = hr;
+                return result;
+            }
+            result.viewmodelSubmitted = true;
+            ++result.viewmodelBatchCount;
+        }
     }
 
     // 8. Active full-screen optics overlay (binoculars, scope, night vision, thermal).

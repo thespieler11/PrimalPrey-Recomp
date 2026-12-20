@@ -681,8 +681,27 @@ object WeatherElementRain:WeatherElement
             const LiveVisualsFramePassResult fullRes =
                 submitLiveVisualsFrame(submitter, target, passIn);
             check(fullRes.succeeded(), "submitLiveVisualsFrame succeeded across all passes");
-            check(fullRes.skySubmitted && fullRes.waterSubmitted && fullRes.viewmodelSubmitted,
+            check(fullRes.skySubmitted && fullRes.waterSubmitted && fullRes.viewmodelSubmitted &&
+                      fullRes.viewmodelBatchCount == 1u,
                   "submitLiveVisualsFrame submitted sky, water, and viewmodel passes");
+
+            // Multi-material viewmodel batches (e.g. PlacedModelScene::batches) submit all valid entries.
+            const DrawBatch vmBlendBatch =
+                makeQuadBatch(0.24f, -0.10f, 0.10f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+            LiveVisualsFramePassInput multiVmIn = passIn;
+            multiVmIn.viewmodelBatch = nullptr;
+            multiVmIn.viewmodelSrv = nullptr;
+            std::vector<LiveViewmodelBatchEntry> multiVmBatches{
+                LiveViewmodelBatchEntry{&vmBatch, whiteSrv.get(), true, d3d11::BlendMode::Standard},
+                LiveViewmodelBatchEntry{nullptr, whiteSrv.get(), true, d3d11::BlendMode::Standard},
+                LiveViewmodelBatchEntry{&vmBlendBatch, whiteSrv.get(), false, d3d11::BlendMode::Additive},
+            };
+            multiVmIn.viewmodelBatches = &multiVmBatches;
+            const LiveVisualsFramePassResult multiVmRes =
+                submitLiveVisualsFrame(submitter, target, multiVmIn);
+            check(multiVmRes.succeeded() && multiVmRes.viewmodelSubmitted &&
+                      multiVmRes.viewmodelBatchCount == 2u,
+                  "submitLiveVisualsFrame submitted 2 valid multi-material viewmodel batches and skipped null entry");
             check(!fullRes.opticsOverlaySubmitted,
                   "submitLiveVisualsFrame skips optics overlay when inactive");
             check(fullRes.sceneSubmitted == 1u && fullRes.floraSubmitted == 1u,
