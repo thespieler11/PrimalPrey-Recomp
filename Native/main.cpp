@@ -733,6 +733,10 @@ struct LiveGameApp {
     bool focused = true;
     bool running = true;
     bool headless = false;
+    bool hasPlayMousePos = false;
+    int lastPlayMouseX = 0;
+    int lastPlayMouseY = 0;
+    std::uint64_t rawMouseEventsThisFrame = 0u;
     Clock::time_point lastTime = Clock::now();
     HWND hwnd = nullptr;
 
@@ -1446,12 +1450,30 @@ struct LiveGameApp {
         visualsHook.setWeaponKey(activeWeaponId);
     }
 
+    static const OriginalWeaponSpec* findOriginalWeaponSpecFlexible(std::string_view weaponId) {
+        if (weaponId.empty()) {
+            return nullptr;
+        }
+        if (const OriginalWeaponSpec* byProj = findOriginalWeaponSpecByProjectile(weaponId)) {
+            return byProj;
+        }
+        const std::string lower = toLowerAscii(std::string(weaponId));
+        for (const auto& spec : kOriginalWeaponSpecs) {
+            if (toLowerAscii(spec.className) == lower ||
+                toLowerAscii(spec.internalName) == lower ||
+                toLowerAscii(spec.projectileName) == lower) {
+                return &spec;
+            }
+        }
+        return nullptr;
+    }
+
     void applyActiveWeaponToFieldRuntime(std::string_view weaponId) {
         syncAudioHudWeaponDisplay();
         if (!fieldRuntime.hasSession() || weaponId.empty()) {
             return;
         }
-        const OriginalWeaponSpec* spec = findOriginalWeaponSpecByProjectile(weaponId);
+        const OriginalWeaponSpec* spec = findOriginalWeaponSpecFlexible(weaponId);
         if (!spec) {
             return;
         }
@@ -1978,7 +2000,18 @@ struct LiveGameApp {
             collectExternalTextureEntries(placedModelScene, placedModelGpuCache);
         const std::vector<std::string> menuUiEntries =
             menusSavesHook.authenticUiTextureEntries();
+        const std::uint32_t curAmmo =
+            fieldRuntime.hasSession() ? fieldRuntime.session().weaponState().ammoInMagazine : 0u;
+        const std::uint32_t maxAmmo =
+            fieldRuntime.hasSession() ? fieldRuntime.session().weaponConfig().magazineCapacity : 0u;
         std::string line = "[uprez] stage=" + std::string(stage ? stage : "unknown") +
+            " zone=" + (activeZoneName.empty() ? std::string("none") : activeZoneName) +
+            " mission=" + (activeMissionName.empty() ? std::string("none") : activeMissionName) +
+            " huntSpawns=" + std::to_string(huntSpawnResult.spawns.size()) +
+            " actors=" + std::to_string(actorPlayback.actors().size()) +
+            " weaponId=" + (activeWeaponId.empty() ? std::string("none") : activeWeaponId) +
+            " weaponModel=" + (weaponModelName.empty() ? std::string("none") : weaponModelName) +
+            " ammo=" + std::to_string(curAmmo) + "/" + std::to_string(maxAmmo) +
             " uprezEmbedded=" + std::to_string(uprezEmbeddedIndex.byRelStem.size()) +
             " root=" + (uprezEmbeddedDir.empty() ? std::string("none") : uprezEmbeddedDir.string()) +
             " bound=" + std::to_string(boundUprezPaths.size()) +
@@ -2056,6 +2089,7 @@ struct LiveGameApp {
                 focused,
                 static_cast<float>(std::clamp(rawDtSeconds, 0.0, config.maxFrameDtSeconds)),
                 nowMs);
+            rawMouseEventsThisFrame = 0u;
             // Always drain raw mouse deltas above so returning from Menu/Pause
             // does not snap the camera, but only apply gameplay input while Playing.
             processPadMenuOrPause(*this, sample.pad);
@@ -2433,6 +2467,7 @@ struct LiveGameApp {
             } else {
                 syncAudioHudWeaponDisplay();
             }
+            appendUprezBindingLog("hunt_enter", false);
             return;
         }
         if (homePath.empty() && !forceReload) {
@@ -2443,6 +2478,7 @@ struct LiveGameApp {
             } else {
                 syncAudioHudWeaponDisplay();
             }
+            appendUprezBindingLog("hunt_enter", false);
             return;
         }
         huntCompletionRouted = false;
@@ -2508,8 +2544,10 @@ static void applyMenuStepResult(LiveGameApp& app,
                 app.reloadWorldForLaunch(*pending, forceReload);
             }
         }
+        app.hasPlayMousePos = false;
         app.stepper.setPaused(false);
         app.stepper.setPhase(GameLoopPhase::Playing);
+        app.walkDevice.setFocus(app.focused);
         app.walkDevice.setCursorEngaged(true);
     } else if (res.returnedToMenu) {
         app.stepper.setPaused(false);
@@ -3069,6 +3107,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_ACTIVATE: {
             if (app) {
                 app->focused = (LOWORD(wParam) != WA_INACTIVE);
+                app->hasPlayMousePos = false;
                 app->walkDevice.setFocus(app->focused);
                 const bool engage = app->focused &&
                                     app->stepper.phase() == GameLoopPhase::Playing &&
@@ -3079,6 +3118,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         case WM_MOUSEMOVE: {
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
+                app->hasPlayMousePos = false;
                 const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
                 const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
                 app->menusSavesHook.setMenuMousePos(mx, my);
@@ -3114,6 +3154,21 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 return 0;
             }
+            if (app && app->rawMouseEventsThisFrame == 0u) {
+                const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+                const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+                if (app->hasPlayMousePos) {
+                    const int dx = mx - app->lastPlayMouseX;
+                    const int dy = my - app->lastPlayMouseY;
+                    if (dx != 0 || dy != 0) {
+                        app->walkDevice.onRawMouseDelta(dx, dy, false);
+                    }
+                }
+                app->lastPlayMouseX = mx;
+                app->lastPlayMouseY = my;
+                app->hasPlayMousePos = true;
+                return 0;
+            }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_LBUTTONDOWN: {
@@ -3121,6 +3176,63 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
                 const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
                 (void)dispatchMenuClick(*app, mx, my);
+                return 0;
+            }
+            if (app) {
+                app->focused = true;
+                app->walkDevice.setFocus(true);
+                app->walkDevice.setCursorEngaged(true);
+                app->walkDevice.onRawMouseInput(
+                    0, 0, pp::walk_device_detail::kRawMouseLeftButtonDown, 0u, false,
+                    (GetKeyState(VK_MENU) & 0x8000) != 0);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        case WM_LBUTTONUP: {
+            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                app->walkDevice.onRawMouseInput(
+                    0, 0, pp::walk_device_detail::kRawMouseLeftButtonUp, 0u, false,
+                    (GetKeyState(VK_MENU) & 0x8000) != 0);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        case WM_RBUTTONDOWN: {
+            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                app->focused = true;
+                app->walkDevice.setFocus(true);
+                app->walkDevice.setCursorEngaged(true);
+                app->walkDevice.onRawMouseInput(
+                    0, 0, pp::walk_device_detail::kRawMouseRightButtonDown, 0u, false,
+                    (GetKeyState(VK_MENU) & 0x8000) != 0);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        case WM_RBUTTONUP: {
+            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                app->walkDevice.onRawMouseInput(
+                    0, 0, pp::walk_device_detail::kRawMouseRightButtonUp, 0u, false,
+                    (GetKeyState(VK_MENU) & 0x8000) != 0);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        case WM_MBUTTONDOWN: {
+            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                app->walkDevice.onRawMouseInput(
+                    0, 0, pp::walk_device_detail::kRawMouseMiddleButtonDown, 0u, false,
+                    (GetKeyState(VK_MENU) & 0x8000) != 0);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        case WM_MBUTTONUP: {
+            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                app->walkDevice.onRawMouseInput(
+                    0, 0, pp::walk_device_detail::kRawMouseMiddleButtonUp, 0u, false,
+                    (GetKeyState(VK_MENU) & 0x8000) != 0);
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -3200,6 +3312,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, buf, &size, sizeof(RAWINPUTHEADER)) == size) {
                         const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                         if (raw->header.dwType == RIM_TYPEMOUSE) {
+                            ++app->rawMouseEventsThisFrame;
+                            app->hasPlayMousePos = false;
                             app->walkDevice.onRawMouse(raw->data.mouse, false);
                         }
                     }
