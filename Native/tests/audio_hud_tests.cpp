@@ -12223,11 +12223,13 @@ void testAudioHudGameLoopHook() {
     sr.bank().addClip(makeConstClip("ws-railgun-loop", 22050, 256, 6000));
     sr.bank().addClip(makeConstClip("footstep_dirt_01", 22050, 256, 9000));
     sr.bank().addClip(makeConstClip("footstep-water01", 22050, 256, 9500));
+    sr.bank().addClip(makeConstClip("player-pain01", 22050, 256, 10000));
     sr.bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 11000));
     sr.bank().addClip(makeConstClip("rain_loop", 22050, 256, 7000));
     sr.bank().addClip(makeConstClip("thunder_01", 22050, 256, 14000));
     sr.populateDefaultCues();
     bindWeaponSoundCues(sr.cues(), sr.bank());
+    bindPlayerSoundCues(sr.cues(), sr.bank());
 
     WeatherAudioConfig wcfg{};
     WeatherElementAudio rain{};
@@ -12331,6 +12333,14 @@ void testAudioHudGameLoopHook() {
     dinoSplash.position = {6.0f, 0.0f, 14.0f};
     tick.sim.audioCues.push_back(dinoSplash);
 
+    // Player hurt cue emitted on the same tick as hurtFlash/playerDamageTaken
+    // must not double-play pain audio (applyPlayerProjectileHit already played it).
+    pp::FieldAudioCueEvent playerHurt{};
+    playerHurt.soundGroup = "PlayerSounds";
+    playerHurt.soundSlot = 11u; // PlayerSoundSlot::Pain1
+    tick.sim.playerDamageTaken = 100.0f;
+    tick.sim.audioCues.push_back(playerHurt);
+
     pp::GameLoopFrameContext stepCtx = initCtx;
     stepCtx.viewportWidth = 1280u;
     stepCtx.viewportHeight = 720u;
@@ -12343,6 +12353,8 @@ void testAudioHudGameLoopHook() {
     const auto& frame = hook.lastFrameResult();
     check(frame.fieldSoundEvents.size() == 7u,
           "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, unnamed FieldSession dino call, raw weapon loop stem, and dino splash cues");
+    check(mixer.activeStemCount("player-pain01") == 1u,
+          "Player hurt cue emitted with hurtFlash/playerDamageTaken is not double-dispatched");
     check(frame.fieldSoundEvents[5].stem == "ws-railgun-loop" &&
               mixer.activeStemCount("ws-railgun-loop") == 1u,
           "Raw weapon loop WAV stem plays directly instead of falling back to WeaponFire");

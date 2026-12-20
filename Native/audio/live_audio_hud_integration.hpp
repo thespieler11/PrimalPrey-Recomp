@@ -149,7 +149,9 @@ private:
         const std::vector<pp::FieldAudioCueEvent>& cues,
         const pp::FieldTickResult& tick,
         const ListenerState& listener,
-        std::size_t& outStoppedCount);
+        std::size_t& outStoppedCount,
+        bool skipPlayerHurtCue = false,
+        bool skipPlayerDeathCue = false);
 
     LiveAudioHudConfig config_{};
     std::unique_ptr<WasapiAudioBackend> ownedWasapi_;

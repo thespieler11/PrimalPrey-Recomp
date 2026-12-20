@@ -457,7 +457,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     const std::vector<pp::FieldAudioCueEvent>& cues,
     const pp::FieldTickResult& tick,
     const ListenerState& listener,
-    std::size_t& outStoppedCount) {
+    std::size_t& outStoppedCount,
+    bool skipPlayerHurtCue,
+    bool skipPlayerDeathCue) {
     std::vector<CuePlayResult> results;
     outStoppedCount = 0u;
     if (cues.empty() || !activeBackend_) {
@@ -468,6 +470,12 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     results.reserve(cues.size());
 
     for (const pp::FieldAudioCueEvent& cue : cues) {
+        if (skipPlayerHurtCue && pp::isPlayerHurtSoundSlot(cue.soundGroup, cue.soundSlot)) {
+            continue;
+        }
+        if (skipPlayerDeathCue && pp::isPlayerDeathSoundSlot(cue.soundGroup, cue.soundSlot)) {
+            continue;
+        }
         AudioCueCategory category = AudioCueCategory::Unknown;
         const std::string cueId = mapFieldCueToCueId(cue, category);
 
@@ -547,8 +555,10 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     // Trigger SPlayer::vtable[37] hurt flash inside AudioHudSession when a new
     // hurt event arrives from FieldRuntime.
     const bool fieldHurtNow = tick.sim.hurtFlash.active || (tick.sim.playerDamageTaken > 0.0f);
+    bool skipHurtCueThisFrame = false;
+    bool skipDeathCueThisFrame = false;
     if (fieldHurtNow && !prevHurtFlashActive_) {
-        session_->applyPlayerProjectileHit(
+        const auto hitRes = session_->applyPlayerProjectileHit(
             tick.sim.playerHealth,
             false,
             tick.sim.playerDamageTaken > 0.0f ? tick.sim.playerDamageTaken : 10.0f,
@@ -556,6 +566,10 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             true,
             0,
             0);
+        if (!hitRes.soundEvents.empty()) {
+            skipHurtCueThisFrame = !hitRes.damage.triggeredDeath;
+            skipDeathCueThisFrame = hitRes.damage.triggeredDeath;
+        }
     }
     prevHurtFlashActive_ = fieldHurtNow;
 
@@ -572,7 +586,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         activeBackend_);
 
     out.fieldSoundEvents = dispatchFieldAudioCues(
-        tick.sim.audioCues, tick, out.listener, out.stoppedLoopCount);
+        tick.sim.audioCues,
+        tick,
+        out.listener,
+        out.stoppedLoopCount,
+        skipHurtCueThisFrame,
+        skipDeathCueThisFrame);
 
     // Sync ambient loop toggle and drive weather loop / thunder from frame inputs.
     SoundRuntime& sr = session_->sound();
