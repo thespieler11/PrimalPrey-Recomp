@@ -542,17 +542,26 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                         fallback, hitPos, input.cameraYawRad, camDist);
                 }
             } else if (trace.hitKind == ShotHitKind::World) {
+                const bool hitWater = hitPos[1] <= sess.rig.water.elevationRaw + 0.05f;
+                const ImpactSurfaceKind worldSurface =
+                    hitWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Dirt;
                 const std::size_t impactCount = emitProjectileImpactFx(
-                    sess, projKey, ImpactSurfaceKind::Dirt, hitPos,
-                    input.cameraYawRad, true, camDist);
+                    sess, projKey, worldSurface, hitPos,
+                    input.cameraYawRad, !hitWater, camDist);
                 spawned += impactCount;
                 if (impactCount == 0u) {
                     ImpactFxSpawnDesc fallback{};
-                    fallback.surface = ImpactSurfaceKind::Dirt;
-                    fallback.particleTexture = "Dirt";
-                    fallback.decalClassId = "Dirt";
-                    fallback.decalScale = config_.dustImpactScale;
-                    fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
+                    fallback.surface = worldSurface;
+                    if (hitWater) {
+                        fallback.hasWaterSplash = true;
+                        fallback.particleTexture = "Water";
+                        fallback.trailParticleScale = config_.dustImpactScale;
+                    } else {
+                        fallback.particleTexture = "Dirt";
+                        fallback.decalClassId = "Dirt";
+                        fallback.decalScale = config_.dustImpactScale;
+                        fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
+                    }
                     spawned += sess.transientFx.spawnImpact(
                         fallback, hitPos, input.cameraYawRad, camDist);
                 }

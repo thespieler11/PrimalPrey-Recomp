@@ -21689,6 +21689,60 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             }
         }
         check(sawScaledBlood, "Blood drop transient FX preserves drop.scale multiplier");
+
+        // Verify world shot impacts at/below water elevation emit WaterSplash
+        // (with no Dirt decal), while dry world hits emit Dirt impact FX.
+        {
+            LiveVisualsPipeline waterShotPipe{};
+            waterShotPipe.setWaterElevation(5.0f);
+
+            pp::FieldTickResult waterHitTick{};
+            waterHitTick.sim.weapon.fired = true;
+            waterHitTick.sim.weapon.shotResolved = true;
+            waterHitTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::World;
+            waterHitTick.sim.weapon.shot.trace.hitPoint = pp::Point{3.0f, 5.02f, 14.0f};
+            LiveVisualsFrameInput shotIn = upIn;
+            shotIn.dtSec = 0.016f;
+            (void)waterShotPipe.stepFrame(shotIn, &waterHitTick, nullptr);
+
+            bool sawWaterSplash = false;
+            bool sawWaterDirtDecal = false;
+            for (const TransientVisualFx& fx : waterShotPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::WaterSplash && fx.assetStem == "Water") {
+                    sawWaterSplash = true;
+                }
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Dirt") {
+                    sawWaterDirtDecal = true;
+                }
+            }
+            check(sawWaterSplash && !sawWaterDirtDecal,
+                  "World shot hitting water surface emits WaterSplash without Dirt decal");
+
+            waterShotPipe.session().transientFx.clear();
+            pp::FieldTickResult dryHitTick{};
+            dryHitTick.sim.weapon.fired = true;
+            dryHitTick.sim.weapon.shotResolved = true;
+            dryHitTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::World;
+            dryHitTick.sim.weapon.shot.trace.hitPoint = pp::Point{3.0f, 6.0f, 14.0f};
+            (void)waterShotPipe.stepFrame(shotIn, &dryHitTick, nullptr);
+
+            bool sawDryDirtParticle = false;
+            bool sawDryDirtDecal = false;
+            bool sawDrySplash = false;
+            for (const TransientVisualFx& fx : waterShotPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactParticle && fx.assetStem == "Dirt") {
+                    sawDryDirtParticle = true;
+                }
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Dirt") {
+                    sawDryDirtDecal = true;
+                }
+                if (fx.kind == TransientFxKind::WaterSplash) {
+                    sawDrySplash = true;
+                }
+            }
+            check(sawDryDirtParticle && sawDryDirtDecal && !sawDrySplash,
+                  "World shot hitting dry ground above water emits Dirt particle and decal");
+        }
         const auto normIt = fxPipe.dinoAnims().find(701u);
         const auto slowIt = fxPipe.dinoAnims().find(702u);
         check(normIt != fxPipe.dinoAnims().end() && slowIt != fxPipe.dinoAnims().end() &&
