@@ -533,7 +533,7 @@ public:
             input = FieldTickInput{};
             input.focused = effectiveFocused;
             lastSeenPhase_ = ctx.phase;
-            updateCursorClip(false, false);
+            updateCursorClip(ctx.phase == GameLoopPhase::Playing, effectiveFocused);
             return;
         }
 

@@ -33803,12 +33803,18 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
         hooks.onBeforeStep(ctx, ti);
         hooks.onAfterStep(ctx);
-        // Fresh Escape press while Paused reaches menu cancel edge (and toggles pause).
+        // Fresh Escape press while Paused resumes Playing and immediately re-hides/clips
+        // the cursor on the toggle frame (no 1-frame visible cursor flash).
         hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
         hooks.onBeforeStep(ctx, ti);
         hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Playing);
+        CHECK(!ctx.paused && !hooks.paused());
         CHECK(hooks.consumePauseToggle());
+        CHECK(hooks.isCursorClipped());
+        CHECK(hooks.isCursorHidden());
         CHECK(!hooks.lastMenuInput().cancelPressed);
+        CHECK(!hooks.lastMenuInput().confirmPressed);
         hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
     }
 
