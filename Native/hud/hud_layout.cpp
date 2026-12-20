@@ -90,7 +90,7 @@ CrosshairBlendMode parseCrosshairBlendMode(const pp::sss::Document& doc) {
 const char* reticleSpriteStem(ReticleMode mode, ReticleColor color) noexcept {
     switch (mode) {
     case ReticleMode::Indicator:
-        return "crosshair_indicator";
+        return (color == ReticleColor::Red) ? "crosshair_red" : "crosshair_green";
     case ReticleMode::Scope:
         return "scope";
     case ReticleMode::Binoculars:
@@ -203,7 +203,7 @@ ReticleLayout computeReticleLayout(float viewportW,
         const float ringSizeF = clampToFloat(ringSize);
         HudSpriteCommand ring;
         ring.id = "reticle_indicator_ring";
-        ring.textureStem = "crosshair_indicator_ring";
+        ring.textureStem = (color == ReticleColor::Red) ? "crosshair_red" : "crosshair_green";
         ring.rect = {clampToFloat(cx - ringSize * 0.5), clampToFloat(cy - ringSize * 0.5), ringSizeF, ringSizeF};
         ring.tint = tint;
         ring.blend = CrosshairBlendMode::Additive;
@@ -677,9 +677,13 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         }
     }
 
-    // Bottom-left vitals: health & stamina bars.
+    // Bottom-left vitals: health & stamina bars stacked cleanly above the
+    // screens.scr hudcallbox / hudweapon / hudtime slots (yb-80 and yb-50).
     const float barW = 140.0f;
     const float barH = 14.0f;
+    const float vitalsBottomY = std::max(barH * 2.0f + 4.0f, layout.anchors.hudCallbox.y - 8.0f);
+    const float healthY = vitalsBottomY - barH * 2.0f - 4.0f;
+    const float staminaY = vitalsBottomY - barH;
     const float healthFrac =
         (std::isfinite(snapshot.vitals.maxHealth) && snapshot.vitals.maxHealth > 0.0f)
             ? clampf(snapshot.vitals.health / snapshot.vitals.maxHealth, 0.0f, 1.0f)
@@ -692,22 +696,21 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
     healthIcon.textureStem = "hud_icon_health";
-    healthIcon.rect = {margin, h - margin - barH * 2.0f - 8.0f, barH, barH};
+    healthIcon.rect = {margin, healthY, barH, barH};
     healthIcon.layer = 3;
     layout.sprites.push_back(std::move(healthIcon));
 
     HudSpriteCommand healthBg;
     healthBg.id = "hud_health_bar_bg";
     healthBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
-    healthBg.rect = {margin + barH + 6.0f, h - margin - barH * 2.0f - 8.0f, barW, barH};
+    healthBg.rect = {margin + barH + 6.0f, healthY, barW, barH};
     healthBg.layer = 2;
     layout.sprites.push_back(std::move(healthBg));
 
     HudSpriteCommand healthFill;
     healthFill.id = "hud_health_bar_fill";
     healthFill.textureStem = hudBarSpriteStem(HudBarState::Full, true);
-    healthFill.rect = {margin + barH + 6.0f, h - margin - barH * 2.0f - 8.0f,
-                       barW * healthFrac, barH};
+    healthFill.rect = {margin + barH + 6.0f, healthY, barW * healthFrac, barH};
     healthFill.fillFraction = healthFrac;
     healthFill.tint = {220, 64, 64, 255};
     healthFill.layer = 3;
@@ -716,7 +719,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     HudSpriteCommand staminaBg;
     staminaBg.id = "hud_stamina_bar_bg";
     staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
-    staminaBg.rect = {margin + barH + 6.0f, h - margin - barH, barW, barH};
+    staminaBg.rect = {margin + barH + 6.0f, staminaY, barW, barH};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 
@@ -724,7 +727,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     staminaFill.id = "hud_stamina_bar_fill";
     staminaFill.textureStem = hudBarSpriteStem(
         snapshot.vitals.coverScentActive ? HudBarState::Full : HudBarState::Unavailable, false);
-    staminaFill.rect = {margin + barH + 6.0f, h - margin - barH, barW * staminaFrac, barH};
+    staminaFill.rect = {margin + barH + 6.0f, staminaY, barW * staminaFrac, barH};
     staminaFill.fillFraction = staminaFrac;
     staminaFill.tint = {96, 200, 255, 255};
     staminaFill.layer = 3;
@@ -735,7 +738,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         HudSpriteCommand scent;
         scent.id = "hud_cover_scent";
         scent.textureStem = "cover_scent";
-        scent.rect = {margin, h - margin - barH * 3.0f - 20.0f, 24.0f, 24.0f};
+        scent.rect = {margin, std::max(0.0f, healthY - 28.0f), 24.0f, 24.0f};
         scent.fillFraction = clampf(snapshot.vitals.coverScentRemaining, 0.0f, 1.0f);
         scent.layer = 3;
         layout.sprites.push_back(std::move(scent));

@@ -364,7 +364,10 @@ void testHudReticleCompassAndLayout() {
           "scope reticle uses authentic scope stem");
 
     auto rInd = computeReticleLayout(800.0f, 600.0f, ReticleMode::Indicator, ReticleColor::Red, 0.0f);
-    check(rInd.sprites.size() == 3, "indicator reticle emits primary + ring + dot");
+    check(rInd.sprites.size() == 3 &&
+              rInd.sprites[0].textureStem == "crosshair_red" &&
+              rInd.sprites[1].textureStem == "crosshair_red",
+          "indicator reticle emits primary + ring + dot using authentic crosshair_red stems");
 
     // Bearing math.
     check(near(computeBearingDegrees(0.0f, 10.0f), 0.0f), "+Z is North (0 deg)");
@@ -459,9 +462,20 @@ void testHudReticleCompassAndLayout() {
     bool sawRadarBg = false;
     bool sawRadarPlayer = false;
     bool sawCallboxBg = false;
+    bool vitalsClearOfAnchors = true;
+    auto overlaps = [](const HudRect& a, const HudRect& b) noexcept {
+        return a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y;
+    };
     for (const auto& sp : layout.sprites) {
         if (sp.id == "hud_health_bar_fill") {
             sawHealth = near(sp.fillFraction, 0.75f);
+        }
+        if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
+            sp.id == "hud_cover_scent") {
+            if (overlaps(sp.rect, layout.anchors.hudCallbox) ||
+                overlaps(sp.rect, layout.anchors.hudTime)) {
+                vitalsClearOfAnchors = false;
+            }
         }
         if (sp.id == "hud_cover_scent") sawScent = true;
         if (sp.id == "hud_compass_strip") sawCompass = true;
@@ -471,6 +485,8 @@ void testHudReticleCompassAndLayout() {
         }
         if (sp.id == "hud_callbox_bg") sawCallboxBg = true;
     }
+    check(vitalsClearOfAnchors,
+          "bottom-left vitals stack clears screens.scr hudcallbox and hudtime rects");
     bool sawCallboxText = false;
     bool sawHudTime = false;
     for (const auto& tx : layout.texts) {
