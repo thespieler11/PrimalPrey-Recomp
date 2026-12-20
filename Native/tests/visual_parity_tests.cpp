@@ -3604,6 +3604,161 @@ object WeatherElementRain:WeatherElement
                         check(flashCloud > nightCloud + 25.0,
                               "submitLiveVisualsFrame lightning flash brightens night cloud plane pixels");
                     }
+
+                    // 9) +Y barrel rifle orientation, reload dip motion, and night/lightning
+                    //    viewmodel lighting (viewmodelApplyFog = false) in submitLiveVisualsFrame.
+                    {
+                        auto makeYBox = [](float y0, float y1, float halfX, float halfZ,
+                                           std::array<std::uint8_t, 3> rgb) {
+                            pp::DrawBatch b{};
+                            b.source = pp::BatchSourceKind::Custom;
+                            b.texture.bound = true;
+                            b.world = pp::identityMatrix();
+                            b.viewProjection = pp::identityMatrix();
+                            b.state.alpha = AlphaMode::Opaque;
+                            b.state.depth = DepthMode::ReadWrite;
+                            b.state.cull = CullMode::None;
+                            b.state.vertexColor = VertexColorMode::ModulateRgb;
+                            b.vertices = {
+                                pp::SceneVertex{{-halfX, y0, -halfZ}, 0.0f, 0.0f, rgb, 255u},
+                                pp::SceneVertex{{ halfX, y0, -halfZ}, 1.0f, 0.0f, rgb, 255u},
+                                pp::SceneVertex{{ halfX, y1,  halfZ}, 1.0f, 1.0f, rgb, 255u},
+                                pp::SceneVertex{{-halfX, y1,  halfZ}, 0.0f, 1.0f, rgb, 255u},
+                            };
+                            b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                            return b;
+                        };
+                        // Wide stock at -Y (red), narrow barrel at +Y (yellow) so neither
+                        // color ever collides with the blue sky gradient.
+                        pp::DrawBatch yStock = makeYBox(-0.60f, 0.0f, 0.14f, 0.10f, {230u, 30u, 30u});
+                        pp::DrawBatch yBarrel = makeYBox(0.0f, 0.60f, 0.05f, 0.05f, {240u, 220u, 30u});
+
+                        const ViewmodelBarrelOrientation yOrient =
+                            inferViewmodelBarrelOrientation({&yStock, &yBarrel}, 0.58f);
+                        check(yOrient.valid && yOrient.axis == 1 && yOrient.sign == 1,
+                              "vertical rifle infers +Y barrel axis and sign");
+
+                        ViewmodelCameraSpaceParams yp{};
+                        yp.boundsCenter = yOrient.center;
+                        yp.scale = yOrient.normScale;
+                        yp.barrelAxis = yOrient.axis;
+                        yp.barrelSign = yOrient.sign;
+                        yp.barrelHalfLength = yOrient.barrelHalfLength;
+                        yp.aiming = false;
+                        yp.hipOffset = {0.19f, -0.06f, 0.72f};
+                        yp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+
+                        struct VmStats {
+                            double stockN = 0.0, stockY = 0.0, stockX = 0.0, stockLuma = 0.0;
+                            double barrelN = 0.0, barrelY = 0.0, barrelX = 0.0;
+                        };
+                        auto renderYVm = [&](const LiveViewmodelTransform& vmTx,
+                                             float daylight,
+                                             float flash) {
+                            const pp::Matrix mvp = buildViewmodelCameraSpaceMvp(yp, vmTx);
+                            pp::DrawBatch sCopy = yStock;
+                            pp::DrawBatch bCopy = yBarrel;
+                            sCopy.viewProjection = mvp;
+                            bCopy.viewProjection = mvp;
+
+                            std::vector<LiveViewmodelBatchEntry> entries;
+                            LiveViewmodelBatchEntry es{};
+                            es.batch = &sCopy;
+                            es.textureSrv = whiteSrv.get();
+                            es.applyFog = false;
+                            es.applyTransform = false;
+                            entries.push_back(es);
+                            LiveViewmodelBatchEntry eb{};
+                            eb.batch = &bCopy;
+                            eb.textureSrv = whiteSrv.get();
+                            eb.applyFog = false;
+                            eb.applyTransform = false;
+                            entries.push_back(eb);
+
+                            LiveVisualsFrameOutput vf = snowFrame;
+                            vf.submission.celestialDraws.clear();
+                            vf.weatherParticles.clear();
+                            vf.viewmodel.opticsOverlay.reset();
+                            vf.lighting.clearColor = {0u, 0u, 0u};
+                            vf.celestial.daylightFactor = daylight;
+                            vf.submission.uniforms.weather.lightningFlash = flash;
+
+                            LiveVisualsFramePassInput vi{};
+                            vi.frame = &vf;
+                            vi.materials = &windPipe.session().rig.materials;
+                            vi.viewProjection = mvp;
+                            vi.viewmodelBatches = &entries;
+                            vi.viewmodelDepthClearContext = context.get();
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, vi);
+                            check(pr.succeeded() && pr.viewmodelSubmitted && pr.viewmodelBatchCount == 2u,
+                                  "submitLiveVisualsFrame submitted +Y rifle viewmodelBatches");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map +Y rifle viewmodel readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            VmStats st{};
+                            double stockLumaSum = 0.0;
+                            for (UINT y = 0u; y < kH; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = 0u; x < kW; ++x) {
+                                    const int r = row[x * 4u + 0u];
+                                    const int g = row[x * 4u + 1u];
+                                    const int b = row[x * 4u + 2u];
+                                    if (r > g + 35 && r > b + 35) {
+                                        st.stockX += static_cast<double>(x);
+                                        st.stockY += static_cast<double>(y);
+                                        stockLumaSum += static_cast<double>(r + g + b) / 3.0;
+                                        st.stockN += 1.0;
+                                    } else if (r > b + 60 && g > b + 60) {
+                                        st.barrelX += static_cast<double>(x);
+                                        st.barrelY += static_cast<double>(y);
+                                        st.barrelN += 1.0;
+                                    }
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            st.stockLuma = (st.stockN > 0.0) ? (stockLumaSum / st.stockN) : 0.0;
+                            return st;
+                        };
+
+                        LiveViewmodelState idleVm{};
+                        const LiveViewmodelTransform idleTx = computeViewmodelTransform(idleVm);
+                        const VmStats idleDay = renderYVm(idleTx, 1.0f, 0.0f);
+                        const double cx = static_cast<double>(kW) * 0.5;
+                        const double cy = static_cast<double>(kH) * 0.5;
+                        const double sX = idleDay.stockX / std::max(1.0, idleDay.stockN);
+                        const double sY = idleDay.stockY / std::max(1.0, idleDay.stockN);
+                        const double bX = idleDay.barrelX / std::max(1.0, idleDay.barrelN);
+                        const double bY = idleDay.barrelY / std::max(1.0, idleDay.barrelN);
+                        check(idleDay.stockN >= 10.0 && idleDay.barrelN >= 10.0 &&
+                                  bY < sY &&
+                                  std::hypot(bX - cx, bY - cy) < std::hypot(sX - cx, sY - cy),
+                              "submitLiveVisualsFrame +Y rifle barrel projects upward/forward toward crosshair");
+
+                        LiveViewmodelState reloadVm{};
+                        reloadVm.reloading = true;
+                        reloadVm.reloadProgress01 = 0.25f;
+                        const LiveViewmodelTransform reloadTx = computeViewmodelTransform(reloadVm);
+                        const VmStats reloadDay = renderYVm(reloadTx, 1.0f, 0.0f);
+                        const double rsY = reloadDay.stockY / std::max(1.0, reloadDay.stockN);
+                        check(reloadDay.stockN >= 10.0 && rsY > sY + 1.0,
+                              "submitLiveVisualsFrame reload motion dips +Y rifle lower on screen");
+
+                        const VmStats nightVm = renderYVm(idleTx, 0.0f, 0.0f);
+                        const VmStats flashVm = renderYVm(idleTx, 0.0f, 1.0f);
+                        check(nightVm.stockN >= 10.0 && flashVm.stockN >= 10.0 &&
+                                  nightVm.stockLuma > 10.0 &&
+                                  nightVm.stockLuma < idleDay.stockLuma * 0.60 &&
+                                  flashVm.stockLuma > nightVm.stockLuma + 25.0,
+                              "submitLiveVisualsFrame unfogged viewmodel darkens at night and brightens on lightning");
+                    }
                 }
             }
 
