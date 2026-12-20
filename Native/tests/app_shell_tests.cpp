@@ -34447,6 +34447,51 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.consumePauseToggle());
     }
 
+    // 10. System shortcuts (Alt+Enter, Alt+Tab, Alt+Space, Alt+Esc) in Menu phase
+    //     must never leak confirmPressed / cancelPressed into lastMenuInput(),
+    //     and Alt+Enter must toggle fullscreen/borderless cleanly.
+    {
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.onResize(1280u, 720u);
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.consumeFullscreenToggle();
+
+        const std::intptr_t kAltDownLParam = static_cast<std::intptr_t>(1) << 29;
+        const DisplayMode modeBefore = hooks.display().mode;
+
+        const WindowPumpResult altEnterRes =
+            hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, kAltDownLParam);
+        CHECK(altEnterRes.handled);
+        CHECK(hooks.consumeFullscreenToggle());
+        CHECK(hooks.display().mode != modeBefore);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().confirmPressed);
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+
+        // Toggle back to original mode.
+        CHECK(hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, kAltDownLParam).handled);
+        CHECK(hooks.consumeFullscreenToggle());
+        CHECK(hooks.display().mode == modeBefore);
+
+        // Alt+Tab, Alt+Space, Alt+Esc must pass through (handled == false) and not leak to Menu.
+        CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, kAltDownLParam).handled);
+        CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, kAltDownLParam).handled);
+        CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, kAltDownLParam).handled);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().confirmPressed);
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+        CHECK(!hooks.consumePauseToggle());
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
