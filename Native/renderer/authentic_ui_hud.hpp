@@ -1816,13 +1816,13 @@ public:
                         p.itemIndex >= 0 && row < 10 && !p.text.empty() &&
                         matchesLoadoutTab(catalog, p.itemId, activeLoadoutTab_)) {
                         const float ry = 180.0f + static_cast<float>(row) * 24.0f;
-                        const bool isRowHovered = (p.hovered || (hoveredBtnId == "equip_row" && hoveredBtnIdx == row));
+                        const bool isRowHovered = (hoveredBtnId == "equip_row" && hoveredBtnIdx == row);
                         const bool isCursorRow = (!loadoutFocusHunt_ && row == clampedCursor);
                         const char* rowArt = "choose_equipment:equip_bars_bg";
-                        if (p.selected) {
-                            rowArt = "choose_equipment:equip_select";
-                        } else if (isCursorRow || p.focused || isRowHovered) {
+                        if (isCursorRow || isRowHovered) {
                             rowArt = "choose_equipment:equip_focused";
+                        } else if (p.selected) {
+                            rowArt = "choose_equipment:equip_select";
                         }
                         if (isCursorRow || (!infoPrim && (p.selected || p.focused))) {
                             infoPrim = &p;
