@@ -34492,6 +34492,110 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.consumePauseToggle());
     }
 
+    // 11. Analog stick menu navigation (deadzone + rising edge + held suppression),
+    //     WASD menu navigation with zeroed gameplay walk, and gamepad Start pause
+    //     toggle (releases cursor clip/hide and suppresses cancelPressed on toggle frame).
+    {
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.consumePauseToggle();
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+
+        // Inside deadzone (<= 0.6f) must not trigger menu direction edges.
+        RawFrameInput pad{};
+        pad.focused = true;
+        pad.padConnected = true;
+        pad.moveStickY = 0.5f;
+        pad.moveStickX = -0.5f;
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed && !hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.lastMenuInput().leftPressed && !hooks.lastMenuInput().rightPressed);
+        CHECK(approxEq(ti.walk.forward, 0.0f, 1e-6));
+        CHECK(approxEq(ti.walk.right, 0.0f, 1e-6));
+
+        // Stick Up > 0.6f fires once, held suppresses repeat.
+        pad.moveStickY = 0.9f;
+        pad.moveStickX = 0.0f;
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().upPressed);
+        CHECK(approxEq(ti.walk.forward, 0.0f, 1e-6));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed);
+
+        // Stick Down, Left, Right.
+        pad.moveStickY = -0.9f;
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().downPressed);
+
+        pad.moveStickY = 0.0f;
+        pad.moveStickX = -0.9f;
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().leftPressed);
+
+        pad.moveStickX = 0.9f;
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().rightPressed);
+
+        // Gamepad Start toggles Playing -> Paused cleanly.
+        pad = RawFrameInput{};
+        pad.focused = true;
+        pad.padConnected = true;
+        hooks.setRawInputOverride(pad);
+        ctx.phase = GameLoopPhase::Playing;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+
+        pad.setPad(AppPadBtn::Start, true);
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused && hooks.paused());
+        CHECK(hooks.consumePauseToggle());
+        CHECK(!hooks.isCursorClipped() && !hooks.isCursorHidden());
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+
+        hooks.clearRawInputOverride();
+
+        // WASD in Menu phase routes to menu direction edges while walk stays zeroed.
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        auto checkWasd = [&](std::uintptr_t vk, bool expectUp, bool expectDown,
+                             bool expectLeft, bool expectRight) {
+            hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            CHECK(hooks.lastMenuInput().upPressed == expectUp);
+            CHECK(hooks.lastMenuInput().downPressed == expectDown);
+            CHECK(hooks.lastMenuInput().leftPressed == expectLeft);
+            CHECK(hooks.lastMenuInput().rightPressed == expectRight);
+            CHECK(approxEq(ti.walk.forward, 0.0f, 1e-6));
+            CHECK(approxEq(ti.walk.right, 0.0f, 1e-6));
+            hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+        };
+        checkWasd('W', true, false, false, false);
+        checkWasd('S', false, true, false, false);
+        checkWasd('A', false, false, true, false);
+        checkWasd('D', false, false, false, true);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
