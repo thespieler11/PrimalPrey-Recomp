@@ -125,6 +125,9 @@ public:
         case win32_msg::kSysKeyDown: {
             const AppKey key = translateWin32VirtualKey(static_cast<std::uint32_t>(wParam));
             if (key != AppKey::None) {
+                if (!state_.hasKey(key)) {
+                    pendingKeyPressMask_ |= (1ULL << static_cast<std::uint64_t>(key));
+                }
                 state_.setKey(key, true);
                 return true;
             }
@@ -307,6 +310,8 @@ public:
     // Clears held keys, buttons, and accumulated deltas (focus lost / reset).
     void clearTransientState() noexcept {
         state_.keyMask = 0;
+        pendingKeyPressMask_ = 0;
+        lastConsumedKeyPressMask_ = 0;
         clearPointerState();
     }
 
@@ -324,6 +329,11 @@ public:
     // including fast same-frame clicks where WM_LBUTTONUP arrived before polling.
     bool lastConsumedLeftPress() const noexcept { return lastConsumedLeftPress_; }
 
+    // Bitmask of AppKey values that transitioned up->down during the most recently
+    // consumed frame, including fast same-frame key taps (WM_KEYDOWN + WM_KEYUP
+    // arriving before polling).
+    std::uint64_t lastConsumedKeyPressMask() const noexcept { return lastConsumedKeyPressMask_; }
+
     // Returns the current frame's RawFrameInput snapshot and clears one-shot
     // per-frame mouse deltas and wheel pulses.
     RawFrameInput consumeFrameInput() noexcept {
@@ -331,6 +341,8 @@ public:
         out.wheelNotches = wheelNotches_;
         lastConsumedLeftPress_ = pendingLeftPress_;
         pendingLeftPress_ = false;
+        lastConsumedKeyPressMask_ = pendingKeyPressMask_;
+        pendingKeyPressMask_ = 0;
         state_.mouseDeltaX = 0.0f;
         state_.mouseDeltaY = 0.0f;
         state_.wheelNotches = 0;
@@ -351,6 +363,8 @@ private:
     bool rawMousePreferred_ = false;
     bool pendingLeftPress_ = false;
     bool lastConsumedLeftPress_ = false;
+    std::uint64_t pendingKeyPressMask_ = 0;
+    std::uint64_t lastConsumedKeyPressMask_ = 0;
 };
 
 } // namespace pp::app

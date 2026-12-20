@@ -34228,6 +34228,74 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.lastMenuInput().mouseLeftDown);
     }
 
+    // 7. Same-frame keyboard taps (WM_KEYDOWN + WM_KEYUP before polling) must
+    //    reach MenuInputSnapshot in Menu phase without double-firing, must be
+    //    discarded on WM_KILLFOCUS, and a fast Escape tap in Playing must open
+    //    Paused without leaking cancelPressed into PauseMenu on that frame.
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    {
+        auto sendTap = [&](std::uintptr_t vk) {
+            hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+            hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        };
+        sendTap(0x26u /* VK_UP */);
+        sendTap(0x28u /* VK_DOWN */);
+        sendTap(0x25u /* VK_LEFT */);
+        sendTap(0x27u /* VK_RIGHT */);
+        sendTap(0x0Du /* VK_RETURN */);
+        sendTap(0x1Bu /* VK_ESCAPE */);
+        FieldTickInput ti{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        const MenuInputSnapshot& mi = hooks.lastMenuInput();
+        CHECK(mi.focused);
+        CHECK(mi.upPressed && mi.downPressed && mi.leftPressed && mi.rightPressed);
+        CHECK(mi.confirmPressed && mi.cancelPressed);
+
+        // Next frame must not re-fire any of the same-frame taps.
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed && !hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.lastMenuInput().leftPressed && !hooks.lastMenuInput().rightPressed);
+        CHECK(!hooks.lastMenuInput().confirmPressed && !hooks.lastMenuInput().cancelPressed);
+
+        // Same-frame key tap discarded on WM_KILLFOCUS before polling.
+        sendTap(0x28u /* VK_DOWN */);
+        sendTap(0x0Du /* VK_RETURN */);
+        hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().focused);
+        CHECK(!hooks.lastMenuInput().downPressed && !hooks.lastMenuInput().confirmPressed);
+
+        // Fast Escape tap during Playing opens Pause cleanly with no cancel leak.
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.consumePauseToggle();
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorHidden());
+
+        sendTap(0x1Bu /* VK_ESCAPE */);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused);
+        CHECK(ctx.paused && hooks.paused());
+        CHECK(hooks.consumePauseToggle());
+        CHECK(!hooks.isCursorHidden());
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+
+        // Next frame in Paused must not double-toggle back to Playing.
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused && hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

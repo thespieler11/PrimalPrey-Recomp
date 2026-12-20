@@ -424,7 +424,9 @@ public:
         // and mouse move/click edges in uniform 640x480 coordinates.
         const bool sameFrameLeftPress =
             !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftPress();
-        updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress);
+        const std::uint64_t sameFrameKeyPressMask =
+            !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyPressMask() : 0ULL;
+        updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress, sameFrameKeyPressMask);
 
         // If external caller changed phase directly, keep paused_ in sync.
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
@@ -485,8 +487,20 @@ public:
             raw, lookDtSeconds, allowGameplay, externalZoomScale);
         lastSnapshot_ = snap;
 
-        // Escape / Start toggles pause on rising edge while focused.
-        if (effectiveFocused && snap.pausePressed &&
+        // Escape / Start toggles pause on rising edge while focused, including
+        // fast same-frame Escape taps (WM_KEYDOWN + WM_KEYUP before polling).
+        const ActionBinding& pauseBinding = controls_.bindings().get(AppAction::Pause);
+        auto keyTapped = [sameFrameKeyPressMask](AppKey k) noexcept -> bool {
+            return k != AppKey::None &&
+                   (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
+        };
+        const bool sameFramePauseTap =
+            (sameFrameKeyPressMask != 0ULL) &&
+            !controls_.actionHeld(raw, AppAction::Pause) &&
+            (keyTapped(AppKey::Escape) ||
+             keyTapped(pauseBinding.primaryKey) ||
+             keyTapped(pauseBinding.secondaryKey));
+        if (effectiveFocused && (snap.pausePressed || sameFramePauseTap) &&
             (ctx.phase == GameLoopPhase::Playing || ctx.phase == GameLoopPhase::Paused)) {
             paused_ = !paused_;
             pauseTogglePending_ = true;
@@ -717,7 +731,8 @@ private:
 
     void updateMenuInputSnapshot(const RawFrameInput& raw,
                                  bool focused,
-                                 bool sameFrameLeftPress = false) noexcept {
+                                 bool sameFrameLeftPress = false,
+                                 std::uint64_t sameFrameKeyPressMask = 0ULL) noexcept {
         MenuInputSnapshot out{};
         out.focused = focused;
         const bool hasPos = hasCursorPos();
@@ -746,6 +761,10 @@ private:
             return;
         }
 
+        auto tap = [sameFrameKeyPressMask](AppKey k) noexcept -> bool {
+            return k != AppKey::None &&
+                   (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
+        };
         const bool up = raw.hasKey(AppKey::Up) || raw.hasKey(AppKey::W) ||
                         raw.hasPad(AppPadBtn::DPadUp) || (raw.padConnected && raw.moveStickY > 0.6f);
         const bool down = raw.hasKey(AppKey::Down) || raw.hasKey(AppKey::S) ||
@@ -759,15 +778,30 @@ private:
         const bool cancel = controls_.actionHeld(raw, AppAction::Cancel) ||
                             controls_.actionHeld(raw, AppAction::Pause) ||
                             raw.hasKey(AppKey::Escape);
+        const ActionBinding& confirmBinding = controls_.bindings().get(AppAction::Confirm);
+        const ActionBinding& cancelBinding = controls_.bindings().get(AppAction::Cancel);
+        const ActionBinding& pauseBinding = controls_.bindings().get(AppAction::Pause);
+        const bool upTap = tap(AppKey::Up) || tap(AppKey::W);
+        const bool downTap = tap(AppKey::Down) || tap(AppKey::S);
+        const bool leftTap = tap(AppKey::Left) || tap(AppKey::A);
+        const bool rightTap = tap(AppKey::Right) || tap(AppKey::D);
+        const bool confirmTap = tap(AppKey::Enter) ||
+                                tap(confirmBinding.primaryKey) ||
+                                tap(confirmBinding.secondaryKey);
+        const bool cancelTap = tap(AppKey::Escape) ||
+                               tap(cancelBinding.primaryKey) ||
+                               tap(cancelBinding.secondaryKey) ||
+                               tap(pauseBinding.primaryKey) ||
+                               tap(pauseBinding.secondaryKey);
         const bool mouseLeft = raw.hasMouse(AppMouseBtn::Left);
         const bool mouseLeftPulse = sameFrameLeftPress && !mouseLeft && !prevMenuMouseLeft_;
 
-        out.upPressed = up && !prevMenuUp_;
-        out.downPressed = down && !prevMenuDown_;
-        out.leftPressed = left && !prevMenuLeft_;
-        out.rightPressed = right && !prevMenuRight_;
-        out.confirmPressed = confirm && !prevMenuConfirm_;
-        out.cancelPressed = cancel && !prevMenuCancel_;
+        out.upPressed = (up || upTap) && !prevMenuUp_;
+        out.downPressed = (down || downTap) && !prevMenuDown_;
+        out.leftPressed = (left || leftTap) && !prevMenuLeft_;
+        out.rightPressed = (right || rightTap) && !prevMenuRight_;
+        out.confirmPressed = (confirm || confirmTap) && !prevMenuConfirm_;
+        out.cancelPressed = (cancel || cancelTap) && !prevMenuCancel_;
         out.mouseLeftDown = mouseLeft;
         out.mouseLeftPressed = (mouseLeft || sameFrameLeftPress) && !prevMenuMouseLeft_;
         out.mouseLeftReleased = (!mouseLeft && prevMenuMouseLeft_) || mouseLeftPulse;
