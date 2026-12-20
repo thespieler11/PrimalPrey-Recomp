@@ -438,15 +438,18 @@ public:
                 pauseTogglePending_ = false;
                 controls_.releaseAll();
             }
-        } else if (ctx.phase == GameLoopPhase::Paused && !paused_) {
+        } else if ((ctx.phase == GameLoopPhase::Paused ||
+                    (ctx.phase == GameLoopPhase::Playing && ctx.paused)) &&
+                   !paused_) {
             externalPhaseSync = true;
             paused_ = true;
+            pauseTogglePending_ = false;
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
             }
-        } else if (ctx.phase == GameLoopPhase::Playing &&
+        } else if (ctx.phase == GameLoopPhase::Playing && !ctx.paused &&
                    (paused_ || prevPhase != GameLoopPhase::Playing)) {
             externalPhaseSync = true;
             const bool wasPaused = paused_;
