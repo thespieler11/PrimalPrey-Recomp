@@ -565,8 +565,8 @@ public:
                     const UprezTextureEntry* wBest = pickBest(wIt->second, weaponCatHint);
                     if (wBest != nullptr &&
                         (weaponCatHint == TextureVisualCategory::Unknown ||
-                         wBest->category == weaponCatHint || !wBest->isUprez())) {
-                        considerCandidate(wBest, false);
+                         wBest->category == weaponCatHint)) {
+                        considerCandidate(wBest, true);
                     }
                 }
             }

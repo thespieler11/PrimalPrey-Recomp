@@ -15171,8 +15171,13 @@ static void testUprezTextureResolverSynthetic() {
         const fs::path stxCatHome = tempRoot / "stx_cat_home";
         touch(stxCatHome / "0047-Blood.stx");                        // Flat Particle
         touch(stxCatHome / "2D Art/Overlays/0030-Blood.stx");        // Nested ImpactDecal
+        touch(stxCatHome / "2D Art/Particles/rifle.stx");            // Mismatched Particle .stx
         UprezTextureIndex stxCatIdx;
         stxCatIdx.buildFromDirectories(stxCatHome);
+        const UprezTextureEntry* vRifleMismatchStx =
+            stxCatIdx.resolve("models/weapons/v_rifle.stx");
+        check(vRifleMismatchStx == nullptr,
+              "uprez v_rifle viewmodel fallback does not bind mismatched-category Particle rifle.stx");
         const UprezTextureEntry* decalStx = stxCatIdx.resolve("0030-Blood.stx");
         check(decalStx != nullptr &&
                   decalStx->tier == UprezTextureTier::EmbeddedStxFallback &&
