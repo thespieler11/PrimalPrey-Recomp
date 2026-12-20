@@ -638,6 +638,12 @@ void testHudReticleCompassAndLayout() {
         }
         check(haveRadar && haveCompass && haveWind && windBelowRadar && windClearOfCompass,
               "hud_wind sits below radar_disc_bg and clears top-center hud_compass_strip at 640x480");
+        check(lay640.anchors.binocInfo.y >= compassRect.bottom() &&
+                  !overlaps(lay640.anchors.binocInfo, compassRect),
+              "hud_binoc_bg clears top-center hud_compass_strip at 640x480");
+        check(layout.anchors.binocInfo.y >= 16.0f + 72.0f &&
+                  layout.anchors.binocInfo.bottom() < layout.anchors.hudWeapon.y,
+              "hud_binoc_bg clears top-center hud_compass_strip and stays above hudWeapon at 1024x768");
     }
     {
         HudSnapshot nanSnap = snap;

@@ -544,13 +544,16 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
                        clampToFloat(std::min(25.0, h))};
 
     // screens.scr:hiresbinoc (0x005F16B8) vs screens.scr:lowresbinoc (0x005F16E4)
+    // Place beneath the top-center circular compass dial (diameter min(72, min(w,h)*0.14))
+    // so binoculars/scope target telemetry never overlaps hud_compass_strip.
     anchors.binocHighRes = (w >= 800.0); // PLACEHOLDER: pending PrimalPrey.exe parity
     const double binocW = anchors.binocHighRes
                               ? std::min(280.0, w * 0.32)
                               : std::min(220.0, w * 0.38); // PLACEHOLDER: pending PrimalPrey.exe parity
     const double binocH = anchors.binocHighRes ? 56.0 : 44.0; // PLACEHOLDER: pending PrimalPrey.exe parity
+    const double compassDia = std::min(72.0, std::min(w, h) * 0.14);
     anchors.binocInfo = {clampToFloat(w * 0.5 - binocW * 0.5),
-                         clampToFloat(m + 40.0),
+                         clampToFloat(m + compassDia + 6.0),
                          clampToFloat(binocW),
                          clampToFloat(binocH)};
 
