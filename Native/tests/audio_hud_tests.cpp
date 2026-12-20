@@ -12521,8 +12521,16 @@ void testHudD3D11OverlayWarp() {
                       overlay.loadedTextureWidth("cover_scent") > 4u &&
                       overlay.loadedTextureHeight("cover_scent") > 4u &&
                       overlay.loadedTextureWidth("call_box") > 4u &&
-                      overlay.loadedTextureHeight("call_box") > 4u,
-                  "Authentic scope/binoculars/cover_scent/call_box JPEGs replace 4x4 placeholder STX stubs");
+                      overlay.loadedTextureHeight("call_box") > 4u &&
+                      overlay.loadedTextureWidth("dino_bait") > 4u &&
+                      overlay.loadedTextureHeight("dino_bait") > 4u &&
+                      overlay.loadedTextureWidth("stasis_mine") > 4u &&
+                      overlay.loadedTextureHeight("stasis_mine") > 4u &&
+                      overlay.loadedTextureWidth("stasis_effect") > 4u &&
+                      overlay.loadedTextureHeight("stasis_effect") > 4u &&
+                      overlay.loadedTextureWidth("stasis_effect_ring") > 4u &&
+                      overlay.loadedTextureHeight("stasis_effect_ring") > 4u,
+                  "Authentic equipment JPEGs replace 4x4 placeholder STX stubs");
 
             std::cout << "HUD_PIXEL_CHECK font=" << overlay.loadedFontName()
                       << " hudChanged=" << hudChanged
@@ -12537,7 +12545,11 @@ void testHudD3D11OverlayWarp() {
                       << " coverScentDim=" << overlay.loadedTextureWidth("cover_scent")
                       << "x" << overlay.loadedTextureHeight("cover_scent")
                       << " callBoxDim=" << overlay.loadedTextureWidth("call_box")
-                      << "x" << overlay.loadedTextureHeight("call_box") << "\n";
+                      << "x" << overlay.loadedTextureHeight("call_box")
+                      << " stasisEffectDim=" << overlay.loadedTextureWidth("stasis_effect")
+                      << "x" << overlay.loadedTextureHeight("stasis_effect")
+                      << " stasisRingDim=" << overlay.loadedTextureWidth("stasis_effect_ring")
+                      << "x" << overlay.loadedTextureHeight("stasis_effect_ring") << "\n";
         }
     } else {
         // Without authentic fonts on disk, labelled quads skip cleanly (no invented font).

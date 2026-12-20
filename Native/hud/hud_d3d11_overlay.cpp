@@ -1019,8 +1019,9 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
     // registerImageFile rather than skipping on hasTexture(stem): several
     // equipment .stx files (scope.stx, binoculars.stx, night_vision.stx,
     // thermal_optics.stx, cover_scent.stx, call_box.stx, dino_bait.stx,
-    // stasis_mine.stx) are 4x4 placeholder stubs whose real art lives in the
-    // sibling .jpg, while full-res .stx / Topaz .png assets are preserved.
+    // stasis_mine.stx, stasis_effect.stx, stasis_effect_ring.stx) are 4x4
+    // placeholder stubs whose real art lives in the sibling .jpg, while
+    // full-res .stx / Topaz .png assets are preserved.
     static constexpr const char* kEquipmentImages[] = {
         "tsu_blip_player.jpg",
         "tsu_blip_dino.jpg",
@@ -1036,6 +1037,8 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
         "call_box.jpg",
         "dino_bait.jpg",
         "stasis_mine.jpg",
+        "stasis_effect.jpg",
+        "stasis_effect_ring.jpg",
     };
     if (!equipmentDir.empty() && std::filesystem::is_directory(equipmentDir, ec)) {
         for (const char* name : kEquipmentImages) {
