@@ -505,6 +505,25 @@ LiveMenuIntegration::LiveMenuIntegration(const pp::profile::SandboxProfileStore&
     syncNavigation();
 }
 
+bool LiveMenuIntegration::isLoadoutRowOnActiveTab(std::string_view itemId) const noexcept {
+    if (loadoutTab_ == LoadoutTab::Weapons) {
+        return catalog_.findWeapon(itemId) != nullptr;
+    }
+    return catalog_.findEquipment(itemId) != nullptr;
+}
+
+std::vector<ScreenRow> LiveMenuIntegration::filterLoadoutRows(
+    const std::vector<ScreenRow>& rows) const {
+    std::vector<ScreenRow> filtered;
+    filtered.reserve(rows.size());
+    for (const auto& r : rows) {
+        if (isLoadoutRowOnActiveTab(r.id)) {
+            filtered.push_back(r);
+        }
+    }
+    return filtered;
+}
+
 std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentView() const {
     if (pauseMenuOpen_) {
         return {
@@ -537,9 +556,17 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
 
     const ScreenViewModel vm = menu_.buildCurrentView();
     std::vector<pp::app::MenuNavItem> items;
-    items.reserve(vm.rows.size() + vm.actions.size());
-    for (const auto& r : vm.rows) {
-        items.push_back({r.id, r.title, r.selectable && !r.locked});
+    if (vm.screenId == ScreenId::LoadoutStore) {
+        const auto filtered = filterLoadoutRows(vm.rows);
+        items.reserve(filtered.size() + vm.actions.size());
+        for (const auto& r : filtered) {
+            items.push_back({r.id, r.title, r.selectable && !r.locked});
+        }
+    } else {
+        items.reserve(vm.rows.size() + vm.actions.size());
+        for (const auto& r : vm.rows) {
+            items.push_back({r.id, r.title, r.selectable && !r.locked});
+        }
     }
     for (const auto& a : vm.actions) {
         items.push_back({a.id, a.label, a.enabled});
@@ -1242,6 +1269,19 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         lastStatus_ = out.message;
         return out;
     }
+    if (screen == ScreenId::LoadoutStore &&
+        (itemId == "tab_weapons" || itemId == "tab_equipment")) {
+        const LoadoutTab nextTab =
+            (itemId == "tab_weapons") ? LoadoutTab::Weapons : LoadoutTab::Equipment;
+        const bool changed = (loadoutTab_ != nextTab);
+        loadoutTab_ = nextTab;
+        syncNavigation(false);
+        lastStatus_ = (nextTab == LoadoutTab::Weapons) ? "Weapons" : "Equipment";
+        out.handled = true;
+        out.stateChanged = changed;
+        out.message = lastStatus_;
+        return out;
+    }
     if (screen == ScreenId::HuntBriefing &&
         (itemId == "start_hunt" || itemId == "begin_loading" || itemId == "launch")) {
         out.handled = beginHuntLoad();
@@ -1591,6 +1631,16 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
         }
     }
 
+    // Allow keyboard and controller Left/Right to switch LoadoutStore tabs.
+    if (!settingsOpen_ && !pauseMenuOpen_ && menu_.currentScreen() == ScreenId::LoadoutStore) {
+        if (ev.moveLeft && !ev.moveRight && loadoutTab_ != LoadoutTab::Weapons) {
+            return activateItem("tab_weapons");
+        }
+        if (ev.moveRight && !ev.moveLeft && loadoutTab_ != LoadoutTab::Equipment) {
+            return activateItem("tab_equipment");
+        }
+    }
+
     pp::app::MenuNavInput navIn;
     navIn.movePrevPressed = ev.moveUp || ev.moveLeft;
     navIn.moveNextPressed = ev.moveDown || ev.moveRight;
@@ -1600,6 +1650,10 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
     if (ev.hasMousePos) {
         const UiDrawList dl = buildDrawList(viewportW, viewportH);
         const UiHitRegion* hit = dl.hitTest(ev.mouseX, ev.mouseY);
+        if (ev.mouseClick && hit != nullptr && hit->enabled &&
+            (hit->itemId == "tab_weapons" || hit->itemId == "tab_equipment")) {
+            return activateItem(hit->itemId);
+        }
         if (hit != nullptr && hit->enabled && hit->itemIndex >= 0) {
             hoveredIndex_ = hit->itemIndex;
             navIn.hoveredIndex = hit->itemIndex;
@@ -2048,7 +2102,8 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
     emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
-    const ScreenRow* previewRow = nullptr;
+    const ScreenRow* focusedPreview = nullptr;
+    const ScreenRow* selectedPreview = nullptr;
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
         const int navIdx = static_cast<int>(i);
@@ -2060,7 +2115,12 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         if (focused || hovered || row.selected) {
             pushAuthImage(dl, t, 39.0f, ry, 154.0f, 28.0f,
                           "choose_mission:mission_select", row.id, navIdx);
-            previewRow = &row;
+        }
+        if (focused || hovered) {
+            focusedPreview = &row;
+        }
+        if (row.selected) {
+            selectedPreview = &row;
         }
         pushAuthText(dl, t, 46.0f, ry + 3.0f, 138.0f, 22.0f,
                      row.title, "font:f_12",
@@ -2075,6 +2135,8 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
+    const ScreenRow* previewRow = focusedPreview ? focusedPreview
+                                                 : (selectedPreview ? selectedPreview : nullptr);
     if (!previewRow && !vm.rows.empty()) {
         previewRow = &vm.rows[win.first];
     }
@@ -2126,16 +2188,24 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     emitAuthShell640(dl, t, "choose_equipment:pp_02_choose_bg", vm.title, 152.0f, 294.0f);
 
     // Weapon / Equipment tab headers per screens.scr:chooseequipment (38, 154) and (105, 154).
-    pushAuthImage(dl, t, 38.0f, 154.0f, 88.0f, 21.0f, "choose_equipment:wep_weap_hi", "tab_weapons");
+    const bool weaponsActive = (loadoutTab_ == LoadoutTab::Weapons);
+    pushAuthImage(dl, t, 38.0f, 154.0f, 67.0f, 21.0f, "choose_equipment:wep_weap_hi", "tab_weapons");
+    pushHitRegion(dl, rect640(t, 38.0f, 154.0f, 67.0f, 21.0f), "tab_weapons", -1, true);
     pushAuthImage(dl, t, 105.0f, 154.0f, 99.0f, 21.0f, "choose_equipment:wep_equip_hi", "tab_equipment");
+    pushHitRegion(dl, rect640(t, 105.0f, 154.0f, 99.0f, 21.0f), "tab_equipment", -1, true);
+    pushRect(dl,
+             weaponsActive ? rect640(t, 38.0f, 174.0f, 67.0f, 2.0f)
+                           : rect640(t, 105.0f, 174.0f, 99.0f, 2.0f),
+             kAccentGold, kAccentGold, false, false, false, false, "loadout_tab_underline");
 
+    const std::vector<ScreenRow> visibleRows = filterLoadoutRows(vm.rows);
     const std::size_t maxRows = 10u; // screens.scr checkbutton:300..309
-    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
-    emitScrollIndicatorBadge(dl, win, vm.rows.size());
+    const RowWindow win = computeRowWindow(visibleRows.size(), nav_.selectedIndex(), maxRows);
+    emitScrollIndicatorBadge(dl, win, visibleRows.size());
 
     const ScreenRow* focusedRow = nullptr;
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
-        const auto& row = vm.rows[i];
+        const auto& row = visibleRows[i];
         const int navIdx = static_cast<int>(i);
         const std::size_t slot = i - win.first;
         const bool focused = (nav_.selectedIndex() == navIdx);
@@ -2157,8 +2227,15 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
-    if (!focusedRow && !vm.rows.empty()) {
-        focusedRow = &vm.rows[win.first];
+    if (visibleRows.empty()) {
+        pushAuthText(dl, t, 42.0f, 198.0f, 210.0f, 24.0f,
+                     weaponsActive ? "No weapons available." : "No equipment available.",
+                     "font:f_12", UiColor{215, 215, 205, 255},
+                     false, true, "loadout_empty_hint", -1, 11.0f);
+    }
+
+    if (!focusedRow && !visibleRows.empty()) {
+        focusedRow = &visibleRows[win.first];
     }
     if (focusedRow) {
         pushAuthText(dl, t, 268.0f, 308.0f, 320.0f, 20.0f,
@@ -2180,7 +2257,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                              "choose_equipment:green_bar", "equip_bar_fill");
     }
 
-    int navIdx = static_cast<int>(vm.rows.size());
+    int navIdx = static_cast<int>(visibleRows.size());
     float extraX = 119.0f;
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
@@ -2215,6 +2292,13 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
             ly += 20.0f;
         }
     }
+    for (const auto& row : vm.rows) {
+        if (ly + 18.0f > 410.0f) break;
+        const std::string line = row.subtitle.empty() ? row.title : (row.subtitle + ": " + row.title);
+        pushAuthText(dl, t, 48.0f, ly, 540.0f, 18.0f, line, "font:f_12",
+                     UiColor{215, 230, 195, 255}, false, true, "briefing_loadout_line", -1, 11.0f);
+        ly += 18.0f;
+    }
 
     const int baseIdx = static_cast<int>(vm.rows.size());
     float extraX = 119.0f;
@@ -2223,13 +2307,14 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
         const int idx = baseIdx + static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        if (a.id == "back" || a.id == "loadout" || a.id == "contracts") {
-            if (a.id == "back") {
-                pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, idx, focused, hovered, a.enabled);
-            } else {
-                pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
-                extraX += 86.0f;
-            }
+        if (a.id == "back") {
+            pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, idx, focused, hovered, a.enabled);
+        } else if (a.id == "loadout") {
+            pushAuthTextButton(dl, t, extraX, 425.0f, 136.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
+            extraX += 144.0f;
+        } else if (a.id == "contracts") {
+            pushAuthTextButton(dl, t, extraX, 425.0f, 96.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
+            extraX += 104.0f;
         } else if (a.id == "launch" || a.id == "launch_hunt" || a.id == "start_hunt" || a.id == "hunt") {
             pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, "HUNT", a.id, idx, focused, hovered, a.enabled);
         } else {
@@ -2296,7 +2381,7 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
                  "PAUSED", "font:f_aliased_12", UiColor{255, 245, 210, 255}, true, true, "pause_title", -1, 12.0f);
 
     const auto items = buildNavItemsForCurrentView();
-    const float btnW = 76.0f;
+    const float btnW = 104.0f;
     const float btnH = 20.0f;
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);
@@ -2304,7 +2389,7 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
         const bool hovered = (hoveredIndex_ == idx);
         const float col = static_cast<float>(i % 2u);
         const float row = static_cast<float>(i / 2u);
-        const float bx = 320.0f - 88.0f + col * 100.0f;
+        const float bx = 320.0f - 108.0f + col * 112.0f;
         const float by = 240.0f - 22.0f + row * 28.0f;
         const std::string_view tex = (focused || hovered) ? "in_game:button_down" : "in_game:button_up";
         pushAuthImage(dl, t, bx, by, btnW, btnH, tex, items[i].id, idx);

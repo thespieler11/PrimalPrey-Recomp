@@ -97,7 +97,47 @@ public:
         ms.missions.push_back(std::move(m));
 
         pp::ProjectileScript ps{};
+        {
+            pp::ProjectileSpec w1{};
+            w1.id = "TrankProj";
+            w1.ui.hasUiMetadata = true;
+            w1.ui.displayName = "Tranquilizer Dart";
+            w1.ui.description = "Standard tranquilizer dart rifle.";
+            w1.ui.price = 0;
+            w1.ui.baseEpisode = 1;
+            w1.ui.subEpisode = 1;
+            ps.projectiles.push_back(std::move(w1));
+
+            pp::ProjectileSpec w2{};
+            w2.id = "HeavyRifle";
+            w2.ui.hasUiMetadata = true;
+            w2.ui.displayName = "Heavy Rifle";
+            w2.ui.description = "High-caliber hunting rifle.";
+            w2.ui.price = 250;
+            w2.ui.baseEpisode = 1;
+            w2.ui.subEpisode = 1;
+            ps.projectiles.push_back(std::move(w2));
+        }
         pp::EquipmentScript es{};
+        {
+            pp::EquipmentSpec e1{};
+            e1.id = "CoverScent";
+            e1.ui.displayName = "Cover Scent";
+            e1.ui.description = "Masks hunter scent.";
+            e1.ui.price = 0;
+            e1.ui.baseEpisode = 1;
+            e1.ui.subEpisode = 1;
+            es.items.push_back(std::move(e1));
+
+            pp::EquipmentSpec e2{};
+            e2.id = "DinoCall";
+            e2.ui.displayName = "Dino Call";
+            e2.ui.description = "Attracts nearby dinosaurs.";
+            e2.ui.price = 150;
+            e2.ui.baseEpisode = 1;
+            e2.ui.subEpisode = 1;
+            es.items.push_back(std::move(e2));
+        }
         return CareerCatalog::build(ms, ps, es, nullptr);
     }
 
@@ -341,7 +381,11 @@ public:
     const UiDrawList& lastDrawList() const noexcept { return lastDrawList_; }
 
     // Phase and diagnostics for W1 (e.g. stepper.setPhase(hook.desiredPhase())).
-    pp::GameLoopPhase desiredPhase() const noexcept { return desiredPhase_; }
+    // Computed live when attached so direct menu()->... calls (such as host-driven
+    // completeHuntFromFieldRuntime()) are reflected immediately before the next step.
+    pp::GameLoopPhase desiredPhase() const noexcept {
+        return integration_ ? computeDesiredPhase() : desiredPhase_;
+    }
     bool isInitialized() const noexcept { return initialized_; }
     std::uint32_t viewportWidth() const noexcept { return viewportWidth_; }
     std::uint32_t viewportHeight() const noexcept { return viewportHeight_; }
