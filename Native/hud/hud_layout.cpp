@@ -844,7 +844,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         cbBg.id = "hud_callbox_bg";
         cbBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
         cbBg.rect = layout.anchors.hudCallbox;
-        cbBg.tint = {24, 32, 24, 180};
+        // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.
+        cbBg.tint = {255, 255, 255, 180};
         cbBg.layer = 2;
         layout.sprites.push_back(std::move(cbBg));
 
@@ -886,7 +887,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         bg.id = "hud_binoc_bg";
         bg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
         bg.rect = layout.anchors.binocInfo;
-        bg.tint = {16, 28, 16, 170};
+        // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.
+        bg.tint = {255, 255, 255, 170};
         bg.layer = 4;
         layout.sprites.push_back(std::move(bg));
 

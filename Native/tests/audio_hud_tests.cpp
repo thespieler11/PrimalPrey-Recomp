@@ -483,7 +483,11 @@ void testHudReticleCompassAndLayout() {
         if (sp.id == "radar_blip_player" && sp.textureStem == "tsu_blip_player") {
             sawRadarPlayer = true;
         }
-        if (sp.id == "hud_callbox_bg") sawCallboxBg = true;
+        if (sp.id == "hud_callbox_bg") {
+            sawCallboxBg = true;
+            check(sp.tint.r == 255 && sp.tint.g == 255 && sp.tint.b == 255,
+                  "hud_callbox_bg preserves authentic sprite RGB instead of dark pill tint");
+        }
     }
     check(vitalsClearOfAnchors,
           "bottom-left vitals stack clears screens.scr hudcallbox and hudtime rects");
@@ -12518,6 +12522,10 @@ void testHudD3D11OverlayWarp() {
                       overlay.loadedTextureHeight("scope") > 4u &&
                       overlay.loadedTextureWidth("binoculars") > 4u &&
                       overlay.loadedTextureHeight("binoculars") > 4u &&
+                      overlay.loadedTextureWidth("night_vision") > 4u &&
+                      overlay.loadedTextureHeight("night_vision") > 4u &&
+                      overlay.loadedTextureWidth("thermal_optics") > 4u &&
+                      overlay.loadedTextureHeight("thermal_optics") > 4u &&
                       overlay.loadedTextureWidth("cover_scent") > 4u &&
                       overlay.loadedTextureHeight("cover_scent") > 4u &&
                       overlay.loadedTextureWidth("call_box") > 4u &&
@@ -12542,6 +12550,10 @@ void testHudD3D11OverlayWarp() {
                       << " binocDim=" << overlay.loadedTextureWidth("binoculars")
                       << "x" << overlay.loadedTextureHeight("binoculars")
                       << " binocChanged=" << bChanged
+                      << " nightVisionDim=" << overlay.loadedTextureWidth("night_vision")
+                      << "x" << overlay.loadedTextureHeight("night_vision")
+                      << " thermalOpticsDim=" << overlay.loadedTextureWidth("thermal_optics")
+                      << "x" << overlay.loadedTextureHeight("thermal_optics")
                       << " coverScentDim=" << overlay.loadedTextureWidth("cover_scent")
                       << "x" << overlay.loadedTextureHeight("cover_scent")
                       << " callBoxDim=" << overlay.loadedTextureWidth("call_box")
