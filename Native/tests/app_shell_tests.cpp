@@ -33835,6 +33835,99 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     CHECK(!hooks.lastMenuInput().mouseLeftPressed);
     CHECK(!hooks.isCursorHidden());
 
+    // Focus loss while holding LMB in Menu must NOT emit a spurious click or release edge on refocus.
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(640, 310));
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(640, 310));
+    {
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftDown && hooks.lastMenuInput().mouseLeftPressed);
+    }
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    {
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    }
+
+    // Gamepad D-Pad + stick + Confirm/Cancel reach lastMenuInput() in Menu phase.
+    {
+        RawFrameInput pad{};
+        pad.focused = true;
+        pad.padConnected = true;
+        pad.setPad(AppPadBtn::DPadUp, true);
+        hooks.setRawInputOverride(pad);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().upPressed);
+        CHECK(approxEq(ti.walk.forward, 0.0f, 1e-6));
+
+        // Held D-Pad must not re-fire rising edge.
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed);
+
+        pad = RawFrameInput{};
+        pad.focused = true;
+        pad.padConnected = true;
+        pad.setPad(AppPadBtn::DPadDown, true);
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().downPressed);
+
+        pad = RawFrameInput{};
+        pad.focused = true;
+        pad.padConnected = true;
+        pad.setPad(AppPadBtn::DPadLeft, true);
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().leftPressed);
+
+        pad = RawFrameInput{};
+        pad.focused = true;
+        pad.padConnected = true;
+        pad.setPad(AppPadBtn::DPadRight, true);
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().rightPressed);
+
+        pad = RawFrameInput{};
+        pad.focused = true;
+        pad.padConnected = true;
+        pad.setPad(AppPadBtn::South, true);
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().confirmPressed);
+
+        pad = RawFrameInput{};
+        pad.focused = true;
+        pad.padConnected = true;
+        pad.setPad(AppPadBtn::East, true);
+        hooks.setRawInputOverride(pad);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().cancelPressed);
+
+        hooks.clearRawInputOverride();
+        // Reset edges after clearing override.
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+    }
+
     // Minimizing in Menu phase clears lastMenuInput edges immediately.
     hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
     hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);

@@ -318,6 +318,10 @@ public:
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+        if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
+            !cursorHidden_ && windowPump_.accumulator().isFocused()) {
+            SetCursor(authenticCursor_);
+        }
         return authenticCursor_ != nullptr;
     }
 
@@ -388,6 +392,10 @@ public:
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+                if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
+                    !cursorHidden_ && windowPump_.accumulator().isFocused()) {
+                    SetCursor(authenticCursor_);
+                }
             }
         }
 #endif
