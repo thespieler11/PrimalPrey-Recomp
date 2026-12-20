@@ -270,6 +270,13 @@ public:
     void attachSession(ZoneVisualSession* externalSession) noexcept;
     void attachUprezIndex(const UprezTextureIndex* uprezIndex) noexcept;
     [[nodiscard]] const UprezTextureIndex* uprezIndex() const noexcept { return uprezIndex_; }
+    [[nodiscard]] const UprezTextureEntry* resolveWorldTexture(
+        std::string_view stemOrRelPath,
+        TextureVisualCategory preferredCategory = TextureVisualCategory::Unknown) const noexcept;
+    [[nodiscard]] const UprezTextureEntry* resolveDinoSkin(
+        std::string_view skinStemOrPath) const noexcept;
+    [[nodiscard]] const UprezTextureEntry* resolveWeaponOrViewmodel(
+        std::string_view weaponOrViewmodelStemOrPath) const noexcept;
     void configure(const LiveVisualsConfig& config);
     const LiveVisualsConfig& config() const noexcept { return config_; }
 

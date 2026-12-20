@@ -18524,6 +18524,24 @@ static void testUprezTextureResolverSynthetic() {
         hook.attachUprezIndex(&pipeIdx);
         check(hook.uprezIndex() == &pipeIdx && hook.pipeline().uprezIndex() == &pipeIdx,
               "LiveVisualsHook::attachUprezIndex forwards to pipeline");
+        const UprezTextureEntry* hookWorld = hook.resolveWorldTexture("0007-Dirt.stx");
+        const UprezTextureEntry* hookDino = hook.resolveDinoSkin("trex_m_body");
+        const UprezTextureEntry* hookWeapon = hook.resolveWeaponOrViewmodel("v_rifle");
+        check(hookWorld != nullptr && hookWorld->isUprez() &&
+                  hookWorld->category == TextureVisualCategory::Terrain &&
+                  hookWorld->dimensions.valid && hookWorld->dimensions.width == 2048u &&
+                  hookWorld->dimensions.height == 2048u,
+              "LiveVisualsHook::resolveWorldTexture resolves 2048x2048 Topaz Terrain Dirt");
+        check(hookDino != nullptr && hookDino->isUprez() &&
+                  hookDino->category == TextureVisualCategory::DinoSkin &&
+                  hookDino->dimensions.valid && hookDino->dimensions.width == 2048u &&
+                  hookDino->dimensions.height == 2048u,
+              "LiveVisualsHook::resolveDinoSkin resolves 2048x2048 Topaz T-Rex skin");
+        check(hookWeapon != nullptr && hookWeapon->isUprez() &&
+                  hookWeapon->category == TextureVisualCategory::Weapon &&
+                  hookWeapon->dimensions.valid && hookWeapon->dimensions.width == 1024u &&
+                  hookWeapon->dimensions.height == 1024u,
+              "LiveVisualsHook::resolveWeaponOrViewmodel resolves 1024x1024 Topaz rifle.png");
         hook.setWeaponKey("Rifle");
         pp::GameLoopFrameContext hookCtx{};
         hookCtx.simDtSeconds = 1.0 / 60.0;
@@ -18542,8 +18560,11 @@ static void testUprezTextureResolverSynthetic() {
               "LiveVisualsHook::onAfterStep refreshes uprez on weapon switch to Shotgun");
         hook.attachUprezIndex(nullptr);
         check(hook.uprezIndex() == nullptr &&
+                  hook.resolveWorldTexture("0007-Dirt.stx") == nullptr &&
+                  hook.resolveDinoSkin("trex_m_body") == nullptr &&
+                  hook.resolveWeaponOrViewmodel("v_rifle") == nullptr &&
                   hook.pipeline().viewmodel().uprezTextureTier == UprezTextureTier::None,
-              "LiveVisualsHook::attachUprezIndex(nullptr) clears cached uprez metadata");
+              "LiveVisualsHook::attachUprezIndex(nullptr) clears cached uprez metadata and resolver lookups");
     }
 
     fs::remove_all(tempRoot, ec);

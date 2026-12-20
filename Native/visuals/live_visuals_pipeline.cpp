@@ -181,6 +181,22 @@ void LiveVisualsPipeline::attachUprezIndex(const UprezTextureIndex* uprezIndex) 
     }
 }
 
+const UprezTextureEntry* LiveVisualsPipeline::resolveWorldTexture(
+    std::string_view stemOrRelPath,
+    TextureVisualCategory preferredCategory) const noexcept {
+    return uprezIndex_ ? uprezIndex_->resolveWorldTexture(stemOrRelPath, preferredCategory) : nullptr;
+}
+
+const UprezTextureEntry* LiveVisualsPipeline::resolveDinoSkin(
+    std::string_view skinStemOrPath) const noexcept {
+    return uprezIndex_ ? uprezIndex_->resolveDinoSkin(skinStemOrPath) : nullptr;
+}
+
+const UprezTextureEntry* LiveVisualsPipeline::resolveWeaponOrViewmodel(
+    std::string_view weaponOrViewmodelStemOrPath) const noexcept {
+    return uprezIndex_ ? uprezIndex_->resolveWeaponOrViewmodel(weaponOrViewmodelStemOrPath) : nullptr;
+}
+
 void LiveVisualsPipeline::configure(const LiveVisualsConfig& config) {
     config_ = config;
     ZoneVisualSession& sess = session();
