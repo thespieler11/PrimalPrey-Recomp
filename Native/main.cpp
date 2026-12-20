@@ -3862,7 +3862,60 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(menu->flow().activeProfile() &&
                         menu->flow().activeProfile()->trophies.size() == trophiesBefore + 1u,
                     "trophy record was not persisted into profile");
-            require(menu->openTrophyRoom(), "openTrophyRoom failed");
+            // Render PostHuntSummary and verify authentic dialog font has no magenta color-key leaks.
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                    "authentic UI rejected quads on PostHuntSummary");
+            if (app.menusSavesHook.isAuthenticUiReady()) {
+                require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
+                        "authentic UI submitted zero quads on PostHuntSummary");
+            }
+            {
+                std::vector<std::uint8_t> postHuntBgra;
+                if (readbackOffscreenBgra(
+                        app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                        postHuntBgra, fbW, fbH)) {
+                    if (app.menusSavesHook.isAuthenticUiReady()) {
+                        std::size_t magentaPixels = 0u;
+                        std::size_t glyphPixels = 0u;
+                        const std::size_t nPx =
+                            static_cast<std::size_t>(fbW) * static_cast<std::size_t>(fbH);
+                        for (std::size_t i = 0u; i < nPx; ++i) {
+                            const std::size_t p = i * 4u;
+                            const std::uint8_t b = postHuntBgra[p + 0u];
+                            const std::uint8_t g = postHuntBgra[p + 1u];
+                            const std::uint8_t r = postHuntBgra[p + 2u];
+                            if (r >= 180u && g <= 60u && b >= 180u) {
+                                ++magentaPixels;
+                            }
+                            if (g >= 160u && r <= 80u && b <= 80u) {
+                                ++glyphPixels;
+                            }
+                        }
+                        require(magentaPixels == 0u,
+                                "post-hunt summary rendered magenta color-key pixels");
+                        require(glyphPixels > 50u,
+                                "post-hunt summary missing green bitmap font glyph pixels");
+                    }
+                    if (!smokeCapDir.empty()) {
+                        (void)saveBgraBmp(smokeCapDir / "05b_post_hunt.bmp", postHuntBgra, fbW, fbH);
+                    }
+                }
+            }
+            // Click real PostHuntSummary OK -> MainMenu, then click real MainMenu Trophy Room button.
+            {
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                auto clickVirt = [&](float vx, float vy) {
+                    (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
+                };
+                clickVirt(560.0f, 435.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                        "PostHuntSummary OK click did not return to MainMenu");
+                clickVirt(320.0f, 296.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::TrophyRoom,
+                        "MainMenu Trophy Room click did not open TrophyRoom");
+            }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "trophy room draw list empty");
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
