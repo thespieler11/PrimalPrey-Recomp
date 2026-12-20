@@ -420,9 +420,9 @@ public:
                                        ("pp_native_menus_sandbox_" + std::to_string(stamp));
                     ownsTempSandbox_ = true;
                 }
-                std::filesystem::create_directories(ownedSandboxDir_);
                 const pp::profile::SandboxRoot root =
                     pp::profile::SandboxRoot::fromPath(ownedSandboxDir_);
+                std::filesystem::create_directories(root.path());
                 ownedStore_ = std::make_unique<pp::profile::SandboxProfileStore>(root);
                 ownedCatalog_ = hasCustomCatalog_
                                     ? customCatalog_
