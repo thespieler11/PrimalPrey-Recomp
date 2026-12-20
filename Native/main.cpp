@@ -22,6 +22,7 @@
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "core/texture_upload.hpp"
+#include "core/vegetation.hpp"
 #include "core/zone_placements.hpp"
 #include "renderer/actor_playback.hpp"
 #include "renderer/d3d11.hpp"
@@ -609,6 +610,10 @@ struct LiveGameApp {
     d3d11::ComRef<ID3D11ShaderResourceView> fallbackTerrainSrv;
     std::vector<d3d11::ComRef<ID3D11ShaderResourceView>> terrainTextureSrvs;
     std::size_t loadedRealTextures = 0u;
+    std::size_t loadedTerrainDirect = 0u;
+    std::size_t loadedTerrainKind24 = 0u;
+    std::size_t rawPropCount = 0u;
+    std::size_t rawVegCount = 0u;
     std::array<d3d11::ComRef<ID3D11ShaderResourceView>, kSkyFaceCount> skyboxFaceSrvs{};
     std::size_t loadedSkyboxFaces = 0u;
     std::string skyboxStem;
@@ -623,6 +628,7 @@ struct LiveGameApp {
     d3d11::PlacedModelGpuCache weaponViewmodelGpuCache{};
     std::size_t loadedWeaponTextures = 0u;
     Point weaponBoundsCenter{};
+    Point weaponBoundsSize{};
     float weaponNormScale = 1.0f;
     int weaponBarrelAxis = 2; // 0=X, 1=Y, 2=Z
     std::string weaponModelName;
@@ -676,6 +682,7 @@ struct LiveGameApp {
         homePath = inHomePath;
         activeZoneName = std::string(zoneName.begin(), zoneName.end());
         bool loadedZone = false;
+        std::vector<char> zoneFileBytes;
         if (!homePath.empty()) {
             const std::array<fs::path, 3> zoneCandidates{
                 homePath / "maps" / zoneName,
@@ -691,10 +698,12 @@ struct LiveGameApp {
                     zoneMap = std::make_unique<ZoneMap>(r);
                     loadedZone = !zoneMap->vertices.empty() && !zoneMap->triangles.empty();
                     if (loadedZone) {
+                        zoneFileBytes = std::move(r.bytes);
                         break;
                     }
                 } catch (...) {
                     zoneMap.reset();
+                    zoneFileBytes.clear();
                     loadedZone = false;
                 }
             }
@@ -755,12 +764,6 @@ struct LiveGameApp {
         activeMissionName.clear();
         if (!homePath.empty() && fs::is_directory(homePath)) {
             try {
-                const std::vector<ZonePlacement> rawZonePlacements = zonePlacements(*zoneMap);
-                std::vector<PlacedModelSpec> allPlacements;
-                allPlacements.reserve(rawZonePlacements.size());
-                for (const ZonePlacement& zp : rawZonePlacements) {
-                    allPlacements.push_back(toPlacedModelSpec(zp));
-                }
                 modelCorpus = buildRecursiveSsmCorpus(homePath);
                 modelStxCorpus = buildRecursiveStxCorpus(homePath);
                 try {
@@ -787,6 +790,43 @@ struct LiveGameApp {
                     } catch (...) {
                         dinoCatalog.reset();
                     }
+                }
+
+                // Decode scaled Section 5 props (with Dino.cat kind-19 SSM resolution)
+                // plus Sections 12 & 13 procedural flora/trees/rocks scatter.
+                rawPropCount = 0u;
+                rawVegCount = 0u;
+                std::vector<ZonePlacement> rawZonePlacements;
+                if (!zoneFileBytes.empty()) {
+                    try {
+                        auto props = decodeZonePropPlacements(
+                            *zoneMap, zoneFileBytes, dinoCatalog.get(), true);
+                        rawPropCount = props.size();
+                        VegetationScatterOptions vegOpts{};
+                        vegOpts.includeDirectBillboards = false;
+                        vegOpts.useSsmBasenameAsModel = true;
+                        vegOpts.heightPolicy = VegetationHeightPolicy::Stock1001;
+                        auto veg = zoneVegetationPlacements(*zoneMap, zoneFileBytes, vegOpts);
+                        rawVegCount = veg.size();
+                        rawZonePlacements = std::move(props);
+                        rawZonePlacements.reserve(rawZonePlacements.size() + veg.size());
+                        for (auto& vp : veg) {
+                            rawZonePlacements.push_back(std::move(vp));
+                        }
+                    } catch (...) {
+                        rawPropCount = 0u;
+                        rawVegCount = 0u;
+                        rawZonePlacements = zonePlacements(*zoneMap);
+                        rawPropCount = rawZonePlacements.size();
+                    }
+                } else {
+                    rawZonePlacements = zonePlacements(*zoneMap);
+                    rawPropCount = rawZonePlacements.size();
+                }
+                std::vector<PlacedModelSpec> allPlacements;
+                allPlacements.reserve(rawZonePlacements.size());
+                for (const ZonePlacement& zp : rawZonePlacements) {
+                    allPlacements.push_back(toPlacedModelSpec(zp));
                 }
 
                 // Optionally spawn hunt dinosaurs from Missions.sss + Dinosaurs.sss.
@@ -1209,6 +1249,7 @@ struct LiveGameApp {
         const float sx = maxP.x - minP.x;
         const float sy = maxP.y - minP.y;
         const float sz = maxP.z - minP.z;
+        weaponBoundsSize = Point{sx, sy, sz};
         const float maxDim = std::max({sx, sy, sz});
         weaponNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.58f / maxDim) : 1.0f;
         if (sx >= sz && sx >= sy) {
@@ -1360,6 +1401,8 @@ struct LiveGameApp {
     void bindTerrainTextures() {
         terrainTextureSrvs.assign(zoneMap ? zoneMap->textures.size() : 0u, {});
         loadedRealTextures = 0u;
+        loadedTerrainDirect = 0u;
+        loadedTerrainKind24 = 0u;
         for (auto& faceSrv : skyboxFaceSrvs) {
             faceSrv.reset();
         }
@@ -1381,7 +1424,7 @@ struct LiveGameApp {
             return wicSession->ok() ? wicSession->factory() : nullptr;
         };
 #endif
-        auto resolveStxPath = [&](const std::string& rawName) -> fs::path {
+        auto resolveDirectStxPath = [&](const std::string& rawName) -> fs::path {
             if (!modelStxCorpus.entries.empty()) {
                 MaterialResolveOptions opts{};
                 opts.allowUniqueBasename = true;
@@ -1424,10 +1467,90 @@ struct LiveGameApp {
             }
             return {};
         };
+
+        // Resolve Dino.cat kind-24 composite keys (e.g. "GroundTexture-grass--24-0")
+        // to their child STextureData STX file path.
+        struct Kind24Entry {
+            fs::path path;
+            bool isGroundTexture = false;
+        };
+        std::unordered_map<std::string, Kind24Entry> kind24Map;
+        if (dinoCatalog) {
+            auto insertKind24 = [&](const std::string& key, const fs::path& path, bool isGround) {
+                if (key.empty() || path.empty()) {
+                    return;
+                }
+                auto it = kind24Map.find(key);
+                if (it == kind24Map.end() || (!it->second.isGroundTexture && isGround)) {
+                    kind24Map[key] = Kind24Entry{path, isGround};
+                }
+            };
+            for (const auto& kv : dinoCatalog->records) {
+                const CatalogRecord& rec = kv.second;
+                if (rec.className != "SCatalogItem" || rec.kind != 24u ||
+                    rec.strings.size() < 2u || rec.strings[0].empty() || rec.strings[1].empty()) {
+                    continue;
+                }
+                fs::path resolvedChild;
+                for (CatalogId childId : rec.children) {
+                    const auto childIt = dinoCatalog->records.find(childId);
+                    if (childIt == dinoCatalog->records.end() ||
+                        childIt->second.className != "STextureData") {
+                        continue;
+                    }
+                    for (const std::string& s : childIt->second.strings) {
+                        if (fs::path hit = resolveDirectStxPath(s); !hit.empty()) {
+                            resolvedChild = std::move(hit);
+                            break;
+                        }
+                    }
+                    if (!resolvedChild.empty()) {
+                        break;
+                    }
+                }
+                if (resolvedChild.empty()) {
+                    continue;
+                }
+                const bool isGround = (toLowerAscii(rec.strings[0]) == "groundtexture");
+                const std::string kindSuffix = "-" + std::to_string(rec.kind) + "-0";
+                if (rec.strings.size() >= 3u) {
+                    const std::string fullKey = toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "-" + rec.strings[2] + kindSuffix);
+                    insertKind24(fullKey, resolvedChild, isGround);
+                    if (!rec.strings[2].empty()) {
+                        const std::string twoPartKey = toLowerAscii(
+                            rec.strings[0] + "-" + rec.strings[1] + "-" + kindSuffix);
+                        insertKind24(twoPartKey, resolvedChild, isGround);
+                    }
+                } else {
+                    const std::string twoPartKey = toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "-" + kindSuffix);
+                    insertKind24(twoPartKey, resolvedChild, isGround);
+                }
+            }
+        }
+
+        auto resolveStxPath = [&](const std::string& rawName, bool* outViaKind24 = nullptr) -> fs::path {
+            if (outViaKind24) {
+                *outViaKind24 = false;
+            }
+            if (fs::path direct = resolveDirectStxPath(rawName); !direct.empty()) {
+                return direct;
+            }
+            const auto it = kind24Map.find(toLowerAscii(rawName));
+            if (it != kind24Map.end()) {
+                if (outViaKind24) {
+                    *outViaKind24 = true;
+                }
+                return it->second.path;
+            }
+            return {};
+        };
         auto loadSrvByKey = [&](const std::string& rawName,
                                 bool allowAlpha,
-                                d3d11::ComRef<ID3D11ShaderResourceView>& outSrv) -> bool {
-            const fs::path stxPath = resolveStxPath(rawName);
+                                d3d11::ComRef<ID3D11ShaderResourceView>& outSrv,
+                                bool* outViaKind24 = nullptr) -> bool {
+            const fs::path stxPath = resolveStxPath(rawName, outViaKind24);
             if (stxPath.empty()) {
                 return false;
             }
@@ -1519,8 +1642,14 @@ struct LiveGameApp {
         };
 
         for (std::size_t i = 0u; i < zoneMap->textures.size(); ++i) {
-            if (loadSrvByKey(zoneMap->textures[i], true, terrainTextureSrvs[i])) {
+            bool viaKind24 = false;
+            if (loadSrvByKey(zoneMap->textures[i], true, terrainTextureSrvs[i], &viaKind24)) {
                 ++loadedRealTextures;
+                if (viaKind24) {
+                    ++loadedTerrainKind24;
+                } else {
+                    ++loadedTerrainDirect;
+                }
             }
         }
 
@@ -2673,7 +2802,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                       << " externalJpegs=" << app.externalImageCorpus.entries.size()
                       << " terrainSrvs=" << app.loadedRealTextures
                       << "/" << (app.zoneMap ? app.zoneMap->textures.size() : 0u)
+                      << " (direct=" << app.loadedTerrainDirect
+                      << " kind24=" << app.loadedTerrainKind24 << ")"
                       << " skyboxFaces=" << app.loadedSkyboxFaces
+                      << " rawProps=" << app.rawPropCount
+                      << " rawVeg=" << app.rawVegCount
                       << " placedBatches=" << app.placedModelScene.batches.size()
                       << " modelSrvs=" << app.loadedModelTextures
                       << " actors=" << app.actorPlayback.actorCount()
@@ -2681,6 +2814,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                       << " weaponBatches=" << app.weaponViewmodelScene.batches.size()
                       << " weaponSrvs=" << app.loadedWeaponTextures
                       << " weaponBarrelAxis=" << app.weaponBarrelAxis
+                      << " weaponExtents=(" << app.weaponBoundsSize.x << ","
+                      << app.weaponBoundsSize.y << "," << app.weaponBoundsSize.z << ")"
                       << " weaponNormScale=" << app.weaponNormScale
                       << "\n";
         } else {
