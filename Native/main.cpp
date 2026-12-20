@@ -2845,6 +2845,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         app.device.get(), app.context.get(), app.swapChain.colorTexture(),
                         mainMenuBgra, fbW, fbH),
                     "main menu offscreen readback failed");
+            {
+                std::size_t nonBlack = 0u;
+                const std::size_t nPx = static_cast<std::size_t>(fbW) * static_cast<std::size_t>(fbH);
+                for (std::size_t i = 0u; i < nPx; ++i) {
+                    const std::size_t p = i * 4u;
+                    if (int(mainMenuBgra[p + 0]) + int(mainMenuBgra[p + 1]) + int(mainMenuBgra[p + 2]) > 12) {
+                        ++nonBlack;
+                    }
+                }
+                require(nonBlack > 1000u,
+                        "main menu offscreen frame is blank/black");
+            }
             if (!smokeCapDir.empty()) {
                 (void)saveBgraBmp(smokeCapDir / "01_main_menu.bmp", mainMenuBgra, fbW, fbH);
             }
@@ -3189,6 +3201,20 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.stepper.setPaused(true);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(menu->isPauseMenuOpen(), "pause menu did not open");
+            require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                    "authentic UI rejected quads on Pause menu");
+            if (app.menusSavesHook.isAuthenticUiReady()) {
+                require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
+                        "authentic UI submitted zero quads on Pause menu");
+            }
+            if (!smokeCapDir.empty()) {
+                std::vector<std::uint8_t> pauseBgra;
+                if (readbackOffscreenBgra(
+                        app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                        pauseBgra, fbW, fbH)) {
+                    (void)saveBgraBmp(smokeCapDir / "05_pause.bmp", pauseBgra, fbW, fbH);
+                }
+            }
             require(app.audioHudHook.isOverlaySuppressed(),
                     "HUD overlay was not suppressed during pause menu");
             require(app.audioHudHook.overlayDrawsSubmitted() == hudDrawsBeforePause,
@@ -3266,6 +3292,20 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(menu->openTrophyRoom(), "openTrophyRoom failed");
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "trophy room draw list empty");
+            require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                    "authentic UI rejected quads on Trophy Room");
+            if (app.menusSavesHook.isAuthenticUiReady()) {
+                require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
+                        "authentic UI submitted zero quads on Trophy Room");
+            }
+            if (!smokeCapDir.empty()) {
+                std::vector<std::uint8_t> trophyBgra;
+                if (readbackOffscreenBgra(
+                        app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                        trophyBgra, fbW, fbH)) {
+                    (void)saveBgraBmp(smokeCapDir / "06_trophy_room.bmp", trophyBgra, fbW, fbH);
+                }
+            }
 
             std::cerr << "[smoke] zone=" << app.activeZoneName
                       << " externalJpegs=" << app.externalImageCorpus.entries.size()
