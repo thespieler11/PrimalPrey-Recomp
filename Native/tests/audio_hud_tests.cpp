@@ -16840,6 +16840,67 @@ void testAudioHudGameLoopHook() {
                                           "Indicator reticle renders larger footprint than Default reticle at 640x480");
                                     check(SUCCEEDED(hrMlCall) && cbRow1Px > 20u && cbRow2Px > 20u,
                                           "Multi-line callbox text wraps ink onto two distinct vertical rows at 640x480");
+
+                                    // Check ReticleColor (Green vs Red vs Neutral), tsu_beam additive sweep rotation,
+                                    // and HurtFlash alpha scaling pixels at 640x480.
+                                    pp::hud::HudSnapshot retGreenSnap = fxSnap;
+                                    retGreenSnap.reticleMode = pp::hud::ReticleMode::Default;
+                                    retGreenSnap.reticleColor = pp::hud::ReticleColor::Green;
+                                    pp::hud::HudSnapshot retRedSnap = retGreenSnap;
+                                    retRedSnap.reticleColor = pp::hud::ReticleColor::Red;
+                                    std::vector<std::uint8_t> retGBuf, retRBuf;
+                                    const HRESULT hrRetG = renderAndRead640Ex(reticleOnlyCfg, retGreenSnap, false, 0.0f, retGBuf);
+                                    const HRESULT hrRetR = renderAndRead640Ex(reticleOnlyCfg, retRedSnap, false, 0.0f, retRBuf);
+                                    auto sumRgDiff = [&](const std::vector<std::uint8_t>& buf, const pp::hud::HudRect& r) -> std::int64_t {
+                                        std::int64_t acc = 0;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min<std::uint32_t>(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min<std::uint32_t>(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (std::abs(static_cast<int>(buf[idx + 0]) - 32) > 4 ||
+                                                    std::abs(static_cast<int>(buf[idx + 1]) - 64) > 4 ||
+                                                    std::abs(static_cast<int>(buf[idx + 2]) - 96) > 4) {
+                                                    acc += static_cast<int>(buf[idx + 0]) - static_cast<int>(buf[idx + 1]);
+                                                }
+                                            }
+                                        }
+                                        return acc;
+                                    };
+                                    const pp::hud::HudRect retBox{296.0f, 216.0f, 48.0f, 48.0f};
+                                    const std::int64_t retGRg = (retGBuf.size() >= 640u * 480u * 4u) ? sumRgDiff(retGBuf, retBox) : 0;
+                                    const std::int64_t retRRg = (retRBuf.size() >= 640u * 480u * 4u) ? sumRgDiff(retRBuf, retBox) : 0;
+
+                                    pp::hud::HudSnapshot beam0Snap = compassNorth;
+                                    beam0Snap.showHudTime = false;
+                                    beam0Snap.missionTimeSeconds = 0.0f;
+                                    pp::hud::HudSnapshot beam90Snap = beam0Snap;
+                                    beam90Snap.missionTimeSeconds = 1.0f; // 90 deg sweep (90 deg/sec)
+                                    std::vector<std::uint8_t> beam0Buf, beam90Buf;
+                                    const HRESULT hrBeam0 = renderAndRead640Ex(full640Cfg, beam0Snap, false, 0.0f, beam0Buf);
+                                    const HRESULT hrBeam90 = renderAndRead640Ex(full640Cfg, beam90Snap, false, 0.0f, beam90Buf);
+                                    const std::uint32_t beamDelta = (beam0Buf.size() >= 640u * 480u * 4u && beam90Buf.size() >= 640u * 480u * 4u && radarRect.w > 0.0f)
+                                        ? rectXorDiff640(beam0Buf, beam90Buf, radarRect) : 0u;
+
+                                    std::vector<std::uint8_t> hfLowBuf, hfHighBuf;
+                                    const HRESULT hrHfLow = renderAndRead640Ex(reticleOnlyCfg, fxSnap, false, 0.20f, hfLowBuf);
+                                    const HRESULT hrHfHigh = renderAndRead640Ex(reticleOnlyCfg, fxSnap, false, 0.60f, hfHighBuf);
+                                    const std::size_t cornerIdx = (10u * 640u + 10u) * 4u;
+                                    const unsigned hfLowR = (hfLowBuf.size() > cornerIdx) ? hfLowBuf[cornerIdx] : 0u;
+                                    const unsigned hfHighR = (hfHighBuf.size() > cornerIdx) ? hfHighBuf[cornerIdx] : 0u;
+
+                                    std::cout << "RETICLE_BEAM_HURTSCALE_640_PIXEL_CHECK retGRg=" << retGRg
+                                              << " retRRg=" << retRRg
+                                              << " beamDelta=" << beamDelta
+                                              << " hfLowR=" << hfLowR << " hfHighR=" << hfHighR << "\n";
+                                    check(SUCCEEDED(hrRetG) && SUCCEEDED(hrRetR) && retRRg > retGRg + 1000,
+                                          "ReticleColor::Red shifts reticle pixels markedly redder than ReticleColor::Green at 640x480");
+                                    check(SUCCEEDED(hrBeam0) && SUCCEEDED(hrBeam90) && beamDelta > 20u,
+                                          "Radar disc tsu_beam rotates pixels when beamAngleDeg changes from 0 to 90 at 640x480");
+                                    check(SUCCEEDED(hrHfLow) && SUCCEEDED(hrHfHigh) && hfHighR > hfLowR + 40u,
+                                          "HurtFlash red intensity scales monotonically with alpha (0.60 > 0.20) at 640x480");
                                 }
                             }
                         }
