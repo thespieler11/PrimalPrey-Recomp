@@ -2632,6 +2632,11 @@ struct LiveGameApp {
             audioHudHook.setAiming(false);
         }
 
+        bool pendingMuzzleDiagLog = false;
+        bool muzzleDiagFired = false;
+        bool muzzleDiagAiming = false;
+        pp::visuals::LiveViewmodelTransform muzzleDiagVmTransform{};
+
         stepper.runFrame(
             rawDtSeconds,
             tickInput,
@@ -2871,25 +2876,10 @@ struct LiveGameApp {
                             : pp::visuals::LiveViewmodelTransform{};
                     if (!headless && (shotFiredThisFrame || muzzleFlashTimer > 0.0f) &&
                         muzzleDiagLogCount < 40u) {
-                        std::error_code mLogEc;
-                        const fs::path mLogDir = std::filesystem::temp_directory_path(mLogEc);
-                        if (!mLogEc && !mLogDir.empty()) {
-                            std::ofstream mOut(mLogDir / "pp_native_uprez_bindings.log",
-                                               std::ios::binary | std::ios::app);
-                            if (mOut) {
-                                mOut << "[muzzle_diag] fired=" << (shotFiredThisFrame ? 1 : 0)
-                                     << " timer=" << muzzleFlashTimer
-                                     << " alpha=" << audioHudHook.muzzleFlashIntensity()
-                                     << " flashDraws=" << audioHudHook.muzzleFlashDrawsSubmitted()
-                                     << " aiming=" << (aiming ? 1 : 0)
-                                     << " vmOffset=(" << vmTransform.offsetLocal[0] << ","
-                                     << vmTransform.offsetLocal[1] << ","
-                                     << vmTransform.offsetLocal[2] << ")"
-                                     << " vmPitch=" << vmTransform.pitchRad
-                                     << " vmRoll=" << vmTransform.rollRad << "\n";
-                            }
-                        }
-                        ++muzzleDiagLogCount;
+                        pendingMuzzleDiagLog = true;
+                        muzzleDiagFired = shotFiredThisFrame;
+                        muzzleDiagAiming = aiming;
+                        muzzleDiagVmTransform = vmTransform;
                     }
                     pp::visuals::d3d11_adapter::ViewmodelCameraSpaceParams vmParams{};
                     vmParams.boundsCenter = weaponBoundsCenter;
@@ -2935,6 +2925,27 @@ struct LiveGameApp {
                 }
             },
             [&](const GameLoopFrameContext& /*ctx*/) {
+                if (pendingMuzzleDiagLog) {
+                    std::error_code mLogEc;
+                    const fs::path mLogDir = std::filesystem::temp_directory_path(mLogEc);
+                    if (!mLogEc && !mLogDir.empty()) {
+                        std::ofstream mOut(mLogDir / "pp_native_uprez_bindings.log",
+                                           std::ios::binary | std::ios::app);
+                        if (mOut) {
+                            mOut << "[muzzle_diag] fired=" << (muzzleDiagFired ? 1 : 0)
+                                 << " timer=" << muzzleFlashTimer
+                                 << " alpha=" << audioHudHook.muzzleFlashIntensity()
+                                 << " flashDraws=" << audioHudHook.muzzleFlashDrawsSubmitted()
+                                 << " aiming=" << (muzzleDiagAiming ? 1 : 0)
+                                 << " vmOffset=(" << muzzleDiagVmTransform.offsetLocal[0] << ","
+                                 << muzzleDiagVmTransform.offsetLocal[1] << ","
+                                 << muzzleDiagVmTransform.offsetLocal[2] << ")"
+                                 << " vmPitch=" << muzzleDiagVmTransform.pitchRad
+                                 << " vmRoll=" << muzzleDiagVmTransform.rollRad << "\n";
+                        }
+                    }
+                    ++muzzleDiagLogCount;
+                }
                 (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
             },
             device.get(),
@@ -2945,8 +2956,8 @@ struct LiveGameApp {
 
         if (stepper.phase() == GameLoopPhase::Playing &&
             !stepper.isPaused() &&
-            visualsHook.hasBinding() &&
-            visualsHook.lastOutput().weaponFiredThisFrame) {
+            ((visualsHook.hasBinding() && visualsHook.lastOutput().weaponFiredThisFrame) ||
+             muzzleDiagFired)) {
             muzzleFlashTimer = kMuzzleFlashDurationSec;
             audioHudHook.setMuzzleFlashActive(1.0f);
         } else if (muzzleFlashTimer > 0.0f) {
