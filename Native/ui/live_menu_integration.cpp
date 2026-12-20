@@ -1247,6 +1247,16 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     bool persistEpisodeMarker,
     std::string_view episodeToken) {
     LiveMenuStepResult out;
+    // Hosts may call completeHuntFromFieldRuntime() after MenusSavesGameLoopHook::onAfterStep()
+    // already finalized the active hunt into PostHuntSummary in the same frame; treat that
+    // second call as an idempotent no-op instead of overwriting status with an error.
+    if (menu_.currentScreen() == ScreenId::PostHuntSummary &&
+        menu_.flow().lastOutcome().has_value()) {
+        out.handled = true;
+        out.stateChanged = false;
+        out.message = lastStatus_;
+        return out;
+    }
     const pp::HuntSummary sum = runtime.summary();
     const bool succeeded = (runtime.missionStatus() == pp::MissionStatus::Succeeded) ||
                            (sum.status == pp::MissionStatus::Succeeded);

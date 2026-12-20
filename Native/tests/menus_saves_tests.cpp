@@ -21356,6 +21356,33 @@ void testMenusSavesHookOwningMode() {
                     !menu->isPauseMenuOpen() &&
                     !menu->isSettingsOpen(),
                 "completeHuntFromFieldRuntime clears PauseMenu/Settings overlays for PostHuntSummary");
+        // Calling completeHuntFromFieldRuntime a second time (e.g. host after onAfterStep)
+        // must be an idempotent no-op and preserve the PostHuntSummary status message.
+        const std::string statusAfterFirst = menu->menu().lastStatusMessage();
+        const std::string drawStatusAfterFirst =
+            menu->buildDrawList(1280.0f, 720.0f).statusLine;
+        const std::size_t trophiesAfterFirst =
+            menu->menu().flow().activeProfile().has_value()
+                ? menu->menu().flow().activeProfile()->trophies.size()
+                : 0u;
+        const std::int64_t creditsAfterFirst =
+            menu->menu().flow().activeProfile().has_value()
+                ? menu->menu().flow().activeProfile()->credits
+                : 0;
+        const auto secondComplete = menu->completeHuntFromFieldRuntime(emptyField);
+        require(secondComplete.handled && !secondComplete.stateChanged &&
+                    menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary &&
+                    menu->menu().lastStatusMessage() == statusAfterFirst &&
+                    menu->buildDrawList(1280.0f, 720.0f).statusLine == drawStatusAfterFirst &&
+                    secondComplete.message == drawStatusAfterFirst,
+                "duplicate completeHuntFromFieldRuntime on PostHuntSummary is idempotent");
+        require((menu->menu().flow().activeProfile().has_value()
+                     ? menu->menu().flow().activeProfile()->trophies.size()
+                     : 0u) == trophiesAfterFirst &&
+                    (menu->menu().flow().activeProfile().has_value()
+                         ? menu->menu().flow().activeProfile()->credits
+                         : 0) == creditsAfterFirst,
+                "duplicate completeHuntFromFieldRuntime must not double-award credits/trophies");
         require(menu->returnToMainMenu() &&
                     menu->currentScreen() == pp::ui::ScreenId::MainMenu &&
                     !menu->isPauseMenuOpen() &&
