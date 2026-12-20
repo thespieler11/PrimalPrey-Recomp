@@ -3023,9 +3023,13 @@ static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
                 }
                 pp::ui::LiveMenuStepResult res{};
                 if (focusedBtn == "loadout") {
-                    (void)menu->openLoadoutStore();
-                    res.handled = true;
-                    res.stateChanged = true;
+                    const bool opened = menu->openLoadoutStore();
+                    if (opened) {
+                        app.menusSavesHook.setLoadoutCursorRow(0);
+                        app.menusSavesHook.setLoadoutFocusHunt(false);
+                    }
+                    res.handled = opened;
+                    res.stateChanged = opened;
                     res.activatedId = "loadout";
                 } else if (focusedBtn == "back" || focusedBtn == "contracts") {
                     pp::ui::LiveMenuInputEvent cancel{};
