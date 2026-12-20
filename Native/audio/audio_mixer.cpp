@@ -289,7 +289,8 @@ bool AudioBank::loadDirectory(const std::filesystem::path& dir,
     }
 
     std::vector<std::filesystem::path> wavPaths;
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(
+             dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
         if (ec) break;
         std::error_code entryEc;
         if (!entry.is_regular_file(entryEc) || entryEc) continue;

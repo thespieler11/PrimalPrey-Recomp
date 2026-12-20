@@ -976,7 +976,8 @@ bool HudSpriteCatalog::loadDirectory(const std::filesystem::path& stxDir,
     }
 
     std::vector<std::filesystem::path> paths;
-    for (const auto& entry : std::filesystem::directory_iterator(stxDir, ec)) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(
+             stxDir, std::filesystem::directory_options::skip_permission_denied, ec)) {
         if (ec) break;
         std::error_code entryEc;
         const bool isFile = entry.is_regular_file(entryEc);
