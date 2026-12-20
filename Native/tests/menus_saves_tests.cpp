@@ -21466,6 +21466,18 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::require(eDl.findHitById("TrankProj") == nullptr &&
                         eDl.findHitById("HeavyRifle") == nullptr,
                     "LoadoutStore Equipment tab must filter out weapons");
+
+        LiveMenuInputEvent leftEv{};
+        leftEv.moveLeft = true;
+        const auto leftRes = live.handleInput(leftEv, 1280.0f, 720.0f);
+        pp::require(leftRes.handled && live.loadoutTab() == LiveMenuIntegration::LoadoutTab::Weapons,
+                    "moveLeft on LoadoutStore Equipment tab must switch back to Weapons tab");
+
+        LiveMenuInputEvent rightEv{};
+        rightEv.moveRight = true;
+        const auto rightRes = live.handleInput(rightEv, 1280.0f, 720.0f);
+        pp::require(rightRes.handled && live.loadoutTab() == LiveMenuIntegration::LoadoutTab::Equipment,
+                    "moveRight on LoadoutStore Weapons tab must switch to Equipment tab");
     }
 
     // 3. HuntBriefing: HUNT / Change Loadout / BACK are separate clickable items

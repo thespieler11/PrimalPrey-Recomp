@@ -1631,6 +1631,16 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
         }
     }
 
+    // Allow keyboard and controller Left/Right to switch LoadoutStore tabs.
+    if (!settingsOpen_ && !pauseMenuOpen_ && menu_.currentScreen() == ScreenId::LoadoutStore) {
+        if (ev.moveLeft && !ev.moveRight && loadoutTab_ != LoadoutTab::Weapons) {
+            return activateItem("tab_weapons");
+        }
+        if (ev.moveRight && !ev.moveLeft && loadoutTab_ != LoadoutTab::Equipment) {
+            return activateItem("tab_equipment");
+        }
+    }
+
     pp::app::MenuNavInput navIn;
     navIn.movePrevPressed = ev.moveUp || ev.moveLeft;
     navIn.moveNextPressed = ev.moveDown || ev.moveRight;
