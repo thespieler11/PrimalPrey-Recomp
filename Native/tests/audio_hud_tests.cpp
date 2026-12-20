@@ -16538,6 +16538,131 @@ void testAudioHudGameLoopHook() {
                                     check(SUCCEEDED(hrNoRadar) && !noRadarHasDisc && noRadarHasWind &&
                                               noRadarWindMovedUp && noRadarWindClear && noRadarWindDiff > 40u,
                                           "showRadarDisc=false suppresses radar and shifts hud_wind up clear of hud_compass_strip at 640x480");
+
+                                    // Verify ammo icon variants (Shell/Tranq/Battery), active vs inactive equipment
+                                    // badge tint, and showHudTime=false / callboxActive=false suppression at 640x480.
+                                    auto rectXorDiff640 = [](const std::vector<std::uint8_t>& a,
+                                                             const std::vector<std::uint8_t>& b,
+                                                             const pp::hud::HudRect& r) -> std::uint32_t {
+                                        if (a.size() < 640u * 480u * 4u || b.size() < 640u * 480u * 4u) return 0u;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        std::uint32_t diffs = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (a[idx + 0u] != b[idx + 0u] || a[idx + 1u] != b[idx + 1u] || a[idx + 2u] != b[idx + 2u]) {
+                                                    ++diffs;
+                                                }
+                                            }
+                                        }
+                                        return diffs;
+                                    };
+                                    auto meanGreenMinusRed640 = [](const std::vector<std::uint8_t>& buf,
+                                                                   const pp::hud::HudRect& r) -> double {
+                                        if (buf.size() < 640u * 480u * 4u) return 0.0;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        double sum = 0.0;
+                                        std::uint32_t count = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (buf[idx + 0u] != 32u || buf[idx + 1u] != 64u || buf[idx + 2u] != 96u) {
+                                                    sum += static_cast<double>(buf[idx + 1u]) - static_cast<double>(buf[idx + 0u]);
+                                                    ++count;
+                                                }
+                                            }
+                                        }
+                                        return (count > 0u) ? (sum / static_cast<double>(count)) : 0.0;
+                                    };
+
+                                    pp::hud::HudSnapshot iconBaseSnap = hdSnap;
+                                    iconBaseSnap.weapon.reloading = false;
+                                    iconBaseSnap.weapon.ammoIcon = pp::hud::HudAmmoIcon::Bullet;
+                                    iconBaseSnap.equipment.clear();
+                                    pp::hud::HudEquipmentSlot eqActive{};
+                                    eqActive.slotIndex = 0;
+                                    eqActive.name = "CALLER";
+                                    eqActive.equipped = true;
+                                    eqActive.active = true;
+                                    pp::hud::HudEquipmentSlot eqIdle{};
+                                    eqIdle.slotIndex = 1;
+                                    eqIdle.name = "BINOCS";
+                                    eqIdle.equipped = true;
+                                    eqIdle.active = false;
+                                    iconBaseSnap.equipment.push_back(eqActive);
+                                    iconBaseSnap.equipment.push_back(eqIdle);
+
+                                    pp::hud::HudLayout bulletLay{};
+                                    std::vector<std::uint8_t> bulletBuf;
+                                    const HRESULT hrBullet = renderAndRead640(cvarCfg, iconBaseSnap, bulletLay, bulletBuf);
+                                    pp::hud::HudRect iconRect{}, eq0Rect{}, eq1Rect{}, timeRect{}, cbRect{};
+                                    std::string eq0Str, eq1Str, timeStr;
+                                    const bool hasIconRect = findSpriteRect(bulletLay, "hud_ammo_icon", iconRect);
+                                    const bool hasEq0 = findTextRect(bulletLay, cvarCfg, "hud_equip_0", eq0Rect, eq0Str);
+                                    const bool hasEq1 = findTextRect(bulletLay, cvarCfg, "hud_equip_1", eq1Rect, eq1Str);
+                                    const bool hasTimeBase = findTextRect(bulletLay, cvarCfg, "hud_time", timeRect, timeStr);
+                                    const bool hasCbBase = findSpriteRect(bulletLay, "hud_callbox_bg", cbRect);
+                                    const std::uint32_t bulletIconDiff = hasIconRect ? countRectBuf640(bulletBuf, iconRect) : 0u;
+                                    const std::uint32_t eq0Diff = hasEq0 ? countRectBuf640(bulletBuf, eq0Rect) : 0u;
+                                    const std::uint32_t eq1Diff = hasEq1 ? countRectBuf640(bulletBuf, eq1Rect) : 0u;
+                                    const double eq0GMR = hasEq0 ? meanGreenMinusRed640(bulletBuf, eq0Rect) : 0.0;
+                                    const double eq1GMR = hasEq1 ? meanGreenMinusRed640(bulletBuf, eq1Rect) : 0.0;
+                                    const bool eqClear = hasEq0 && hasEq1 && rectsDisjointHd(eq0Rect, eq1Rect) &&
+                                                         (!hasCbBase || (rectsDisjointHd(eq0Rect, cbRect) && rectsDisjointHd(eq1Rect, cbRect)));
+
+                                    auto testAmmoVariant = [&](pp::hud::HudAmmoIcon variant, std::uint32_t& outDiff, std::uint32_t& outVsBullet) {
+                                        pp::hud::HudSnapshot s = iconBaseSnap;
+                                        s.weapon.ammoIcon = variant;
+                                        pp::hud::HudLayout l{};
+                                        std::vector<std::uint8_t> b;
+                                        const HRESULT hr = renderAndRead640(cvarCfg, s, l, b);
+                                        outDiff = (SUCCEEDED(hr) && hasIconRect) ? countRectBuf640(b, iconRect) : 0u;
+                                        outVsBullet = (SUCCEEDED(hr) && hasIconRect) ? rectXorDiff640(bulletBuf, b, iconRect) : 0u;
+                                    };
+                                    std::uint32_t shellDiff = 0u, shellVsBullet = 0u;
+                                    std::uint32_t tranqDiff = 0u, tranqVsBullet = 0u;
+                                    std::uint32_t batteryDiff = 0u, batteryVsBullet = 0u;
+                                    testAmmoVariant(pp::hud::HudAmmoIcon::Shell, shellDiff, shellVsBullet);
+                                    testAmmoVariant(pp::hud::HudAmmoIcon::Tranq, tranqDiff, tranqVsBullet);
+                                    testAmmoVariant(pp::hud::HudAmmoIcon::Battery, batteryDiff, batteryVsBullet);
+
+                                    // Verify showHudTime=false and callboxActive=false suppress pixels.
+                                    pp::hud::HudSnapshot suppressedSnap = iconBaseSnap;
+                                    suppressedSnap.showHudTime = false;
+                                    suppressedSnap.callboxActive = false;
+                                    pp::hud::HudLayout suppressedLay{};
+                                    std::vector<std::uint8_t> suppressedBuf;
+                                    const HRESULT hrSuppTimeCb = renderAndRead640(cvarCfg, suppressedSnap, suppressedLay, suppressedBuf);
+                                    const bool suppHasTime = findTextRect(suppressedLay, cvarCfg, "hud_time", dummyRect, dummyText);
+                                    const bool suppHasCb = findSpriteRect(suppressedLay, "hud_callbox_bg", dummyRect);
+                                    const std::uint32_t suppTimeDiff = hasTimeBase ? countRectBuf640(suppressedBuf, timeRect) : 0u;
+                                    const std::uint32_t suppCbDiff = hasCbBase ? countRectBuf640(suppressedBuf, cbRect) : 0u;
+
+                                    std::cout << "AMMO_ICONS_EQUIP_SUPPRESS_640_PIXEL_CHECK bullet=" << bulletIconDiff
+                                              << " shell=" << shellDiff << "(vsB=" << shellVsBullet << ")"
+                                              << " tranq=" << tranqDiff << "(vsB=" << tranqVsBullet << ")"
+                                              << " battery=" << batteryDiff << "(vsB=" << batteryVsBullet << ")"
+                                              << " eq0Diff=" << eq0Diff << " eq1Diff=" << eq1Diff
+                                              << " eq0GMR=" << eq0GMR << " eq1GMR=" << eq1GMR
+                                              << " eqClear=" << (eqClear ? 1 : 0)
+                                              << " suppTimeDiff=" << suppTimeDiff
+                                              << " suppCbDiff=" << suppCbDiff << "\n";
+                                    check(SUCCEEDED(hrBullet) && hasIconRect && bulletIconDiff > 20u &&
+                                              shellDiff > 20u && tranqDiff > 20u && batteryDiff > 20u &&
+                                              (shellVsBullet > 0u || tranqVsBullet > 0u || batteryVsBullet > 0u),
+                                          "hud_ammo_icon Bullet/Shell/Tranq/Battery render visibly with distinct art at 640x480");
+                                    check(hasEq0 && hasEq1 && eq0Diff > 20u && eq1Diff > 20u &&
+                                              eq0GMR > eq1GMR + 15.0 && eqClear,
+                                          "active hud_equip_0 renders greener than inactive hud_equip_1 and stays clear of callbox at 640x480");
+                                    check(SUCCEEDED(hrSuppTimeCb) && !suppHasTime && !suppHasCb &&
+                                              suppTimeDiff == 0u && suppCbDiff == 0u,
+                                          "showHudTime=false and callboxActive=false suppress their pixels at 640x480");
                                 }
                             }
                         }
