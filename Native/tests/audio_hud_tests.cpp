@@ -542,6 +542,81 @@ void testHudReticleCompassAndLayout() {
               "hud_callbox_bg widens to frame long combat banners without altering screens.scr anchor");
     }
     {
+        HudSnapshot multiCbSnap = snap;
+        multiCbSnap.callboxActive = true;
+        multiCbSnap.callboxText = "CALLING RAPTOR\nPRESS SPACE";
+        const HudLayout multiCbLayout = computeHudLayout(cfg, multiCbSnap);
+        bool sawTallCbBg = false;
+        bool vitalsClear = false;
+        HudRect cbBgRect{};
+        HudRect staminaBgRect{};
+        HudRect healthBgRect{};
+        for (const auto& sp : multiCbLayout.sprites) {
+            if (sp.id == "hud_callbox_bg") {
+                cbBgRect = sp.rect;
+                sawTallCbBg = (sp.rect.h > multiCbLayout.anchors.hudCallbox.h &&
+                               near(sp.rect.bottom(), multiCbLayout.anchors.hudCallbox.bottom()) &&
+                               sp.rect.bottom() <= multiCbLayout.anchors.hudTime.y);
+            } else if (sp.id == "hud_stamina_bar_bg") {
+                staminaBgRect = sp.rect;
+            } else if (sp.id == "hud_health_bar_bg") {
+                healthBgRect = sp.rect;
+            }
+        }
+        vitalsClear = (staminaBgRect.w > 0.0f && healthBgRect.w > 0.0f &&
+                       staminaBgRect.bottom() <= cbBgRect.y - 7.5f &&
+                       healthBgRect.bottom() <= staminaBgRect.y - 3.5f);
+        bool cbTextInside = false;
+        for (const auto& tx : multiCbLayout.texts) {
+            if (tx.id == "hud_callbox_text") {
+                cbTextInside = (tx.y >= cbBgRect.y && tx.y < cbBgRect.bottom());
+            }
+        }
+        check(sawTallCbBg && cbTextInside && vitalsClear,
+              "multi-line hud_callbox_bg grows upward to clear hud_time, pushes vitals upward, and frames hud_callbox_text");
+    }
+    {
+        HudConfig wideCfg{};
+        wideCfg.viewportWidth = 640.0f;
+        wideCfg.viewportHeight = 480.0f;
+        wideCfg.clHud = true;
+        HudSnapshot wideSnap{};
+        wideSnap.callboxActive = true;
+        wideSnap.callboxText = "WIDE RADIO CALL: ALL UNITS CONVERGE ON THE RIDGE BEACON NOW";
+        wideSnap.weapon.name = "RIFLE";
+        wideSnap.weapon.ammoInMag = 6;
+        wideSnap.weapon.ammoReserve = 24;
+        HudEquipmentSlot eq{};
+        eq.slotIndex = 0;
+        eq.name = "BINOCULARS";
+        eq.equipped = true;
+        eq.active = true;
+        wideSnap.equipment.push_back(eq);
+        const HudLayout wideLayout = computeHudLayout(wideCfg, wideSnap);
+        HudRect wideCbRect{};
+        for (const auto& sp : wideLayout.sprites) {
+            if (sp.id == "hud_callbox_bg") wideCbRect = sp.rect;
+        }
+        bool ammoAboveCb = false;
+        float ammoTextY = 0.0f;
+        bool eqAboveAmmo = false;
+        for (const auto& tx : wideLayout.texts) {
+            if (tx.id == "hud_ammo_text") {
+                ammoTextY = tx.y;
+                ammoAboveCb = (tx.x < wideCbRect.right() &&
+                               tx.y + wideCfg.font.glyphHeight <= wideCbRect.y - 5.5f);
+            }
+        }
+        for (const auto& tx : wideLayout.texts) {
+            if (tx.id == "hud_equip_0") {
+                eqAboveAmmo = (tx.x < wideCbRect.right() &&
+                               tx.y + wideCfg.font.glyphHeight <= ammoTextY - 1.5f);
+            }
+        }
+        check(wideCbRect.w > 450.0f && ammoAboveCb && eqAboveAmmo,
+              "wide hud_callbox_bg shifts overlapping bottom-right hud_ammo_text and hud_equip_0 cleanly upward");
+    }
+    {
         for (const int ammoVal : {5, 120}) {
             HudSnapshot ammoSnap = snap;
             ammoSnap.weapon.ammoInMag = ammoVal;
@@ -14783,6 +14858,938 @@ void testAudioHudGameLoopHook() {
                                     std::cout << "LONG_CALLBOX_PIXEL_CHECK extChanged=" << extChanged << "\n";
                                     check(extChanged > 200u,
                                           "Expanded callbox background and text render visible pixels past x=200");
+                                }
+
+                                // Verify multi-line callbox expands upward without spilling into hud_time.
+                                pp::hud::HudSnapshot mlSnap{};
+                                mlSnap.callboxActive = true;
+                                mlSnap.callboxText = "CALLING RAPTOR\nPRESS SPACE";
+                                const pp::hud::HudLayout mlLay = pp::hud::computeHudLayout(cbCfg, mlSnap);
+                                pp::hud::HudFrameOutput mlFrame{};
+                                mlFrame.baseLayout = mlLay;
+                                mlFrame.mergedSprites = mlLay.sprites;
+                                mlFrame.mergedTexts = mlLay.texts;
+                                const pp::hud::HudOverlayDrawList mlDl =
+                                    pp::hud::buildHudOverlayDrawList(mlFrame, 640.0f, 480.0f);
+                                warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                const HRESULT mlHr =
+                                    cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, mlDl);
+                                check(SUCCEEDED(mlHr) && cleanHook.overlay().lastTextGlyphQuadCount() > 0u,
+                                      "Multi-line callbox draws via ProductionD3D11Submitter");
+                                warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                D3D11_MAPPED_SUBRESOURCE mlMap{};
+                                if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &mlMap))) {
+                                    const auto* base = static_cast<const std::uint8_t*>(mlMap.pData);
+                                    std::size_t upperChanged = 0u;
+                                    std::size_t timeOverlapChanged = 0u;
+                                    // Above default hudcallbox y=400 (multi-line background/line 0 region).
+                                    for (UINT y = 382u; y < 400u; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * mlMap.RowPitch;
+                                        for (UINT x = 0u; x < 200u; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++upperChanged;
+                                            }
+                                        }
+                                    }
+                                    // Inside screens.scr hud_time region (y=430..455) should remain untouched.
+                                    for (UINT y = 430u; y < 455u; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * mlMap.RowPitch;
+                                        for (UINT x = 0u; x < 200u; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++timeOverlapChanged;
+                                            }
+                                        }
+                                    }
+                                    // Check clean gap between stamina bar bottom and expanded multi-line callbox top.
+                                    std::size_t vitalsGapChanged = 0u;
+                                    UINT gapY0 = 0u;
+                                    UINT gapY1 = 0u;
+                                    pp::hud::HudRect mlStamRect{};
+                                    pp::hud::HudRect mlCbRect{};
+                                    for (const auto& sp : mlLay.sprites) {
+                                        if (sp.id == "hud_stamina_bar_bg") mlStamRect = sp.rect;
+                                        if (sp.id == "hud_callbox_bg") mlCbRect = sp.rect;
+                                    }
+                                    if (mlStamRect.w > 0.0f && mlCbRect.w > 0.0f && mlStamRect.bottom() + 2.0f < mlCbRect.y) {
+                                        gapY0 = static_cast<UINT>(std::ceil(mlStamRect.bottom())) + 1u;
+                                        gapY1 = static_cast<UINT>(std::floor(mlCbRect.y));
+                                        for (UINT y = gapY0; y < gapY1; ++y) {
+                                            const auto* row = base + static_cast<std::size_t>(y) * mlMap.RowPitch;
+                                            for (UINT x = 0u; x < 200u; ++x) {
+                                                const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                                const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                                const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                                if (dr > 1 || dg > 1 || db > 1) {
+                                                    ++vitalsGapChanged;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    warpContext->Unmap(stageCb.get(), 0u);
+                                    std::cout << "MULTILINE_CALLBOX_PIXEL_CHECK upperChanged=" << upperChanged
+                                              << " timeOverlapChanged=" << timeOverlapChanged
+                                              << " vitalsGapChanged=" << vitalsGapChanged
+                                              << " gapY=" << gapY0 << ".." << gapY1 << "\n";
+                                    check(upperChanged > 200u && timeOverlapChanged == 0u &&
+                                              gapY1 > gapY0 && vitalsGapChanged == 0u,
+                                          "Multi-line callbox renders upward above y=400 and never overlaps hud_time or vitals");
+                                }
+
+                                // Verify wide single-line callbox keeps bottom-right ammo text and equipment badge clear above it.
+                                pp::hud::HudSnapshot wcbSnap{};
+                                wcbSnap.callboxActive = true;
+                                wcbSnap.callboxText = "WIDE RADIO CALL: ALL UNITS CONVERGE ON THE RIDGE BEACON NOW";
+                                wcbSnap.weapon.name = "RIFLE";
+                                wcbSnap.weapon.ammoInMag = 6;
+                                wcbSnap.weapon.ammoReserve = 24;
+                                pp::hud::HudEquipmentSlot wcbEq{};
+                                wcbEq.slotIndex = 0;
+                                wcbEq.name = "BINOCULARS";
+                                wcbEq.equipped = true;
+                                wcbEq.active = true;
+                                wcbSnap.equipment.push_back(wcbEq);
+                                const pp::hud::HudLayout wcbLay = pp::hud::computeHudLayout(cbCfg, wcbSnap);
+                                pp::hud::HudFrameOutput wcbFrame{};
+                                wcbFrame.baseLayout = wcbLay;
+                                wcbFrame.mergedSprites = wcbLay.sprites;
+                                wcbFrame.mergedTexts = wcbLay.texts;
+                                const pp::hud::HudOverlayDrawList wcbDl =
+                                    pp::hud::buildHudOverlayDrawList(wcbFrame, 640.0f, 480.0f);
+                                warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                const HRESULT wcbHr =
+                                    cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, wcbDl);
+                                check(SUCCEEDED(wcbHr) && cleanHook.overlay().lastTextGlyphQuadCount() > 0u,
+                                      "Wide callbox with ammo text and equipment badge draws via ProductionD3D11Submitter");
+                                warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                D3D11_MAPPED_SUBRESOURCE wcbMap{};
+                                if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &wcbMap))) {
+                                    const auto* base = static_cast<const std::uint8_t*>(wcbMap.pData);
+                                    pp::hud::HudRect wcbRect{};
+                                    for (const auto& sp : wcbLay.sprites) {
+                                        if (sp.id == "hud_callbox_bg") wcbRect = sp.rect;
+                                    }
+                                    float eqX = 0.0f;
+                                    float eqY = 0.0f;
+                                    float eqW = 0.0f;
+                                    float amX = 0.0f;
+                                    float amY = 0.0f;
+                                    float amW = 0.0f;
+                                    for (const auto& tx : wcbLay.texts) {
+                                        if (tx.id == "hud_equip_0") {
+                                            eqX = tx.x;
+                                            eqY = tx.y;
+                                            eqW = cbCfg.font.measureTextWidth(tx.text);
+                                        } else if (tx.id == "hud_ammo_text") {
+                                            amX = tx.x;
+                                            amY = tx.y;
+                                            amW = cbCfg.font.measureTextWidth(tx.text);
+                                        }
+                                    }
+                                    std::size_t eqChanged = 0u;
+                                    std::size_t amChanged = 0u;
+                                    std::size_t amGapChanged = 0u;
+                                    std::size_t eqAmGapChanged = 0u;
+                                    const UINT eqX0 = static_cast<UINT>(std::max(0.0f, std::floor(eqX)));
+                                    const UINT eqX1 = static_cast<UINT>(std::min(640.0f, std::ceil(eqX + eqW)));
+                                    const UINT eqY0 = static_cast<UINT>(std::max(0.0f, std::floor(eqY)));
+                                    const UINT eqY1 = static_cast<UINT>(std::min(480.0f, std::ceil(eqY + cbCfg.font.glyphHeight)));
+                                    for (UINT y = eqY0; y < eqY1; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * wcbMap.RowPitch;
+                                        for (UINT x = eqX0; x < eqX1; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++eqChanged;
+                                            }
+                                        }
+                                    }
+                                    const UINT amX0 = static_cast<UINT>(std::max(0.0f, std::floor(amX)));
+                                    const UINT amX1 = static_cast<UINT>(std::min(640.0f, std::ceil(amX + amW)));
+                                    const UINT amY0 = static_cast<UINT>(std::max(0.0f, std::floor(amY)));
+                                    const UINT amY1 = static_cast<UINT>(std::min(480.0f, std::ceil(amY + cbCfg.font.glyphHeight)));
+                                    for (UINT y = amY0; y < amY1; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * wcbMap.RowPitch;
+                                        for (UINT x = amX0; x < amX1; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++amChanged;
+                                            }
+                                        }
+                                    }
+                                    const UINT amGapY0 = amY1 + 1u;
+                                    const UINT amGapY1 = static_cast<UINT>(std::floor(wcbRect.y));
+                                    for (UINT y = amGapY0; y < amGapY1; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * wcbMap.RowPitch;
+                                        for (UINT x = amX0; x < amX1; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++amGapChanged;
+                                            }
+                                        }
+                                    }
+                                    const UINT eqAmGapY0 = eqY1 + 1u;
+                                    const UINT eqAmGapY1 = amY0;
+                                    const UINT eqAmX0 = std::max(eqX0, amX0);
+                                    const UINT eqAmX1 = std::min(eqX1, amX1);
+                                    for (UINT y = eqAmGapY0; y < eqAmGapY1; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * wcbMap.RowPitch;
+                                        for (UINT x = eqAmX0; x < eqAmX1; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++eqAmGapChanged;
+                                            }
+                                        }
+                                    }
+                                    warpContext->Unmap(stageCb.get(), 0u);
+                                    std::cout << "WIDE_CALLBOX_EQUIP_PIXEL_CHECK eqChanged=" << eqChanged
+                                              << " amChanged=" << amChanged
+                                              << " amGapChanged=" << amGapChanged
+                                              << " eqAmGapChanged=" << eqAmGapChanged
+                                              << " amGapY=" << amGapY0 << ".." << amGapY1
+                                              << " eqAmGapY=" << eqAmGapY0 << ".." << eqAmGapY1 << "\n";
+                                    check(eqChanged > 50u && amChanged > 50u &&
+                                              amGapY1 > amGapY0 && amGapChanged == 0u &&
+                                              eqAmGapY1 > eqAmGapY0 && eqAmGapChanged == 0u,
+                                          "Wide callbox keeps hud_ammo_text and hud_equip_0 readable with clean vertical pixel gaps");
+                                }
+
+                                // Verify lowresbinoc telemetry and hud_area_limits pixels at 640x480
+                                // clear hud_compass_strip above and hud_time below with zero overlap.
+                                {
+                                    pp::hud::HudSnapshot baSnap{};
+                                    baSnap.reticleMode = pp::hud::ReticleMode::Binoculars;
+                                    baSnap.binocTarget.active = true;
+                                    baSnap.binocTarget.targetName = "UTAHRAPTOR";
+                                    baSnap.binocTarget.distanceMeters = 42.0f;
+                                    baSnap.binocTarget.bearingDeg = 123.0f;
+                                    baSnap.binocTarget.zoomFactor = 4.0f;
+                                    baSnap.showHudTime = true;
+                                    baSnap.missionTimeSeconds = 125.0f;
+                                    baSnap.areaLimitations = {true, 80.0f, 50.0f, 90.0f};
+                                    const pp::hud::HudLayout baLay = pp::hud::computeHudLayout(cbCfg, baSnap);
+                                    pp::hud::HudFrameOutput baFrame{};
+                                    baFrame.baseLayout = baLay;
+                                    baFrame.mergedSprites = baLay.sprites;
+                                    baFrame.mergedTexts = baLay.texts;
+                                    const pp::hud::HudOverlayDrawList baDl =
+                                        pp::hud::buildHudOverlayDrawList(baFrame, 640.0f, 480.0f);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT baHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, baDl);
+                                    check(SUCCEEDED(baHr) && cleanHook.overlay().lastTextGlyphQuadCount() > 0u,
+                                          "lowresbinoc and hud_area_limits draw via ProductionD3D11Submitter at 640x480");
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    D3D11_MAPPED_SUBRESOURCE baMap{};
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &baMap))) {
+                                        const auto* base = static_cast<const std::uint8_t*>(baMap.pData);
+                                        auto countBox = [&](UINT x0, UINT y0, UINT x1, UINT y1) {
+                                            std::size_t n = 0u;
+                                            x0 = std::min<UINT>(x0, 640u);
+                                            x1 = std::min<UINT>(x1, 640u);
+                                            y0 = std::min<UINT>(y0, 480u);
+                                            y1 = std::min<UINT>(y1, 480u);
+                                            for (UINT y = y0; y < y1; ++y) {
+                                                const auto* row = base + static_cast<std::size_t>(y) * baMap.RowPitch;
+                                                for (UINT x = x0; x < x1; ++x) {
+                                                    const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                                    const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                                    const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                                    if (dr > 1 || dg > 1 || db > 1) {
+                                                        ++n;
+                                                    }
+                                                }
+                                            }
+                                            return n;
+                                        };
+                                        const pp::hud::HudRect bi = baLay.anchors.binocInfo;
+                                        pp::hud::HudRect compRect{};
+                                        for (const auto& sp : baLay.sprites) {
+                                            if (sp.id == "hud_compass_strip") compRect = sp.rect;
+                                        }
+                                        float areaX = 0.0f, areaY = 0.0f, areaW = 0.0f;
+                                        for (const auto& tx : baLay.texts) {
+                                            if (tx.id == "hud_area_limits") {
+                                                areaX = tx.x;
+                                                areaY = tx.y;
+                                                areaW = cbCfg.font.measureTextWidth(tx.text);
+                                            }
+                                        }
+                                        const UINT biX0 = static_cast<UINT>(std::max(0.0f, std::floor(bi.x)));
+                                        const UINT biX1 = static_cast<UINT>(std::min(640.0f, std::ceil(bi.right())));
+                                        const UINT biY0 = static_cast<UINT>(std::max(0.0f, std::floor(bi.y)));
+                                        const UINT biY1 = static_cast<UINT>(std::min(480.0f, std::ceil(bi.bottom())));
+                                        const std::size_t binocChanged = countBox(biX0, biY0, biX1, biY1);
+                                        const UINT compGapY0 = static_cast<UINT>(std::ceil(compRect.bottom())) + 1u;
+                                        const UINT compGapY1 = biY0;
+                                        const std::size_t compGapChanged = countBox(biX0, compGapY0, biX1, compGapY1);
+                                        const UINT aX0 = static_cast<UINT>(std::max(0.0f, std::floor(areaX)));
+                                        const UINT aX1 = static_cast<UINT>(std::min(640.0f, std::ceil(areaX + areaW)));
+                                        const UINT aY0 = static_cast<UINT>(std::max(0.0f, std::floor(areaY)));
+                                        const UINT aY1 = static_cast<UINT>(std::min(480.0f, std::ceil(areaY + cbCfg.font.glyphHeight)));
+                                        const std::size_t areaChanged = countBox(aX0, aY0, aX1, aY1);
+                                        const UINT timeGapY0 = static_cast<UINT>(std::ceil(baLay.anchors.hudTime.bottom())) + 1u;
+                                        const UINT timeGapY1 = aY0;
+                                        const std::size_t timeGapChanged = countBox(aX0, timeGapY0, aX1, timeGapY1);
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        std::cout << "BINOC_AREA_640_PIXEL_CHECK binocChanged=" << binocChanged
+                                                  << " compGapChanged=" << compGapChanged
+                                                  << " areaChanged=" << areaChanged
+                                                  << " timeGapChanged=" << timeGapChanged
+                                                  << " compGapY=" << compGapY0 << ".." << compGapY1
+                                                  << " timeGapY=" << timeGapY0 << ".." << timeGapY1 << "\n";
+                                        check(!baLay.anchors.binocHighRes &&
+                                                  binocChanged > 500u &&
+                                                  compGapY1 > compGapY0 && compGapChanged == 0u &&
+                                                  areaChanged > 200u &&
+                                                  timeGapY1 > timeGapY0 && timeGapChanged == 0u,
+                                              "lowresbinoc and hud_area_limits render cleanly with zero overlap at 640x480");
+                                    }
+                                }
+
+                                // Verify HurtFlash (red alpha blend) and NightVision (green additive)
+                                // screen tint washes actually alter pixels via ProductionD3D11Submitter.
+                                {
+                                    pp::hud::HudFrameOutput tintFrame{};
+                                    const pp::hud::HudOverlayDrawList hfDl =
+                                        pp::hud::buildHudOverlayDrawList(
+                                            tintFrame, 640.0f, 480.0f, false, 0.5f, nullptr);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT hfHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, hfDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    D3D11_MAPPED_SUBRESOURCE hfMap{};
+                                    int hfR = 0, hfG = 0, hfB = 0;
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &hfMap))) {
+                                        const auto* px = static_cast<const std::uint8_t*>(hfMap.pData) +
+                                                         static_cast<std::size_t>(240u) * hfMap.RowPitch +
+                                                         static_cast<std::size_t>(320u) * 4u;
+                                        hfR = px[0];
+                                        hfG = px[1];
+                                        hfB = px[2];
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+
+                                    const pp::hud::HudOverlayDrawList nvDl =
+                                        pp::hud::buildHudOverlayDrawList(
+                                            tintFrame, 640.0f, 480.0f, true, 0.0f, nullptr);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT nvHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, nvDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    D3D11_MAPPED_SUBRESOURCE nvMap{};
+                                    int nvR = 0, nvG = 0, nvB = 0;
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &nvMap))) {
+                                        const auto* px = static_cast<const std::uint8_t*>(nvMap.pData) +
+                                                         static_cast<std::size_t>(240u) * nvMap.RowPitch +
+                                                         static_cast<std::size_t>(320u) * 4u;
+                                        nvR = px[0];
+                                        nvG = px[1];
+                                        nvB = px[2];
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+                                    std::cout << "SCREEN_TINT_PIXEL_CHECK hurtRGB=(" << hfR << "," << hfG << "," << hfB
+                                              << ") nvRGB=(" << nvR << "," << nvG << "," << nvB << ")\n";
+                                    check(SUCCEEDED(hfHr) && hfR > 100 && hfG < 50 && hfB < 70,
+                                          "HurtFlash renders red alpha-blend screen wash over known background");
+                                    check(SUCCEEDED(nvHr) && nvG > 90 && nvR >= 32 && nvB >= 96,
+                                          "NightVision renders green additive screen wash over known background");
+                                }
+
+                                // Verify authentic optics reticle substitution (scope -> centered
+                                // crosshair_green, leaving outer viewport corners unobstructed) and
+                                // hud_wind TGA glyph readability/gap beneath TSU radar disc at 640x480.
+                                {
+                                    pp::hud::HudOverlayDrawList scopeDl{};
+                                    pp::hud::HudOverlayQuad scopeQuad{};
+                                    scopeQuad.stem = "scope";
+                                    scopeQuad.category = pp::hud::HudOverlayCategory::Optics;
+                                    scopeQuad.ndcMinX = -1.0f;
+                                    scopeQuad.ndcMinY = -1.0f;
+                                    scopeQuad.ndcMaxX = 1.0f;
+                                    scopeQuad.ndcMaxY = 1.0f;
+                                    scopeQuad.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                    scopeQuad.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                    scopeDl.quads.push_back(scopeQuad);
+                                    scopeDl.opticsQuadCount = 1u;
+                                    scopeDl.opticsActive = true;
+
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT scHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, scopeDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    std::uint32_t scopeCenterChanged = 0u;
+                                    std::uint32_t scopeCornerChanged = 0u;
+                                    D3D11_MAPPED_SUBRESOURCE scMap{};
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &scMap))) {
+                                        auto pxDiff = [&](std::uint32_t x, std::uint32_t y) -> bool {
+                                            const auto* px = static_cast<const std::uint8_t*>(scMap.pData) +
+                                                             static_cast<std::size_t>(y) * scMap.RowPitch +
+                                                             static_cast<std::size_t>(x) * 4u;
+                                            return px[0] != 32u || px[1] != 64u || px[2] != 96u;
+                                        };
+                                        for (std::uint32_t y = 140u; y < 340u; ++y) {
+                                            for (std::uint32_t x = 220u; x < 420u; ++x) {
+                                                if (pxDiff(x, y)) ++scopeCenterChanged;
+                                            }
+                                        }
+                                        const std::uint32_t corners[4][2] = {{4u, 4u}, {635u, 4u}, {4u, 475u}, {635u, 475u}};
+                                        for (const auto& c : corners) {
+                                            if (pxDiff(c[0], c[1])) ++scopeCornerChanged;
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+
+                                    pp::hud::HudSnapshot windSnap{};
+                                    windSnap.vitals.windDirDeg = 135.0f;
+                                    windSnap.vitals.windSpeedMps = 4.5f;
+                                    pp::hud::HudConfig windCfg = cbCfg;
+                                    windCfg.viewportWidth = 640.0f;
+                                    windCfg.viewportHeight = 480.0f;
+                                    windCfg.clHud = true;
+                                    windCfg.showRadarDisc = true;
+                                    windCfg.clShowWind = true;
+                                    const pp::hud::HudLayout windLay =
+                                        pp::hud::computeHudLayout(windCfg, windSnap);
+                                    const pp::hud::HudTextCommand* windCmd = nullptr;
+                                    for (const auto& t : windLay.texts) {
+                                        if (t.id == "hud_wind") {
+                                            windCmd = &t;
+                                            break;
+                                        }
+                                    }
+                                    float radarBottomPx = 0.0f;
+                                    for (const auto& s : windLay.sprites) {
+                                        if (s.id == "radar_disc_bg") {
+                                            radarBottomPx = std::max(radarBottomPx, s.rect.y + s.rect.h);
+                                        }
+                                    }
+                                    pp::hud::HudFrameOutput windFrame{};
+                                    windFrame.baseLayout = windLay;
+                                    windFrame.mergedSprites = windLay.sprites;
+                                    windFrame.mergedTexts = windLay.texts;
+                                    const pp::hud::HudOverlayDrawList windDl =
+                                        pp::hud::buildHudOverlayDrawList(windFrame, 640.0f, 480.0f);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT wHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, windDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    std::uint32_t windTextChanged = 0u;
+                                    std::uint32_t windGapChanged = 0u;
+                                    const std::uint32_t gapY0 = static_cast<std::uint32_t>(std::ceil(radarBottomPx)) + 1u;
+                                    const std::uint32_t gapY1 = windCmd ? static_cast<std::uint32_t>(std::floor(windCmd->y)) : 0u;
+                                    D3D11_MAPPED_SUBRESOURCE wMap{};
+                                    if (windCmd && SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &wMap))) {
+                                        auto pxDiff = [&](std::uint32_t x, std::uint32_t y) -> bool {
+                                            const auto* px = static_cast<const std::uint8_t*>(wMap.pData) +
+                                                             static_cast<std::size_t>(y) * wMap.RowPitch +
+                                                             static_cast<std::size_t>(x) * 4u;
+                                            return px[0] != 32u || px[1] != 64u || px[2] != 96u;
+                                        };
+                                        const std::uint32_t wx0 = static_cast<std::uint32_t>(std::max(0.0f, windCmd->x));
+                                        const std::uint32_t wy0 = static_cast<std::uint32_t>(std::max(0.0f, windCmd->y));
+                                        const std::uint32_t wx1 = std::min(640u, wx0 + 220u);
+                                        const std::uint32_t wy1 = std::min(480u, wy0 + 36u);
+                                        for (std::uint32_t y = wy0; y < wy1; ++y) {
+                                            for (std::uint32_t x = wx0; x < wx1; ++x) {
+                                                if (pxDiff(x, y)) ++windTextChanged;
+                                            }
+                                        }
+                                        if (gapY1 > gapY0) {
+                                            for (std::uint32_t y = gapY0; y < gapY1; ++y) {
+                                                for (std::uint32_t x = wx0; x < std::min(640u, wx0 + 160u); ++x) {
+                                                    if (pxDiff(x, y)) ++windGapChanged;
+                                                }
+                                            }
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+                                    std::cout << "OPTICS_WIND_640_PIXEL_CHECK scopeCenterChanged=" << scopeCenterChanged
+                                              << " scopeCornerChanged=" << scopeCornerChanged
+                                              << " windTextChanged=" << windTextChanged
+                                              << " windGapY=" << gapY0 << ".." << gapY1
+                                              << " windGapChanged=" << windGapChanged << "\n";
+                                    check(SUCCEEDED(scHr) && scopeCenterChanged > 50u && scopeCornerChanged == 0u,
+                                          "scope optics substitutes centered crosshair_green without obscuring corners");
+                                    check(SUCCEEDED(wHr) && windCmd != nullptr && windTextChanged > 50u &&
+                                              gapY1 > gapY0 && windGapChanged == 0u,
+                                          "hud_wind renders authentic glyphs clear of TSU radar disc at 640x480");
+                                }
+
+                                // Verify authentic hud_compass_strip rotation and radar gap, plus
+                                // 3-digit hud_ammo_digit alignment/gap left of hud_ammo_icon at 640x480.
+                                {
+                                    pp::hud::HudConfig caCfg = cbCfg;
+                                    caCfg.viewportWidth = 640.0f;
+                                    caCfg.viewportHeight = 480.0f;
+                                    caCfg.clHud = true;
+                                    caCfg.showRadarDisc = true;
+                                    caCfg.clLgunImage = true;
+                                    caCfg.clShowWind = false;
+
+                                    pp::hud::HudSnapshot snap0{};
+                                    snap0.viewerYawDeg = 0.0f;
+                                    snap0.weapon.name = "RIFLE";
+                                    snap0.weapon.ammoInMag = 125;
+                                    snap0.weapon.ammoReserve = 40;
+                                    snap0.weapon.ammoIcon = pp::hud::HudAmmoIcon::Bullet;
+                                    const pp::hud::HudLayout lay0 = pp::hud::computeHudLayout(caCfg, snap0);
+
+                                    pp::hud::HudSnapshot snap90 = snap0;
+                                    snap90.viewerYawDeg = 90.0f;
+                                    const pp::hud::HudLayout lay90 = pp::hud::computeHudLayout(caCfg, snap90);
+
+                                    pp::hud::HudRect compassRect{};
+                                    float radarRightPx = 0.0f;
+                                    pp::hud::HudRect ammoIconRect{};
+                                    float rightDigitRightPx = 0.0f;
+                                    std::uint32_t digitCount = 0u;
+                                    bool foundCompass = false;
+                                    bool foundAmmoIcon = false;
+                                    for (const auto& s : lay0.sprites) {
+                                        if (s.id == "hud_compass_strip") {
+                                            compassRect = s.rect;
+                                            foundCompass = true;
+                                        } else if (s.id == "radar_disc_bg") {
+                                            radarRightPx = std::max(radarRightPx, s.rect.x + s.rect.w);
+                                        } else if (s.id == "hud_ammo_icon") {
+                                            ammoIconRect = s.rect;
+                                            foundAmmoIcon = true;
+                                        } else if (s.id.rfind("hud_ammo_digit", 0u) == 0u) {
+                                            rightDigitRightPx = std::max(rightDigitRightPx, s.rect.x + s.rect.w);
+                                            ++digitCount;
+                                        }
+                                    }
+
+                                    pp::hud::HudFrameOutput f0{};
+                                    f0.baseLayout = lay0;
+                                    f0.mergedSprites = lay0.sprites;
+                                    f0.mergedTexts = lay0.texts;
+                                    const pp::hud::HudOverlayDrawList dl0 =
+                                        pp::hud::buildHudOverlayDrawList(f0, 640.0f, 480.0f);
+
+                                    pp::hud::HudFrameOutput f90{};
+                                    f90.baseLayout = lay90;
+                                    f90.mergedSprites = lay90.sprites;
+                                    f90.mergedTexts = lay90.texts;
+                                    const pp::hud::HudOverlayDrawList dl90 =
+                                        pp::hud::buildHudOverlayDrawList(f90, 640.0f, 480.0f);
+
+                                    auto captureRgba = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                           std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hr =
+                                            cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dl);
+                                        if (FAILED(hr)) return hr;
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> buf0, buf90;
+                                    const HRESULT hr0 = captureRgba(dl0, buf0);
+                                    const HRESULT hr90 = captureRgba(dl90, buf90);
+
+                                    auto pxChangedAt = [&](const std::vector<std::uint8_t>& buf,
+                                                           std::uint32_t x, std::uint32_t y) -> bool {
+                                        const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                        return buf[idx + 0u] != 32u || buf[idx + 1u] != 64u || buf[idx + 2u] != 96u;
+                                    };
+
+                                    std::uint32_t compassChanged = 0u;
+                                    std::uint32_t compassRotDiff = 0u;
+                                    std::uint32_t compassRadarGapChanged = 0u;
+                                    const std::uint32_t cx0 = static_cast<std::uint32_t>(std::max(0.0f, compassRect.x));
+                                    const std::uint32_t cy0 = static_cast<std::uint32_t>(std::max(0.0f, compassRect.y));
+                                    const std::uint32_t cx1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(compassRect.x + compassRect.w)));
+                                    const std::uint32_t cy1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(compassRect.y + compassRect.h)));
+                                    const std::uint32_t crGapX0 = static_cast<std::uint32_t>(std::ceil(radarRightPx)) + 1u;
+                                    const std::uint32_t crGapX1 = static_cast<std::uint32_t>(std::floor(compassRect.x));
+
+                                    std::uint32_t digitChanged = 0u;
+                                    std::uint32_t ammoIconChanged = 0u;
+                                    std::uint32_t digitIconGapChanged = 0u;
+                                    const std::uint32_t dgGapX0 = static_cast<std::uint32_t>(std::ceil(rightDigitRightPx)) + 1u;
+                                    const std::uint32_t dgGapX1 = static_cast<std::uint32_t>(std::floor(ammoIconRect.x));
+
+                                    if (SUCCEEDED(hr0) && SUCCEEDED(hr90) && !buf0.empty() && !buf90.empty()) {
+                                        for (std::uint32_t y = cy0; y < cy1; ++y) {
+                                            for (std::uint32_t x = cx0; x < cx1; ++x) {
+                                                if (pxChangedAt(buf0, x, y)) ++compassChanged;
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (buf0[idx + 0u] != buf90[idx + 0u] ||
+                                                    buf0[idx + 1u] != buf90[idx + 1u] ||
+                                                    buf0[idx + 2u] != buf90[idx + 2u]) {
+                                                    ++compassRotDiff;
+                                                }
+                                            }
+                                        }
+                                        if (crGapX1 > crGapX0) {
+                                            for (std::uint32_t y = cy0; y < cy1; ++y) {
+                                                for (std::uint32_t x = crGapX0; x < crGapX1; ++x) {
+                                                    if (pxChangedAt(buf0, x, y)) ++compassRadarGapChanged;
+                                                }
+                                            }
+                                        }
+                                        const std::uint32_t ay0 = static_cast<std::uint32_t>(std::max(0.0f, ammoIconRect.y));
+                                        const std::uint32_t ay1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(ammoIconRect.y + ammoIconRect.h)));
+                                        const std::uint32_t dx0 = (rightDigitRightPx > 60.0f) ? static_cast<std::uint32_t>(std::floor(rightDigitRightPx - 50.0f)) : 0u;
+                                        const std::uint32_t dx1 = std::min(640u, static_cast<std::uint32_t>(std::floor(rightDigitRightPx)));
+                                        for (std::uint32_t y = ay0; y < ay1; ++y) {
+                                            for (std::uint32_t x = dx0; x < dx1; ++x) {
+                                                if (pxChangedAt(buf0, x, y)) ++digitChanged;
+                                            }
+                                        }
+                                        const std::uint32_t ix0 = static_cast<std::uint32_t>(std::max(0.0f, ammoIconRect.x));
+                                        const std::uint32_t ix1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(ammoIconRect.x + ammoIconRect.w)));
+                                        for (std::uint32_t y = ay0; y < ay1; ++y) {
+                                            for (std::uint32_t x = ix0; x < ix1; ++x) {
+                                                if (pxChangedAt(buf0, x, y)) ++ammoIconChanged;
+                                            }
+                                        }
+                                        if (dgGapX1 > dgGapX0) {
+                                            for (std::uint32_t y = ay0; y < ay1; ++y) {
+                                                for (std::uint32_t x = dgGapX0; x < dgGapX1; ++x) {
+                                                    if (pxChangedAt(buf0, x, y)) ++digitIconGapChanged;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    std::cout << "COMPASS_AMMO_640_PIXEL_CHECK compassChanged=" << compassChanged
+                                              << " compassRotDiff=" << compassRotDiff
+                                              << " crGapX=" << crGapX0 << ".." << crGapX1
+                                              << " crGapChanged=" << compassRadarGapChanged
+                                              << " digits=" << digitCount
+                                              << " digitChanged=" << digitChanged
+                                              << " ammoIconChanged=" << ammoIconChanged
+                                              << " dgGapX=" << dgGapX0 << ".." << dgGapX1
+                                              << " dgGapChanged=" << digitIconGapChanged << "\n";
+                                    check(SUCCEEDED(hr0) && SUCCEEDED(hr90) && foundCompass &&
+                                              compassChanged > 100u && compassRotDiff > 50u &&
+                                              crGapX1 > crGapX0 && compassRadarGapChanged == 0u,
+                                          "hud_compass_strip renders, rotates with yaw, and stays clear of radar disc at 640x480");
+                                    check(foundAmmoIcon && digitCount == 3u && digitChanged > 50u &&
+                                              ammoIconChanged > 20u && dgGapX1 > dgGapX0 && digitIconGapChanged == 0u,
+                                          "3-digit hud_ammo_digit renders cleanly left of hud_ammo_icon at 640x480");
+                                }
+
+                                // 640x480 pixel check: 10-segment SDECrosshair bar (hud_crosshair_bar_right_*)
+                                // renders cleanly right of reticle_primary with value-driven pixel differences,
+                                // and authentic tsu_blip_* markers render on both radar disc and compass dial.
+                                {
+                                    pp::hud::HudConfig cbCfg{};
+                                    cbCfg.viewportWidth = 640.0f;
+                                    cbCfg.viewportHeight = 480.0f;
+                                    cbCfg.clHud = true;
+                                    cbCfg.showRadarDisc = true;
+                                    cbCfg.clShowWind = true;
+                                    cbCfg.radarRange = 200.0f;
+                                    cbCfg.compassFovDeg = 90.0f;
+
+                                    pp::hud::HudSnapshot snapLow{};
+                                    snapLow.viewerYawDeg = 0.0f;
+                                    snapLow.reticleMode = pp::hud::ReticleMode::Default;
+                                    snapLow.crosshairBarValue = 0.3f;
+                                    snapLow.vitals.health = 100.0f;
+                                    snapLow.vitals.maxHealth = 100.0f;
+                                    snapLow.vitals.stamina = 100.0f;
+                                    snapLow.vitals.maxStamina = 100.0f;
+
+                                    pp::hud::HudSnapshot snapFull = snapLow;
+                                    snapFull.crosshairBarValue = 1.0f;
+                                    pp::hud::RadarBlipInput dinoBlip{};
+                                    dinoBlip.id = "raptor_1";
+                                    dinoBlip.kind = pp::hud::CompassBlipKind::Dino;
+                                    dinoBlip.worldX = 0.0f;
+                                    dinoBlip.worldZ = 100.0f;
+                                    snapFull.blips.push_back(dinoBlip);
+                                    pp::hud::RadarBlipInput goalBlip{};
+                                    goalBlip.id = "evac_1";
+                                    goalBlip.kind = pp::hud::CompassBlipKind::Goal;
+                                    goalBlip.worldX = 80.0f;
+                                    goalBlip.worldZ = 80.0f;
+                                    snapFull.blips.push_back(goalBlip);
+
+                                    const pp::hud::HudLayout layLow = pp::hud::computeHudLayout(cbCfg, snapLow);
+                                    const pp::hud::HudLayout layFull = pp::hud::computeHudLayout(cbCfg, snapFull);
+
+                                    pp::hud::HudRect barRect{1000.0f, 1000.0f, 0.0f, 0.0f};
+                                    float barRight = 0.0f;
+                                    float barBottom = 0.0f;
+                                    std::uint32_t barSegCount = 0u;
+                                    bool foundReticle = false;
+                                    float reticleRight = 0.0f;
+                                    std::uint32_t compassBlipCount = 0u;
+                                    std::uint32_t radarBlipCount = 0u;
+                                    pp::hud::HudRect compassBlipRect{};
+                                    pp::hud::HudRect radarBlipRect{};
+                                    for (const auto& sp : layFull.sprites) {
+                                        if (sp.id == "reticle_primary") {
+                                            foundReticle = true;
+                                            reticleRight = sp.rect.x + sp.rect.w;
+                                        } else if (sp.id.rfind("hud_crosshair_", 0) == 0) {
+                                            ++barSegCount;
+                                            barRect.x = std::min(barRect.x, sp.rect.x);
+                                            barRect.y = std::min(barRect.y, sp.rect.y);
+                                            barRight = std::max(barRight, sp.rect.x + sp.rect.w);
+                                            barBottom = std::max(barBottom, sp.rect.y + sp.rect.h);
+                                        } else if (sp.id == "compass_blip_raptor_1") {
+                                            ++compassBlipCount;
+                                            compassBlipRect = sp.rect;
+                                        } else if (sp.id == "radar_blip_raptor_1") {
+                                            ++radarBlipCount;
+                                            radarBlipRect = sp.rect;
+                                        }
+                                    }
+                                    barRect.w = (barRight > barRect.x) ? (barRight - barRect.x) : 0.0f;
+                                    barRect.h = (barBottom > barRect.y) ? (barBottom - barRect.y) : 0.0f;
+
+                                    pp::hud::HudFrameOutput fLow{};
+                                    fLow.baseLayout = layLow;
+                                    fLow.mergedSprites = layLow.sprites;
+                                    fLow.mergedTexts = layLow.texts;
+                                    const pp::hud::HudOverlayDrawList dlLow =
+                                        pp::hud::buildHudOverlayDrawList(fLow, 640.0f, 480.0f);
+
+                                    pp::hud::HudFrameOutput fFull{};
+                                    fFull.baseLayout = layFull;
+                                    fFull.mergedSprites = layFull.sprites;
+                                    fFull.mergedTexts = layFull.texts;
+                                    const pp::hud::HudOverlayDrawList dlFull =
+                                        pp::hud::buildHudOverlayDrawList(fFull, 640.0f, 480.0f);
+
+                                    auto captureBarRgba = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                              std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hr =
+                                            cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dl);
+                                        if (FAILED(hr)) return hr;
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> bufLow, bufFull;
+                                    const HRESULT hrLow = captureBarRgba(dlLow, bufLow);
+                                    const HRESULT hrFull = captureBarRgba(dlFull, bufFull);
+
+                                    auto rectDiffCount = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                        if (bufLow.empty() || bufFull.empty()) return 0u;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        std::uint32_t diffs = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (bufLow[idx + 0u] != bufFull[idx + 0u] ||
+                                                    bufLow[idx + 1u] != bufFull[idx + 1u] ||
+                                                    bufLow[idx + 2u] != bufFull[idx + 2u]) {
+                                                    ++diffs;
+                                                }
+                                            }
+                                        }
+                                        return diffs;
+                                    };
+
+                                    const std::uint32_t barDiff = rectDiffCount(barRect);
+                                    const std::uint32_t compassBlipDiff = rectDiffCount(compassBlipRect);
+                                    const std::uint32_t radarBlipDiff = rectDiffCount(radarBlipRect);
+                                    const bool barClearOfReticle = foundReticle && (barRect.x > reticleRight + 1.0f);
+
+                                    std::cout << "CROSSHAIR_BAR_BLIPS_640_PIXEL_CHECK segs=" << barSegCount
+                                              << " barDiff=" << barDiff
+                                              << " clearOfReticle=" << (barClearOfReticle ? 1 : 0)
+                                              << " compassBlipDiff=" << compassBlipDiff
+                                              << " radarBlipDiff=" << radarBlipDiff << "\n";
+                                    check(SUCCEEDED(hrLow) && SUCCEEDED(hrFull) && barSegCount == 10u &&
+                                              barClearOfReticle && barDiff > 40u,
+                                          "10-segment hud_crosshair bar renders clear of reticle and updates pixels with value at 640x480");
+                                    check(compassBlipCount == 1u && radarBlipCount == 1u &&
+                                              compassBlipDiff > 10u && radarBlipDiff > 10u,
+                                          "authentic tsu_blip markers render on both compass dial and radar disc at 640x480");
+                                }
+
+                                // 640x480 pixel check: hud_time timer ticks inside screens.scr:hudtime,
+                                // tsu_beam additive sweep rotates inside the TSU radar disc, and
+                                // reticle_primary shifts RGB channels between crosshair_green and crosshair_red.
+                                {
+                                    pp::hud::HudConfig rtCfg{};
+                                    rtCfg.viewportWidth = 640.0f;
+                                    rtCfg.viewportHeight = 480.0f;
+                                    rtCfg.clHud = true;
+                                    rtCfg.showRadarDisc = true;
+                                    rtCfg.clShowWind = true;
+
+                                    pp::hud::HudSnapshot snapA{};
+                                    snapA.viewerYawDeg = 0.0f;
+                                    snapA.reticleMode = pp::hud::ReticleMode::Default;
+                                    snapA.reticleColor = pp::hud::ReticleColor::Green;
+                                    snapA.showHudTime = true;
+                                    snapA.missionTimeSeconds = 125.0f; // 02:05, beam = 90 deg
+                                    snapA.vitals.health = 100.0f;
+                                    snapA.vitals.maxHealth = 100.0f;
+                                    snapA.vitals.stamina = 100.0f;
+                                    snapA.vitals.maxStamina = 100.0f;
+
+                                    pp::hud::HudSnapshot snapB = snapA;
+                                    snapB.reticleColor = pp::hud::ReticleColor::Red;
+                                    snapB.missionTimeSeconds = 126.0f; // 02:06, beam = 180 deg
+
+                                    const pp::hud::HudLayout layA = pp::hud::computeHudLayout(rtCfg, snapA);
+                                    const pp::hud::HudLayout layB = pp::hud::computeHudLayout(rtCfg, snapB);
+
+                                    bool foundTime = false;
+                                    bool foundBeam = false;
+                                    bool foundReticle = false;
+                                    pp::hud::HudRect beamRect{};
+                                    pp::hud::HudRect reticleRect{};
+                                    for (const auto& sp : layA.sprites) {
+                                        if (sp.id == "radar_disc_beam") {
+                                            foundBeam = true;
+                                            beamRect = sp.rect;
+                                        } else if (sp.id == "reticle_primary") {
+                                            foundReticle = true;
+                                            reticleRect = sp.rect;
+                                        }
+                                    }
+                                    for (const auto& tx : layA.texts) {
+                                        if (tx.id == "hud_time" && tx.text == "02:05") {
+                                            foundTime = true;
+                                        }
+                                    }
+                                    const pp::hud::HudRect timeRect = layA.anchors.hudTime;
+                                    const bool timeClearOfRadar =
+                                        (timeRect.x + timeRect.w <= beamRect.x) ||
+                                        (timeRect.x >= beamRect.x + beamRect.w) ||
+                                        (timeRect.y + timeRect.h <= beamRect.y) ||
+                                        (timeRect.y >= beamRect.y + beamRect.h);
+
+                                    pp::hud::HudFrameOutput fA{};
+                                    fA.baseLayout = layA;
+                                    fA.mergedSprites = layA.sprites;
+                                    fA.mergedTexts = layA.texts;
+                                    const pp::hud::HudOverlayDrawList dlA =
+                                        pp::hud::buildHudOverlayDrawList(fA, 640.0f, 480.0f);
+
+                                    pp::hud::HudFrameOutput fB{};
+                                    fB.baseLayout = layB;
+                                    fB.mergedSprites = layB.sprites;
+                                    fB.mergedTexts = layB.texts;
+                                    const pp::hud::HudOverlayDrawList dlB =
+                                        pp::hud::buildHudOverlayDrawList(fB, 640.0f, 480.0f);
+
+                                    auto captureRtRgba = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                             std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hr =
+                                            cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dl);
+                                        if (FAILED(hr)) return hr;
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> bufA, bufB;
+                                    const HRESULT hrA = captureRtRgba(dlA, bufA);
+                                    const HRESULT hrB = captureRtRgba(dlB, bufB);
+
+                                    auto rectDiff = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                        if (bufA.empty() || bufB.empty()) return 0u;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        std::uint32_t diffs = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (bufA[idx + 0u] != bufB[idx + 0u] ||
+                                                    bufA[idx + 1u] != bufB[idx + 1u] ||
+                                                    bufA[idx + 2u] != bufB[idx + 2u]) {
+                                                    ++diffs;
+                                                }
+                                            }
+                                        }
+                                        return diffs;
+                                    };
+
+                                    long long sumRedDelta = 0;
+                                    long long sumGreenDelta = 0;
+                                    if (!bufA.empty() && !bufB.empty() && foundReticle) {
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, reticleRect.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, reticleRect.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(reticleRect.x + reticleRect.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(reticleRect.y + reticleRect.h)));
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                sumRedDelta += static_cast<int>(bufB[idx + 0u]) - static_cast<int>(bufA[idx + 0u]);
+                                                sumGreenDelta += static_cast<int>(bufB[idx + 1u]) - static_cast<int>(bufA[idx + 1u]);
+                                            }
+                                        }
+                                    }
+
+                                    const std::uint32_t timeDiff = rectDiff(timeRect);
+                                    const std::uint32_t beamDiff = rectDiff(beamRect);
+                                    const std::uint32_t reticleDiff = rectDiff(reticleRect);
+
+                                    std::cout << "TIME_BEAM_RETICLE_640_PIXEL_CHECK timeDiff=" << timeDiff
+                                              << " timeClearOfRadar=" << (timeClearOfRadar ? 1 : 0)
+                                              << " beamDiff=" << beamDiff
+                                              << " reticleDiff=" << reticleDiff
+                                              << " dR=" << sumRedDelta
+                                              << " dG=" << sumGreenDelta << "\n";
+                                    check(SUCCEEDED(hrA) && SUCCEEDED(hrB) && foundTime && timeClearOfRadar && timeDiff > 10u,
+                                          "hud_time renders authentic glyphs inside screens.scr:hudtime and updates with mission time at 640x480");
+                                    check(foundBeam && beamDiff > 50u,
+                                          "tsu_beam additive sweep rotates inside TSU radar disc with mission time at 640x480");
+                                    check(foundReticle && reticleDiff > 50u && sumRedDelta > 0 && sumGreenDelta < 0,
+                                          "reticle_primary switches pixels from crosshair_green to crosshair_red at 640x480");
                                 }
                             }
                         }
