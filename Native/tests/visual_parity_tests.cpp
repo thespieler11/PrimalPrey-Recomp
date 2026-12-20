@@ -14238,6 +14238,30 @@ void testLiveVisualsHookAndMotionsSynthetic() {
               hook.worldFrames() == 1u && hook.overlayRenders() == 1u,
           "LiveVisualsHook dispatches world and overlay render callbacks");
 
+    // Verify drop-in VisualHook weapon/optics setters feed onAfterStep directly.
+    hook.setFrameInputProvider({});
+    hook.setWeaponKey("shotgun");
+    hook.setNightVisionActive(true);
+    hook.setBinocularsActive(false);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.activeWeaponKey() == "shotgun" &&
+              hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+              hook.lastBinding().nightVisionActive &&
+              hook.lastBinding().activeOptic == OpticsOverlayKind::NightVision,
+          "LiveVisualsHook drop-in weapon/nightvision setters forward to pipeline");
+    hook.setBinocularsActive(true);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.binocularsActive() &&
+              hook.lastBinding().activeOptic == OpticsOverlayKind::Binoculars,
+          "LiveVisualsHook binoculars setter takes precedence over nightvision");
+    hook.clearOpticsState();
+    check(!hook.binocularsActive() && !hook.nightVisionActive(),
+          "LiveVisualsHook clearOpticsState resets active optics flags");
+
     stepper.shutdown();
     check(!hook.isInitialized() && !hook.hasFrame() && !hook.hasBinding(),
           "LiveVisualsHook clears state cleanly on shutdown");

@@ -137,9 +137,38 @@ public:
 
     void onBeforeStep(GameLoopFrameContext& /*ctx*/, FieldTickInput& /*input*/) override {}
 
+    // Drop-in weapon & optics setters matching VisualsHook in live_subsystem_hooks.hpp.
+    void setWeaponKey(std::string weaponKey) {
+        activeWeaponKey_ = std::move(weaponKey);
+    }
+    void setBinocularsActive(bool active) noexcept {
+        binocularsActive_ = active;
+    }
+    void setNightVisionActive(bool active) noexcept {
+        nightVisionActive_ = active;
+    }
+    void clearOpticsState() noexcept {
+        binocularsActive_ = false;
+        nightVisionActive_ = false;
+    }
+    [[nodiscard]] const std::string& activeWeaponKey() const noexcept { return activeWeaponKey_; }
+    [[nodiscard]] bool binocularsActive() const noexcept { return binocularsActive_; }
+    [[nodiscard]] bool nightVisionActive() const noexcept { return nightVisionActive_; }
+
     void onAfterStep(const GameLoopFrameContext& ctx) override {
         LiveVisualsFrameInput input =
             buildLiveVisualsFrameInputFromContext(ctx, pipeline_.config());
+        if (!activeWeaponKey_.empty()) {
+            input.weaponKey = activeWeaponKey_;
+        }
+        input.nightVisionActive = nightVisionActive_;
+        if (binocularsActive_) {
+            input.activeOptic = OpticsOverlayKind::Binoculars;
+        } else if (nightVisionActive_) {
+            input.activeOptic = OpticsOverlayKind::NightVision;
+        } else {
+            input.activeOptic = OpticsOverlayKind::None;
+        }
         if (frameInputProvider_) {
             frameInputProvider_(ctx, input);
         }
@@ -181,6 +210,7 @@ public:
 
     void onShutdown() override {
         pipeline_.reset();
+        clearOpticsState();
         hasFrame_ = false;
         initialized_ = false;
     }
@@ -214,6 +244,9 @@ private:
     std::uint64_t worldRenders_ = 0u;
     std::uint64_t overlayRenders_ = 0u;
     std::uint64_t lastPresentFrameIndex_ = 0u;
+    std::string activeWeaponKey_;
+    bool binocularsActive_ = false;
+    bool nightVisionActive_ = false;
     bool hasFrame_ = false;
     bool initialized_ = false;
 };
