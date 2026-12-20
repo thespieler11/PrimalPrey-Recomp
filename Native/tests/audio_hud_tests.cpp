@@ -482,7 +482,13 @@ void testHudReticleCompassAndLayout() {
             }
         }
         if (sp.id == "hud_cover_scent") sawScent = true;
-        if (sp.id == "hud_compass_strip") sawCompass = true;
+        if (sp.id == "hud_compass_strip") {
+            sawCompass = true;
+            check(near(sp.rect.w, sp.rect.h) &&
+                      near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, 1.0f) &&
+                      near(sp.rotationRad, 0.0f),
+                  "hud_compass_strip stays square with full UV and no slicing at yaw 0");
+        }
         if (sp.id == "radar_disc_bg" && sp.textureStem == "tsu") sawRadarBg = true;
         if (sp.id == "radar_blip_player" && sp.textureStem == "tsu_blip_player") {
             sawRadarPlayer = true;
@@ -537,6 +543,20 @@ void testHudReticleCompassAndLayout() {
             check(std::fabs((iconRect.x - maxDigitRight) - 6.0f) <= 0.5f,
                   "hud_ammo_digit stays right-aligned 6px left of hud_ammo_icon without overlap");
         }
+    }
+    {
+        HudSnapshot rotSnap = snap;
+        rotSnap.viewerYawDeg = 90.0f;
+        bool sawRotated = false;
+        for (const auto& sp : computeHudLayout(cfg, rotSnap).sprites) {
+            if (sp.id == "hud_compass_strip") {
+                sawRotated = near(sp.rect.w, sp.rect.h) &&
+                             near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, 1.0f) &&
+                             std::fabs(sp.rotationRad + 1.5707963f) <= 0.01f;
+            }
+        }
+        check(sawRotated,
+              "hud_compass_strip rotates -90 deg (radians) at viewerYawDeg=90 with no UV slicing");
     }
     for (const auto vp : {std::pair<float, float>{640.0f, 480.0f},
                           std::pair<float, float>{1024.0f, 768.0f}}) {
@@ -12594,19 +12614,20 @@ void testHudD3D11OverlayWarp() {
             check(rChanged > 500u,
                   "Authentic TSU radar disc changed pixels over 640x480 background");
 
-            // Authentic compass strip pixel check on 640x480 target.
+            // Authentic circular hud_compass dial pixel check on 640x480 target.
             pp::hud::HudOverlayDrawList compassOnly{};
             compassOnly.viewportWidth = static_cast<float>(kW);
             compassOnly.viewportHeight = static_cast<float>(kH);
             pp::hud::HudOverlayQuad cq{};
-            cq.x = 160.0f;
+            cq.x = 284.0f;
             cq.y = 16.0f;
-            cq.width = 320.0f;
-            cq.height = 28.0f;
-            cq.ndcMinX = -0.5f;
-            cq.ndcMaxX = 0.5f;
-            cq.ndcMinY = 1.0f - (44.0f / static_cast<float>(kH)) * 2.0f;
-            cq.ndcMaxY = 1.0f - (16.0f / static_cast<float>(kH)) * 2.0f;
+            cq.width = 72.0f;
+            cq.height = 72.0f;
+            cq.ndcMinX = (cq.x / static_cast<float>(kW)) * 2.0f - 1.0f;
+            cq.ndcMaxX = ((cq.x + cq.width) / static_cast<float>(kW)) * 2.0f - 1.0f;
+            cq.ndcMinY = 1.0f - ((cq.y + cq.height) / static_cast<float>(kH)) * 2.0f;
+            cq.ndcMaxY = 1.0f - (cq.y / static_cast<float>(kH)) * 2.0f;
+            cq.rotationRad = -0.785398f;
             cq.layer = 2;
             cq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
             cq.category = pp::hud::HudOverlayCategory::Compass;
@@ -12619,10 +12640,10 @@ void testHudD3D11OverlayWarp() {
                 prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), compassOnly);
             check(SUCCEEDED(cHr) && prodSubmitter.lastError().empty() &&
                       overlay.lastTexturedQuadCount() == 1u,
-                  "ProductionD3D11Submitter accepted authentic hud_compass sprite quad");
+                  "ProductionD3D11Submitter accepted authentic circular hud_compass dial quad");
             const std::size_t cChanged = countChangedPixels(kBgU8);
             check(cChanged > 100u,
-                  "Authentic hud_compass strip changed pixels over 640x480 background");
+                  "Authentic circular hud_compass dial changed pixels over 640x480 background");
 
             // Authentic Topaz bar sprite pixel check on 640x480 target.
             pp::hud::HudOverlayDrawList barOnly{};

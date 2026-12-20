@@ -619,22 +619,25 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         return layout;
     }
 
-    // Top-center compass strip (hud_compass.stx).
-    const double compassWD = std::min(320.0, static_cast<double>(w) * 0.4);
-    const double compassHD = 28.0;
-    const double compassXD = (static_cast<double>(w) - compassWD) * 0.5;
+    // Top-center circular compass dial (hud_compass.stx / compass_a.jpg).
+    // The authentic asset is a circular N/E/S/W ring, so keep it square and
+    // rotate it by viewer yaw instead of UV-slicing or squashing into a strip.
+    const double compassDiaD =
+        std::min(72.0, std::min(static_cast<double>(w), static_cast<double>(h)) * 0.14);
+    const double compassXD = (static_cast<double>(w) - compassDiaD) * 0.5;
     const double compassYD = static_cast<double>(margin);
-    const float compassW = clampToFloat(compassWD);
-    const float compassH = static_cast<float>(compassHD);
+    const double compassCx = compassXD + compassDiaD * 0.5;
+    const double compassCy = compassYD + compassDiaD * 0.5;
+    const double compassBlipRadius = compassDiaD * 0.36;
+    const float compassDia = clampToFloat(compassDiaD);
     const float compassX = clampToFloat(compassXD);
-    const float compassY = static_cast<float>(compassYD);
+    const float compassY = clampToFloat(compassYD);
     {
         HudSpriteCommand compass;
         compass.id = "hud_compass_strip";
         compass.textureStem = "hud_compass";
-        compass.rect = {compassX, compassY, compassW, compassH};
-        compass.uvOffsetU = normalizeAngleDeg(snapshot.viewerYawDeg) / 360.0f;
-        compass.uvWidth = clampf(config.compassFovDeg / 360.0f, 0.05f, 1.0f);
+        compass.rect = {compassX, compassY, compassDia, compassDia};
+        compass.rotationRad = -normalizeAngleDeg(snapshot.viewerYawDeg) * kDegToRad;
         compass.layer = 2;
         layout.sprites.push_back(std::move(compass));
     }
@@ -651,13 +654,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             blip);
 
         if (p.visibleOnCompassStrip) {
-            const double blipSizeD = 10.0;
+            const double blipSizeD = 8.0;
             const float blipSize = static_cast<float>(blipSizeD);
+            const float relRad = p.relativeBearingDeg * kDegToRad;
+            const double bx = compassCx + std::sin(relRad) * compassBlipRadius;
+            const double by = compassCy - std::cos(relRad) * compassBlipRadius;
             HudSpriteCommand b;
             b.id = "compass_blip_" + p.id;
             b.textureStem = blipSpriteStem(p.kind);
-            b.rect = {clampToFloat(compassXD + static_cast<double>(p.compassStripU) * compassWD - blipSizeD * 0.5),
-                      clampToFloat(compassYD + compassHD * 0.5 - blipSizeD * 0.5),
+            b.rect = {clampToFloat(bx - blipSizeD * 0.5),
+                      clampToFloat(by - blipSizeD * 0.5),
                       blipSize, blipSize};
             b.layer = 3;
             layout.sprites.push_back(std::move(b));
