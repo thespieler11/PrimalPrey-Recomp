@@ -1,6 +1,7 @@
 #include "audio/audio_hud_game_loop_hook.hpp"
 
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
@@ -8,6 +9,71 @@
 #endif
 
 namespace pp::audio {
+
+namespace {
+
+std::filesystem::path readEnvPath(const char* name) {
+#if defined(_MSC_VER)
+    char* val = nullptr;
+    std::size_t len = 0u;
+    if (_dupenv_s(&val, &len, name) == 0 && val != nullptr) {
+        std::filesystem::path p(val);
+        std::free(val);
+        return p;
+    }
+    return {};
+#else
+    const char* val = std::getenv(name);
+    return (val && *val) ? std::filesystem::path(val) : std::filesystem::path{};
+#endif
+}
+
+std::filesystem::path discoverHomeDir(const std::filesystem::path& configured,
+                                      const std::filesystem::path& audioDir,
+                                      const std::filesystem::path& scriptsDir,
+                                      const std::filesystem::path& stxDir) {
+    std::error_code ec;
+    if (!configured.empty() && std::filesystem::is_directory(configured, ec)) {
+        return configured;
+    }
+    if (auto envHome = readEnvPath("PP_HOME_DIR");
+        !envHome.empty() && std::filesystem::is_directory(envHome, ec)) {
+        return envHome;
+    }
+    // Check if any supplied asset path sits inside or beneath a Home folder.
+    for (const auto& start : {audioDir, scriptsDir, stxDir}) {
+        if (start.empty()) continue;
+        std::filesystem::path cur = start;
+        for (int depth = 0; depth < 6 && !cur.empty(); ++depth) {
+            const std::filesystem::path fontsCheck = cur / "2d art" / "Interface" / "fonts";
+            if (std::filesystem::is_directory(fontsCheck, ec)) {
+                return cur;
+            }
+            const std::filesystem::path siblingHome = cur / "Home";
+            if (std::filesystem::is_directory(siblingHome / "2d art" / "Interface" / "fonts", ec)) {
+                return siblingHome;
+            }
+            const std::filesystem::path parent = cur.parent_path();
+            if (parent == cur) break;
+            cur = parent;
+        }
+    }
+    return {};
+}
+
+std::filesystem::path discoverUprezEmbeddedDir(const std::filesystem::path& configured) {
+    std::error_code ec;
+    if (!configured.empty() && std::filesystem::is_directory(configured, ec)) {
+        return configured;
+    }
+    if (auto envDir = readEnvPath("PP_UPREZ_EMBEDDED_DIR");
+        !envDir.empty() && std::filesystem::is_directory(envDir, ec)) {
+        return envDir;
+    }
+    return {};
+}
+
+} // namespace
 
 AudioHudGameLoopHook::AudioHudGameLoopHook(AudioHudHookConfig config)
     : config_(std::move(config)),
@@ -83,7 +149,18 @@ bool AudioHudGameLoopHook::ensureOverlayInitialized(void* d3dDevice) {
     }
     overlay_.setRenderTextGlyphs(config_.renderTextGlyphs);
     overlay_.setSkipUntexturedTextQuads(config_.skipUntexturedTextQuads);
-    if (!config_.stxDir.empty()) {
+    const std::filesystem::path resolvedHome = discoverHomeDir(
+        config_.homeDir, config_.audioDir, config_.scriptsDir, config_.stxDir);
+    const std::filesystem::path resolvedUprez = discoverUprezEmbeddedDir(
+        config_.uprezEmbeddedDir);
+    if (!resolvedHome.empty() || !resolvedUprez.empty()) {
+        std::vector<std::string> hudErrors;
+        loadedHudTextures_ = overlay_.loadAuthenticHudAssets(
+            resolvedHome, resolvedUprez, config_.stxDir, &hudErrors);
+        for (std::string& err : hudErrors) {
+            lastLoadErrors_.push_back(std::move(err));
+        }
+    } else if (!config_.stxDir.empty()) {
         std::vector<std::string> stxErrors;
         loadedHudTextures_ = overlay_.loadStexDirectory(config_.stxDir, &stxErrors);
         for (std::string& err : stxErrors) {

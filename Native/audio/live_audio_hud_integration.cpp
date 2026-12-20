@@ -100,10 +100,10 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
     snap.viewerYawDeg = static_cast<float>(
         static_cast<double>(tick.walk.flyPose.yaw) * kRadToDegLocal);
 
-    if (inputs.scopeActive) {
-        snap.reticleMode = pp::hud::ReticleMode::Scope;
-    } else if (inputs.binocularsActive) {
+    if (inputs.binocularsActive) {
         snap.reticleMode = pp::hud::ReticleMode::Binoculars;
+    } else if (inputs.scopeActive) {
+        snap.reticleMode = pp::hud::ReticleMode::Scope;
     } else if (tick.sim.aiming) {
         snap.reticleMode = pp::hud::ReticleMode::Indicator;
     } else {
@@ -657,6 +657,95 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                              ? inputs.dtSec
                              : (1.0 / 60.0);
 
+    // Decay transient combat banner and reticle hit-confirm timers before
+    // checking new events on this tick so fresh events show at full duration.
+    combatBannerRemainingSec_ = std::max(0.0, combatBannerRemainingSec_ - dtSec);
+    if (combatBannerRemainingSec_ <= 0.0) {
+        combatBannerText_.clear();
+    }
+    reticleHitConfirmRemainingSec_ = std::max(0.0, reticleHitConfirmRemainingSec_ - dtSec);
+
+    auto formatActorLabel = [](const pp::FieldActorSyncState* actor) -> std::string {
+        if (actor == nullptr) {
+            return {};
+        }
+        const std::string& raw = !actor->speciesName.empty() ? actor->speciesName : actor->actorName;
+        std::string out;
+        out.reserve(raw.size());
+        for (unsigned char ch : raw) {
+            if (ch >= 'a' && ch <= 'z') {
+                out.push_back(static_cast<char>(ch - ('a' - 'A')));
+            } else {
+                out.push_back(static_cast<char>(ch));
+            }
+        }
+        return out;
+    };
+
+    const pp::FieldActorSyncState* downedActor = nullptr;
+    const pp::FieldActorSyncState* hitActor = nullptr;
+    for (const pp::FieldActorSyncState& actor : actors) {
+        if (actor.incapacitatedThisTick && downedActor == nullptr) {
+            downedActor = &actor;
+        }
+        if (actor.hitThisTick && hitActor == nullptr) {
+            hitActor = &actor;
+        }
+        if (tick.sim.hitAnimalId != pp::kInvalidActorId && actor.actorId == tick.sim.hitAnimalId) {
+            if (actor.incapacitatedThisTick) {
+                downedActor = &actor;
+            } else if (tick.sim.shotHitAnimal || actor.hitThisTick) {
+                hitActor = &actor;
+            }
+        }
+    }
+
+    if (downedActor != nullptr) {
+        const std::string label = formatActorLabel(downedActor);
+        if (downedActor->defeated) {
+            combatBannerText_ = label.empty() ? std::string("TROPHY DOWN") : ("TROPHY DOWN: " + label);
+        } else if (downedActor->asleep) {
+            combatBannerText_ = label.empty() ? std::string("TARGET SEDATED") : ("TARGET SEDATED: " + label);
+        } else {
+            combatBannerText_ = label.empty() ? std::string("TARGET DOWN") : ("TARGET DOWN: " + label);
+        }
+        combatBannerRemainingSec_ = 3.0;
+        reticleHitConfirmRemainingSec_ = 0.35;
+    } else if (tick.sim.shotHitAnimal || hitActor != nullptr) {
+        const std::string label = formatActorLabel(hitActor);
+        combatBannerText_ = label.empty() ? std::string("HIT CONFIRMED") : ("WOUND: " + label);
+        combatBannerRemainingSec_ = 1.75;
+        reticleHitConfirmRemainingSec_ = 0.25;
+    }
+
+    if (reticleHitConfirmRemainingSec_ > 0.0) {
+        out.snapshot.reticleColor = pp::hud::ReticleColor::Red;
+    }
+    if (!inputs.callboxActive && combatBannerRemainingSec_ > 0.0 && !combatBannerText_.empty()) {
+        out.snapshot.callboxActive = true;
+        out.snapshot.callboxText = combatBannerText_;
+        triggers.suppressCallboxClickCue = true;
+    }
+
+    // Sync live input optics toggles (RMB scope / binoculars / night vision) into
+    // HudRuntime's OpticsState on edge transitions so applyToSnapshot() preserves
+    // the active reticle/overlay mode without clobbering console-driven optics commands.
+    if (inputs.scopeActive != prevInputScopeActive_ ||
+        inputs.binocularsActive != prevInputBinocActive_ ||
+        inputs.nightVisionActive != prevInputNightVisionActive_) {
+        auto& optics = session_->hud().optics();
+        if (inputs.binocularsActive) {
+            optics.setBinoc(true, inputs.nightVisionActive);
+        } else if (inputs.scopeActive) {
+            optics.setScope(true);
+        } else if (prevInputScopeActive_ || prevInputBinocActive_) {
+            optics.clearOptics();
+        }
+        prevInputScopeActive_ = inputs.scopeActive;
+        prevInputBinocActive_ = inputs.binocularsActive;
+        prevInputNightVisionActive_ = inputs.nightVisionActive;
+    }
+
     out.sessionStep = session_->step(
         out.snapshot,
         dtSec,
@@ -824,6 +913,12 @@ void LiveAudioHudIntegration::reset() {
     stats_.wasapiInitialized = isWasapiActive();
     stats_.usingSoftwareFallback = keepFallback;
     prevHurtFlashActive_ = false;
+    prevInputScopeActive_ = false;
+    prevInputBinocActive_ = false;
+    prevInputNightVisionActive_ = false;
+    combatBannerText_.clear();
+    combatBannerRemainingSec_ = 0.0;
+    reticleHitConfirmRemainingSec_ = 0.0;
 }
 
 } // namespace pp::audio

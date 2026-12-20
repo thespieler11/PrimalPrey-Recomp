@@ -1,13 +1,17 @@
-#include "hud/hud_d3d11_overlay.hpp"
+﻿#include "hud/hud_d3d11_overlay.hpp"
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
 #include "core/texture_upload.hpp"
 #include "renderer/texture_upload.hpp"
+#include <objbase.h>
+#include <wincodec.h>
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 
 namespace pp::hud {
 
@@ -58,14 +62,14 @@ inline HudOverlayColor defaultColorForCategory(HudOverlayCategory cat,
 }
 
 inline HudOverlayCategory classifySpriteStem(std::string_view stem) noexcept {
-    if (stem.find("reticle") != std::string_view::npos ||
-        stem.find("crosshair") != std::string_view::npos) {
-        return HudOverlayCategory::Reticle;
-    }
     if (stem.find("scope") != std::string_view::npos ||
         stem.find("binoc") != std::string_view::npos ||
         stem.find("optics") != std::string_view::npos) {
         return HudOverlayCategory::Optics;
+    }
+    if (stem.find("reticle") != std::string_view::npos ||
+        stem.find("crosshair") != std::string_view::npos) {
+        return HudOverlayCategory::Reticle;
     }
     if (stem.find("tsu") != std::string_view::npos ||
         stem.find("radar") != std::string_view::npos ||
@@ -212,6 +216,11 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         q.layer = sp.layer;
         q.blendMode = sp.blend;
         q.category = classifySpriteStem(sp.textureStem);
+        if (sp.id == "reticle_primary" &&
+            (frame.baseLayout.reticle.mode == ReticleMode::Scope ||
+             frame.baseLayout.reticle.mode == ReticleMode::Binoculars)) {
+            q.category = HudOverlayCategory::Optics;
+        }
         q.color = defaultColorForCategory(q.category, sp.textureStem);
         q.spriteTint.r = clamp01(static_cast<float>(sp.tint.r) / 255.0f);
         q.spriteTint.g = clamp01(static_cast<float>(sp.tint.g) / 255.0f);
@@ -377,164 +386,299 @@ HRESULT HudD3D11Overlay::initialize(ID3D11Device* device) {
         return hr;
     }
 
-    hr = createBitmapFontAtlas(device);
-    if (FAILED(hr)) {
-        shutdown();
-        return hr;
-    }
-
-    hr = createFallbackSprites(device);
-    if (FAILED(hr)) {
-        shutdown();
-        return hr;
-    }
     device_ = device;
     return S_OK;
 }
 
-HRESULT HudD3D11Overlay::createBitmapFontAtlas(ID3D11Device* device) {
-    // Self-contained 5x7 monochrome ASCII (32..126) bitmap font packed into a
-    // 16x6 grid of 6x8 cells (96x48 RGBA8, white RGB + 0/255 alpha).
-    static constexpr std::uint8_t kGlyphs5x7[95][7] = {
-        {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // ' '
-        {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, // '!'
-        {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00}, // '"'
-        {0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A}, // '#'
-        {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, // '$'
-        {0x18,0x19,0x02,0x04,0x08,0x13,0x03}, // '%'
-        {0x0C,0x12,0x14,0x08,0x15,0x12,0x0D}, // '&'
-        {0x04,0x04,0x08,0x00,0x00,0x00,0x00}, // '''
-        {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, // '('
-        {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, // ')'
-        {0x00,0x04,0x15,0x0E,0x15,0x04,0x00}, // '*'
-        {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, // '+'
-        {0x00,0x00,0x00,0x00,0x0C,0x04,0x08}, // ','
-        {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, // '-'
-        {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, // '.'
-        {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, // '/'
-        {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, // '0'
-        {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, // '1'
-        {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, // '2'
-        {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, // '3'
-        {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, // '4'
-        {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, // '5'
-        {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, // '6'
-        {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, // '7'
-        {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, // '8'
-        {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, // '9'
-        {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, // ':'
-        {0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08}, // ';'
-        {0x02,0x04,0x08,0x10,0x08,0x04,0x02}, // '<'
-        {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}, // '='
-        {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, // '>'
-        {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, // '?'
-        {0x0E,0x11,0x01,0x0D,0x15,0x15,0x0E}, // '@'
-        {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'A'
-        {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // 'B'
-        {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // 'C'
-        {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, // 'D'
-        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, // 'E'
-        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, // 'F'
-        {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, // 'G'
-        {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'H'
-        {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'I'
-        {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, // 'J'
-        {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, // 'K'
-        {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, // 'L'
-        {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, // 'M'
-        {0x11,0x11,0x19,0x15,0x13,0x11,0x11}, // 'N'
-        {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'O'
-        {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, // 'P'
-        {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, // 'Q'
-        {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, // 'R'
-        {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, // 'S'
-        {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, // 'T'
-        {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'U'
-        {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, // 'V'
-        {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, // 'W'
-        {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, // 'X'
-        {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, // 'Y'
-        {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, // 'Z'
-        {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}, // '['
-        {0x10,0x10,0x08,0x04,0x02,0x01,0x01}, // '\\'
-        {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}, // ']'
-        {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, // '^'
-        {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, // '_'
-        {0x08,0x04,0x02,0x00,0x00,0x00,0x00}, // '`'
-        {0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F}, // 'a'
-        {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E}, // 'b'
-        {0x00,0x00,0x0E,0x11,0x10,0x11,0x0E}, // 'c'
-        {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F}, // 'd'
-        {0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E}, // 'e'
-        {0x06,0x08,0x1C,0x08,0x08,0x08,0x08}, // 'f'
-        {0x00,0x00,0x0F,0x11,0x0F,0x01,0x0E}, // 'g'
-        {0x10,0x10,0x1E,0x11,0x11,0x11,0x11}, // 'h'
-        {0x04,0x00,0x0C,0x04,0x04,0x04,0x0E}, // 'i'
-        {0x02,0x00,0x06,0x02,0x02,0x12,0x0C}, // 'j'
-        {0x10,0x10,0x12,0x14,0x18,0x14,0x12}, // 'k'
-        {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'l'
-        {0x00,0x00,0x1A,0x15,0x15,0x15,0x15}, // 'm'
-        {0x00,0x00,0x1E,0x11,0x11,0x11,0x11}, // 'n'
-        {0x00,0x00,0x0E,0x11,0x11,0x11,0x0E}, // 'o'
-        {0x00,0x00,0x1E,0x11,0x1E,0x10,0x10}, // 'p'
-        {0x00,0x00,0x0F,0x11,0x0F,0x01,0x01}, // 'q'
-        {0x00,0x00,0x16,0x19,0x10,0x10,0x10}, // 'r'
-        {0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E}, // 's'
-        {0x08,0x08,0x1C,0x08,0x08,0x09,0x06}, // 't'
-        {0x00,0x00,0x11,0x11,0x11,0x13,0x0D}, // 'u'
-        {0x00,0x00,0x11,0x11,0x11,0x0A,0x04}, // 'v'
-        {0x00,0x00,0x11,0x11,0x15,0x15,0x0A}, // 'w'
-        {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11}, // 'x'
-        {0x00,0x00,0x11,0x11,0x0F,0x01,0x0E}, // 'y'
-        {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F}, // 'z'
-        {0x02,0x04,0x04,0x08,0x04,0x04,0x02}, // '{'
-        {0x04,0x04,0x04,0x04,0x04,0x04,0x04}, // '|'
-        {0x08,0x04,0x04,0x02,0x04,0x04,0x08}, // '}'
-        {0x00,0x08,0x15,0x02,0x00,0x00,0x00}, // '~'
-    };
+namespace {
 
-    static constexpr std::uint32_t kCols = 16u;
-    static constexpr std::uint32_t kRows = 6u;
-    static constexpr std::uint32_t kCellW = 6u;
-    static constexpr std::uint32_t kCellH = 8u;
-    static constexpr std::uint32_t kTexW = kCols * kCellW;
-    static constexpr std::uint32_t kTexH = kRows * kCellH;
+inline std::string toLowerAscii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
 
-    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kTexW) * kTexH, 0x00FFFFFFu);
-    for (std::uint32_t idx = 0u; idx < 95u; ++idx) {
-        const std::uint32_t gx = (idx % kCols) * kCellW;
-        const std::uint32_t gy = (idx / kCols) * kCellH;
-        for (std::uint32_t row = 0u; row < 7u; ++row) {
-            const std::uint8_t bits = kGlyphs5x7[idx][row];
-            for (std::uint32_t col = 0u; col < 5u; ++col) {
-                if ((bits & (1u << (4u - col))) != 0u) {
-                    const std::size_t px = static_cast<std::size_t>(gy + row) * kTexW + (gx + col);
-                    pixels[px] = 0xFFFFFFFFu;
-                }
+inline std::uint32_t packRgbaU32(std::uint8_t r,
+                                 std::uint8_t g,
+                                 std::uint8_t b,
+                                 std::uint8_t a) noexcept {
+    return static_cast<std::uint32_t>(r) |
+           (static_cast<std::uint32_t>(g) << 8u) |
+           (static_cast<std::uint32_t>(b) << 16u) |
+           (static_cast<std::uint32_t>(a) << 24u);
+}
+
+struct DecodedRgbaImage {
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    std::vector<std::uint32_t> pixels; // R8G8B8A8 top-to-bottom
+    bool hasVariableAlpha = false;
+};
+
+// Minimal uncompressed 24/32bpp TGA reader for authentic Interface\fonts\*.tga bitmaps.
+bool decodeTgaRgba(const std::filesystem::path& path,
+                   DecodedRgbaImage& out,
+                   std::string* error) {
+    out = {};
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (error) *error = "Cannot open TGA file: " + path.string();
+        return false;
+    }
+    std::uint8_t header[18]{};
+    in.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (in.gcount() != static_cast<std::streamsize>(sizeof(header))) {
+        if (error) *error = "Truncated TGA header: " + path.string();
+        return false;
+    }
+    const std::uint8_t idLen = header[0];
+    const std::uint8_t colorMapType = header[1];
+    const std::uint8_t imageType = header[2];
+    const std::uint32_t width =
+        static_cast<std::uint32_t>(header[12]) | (static_cast<std::uint32_t>(header[13]) << 8u);
+    const std::uint32_t height =
+        static_cast<std::uint32_t>(header[14]) | (static_cast<std::uint32_t>(header[15]) << 8u);
+    const std::uint8_t bpp = header[16];
+    const std::uint8_t descriptor = header[17];
+
+    if (colorMapType != 0u || imageType != 2u || (bpp != 24u && bpp != 32u) ||
+        width == 0u || height == 0u || width > 4096u || height > 4096u) {
+        if (error) *error = "Unsupported TGA format: " + path.string();
+        return false;
+    }
+
+    if (idLen > 0u) {
+        in.seekg(static_cast<std::streamoff>(idLen), std::ios::cur);
+    }
+
+    const std::size_t bytesPerPixel = bpp / 8u;
+    const std::size_t srcSize =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * bytesPerPixel;
+    std::vector<std::uint8_t> raw(srcSize);
+    in.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(srcSize));
+    if (in.gcount() != static_cast<std::streamsize>(srcSize)) {
+        if (error) *error = "Truncated TGA pixel data: " + path.string();
+        return false;
+    }
+
+    const bool topToBottom = (descriptor & 0x20u) != 0u;
+    out.width = width;
+    out.height = height;
+    out.pixels.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    bool seenNonOpaque = false;
+    for (std::uint32_t y = 0u; y < height; ++y) {
+        const std::uint32_t srcY = topToBottom ? y : (height - 1u - y);
+        for (std::uint32_t x = 0u; x < width; ++x) {
+            const std::size_t si =
+                (static_cast<std::size_t>(srcY) * width + x) * bytesPerPixel;
+            const std::uint8_t b = raw[si + 0u];
+            const std::uint8_t g = raw[si + 1u];
+            const std::uint8_t r = raw[si + 2u];
+            const std::uint8_t a = (bytesPerPixel == 4u) ? raw[si + 3u] : 255u;
+            if (a < 255u) {
+                seenNonOpaque = true;
             }
+            out.pixels[static_cast<std::size_t>(y) * width + x] = packRgbaU32(r, g, b, a);
         }
     }
-
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = kTexW;
-    desc.Height = kTexH;
-    desc.MipLevels = 1u;
-    desc.ArraySize = 1u;
-    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    desc.SampleDesc.Count = 1u;
-    desc.Usage = D3D11_USAGE_IMMUTABLE;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-    D3D11_SUBRESOURCE_DATA init{};
-    init.pSysMem = pixels.data();
-    init.SysMemPitch = kTexW * sizeof(std::uint32_t);
-
-    HRESULT hr = device->CreateTexture2D(&desc, &init, &fontTexture_);
-    if (FAILED(hr)) {
-        return hr;
-    }
-    return device->CreateShaderResourceView(fontTexture_, nullptr, &fontSrv_);
+    out.hasVariableAlpha = seenNonOpaque;
+    return true;
 }
+
+// WIC decoder for PNG/JPG/BMP at full native resolution (no downscaling).
+bool decodeImageFileWic(const std::filesystem::path& path,
+                        DecodedRgbaImage& out,
+                        std::string* error) {
+    out = {};
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool needCoUninit = SUCCEEDED(coHr);
+    struct CoGuard {
+        bool active = false;
+        ~CoGuard() {
+            if (active) CoUninitialize();
+        }
+    } coGuard{needCoUninit};
+
+    if (FAILED(coHr) && coHr != RPC_E_CHANGED_MODE) {
+        if (error) *error = "CoInitializeEx failed for WIC loader";
+        return false;
+    }
+
+    d3d11::ComRef<IWICImagingFactory> factory;
+    HRESULT hr = CoCreateInstance(
+        CLSID_WICImagingFactory,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(factory.put()));
+    if (FAILED(hr) || !factory) {
+        if (error) *error = "Failed to create IWICImagingFactory";
+        return false;
+    }
+
+    d3d11::ComRef<IWICBitmapDecoder> decoder;
+    hr = factory->CreateDecoderFromFilename(
+        path.c_str(),
+        nullptr,
+        GENERIC_READ,
+        WICDecodeMetadataCacheOnLoad,
+        decoder.put());
+    if (FAILED(hr) || !decoder) {
+        if (error) *error = "WIC failed to open image: " + path.string();
+        return false;
+    }
+
+    d3d11::ComRef<IWICBitmapFrameDecode> frame;
+    hr = decoder->GetFrame(0u, frame.put());
+    if (FAILED(hr) || !frame) {
+        if (error) *error = "WIC failed to decode frame 0: " + path.string();
+        return false;
+    }
+
+    UINT w = 0u;
+    UINT h = 0u;
+    hr = frame->GetSize(&w, &h);
+    if (FAILED(hr) || w == 0u || h == 0u || w > 8192u || h > 8192u) {
+        if (error) *error = "WIC returned invalid image size: " + path.string();
+        return false;
+    }
+
+    d3d11::ComRef<IWICFormatConverter> converter;
+    hr = factory->CreateFormatConverter(converter.put());
+    if (FAILED(hr) || !converter) {
+        if (error) *error = "WIC failed to create format converter";
+        return false;
+    }
+
+    hr = converter->Initialize(
+        frame.get(),
+        GUID_WICPixelFormat32bppRGBA,
+        WICBitmapDitherTypeNone,
+        nullptr,
+        0.0,
+        WICBitmapPaletteTypeCustom);
+    if (FAILED(hr)) {
+        if (error) *error = "WIC failed to convert image to RGBA32: " + path.string();
+        return false;
+    }
+
+    out.width = w;
+    out.height = h;
+    out.pixels.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    const UINT stride = w * 4u;
+    const UINT byteSize = stride * h;
+    hr = converter->CopyPixels(
+        nullptr,
+        stride,
+        byteSize,
+        reinterpret_cast<BYTE*>(out.pixels.data()));
+    if (FAILED(hr)) {
+        out = {};
+        if (error) *error = "WIC CopyPixels failed: " + path.string();
+        return false;
+    }
+
+    bool seenNonOpaque = false;
+    for (std::uint32_t px : out.pixels) {
+        if (((px >> 24u) & 0xFFu) < 255u) {
+            seenNonOpaque = true;
+            break;
+        }
+    }
+    out.hasVariableAlpha = seenNonOpaque;
+    return true;
+}
+
+std::uint8_t sampleBilinearChannel(const std::vector<std::uint32_t>& src,
+                                   std::uint32_t srcW,
+                                   std::uint32_t srcH,
+                                   float u,
+                                   float v,
+                                   std::uint32_t shiftBits) noexcept {
+    const float fx = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(srcW - 1u);
+    const float fy = std::clamp(v, 0.0f, 1.0f) * static_cast<float>(srcH - 1u);
+    const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(fx));
+    const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(fy));
+    const std::uint32_t x1 = std::min(x0 + 1u, srcW - 1u);
+    const std::uint32_t y1 = std::min(y0 + 1u, srcH - 1u);
+    const float tx = fx - static_cast<float>(x0);
+    const float ty = fy - static_cast<float>(y0);
+
+    auto ch = [&](std::uint32_t x, std::uint32_t y) noexcept -> float {
+        return static_cast<float>((src[static_cast<std::size_t>(y) * srcW + x] >> shiftBits) & 0xFFu);
+    };
+    const float top = ch(x0, y0) * (1.0f - tx) + ch(x1, y0) * tx;
+    const float bot = ch(x0, y1) * (1.0f - tx) + ch(x1, y1) * tx;
+    const float val = top * (1.0f - ty) + bot * ty;
+    return static_cast<std::uint8_t>(std::clamp(std::lround(val), 0L, 255L));
+}
+
+void applyAlphaFromMask(DecodedRgbaImage& dst,
+                        const DecodedRgbaImage& mask,
+                        bool useAlphaChannel) noexcept {
+    if (dst.width == 0u || dst.height == 0u || mask.width == 0u || mask.height == 0u) {
+        return;
+    }
+    const std::uint32_t shift = useAlphaChannel ? 24u : 8u; // alpha or green (grayscale luma)
+    const float invW = (dst.width > 1u) ? (1.0f / static_cast<float>(dst.width - 1u)) : 0.0f;
+    const float invH = (dst.height > 1u) ? (1.0f / static_cast<float>(dst.height - 1u)) : 0.0f;
+    for (std::uint32_t y = 0u; y < dst.height; ++y) {
+        const float v = static_cast<float>(y) * invH;
+        for (std::uint32_t x = 0u; x < dst.width; ++x) {
+            const float u = static_cast<float>(x) * invW;
+            const std::uint8_t a = sampleBilinearChannel(mask.pixels, mask.width, mask.height, u, v, shift);
+            std::uint32_t& px = dst.pixels[static_cast<std::size_t>(y) * dst.width + x];
+            px = (px & 0x00FFFFFFu) | (static_cast<std::uint32_t>(a) << 24u);
+        }
+    }
+    dst.hasVariableAlpha = true;
+}
+
+bool extractStexRgbaImage(const pp::StexTexture& stex, DecodedRgbaImage& out) {
+    out = {};
+    pp::TextureUploadPlan plan{};
+    const pp::TextureUploadValidation val =
+        pp::tryBuildTextureUploadPlan(stex, pp::TextureMipPolicy::BaseOnly, plan);
+    if (!val.ok() || plan.levels.empty() || plan.width == 0u || plan.height == 0u) {
+        return false;
+    }
+    const auto& mip = plan.levels[0];
+    if (mip.rgba.size() < static_cast<std::size_t>(plan.width) * plan.height * 4u) {
+        return false;
+    }
+    out.width = plan.width;
+    out.height = plan.height;
+    out.pixels.resize(static_cast<std::size_t>(plan.width) * plan.height);
+    bool seenNonOpaque = false;
+    for (std::size_t i = 0u; i < out.pixels.size(); ++i) {
+        const std::uint8_t r = mip.rgba[i * 4u + 0u];
+        const std::uint8_t g = mip.rgba[i * 4u + 1u];
+        const std::uint8_t b = mip.rgba[i * 4u + 2u];
+        const std::uint8_t a = mip.rgba[i * 4u + 3u];
+        if (a < 255u) seenNonOpaque = true;
+        out.pixels[i] = packRgbaU32(r, g, b, a);
+    }
+    out.hasVariableAlpha = seenNonOpaque;
+    return true;
+}
+
+std::string lookupAlphaMaskFilename(std::string_view stem) {
+    // Companion grayscale alpha masks in Home\models\weapons\crosshair\ for
+    // Topaz 24bpp RGB uprez PNGs whose alpha is stored separately.
+    if (stem == "hud_compass") return "compass_a.jpg";
+    if (stem == "hud_bar_full" || stem == "hud_bar_empty" || stem == "hud_bar_unavailable") {
+        return "bars_a.jpg";
+    }
+    if (stem == "hud_bar_solid_full" || stem == "hud_bar_solid_empty" ||
+        stem == "hud_bar_solid_unavailable") {
+        return "bars_solid_a.jpg";
+    }
+    if (stem == "crosshair_green" || stem == "crosshair_red") {
+        return "crosshair_a.jpg";
+    }
+    return {};
+}
+
+} // namespace
 
 HRESULT HudD3D11Overlay::createRgbaTextureSrv(ID3D11Device* device,
                                               std::uint32_t width,
@@ -568,502 +712,349 @@ HRESULT HudD3D11Overlay::createRgbaTextureSrv(ID3D11Device* device,
     return device->CreateShaderResourceView(tex.get(), nullptr, outSrv.put());
 }
 
-HRESULT HudD3D11Overlay::createFallbackSprites(ID3D11Device* device) {
-    auto packRgba = [](std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) noexcept -> std::uint32_t {
-        return static_cast<std::uint32_t>(r) |
-               (static_cast<std::uint32_t>(g) << 8u) |
-               (static_cast<std::uint32_t>(b) << 16u) |
-               (static_cast<std::uint32_t>(a) << 24u);
-    };
-
-    // 1. 1x1 fully transparent pixel for missing optional overlay layers (e.g. tsu_map).
-    {
-        const std::vector<std::uint32_t> px(1u, 0x00000000u);
-        const HRESULT hr = createRgbaTextureSrv(device, 1u, 1u, px, transparentSrv_);
-        if (FAILED(hr)) return hr;
+HRESULT HudD3D11Overlay::storeTextureEntry(std::string_view stemOrFilename,
+                                           std::uint32_t width,
+                                           std::uint32_t height,
+                                           d3d11::ComRef<ID3D11ShaderResourceView> srv,
+                                           bool preserveHigherRes) {
+    const std::string key = HudSpriteCatalog::normalizeStxStem(stemOrFilename);
+    if (key.empty() || !srv) {
+        return E_INVALIDARG;
     }
-
-    // 2. 64x64 transparent crosshair arms with center gap (eliminates opaque white square).
-    {
-        constexpr std::uint32_t kSize = 64u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float c = 31.5f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dx = std::fabs(static_cast<float>(x) - c);
-                const float dy = std::fabs(static_cast<float>(y) - c);
-                const bool onHoriz = (dy <= 1.2f && dx >= 6.0f && dx <= 24.0f);
-                const bool onVert = (dx <= 1.2f && dy >= 6.0f && dy <= 24.0f);
-                const bool onOutline =
-                    ((dy <= 2.2f && dx >= 5.0f && dx <= 25.0f) ||
-                     (dx <= 2.2f && dy >= 5.0f && dy <= 25.0f));
-                if (onHoriz || onVert) {
-                    px[y * kSize + x] = packRgba(255, 255, 255, 240);
-                } else if (onOutline) {
-                    px[y * kSize + x] = packRgba(16, 20, 16, 150);
-                }
+    if (preserveHigherRes) {
+        const auto it = textureCache_.find(key);
+        if (it != textureCache_.end()) {
+            const std::uint64_t existingArea =
+                static_cast<std::uint64_t>(it->second.width) * it->second.height;
+            const std::uint64_t newArea =
+                static_cast<std::uint64_t>(width) * height;
+            if (existingArea >= newArea && existingArea > 0u) {
+                return S_FALSE;
             }
         }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, reticleCrossFallbackSrv_);
-        if (FAILED(hr)) return hr;
     }
-
-    // 3. 64x64 thin circular indicator ring on transparent background.
-    {
-        constexpr std::uint32_t kSize = 64u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float c = 31.5f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dx = static_cast<float>(x) - c;
-                const float dy = static_cast<float>(y) - c;
-                const float r = std::sqrt(dx * dx + dy * dy);
-                const float d = std::fabs(r - 25.0f);
-                if (d <= 2.0f) {
-                    const float a = std::clamp(1.0f - d / 2.0f, 0.0f, 1.0f);
-                    px[y * kSize + x] = packRgba(255, 255, 255, static_cast<std::uint8_t>(a * 220.0f));
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, reticleRingFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 4. 32x32 soft circular dot (reused for reticle center dot and radar blips).
-    {
-        constexpr std::uint32_t kSize = 32u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float c = 15.5f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dx = static_cast<float>(x) - c;
-                const float dy = static_cast<float>(y) - c;
-                const float r = std::sqrt(dx * dx + dy * dy) / 14.0f;
-                if (r <= 1.0f) {
-                    const float a = std::clamp((1.0f - r) * 2.4f, 0.0f, 1.0f);
-                    px[y * kSize + x] = packRgba(255, 255, 255, static_cast<std::uint8_t>(a * 255.0f));
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, dotFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 5. 128x128 translucent circular radar disc with subtle bezel & range rings.
-    {
-        constexpr std::uint32_t kSize = 128u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float c = 63.5f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dx = static_cast<float>(x) - c;
-                const float dy = static_cast<float>(y) - c;
-                const float r = std::sqrt(dx * dx + dy * dy);
-                if (r > 62.5f) {
-                    continue;
-                }
-                if (r >= 58.5f) {
-                    px[y * kSize + x] = packRgba(125, 195, 130, 195);
-                } else if (std::fabs(r - 40.0f) <= 0.9f || std::fabs(r - 20.0f) <= 0.9f) {
-                    px[y * kSize + x] = packRgba(110, 185, 118, 115);
-                } else if (std::fabs(dx) <= 0.8f || std::fabs(dy) <= 0.8f) {
-                    px[y * kSize + x] = packRgba(90, 160, 100, 85);
-                } else {
-                    const float edgeFade = (r > 56.0f) ? (1.0f - (r - 56.0f) / 6.5f) : 1.0f;
-                    const std::uint8_t a = static_cast<std::uint8_t>(std::clamp(edgeFade, 0.0f, 1.0f) * 105.0f);
-                    px[y * kSize + x] = packRgba(18, 42, 24, a);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, radarDiscFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 6. 128x128 faint radial radar sweep sector (transparent outside circle).
-    {
-        constexpr std::uint32_t kSize = 128u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float c = 63.5f;
-        constexpr float kPi = 3.14159265358979323846f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dx = static_cast<float>(x) - c;
-                const float dy = static_cast<float>(y) - c;
-                const float r = std::sqrt(dx * dx + dy * dy);
-                if (r > 58.0f || r < 4.0f) continue;
-                float ang = std::atan2(dx, -dy); // 0 = up/north
-                if (ang < 0.0f) ang += 2.0f * kPi;
-                if (ang <= 0.70f) {
-                    const float fade = 1.0f - (ang / 0.70f);
-                    const std::uint8_t a = static_cast<std::uint8_t>(fade * fade * 90.0f);
-                    px[y * kSize + x] = packRgba(120, 235, 140, a);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, radarSweepFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 7. 128x128 radar compass bezel tick ring (transparent interior & exterior).
-    {
-        constexpr std::uint32_t kSize = 128u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float c = 63.5f;
-        constexpr float kPi = 3.14159265358979323846f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dx = static_cast<float>(x) - c;
-                const float dy = static_cast<float>(y) - c;
-                const float r = std::sqrt(dx * dx + dy * dy);
-                if (r < 50.0f || r > 58.0f) continue;
-                float ang = std::atan2(dx, -dy);
-                if (ang < 0.0f) ang += 2.0f * kPi;
-                const float deg = ang * (180.0f / kPi);
-                const float mod30 = std::fmod(deg, 30.0f);
-                const float dist30 = std::min(mod30, 30.0f - mod30);
-                const float mod90 = std::fmod(deg, 90.0f);
-                const float dist90 = std::min(mod90, 90.0f - mod90);
-                if (dist90 <= 1.8f && r >= 50.0f) {
-                    px[y * kSize + x] = packRgba(210, 240, 210, 200);
-                } else if (dist30 <= 1.0f && r >= 54.0f) {
-                    px[y * kSize + x] = packRgba(170, 220, 175, 145);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, radarCompassFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 8. 32x32 crisp medical cross health icon on transparent background.
-    {
-        constexpr std::uint32_t kSize = 32u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const bool inV = (x >= 12u && x <= 19u && y >= 5u && y <= 26u);
-                const bool inH = (y >= 12u && y <= 19u && x >= 5u && x <= 26u);
-                const bool outV = (x >= 11u && x <= 20u && y >= 4u && y <= 27u);
-                const bool outH = (y >= 11u && y <= 20u && x >= 4u && x <= 27u);
-                if (inV || inH) {
-                    px[y * kSize + x] = packRgba(255, 255, 255, 235);
-                } else if (outV || outH) {
-                    px[y * kSize + x] = packRgba(20, 32, 22, 165);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, hudIconHealthFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 9. 32x32 crisp cartridge / ammo silhouette on transparent background.
-    {
-        constexpr std::uint32_t kSize = 32u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float fx = static_cast<float>(x) - 15.5f;
-                const bool body = (y >= 12u && y <= 26u && std::fabs(fx) <= 4.5f);
-                const bool rim = (y >= 25u && y <= 27u && std::fabs(fx) <= 5.5f);
-                const float tipHalf = (y >= 5u && y < 12u) ? (static_cast<float>(y - 4u) / 8.0f) * 4.5f : -1.0f;
-                const bool tip = (tipHalf >= 0.0f && std::fabs(fx) <= tipHalf);
-                if (body || rim || tip) {
-                    px[y * kSize + x] = packRgba(255, 245, 220, 235);
-                } else {
-                    const bool oBody = (y >= 11u && y <= 28u && std::fabs(fx) <= 5.8f);
-                    const float oTipHalf = (y >= 4u && y < 12u) ? (static_cast<float>(y - 3u) / 8.0f) * 5.8f : -1.0f;
-                    const bool oTip = (oTipHalf >= 0.0f && std::fabs(fx) <= oTipHalf);
-                    if (oBody || oTip) {
-                        px[y * kSize + x] = packRgba(22, 22, 18, 155);
-                    }
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, hudIconAmmoFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 10. 64x16 HUD bar frame (translucent dark interior + thin crisp border).
-    {
-        constexpr std::uint32_t kW = 64u;
-        constexpr std::uint32_t kH = 16u;
-        std::vector<std::uint32_t> px(kW * kH, 0u);
-        for (std::uint32_t y = 0u; y < kH; ++y) {
-            for (std::uint32_t x = 0u; x < kW; ++x) {
-                const bool border = (x == 0u || x == kW - 1u || y == 0u || y == kH - 1u);
-                if (border) {
-                    px[y * kW + x] = packRgba(210, 225, 205, 190);
-                } else {
-                    px[y * kW + x] = packRgba(18, 26, 20, 115);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kW, kH, px, hudBarFrameFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 11. 64x16 HUD bar fill (subtle inset so it fits cleanly inside frame).
-    {
-        constexpr std::uint32_t kW = 64u;
-        constexpr std::uint32_t kH = 16u;
-        std::vector<std::uint32_t> px(kW * kH, 0u);
-        for (std::uint32_t y = 2u; y < kH - 2u; ++y) {
-            for (std::uint32_t x = 2u; x < kW - 2u; ++x) {
-                const float shade = (y < kH / 2u) ? 1.0f : 0.85f;
-                const auto v = static_cast<std::uint8_t>(shade * 255.0f);
-                px[y * kW + x] = packRgba(v, v, v, 215);
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kW, kH, px, hudBarFillFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 12. 128x32 compass strip (transparent background + heading ticks).
-    {
-        constexpr std::uint32_t kW = 128u;
-        constexpr std::uint32_t kH = 32u;
-        std::vector<std::uint32_t> px(kW * kH, 0u);
-        for (std::uint32_t y = 0u; y < kH; ++y) {
-            for (std::uint32_t x = 0u; x < kW; ++x) {
-                if (y == 22u) {
-                    px[y * kW + x] = packRgba(200, 225, 195, 120);
-                } else if (x % 16u == 0u && y >= 10u && y <= 22u) {
-                    px[y * kW + x] = packRgba(225, 245, 220, 205);
-                } else if (x % 8u == 0u && y >= 15u && y <= 22u) {
-                    px[y * kW + x] = packRgba(195, 225, 195, 150);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kW, kH, px, hudCompassStripFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 13. 256x256 circular rifle scope overlay (transparent aperture + fine mil-dot crosshair).
-    {
-        constexpr std::uint32_t kSize = 256u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float c = 127.5f;
-        constexpr float outerR = 114.0f;
-        constexpr float bezelInnerR = 109.0f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dx = static_cast<float>(x) - c;
-                const float dy = static_cast<float>(y) - c;
-                const float r = std::sqrt(dx * dx + dy * dy);
-                if (r >= outerR) {
-                    // Dark mask outside the scope ring with soft edge.
-                    const float edge = std::clamp((r - outerR) / 4.0f, 0.0f, 1.0f);
-                    const auto a = static_cast<std::uint8_t>(215.0f + 30.0f * edge);
-                    px[y * kSize + x] = packRgba(8, 12, 10, a);
-                    continue;
-                }
-                if (r >= bezelInnerR) {
-                    px[y * kSize + x] = packRgba(20, 28, 22, 235);
-                    continue;
-                }
-                // Crisp inner crosshair lines & mil-dot ticks.
-                const float adx = std::fabs(dx);
-                const float ady = std::fabs(dy);
-                const bool onFineH = (ady <= 0.7f && adx <= outerR);
-                const bool onFineV = (adx <= 0.7f && ady <= outerR);
-                const bool onHeavyH = (ady <= 1.7f && adx >= 68.0f && adx <= outerR);
-                const bool onHeavyV = (adx <= 1.7f && ady >= 68.0f && ady <= outerR);
-                const bool onTickH = (ady <= 3.5f && (std::fabs(adx - 22.0f) <= 0.7f ||
-                                                      std::fabs(adx - 44.0f) <= 0.7f ||
-                                                      std::fabs(adx - 66.0f) <= 0.7f));
-                const bool onTickV = (adx <= 3.5f && (std::fabs(dy - 22.0f) <= 0.7f ||
-                                                      std::fabs(dy - 44.0f) <= 0.7f ||
-                                                      std::fabs(dy - 66.0f) <= 0.7f));
-                if (onHeavyH || onHeavyV) {
-                    px[y * kSize + x] = packRgba(12, 16, 12, 235);
-                } else if (onFineH || onFineV || onTickH || onTickV) {
-                    px[y * kSize + x] = packRgba(18, 24, 18, 210);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, scopeOverlayFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
-    // 14. 256x256 dual-aperture binoculars mask (transparent twin lenses + subtle range ticks).
-    {
-        constexpr std::uint32_t kSize = 256u;
-        std::vector<std::uint32_t> px(kSize * kSize, 0u);
-        constexpr float cy = 127.5f;
-        constexpr float lx = 88.0f;
-        constexpr float rx = 167.5f;
-        constexpr float lensR = 76.0f;
-        for (std::uint32_t y = 0u; y < kSize; ++y) {
-            for (std::uint32_t x = 0u; x < kSize; ++x) {
-                const float dy = static_cast<float>(y) - cy;
-                const float dL = std::sqrt((static_cast<float>(x) - lx) * (static_cast<float>(x) - lx) + dy * dy);
-                const float dR = std::sqrt((static_cast<float>(x) - rx) * (static_cast<float>(x) - rx) + dy * dy);
-                const float dMin = std::min(dL, dR);
-                if (dMin >= lensR) {
-                    const float edge = std::clamp((dMin - lensR) / 4.0f, 0.0f, 1.0f);
-                    const auto a = static_cast<std::uint8_t>(210.0f + 35.0f * edge);
-                    px[y * kSize + x] = packRgba(8, 12, 10, a);
-                    continue;
-                }
-                if (dMin >= lensR - 3.5f) {
-                    px[y * kSize + x] = packRgba(22, 32, 24, 225);
-                    continue;
-                }
-                // Subtle center horizontal reticle line & vertical range ticks.
-                const float cdx = std::fabs(static_cast<float>(x) - 127.5f);
-                const float cdy = std::fabs(dy);
-                if ((cdy <= 0.7f && cdx >= 10.0f && cdx <= 34.0f) ||
-                    (cdx <= 0.7f && cdy >= 8.0f && cdy <= 22.0f) ||
-                    (cdy <= 3.0f && (std::fabs(cdx - 18.0f) <= 0.7f || std::fabs(cdx - 30.0f) <= 0.7f))) {
-                    px[y * kSize + x] = packRgba(210, 245, 200, 175);
-                }
-            }
-        }
-        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, binocOverlayFallbackSrv_);
-        if (FAILED(hr)) return hr;
-    }
-
+    textureCache_[key] = TextureEntry{std::move(srv), width, height};
     return S_OK;
 }
 
-ID3D11ShaderResourceView* HudD3D11Overlay::resolveFallbackSrv(const HudOverlayQuad& q,
-                                                              d3d11::BlendMode& inOutMode,
-                                                              HudOverlayColor& inOutColor,
-                                                              float& inOutU0,
-                                                              float& inOutV0,
-                                                              float& inOutU1,
-                                                              float& inOutV1) const noexcept {
-    // 1. Digit sprite stems ("hud_icon_0".."hud_icon_9") -> render via 5x7 font atlas.
-    if (fontSrv_ != nullptr &&
-        q.stem.size() == 10u &&
-        q.stem.compare(0u, 9u, "hud_icon_") == 0 &&
-        q.stem[9u] >= '0' && q.stem[9u] <= '9') {
-        const std::uint32_t glyphIdx = static_cast<std::uint32_t>(q.stem[9u] - ' ');
-        const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
-        const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
-        inOutU0 = gx / 96.0f;
-        inOutV0 = gy / 48.0f;
-        inOutU1 = (gx + 5.0f) / 96.0f;
-        inOutV1 = (gy + 7.0f) / 48.0f;
-        inOutMode = d3d11::BlendMode::Standard;
-        inOutColor = {0.95f, 0.96f, 0.88f, 0.96f};
-        return fontSrv_;
+HRESULT HudD3D11Overlay::loadFontTga(const std::filesystem::path& tgaPath,
+                                     std::string* error) {
+    if (!device_ || !whiteSrv_) {
+        if (error) *error = "HudD3D11Overlay not initialized";
+        return E_UNEXPECTED;
+    }
+    DecodedRgbaImage img{};
+    if (!decodeTgaRgba(tgaPath, img, error)) {
+        return E_FAIL;
+    }
+    // Original Primal Prey Interface\fonts\*.tga sheets are 8x12 grids (96 glyphs, ASCII 32..127).
+    static constexpr std::uint32_t kCols = 8u;
+    static constexpr std::uint32_t kRows = 12u;
+    if (img.width < kCols || img.height < kRows) {
+        if (error) *error = "Font TGA dimensions too small: " + tgaPath.string();
+        return E_INVALIDARG;
     }
 
-    // 2. Reticle stems -> transparent alpha-masked crosshair / scope / ring / dot (no white square).
-    if (q.category == HudOverlayCategory::Reticle) {
-        inOutMode = d3d11::BlendMode::Standard;
-        if (q.stem == "crosshair_indicator_ring") {
-            return reticleRingFallbackSrv_ ? reticleRingFallbackSrv_.get() : whiteSrv_;
-        }
-        if (q.stem == "crosshair_reticle_cross" && q.width >= 120.0f && q.height >= 120.0f &&
-            scopeOverlayFallbackSrv_) {
-            inOutColor = {1.0f, 1.0f, 1.0f, 0.96f};
-            return scopeOverlayFallbackSrv_.get();
-        }
-        if (q.width <= 8.0f && q.height <= 8.0f) {
-            return dotFallbackSrv_ ? dotFallbackSrv_.get() : whiteSrv_;
-        }
-        return reticleCrossFallbackSrv_ ? reticleCrossFallbackSrv_.get() : whiteSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> srv;
+    const HRESULT hr = createRgbaTextureSrv(device_, img.width, img.height, img.pixels, srv);
+    if (FAILED(hr)) {
+        if (error) *error = "Failed to create D3D11 SRV for font TGA: " + tgaPath.string();
+        return hr;
     }
 
-    // 2b. Optics stems -> transparent circular scope / dual-tube binoculars mask.
-    if (q.category == HudOverlayCategory::Optics) {
-        inOutMode = d3d11::BlendMode::Standard;
-        inOutColor = {1.0f, 1.0f, 1.0f, 0.96f};
-        if (q.stem.find("binoc") != std::string::npos && binocOverlayFallbackSrv_) {
-            return binocOverlayFallbackSrv_.get();
+    const std::uint32_t cellW = img.width / kCols;
+    const std::uint32_t cellH = img.height / kRows;
+    fontTexWidth_ = img.width;
+    fontTexHeight_ = img.height;
+    fontCellW_ = static_cast<float>(cellW);
+    fontCellH_ = static_cast<float>(cellH);
+
+    for (std::uint32_t idx = 0u; idx < 96u; ++idx) {
+        const std::uint32_t col = idx % kCols;
+        const std::uint32_t row = idx / kCols;
+        const std::uint32_t x0 = col * cellW;
+        const std::uint32_t y0 = row * cellH;
+        const std::uint32_t x1 = x0 + cellW;
+        const std::uint32_t y1 = y0 + cellH;
+
+        std::uint32_t minInkX = cellW;
+        std::uint32_t maxInkX = 0u;
+        bool hasInk = false;
+        for (std::uint32_t y = y0; y < y1; ++y) {
+            for (std::uint32_t x = x0; x < x1; ++x) {
+                const std::uint8_t a =
+                    static_cast<std::uint8_t>((img.pixels[static_cast<std::size_t>(y) * img.width + x] >> 24u) & 0xFFu);
+                if (a > 16u) {
+                    const std::uint32_t lx = x - x0;
+                    if (lx < minInkX) minInkX = lx;
+                    if (lx > maxInkX) maxInkX = lx;
+                    hasInk = true;
+                }
+            }
         }
-        if (scopeOverlayFallbackSrv_) {
-            return scopeOverlayFallbackSrv_.get();
+
+        AuthenticGlyphInfo info{};
+        info.u0 = static_cast<float>(x0) / static_cast<float>(img.width);
+        info.v0 = static_cast<float>(y0) / static_cast<float>(img.height);
+        info.u1 = static_cast<float>(x1) / static_cast<float>(img.width);
+        info.v1 = static_cast<float>(y1) / static_cast<float>(img.height);
+        info.hasInk = hasInk;
+        if (hasInk) {
+            // Trim empty right margin inside the cell so text reads naturally.
+            const std::uint32_t usedW = std::min(cellW, maxInkX + 2u);
+            info.u1 = static_cast<float>(x0 + usedW) / static_cast<float>(img.width);
+            info.advanceRatio = std::clamp(
+                static_cast<float>(usedW) / static_cast<float>(cellW), 0.25f, 1.0f);
+        } else {
+            info.advanceRatio = 0.35f; // space
+        }
+        fontGlyphs_[idx] = info;
+    }
+
+    fontSrv_ = std::move(srv);
+    loadedFontName_ = tgaPath.filename().string();
+    return S_OK;
+}
+
+std::size_t HudD3D11Overlay::loadInterfaceFontsDirectory(const std::filesystem::path& fontsDir,
+                                                         std::vector<std::string>* errors) {
+    if (!device_ || !whiteSrv_) {
+        if (errors) errors->push_back("HudD3D11Overlay not initialized");
+        return 0u;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(fontsDir, ec) || !std::filesystem::is_directory(fontsDir, ec)) {
+        return 0u;
+    }
+
+    static constexpr const char* kPreferredFonts[] = {
+        "f_16.tga",
+        "f_12.tga",
+        "f_11.tga",
+        "f_8.tga",
+        "f_info_14.tga", // loaded last so it becomes the active default HUD font
+    };
+
+    std::size_t count = 0u;
+    for (const char* name : kPreferredFonts) {
+        const std::filesystem::path p = fontsDir / name;
+        if (!std::filesystem::is_regular_file(p, ec)) {
+            continue;
+        }
+        std::string err;
+        if (SUCCEEDED(loadFontTga(p, &err))) {
+            ++count;
+        } else if (errors && !err.empty()) {
+            errors->push_back(std::move(err));
+        }
+    }
+    loadedFontCount_ = count;
+    return count;
+}
+
+HRESULT HudD3D11Overlay::registerImageFile(std::string_view stemOrFilename,
+                                           const std::filesystem::path& imagePath,
+                                           const std::filesystem::path& alphaMaskPath,
+                                           const pp::StexTexture* alphaStex,
+                                           bool preserveHigherRes) {
+    if (!device_ || !whiteSrv_) {
+        return E_UNEXPECTED;
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(imagePath, ec)) {
+        return E_INVALIDARG;
+    }
+
+    const std::string ext = toLowerAscii(imagePath.extension().string());
+    DecodedRgbaImage img{};
+    std::string err;
+    const bool decoded = (ext == ".tga")
+                             ? decodeTgaRgba(imagePath, img, &err)
+                             : decodeImageFileWic(imagePath, img, &err);
+    if (!decoded || img.width == 0u || img.height == 0u) {
+        return E_FAIL;
+    }
+
+    // Clint's Topaz PNGs are 24bpp RGB without embedded alpha; pair with the
+    // authentic alpha mask (*_a.jpg or embedded .stx alpha) at full resolution.
+    if (!img.hasVariableAlpha) {
+        bool appliedAlpha = false;
+        if (!alphaMaskPath.empty() && std::filesystem::is_regular_file(alphaMaskPath, ec)) {
+            DecodedRgbaImage mask{};
+            std::string maskErr;
+            const std::string mext = toLowerAscii(alphaMaskPath.extension().string());
+            const bool maskOk = (mext == ".tga")
+                                    ? decodeTgaRgba(alphaMaskPath, mask, &maskErr)
+                                    : decodeImageFileWic(alphaMaskPath, mask, &maskErr);
+            if (maskOk) {
+                applyAlphaFromMask(img, mask, false);
+                appliedAlpha = true;
+            }
+        }
+        if (!appliedAlpha && alphaStex != nullptr) {
+            DecodedRgbaImage stexMask{};
+            if (extractStexRgbaImage(*alphaStex, stexMask) && stexMask.hasVariableAlpha) {
+                applyAlphaFromMask(img, stexMask, true);
+            }
         }
     }
 
-    // 3. Radar stems -> translucent circular disc, ticks, faint sweep, round blips.
-    if (q.category == HudOverlayCategory::Radar) {
-        if (q.stem == "tsu") {
-            inOutMode = d3d11::BlendMode::Standard;
-            inOutColor = {1.0f, 1.0f, 1.0f, 0.92f};
-            return radarDiscFallbackSrv_ ? radarDiscFallbackSrv_.get() : whiteSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> srv;
+    const HRESULT hr = createRgbaTextureSrv(device_, img.width, img.height, img.pixels, srv);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    return storeTextureEntry(stemOrFilename, img.width, img.height, std::move(srv), preserveHigherRes);
+}
+
+std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path& homeDir,
+                                                    const std::filesystem::path& uprezEmbeddedDir,
+                                                    const std::filesystem::path& stxDir,
+                                                    std::vector<std::string>* errors) {
+    if (!device_ || !whiteSrv_) {
+        if (errors) errors->push_back("HudD3D11Overlay not initialized");
+        return 0u;
+    }
+
+    std::size_t loaded = 0u;
+    std::error_code ec;
+
+    // 1. Authentic Interface\fonts\*.tga bitmap fonts.
+    if (!homeDir.empty()) {
+        const std::filesystem::path fontsDir = homeDir / "2d art" / "Interface" / "fonts";
+        loadInterfaceFontsDirectory(fontsDir, errors);
+    }
+
+    // 2. Index .stx files by normalized stem so Topaz RGB PNGs can borrow authentic alpha.
+    std::unordered_map<std::string, std::filesystem::path> stxIndex;
+    auto indexStxDir = [&](const std::filesystem::path& dir) {
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec)) {
+            return;
         }
-        if (q.stem == "tsu_map") {
-            inOutMode = d3d11::BlendMode::Standard;
-            inOutColor = {0.0f, 0.0f, 0.0f, 0.0f};
-            return transparentSrv_ ? transparentSrv_.get() : whiteSrv_;
+        for (const auto& entry : std::filesystem::directory_iterator(
+                 dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec) || ec) continue;
+            if (toLowerAscii(entry.path().extension().string()) == ".stx") {
+                const std::string key = HudSpriteCatalog::normalizeStxStem(entry.path().filename().string());
+                if (!key.empty()) {
+                    stxIndex.emplace(key, entry.path());
+                }
+            }
         }
-        if (q.stem == "tsu_compass") {
-            inOutMode = d3d11::BlendMode::Standard;
-            inOutColor = {1.0f, 1.0f, 1.0f, 0.85f};
-            return radarCompassFallbackSrv_ ? radarCompassFallbackSrv_.get() : whiteSrv_;
+    };
+
+    const std::filesystem::path crosshairDir = homeDir.empty() ? std::filesystem::path{} : (homeDir / "models" / "weapons" / "crosshair");
+    const std::filesystem::path equipmentDir = homeDir.empty() ? std::filesystem::path{} : (homeDir / "models" / "equipment");
+    indexStxDir(crosshairDir);
+    indexStxDir(equipmentDir);
+    indexStxDir(stxDir);
+
+    // 3. Clint's Topaz uprez PNGs at FULL resolution (take precedence over .stx and .jpg).
+    auto loadUprezSubdir = [&](const std::filesystem::path& uprezSubdir,
+                               const std::filesystem::path& maskDir) {
+        if (uprezSubdir.empty() || !std::filesystem::is_directory(uprezSubdir, ec)) {
+            return;
         }
-        if (q.stem == "tsu_beam") {
-            inOutMode = d3d11::BlendMode::Additive;
-            inOutColor = {1.0f, 1.0f, 1.0f, 0.70f};
-            return radarSweepFallbackSrv_ ? radarSweepFallbackSrv_.get() : whiteSrv_;
+        for (const auto& entry : std::filesystem::directory_iterator(
+                 uprezSubdir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec) || ec) continue;
+            if (toLowerAscii(entry.path().extension().string()) != ".png") continue;
+            const std::string stem = HudSpriteCatalog::normalizeStxStem(entry.path().filename().string());
+            if (stem.empty()) continue;
+
+            std::filesystem::path maskPath;
+            const std::string maskName = lookupAlphaMaskFilename(stem);
+            if (!maskName.empty() && !maskDir.empty()) {
+                const std::filesystem::path candidate = maskDir / maskName;
+                if (std::filesystem::is_regular_file(candidate, ec)) {
+                    maskPath = candidate;
+                }
+            }
+
+            std::unique_ptr<pp::StexTexture> stexAlpha;
+            if (maskPath.empty()) {
+                const auto sit = stxIndex.find(stem);
+                if (sit != stxIndex.end()) {
+                    try {
+                        pp::Reader reader(sit->second);
+                        stexAlpha = std::make_unique<pp::StexTexture>(reader);
+                    } catch (...) {
+                    }
+                }
+            }
+
+            const HRESULT hr = registerImageFile(stem, entry.path(), maskPath, stexAlpha.get(), true);
+            if (hr == S_OK) {
+                ++loaded;
+            }
         }
-        if (q.stem.find("blip") != std::string::npos) {
-            inOutMode = d3d11::BlendMode::Standard;
-            return dotFallbackSrv_ ? dotFallbackSrv_.get() : whiteSrv_;
+    };
+
+    if (!uprezEmbeddedDir.empty()) {
+        loadUprezSubdir(uprezEmbeddedDir / "models" / "weapons" / "crosshair", crosshairDir);
+        loadUprezSubdir(uprezEmbeddedDir / "models" / "equipment", equipmentDir);
+    }
+
+    // 4. Load remaining authentic .stx HUD/equipment textures (without overwriting higher-res PNGs).
+    for (const auto& kv : stxIndex) {
+        if (hasTexture(kv.first)) {
+            continue;
+        }
+        try {
+            pp::Reader reader(kv.second);
+            const pp::StexTexture tex(reader);
+            if (registerStexTexture(kv.first, tex) == S_OK) {
+                ++loaded;
+            }
+        } catch (const std::exception& ex) {
+            if (errors) {
+                errors->push_back("Failed to load STX " + kv.second.filename().string() + ": " + ex.what());
+            }
         }
     }
 
-    // 4. Health/stamina/ammo icons & bar gauges -> crisp silhouettes & bordered bars.
-    if (q.stem == "hud_icon_health") {
-        inOutMode = d3d11::BlendMode::Standard;
-        inOutColor = {0.35f, 0.90f, 0.45f, 0.95f};
-        return hudIconHealthFallbackSrv_ ? hudIconHealthFallbackSrv_.get() : whiteSrv_;
-    }
-    if (q.stem.find("hud_icon_") == 0u) {
-        inOutMode = d3d11::BlendMode::Standard;
-        inOutColor = {0.95f, 0.86f, 0.56f, 0.95f};
-        return hudIconAmmoFallbackSrv_ ? hudIconAmmoFallbackSrv_.get() : whiteSrv_;
-    }
-    if (q.stem.find("hud_bar_") == 0u) {
-        inOutMode = d3d11::BlendMode::Standard;
-        if (q.stem.find("empty") != std::string::npos ||
-            q.stem.find("unavailable") != std::string::npos) {
-            inOutColor = {1.0f, 1.0f, 1.0f, 0.92f};
-            return hudBarFrameFallbackSrv_ ? hudBarFrameFallbackSrv_.get() : whiteSrv_;
+    // 5. Authentic equipment/radar JPEGs (only if not already loaded at higher resolution).
+    static constexpr const char* kEquipmentImages[] = {
+        "tsu_blip_player.jpg",
+        "tsu_blip_dino.jpg",
+        "tsu_blip_goal.jpg",
+        "tsu_blip_item.jpg",
+        "tsu_compass.jpg",
+        "tsu_key.jpg",
+        "scope.jpg",
+        "binoculars.jpg",
+        "night_vision.jpg",
+        "thermal_optics.jpg",
+    };
+    if (!equipmentDir.empty() && std::filesystem::is_directory(equipmentDir, ec)) {
+        for (const char* name : kEquipmentImages) {
+            const std::string stem = HudSpriteCatalog::normalizeStxStem(name);
+            if (hasTexture(stem)) {
+                continue;
+            }
+            const std::filesystem::path p = equipmentDir / name;
+            if (std::filesystem::is_regular_file(p, ec)) {
+                if (registerImageFile(stem, p, {}, nullptr, true) == S_OK) {
+                    ++loaded;
+                }
+            }
         }
-        inOutColor = (q.stem.find("solid") != std::string::npos)
-                         ? HudOverlayColor{0.32f, 0.86f, 0.42f, 0.92f}
-                         : HudOverlayColor{0.92f, 0.76f, 0.28f, 0.92f};
-        return hudBarFillFallbackSrv_ ? hudBarFillFallbackSrv_.get() : whiteSrv_;
     }
 
-    // 5. Compass strip -> transparent background with crisp heading ticks.
-    if (q.stem == "hud_compass") {
-        inOutMode = d3d11::BlendMode::Standard;
-        inOutColor = {1.0f, 1.0f, 1.0f, 0.90f};
-        return hudCompassStripFallbackSrv_ ? hudCompassStripFallbackSrv_.get() : whiteSrv_;
-    }
-
-    return whiteSrv_;
+    return loaded;
 }
 
 void HudD3D11Overlay::shutdown() noexcept {
     textureCache_.clear();
-    binocOverlayFallbackSrv_.reset();
-    scopeOverlayFallbackSrv_.reset();
-    hudCompassStripFallbackSrv_.reset();
-    hudBarFillFallbackSrv_.reset();
-    hudBarFrameFallbackSrv_.reset();
-    hudIconAmmoFallbackSrv_.reset();
-    hudIconHealthFallbackSrv_.reset();
-    radarCompassFallbackSrv_.reset();
-    radarSweepFallbackSrv_.reset();
-    radarDiscFallbackSrv_.reset();
-    dotFallbackSrv_.reset();
-    reticleRingFallbackSrv_.reset();
-    reticleCrossFallbackSrv_.reset();
-    transparentSrv_.reset();
-    if (fontSrv_) {
-        fontSrv_->Release();
-        fontSrv_ = nullptr;
-    }
-    if (fontTexture_) {
-        fontTexture_->Release();
-        fontTexture_ = nullptr;
-    }
+    fontSrv_.reset();
+    loadedFontName_.clear();
+    loadedFontCount_ = 0u;
+    fontTexWidth_ = 0u;
+    fontTexHeight_ = 0u;
+    fontCellW_ = 0.0f;
+    fontCellH_ = 0.0f;
     if (whiteSrv_) {
         whiteSrv_->Release();
         whiteSrv_ = nullptr;
@@ -1095,8 +1086,7 @@ HRESULT HudD3D11Overlay::registerTexturePlan(std::string_view stemOrFilename,
     if (FAILED(hr)) {
         return hr;
     }
-    textureCache_[key] = std::move(srv);
-    return S_OK;
+    return storeTextureEntry(key, plan.width, plan.height, std::move(srv), true);
 }
 
 HRESULT HudD3D11Overlay::registerStexTexture(std::string_view stemOrFilename,
@@ -1158,9 +1148,9 @@ std::size_t HudD3D11Overlay::loadStexDirectory(const std::filesystem::path& stxD
             pp::Reader reader(file);
             const pp::StexTexture tex(reader);
             const HRESULT hr = registerStexTexture(file.filename().string(), tex);
-            if (SUCCEEDED(hr)) {
+            if (hr == S_OK) {
                 ++loaded;
-            } else if (errors) {
+            } else if (FAILED(hr) && errors) {
                 errors->push_back("Failed to upload STX texture: " + file.filename().string());
             }
         } catch (const std::exception& ex) {
@@ -1184,15 +1174,27 @@ bool HudD3D11Overlay::hasTexture(std::string_view stemOrFilename) const {
     return textureCache_.find(key) != textureCache_.end();
 }
 
+std::uint32_t HudD3D11Overlay::loadedTextureWidth(std::string_view stemOrFilename) const {
+    const std::string key = HudSpriteCatalog::normalizeStxStem(stemOrFilename);
+    const auto it = textureCache_.find(key);
+    return (it != textureCache_.end()) ? it->second.width : 0u;
+}
+
+std::uint32_t HudD3D11Overlay::loadedTextureHeight(std::string_view stemOrFilename) const {
+    const std::string key = HudSpriteCatalog::normalizeStxStem(stemOrFilename);
+    const auto it = textureCache_.find(key);
+    return (it != textureCache_.end()) ? it->second.height : 0u;
+}
+
 ID3D11ShaderResourceView* HudD3D11Overlay::resolveSrv(std::string_view stem,
                                                       bool& outTextured) const noexcept {
     outTextured = false;
     if (!stem.empty() && !textureCache_.empty()) {
         const std::string key = HudSpriteCatalog::normalizeStxStem(stem);
         const auto it = textureCache_.find(key);
-        if (it != textureCache_.end() && it->second) {
+        if (it != textureCache_.end() && it->second.srv) {
             outTextured = true;
-            return it->second.get();
+            return it->second.srv.get();
         }
     }
     return whiteSrv_;
@@ -1361,14 +1363,7 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
         ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
         const d3d11::BlendMode mode = toBlendMode(q.blendMode);
 
-        if (renderTextGlyphs_ && !isTextured && !q.label.empty() && fontSrv_ != nullptr) {
-            static constexpr float kCols = 16.0f;
-            static constexpr float kRows = 6.0f;
-            static constexpr float kCellW = 6.0f;
-            static constexpr float kCellH = 8.0f;
-            static constexpr float kTexW = kCols * kCellW;
-            static constexpr float kTexH = kRows * kCellH;
-
+        if (renderTextGlyphs_ && !isTextured && !q.label.empty() && fontSrv_) {
             // Split into lines on '\n' (ignoring '\r') so multi-line labels
             // such as callbox prompts wrap vertically inside the quad bounds.
             std::vector<std::string_view> lines;
@@ -1391,16 +1386,22 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
                 continue;
             }
 
-            const float stepX = (q.ndcMaxX - q.ndcMinX) / static_cast<float>(maxCols);
-            const float stepY = (q.ndcMaxY - q.ndcMinY) / static_cast<float>(lines.size());
+            const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
+            const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
+            const float pxToNdcX = 2.0f / vw;
+            const float pxToNdcY = 2.0f / vh;
 
-            // Subtle semi-transparent dark backdrop pill behind text so white labels
-            // (e.g. "WIND 0 DEG 0.0 MPH") stay readable over bright sky clouds.
+            // Preserve the authentic TGA glyph cell aspect ratio, sized to fit q.height / lines.size().
+            const float lineNdcH = (q.ndcMaxY - q.ndcMinY) / static_cast<float>(lines.size());
+            const float linePxH = lineNdcH / pxToNdcY;
+            const float cellPxW = (fontCellH_ > 0.0f)
+                                      ? (linePxH * (fontCellW_ / fontCellH_))
+                                      : (linePxH * 0.8f);
+            const float cellNdcW = cellPxW * pxToNdcX;
+
             if (textBackdrop_ && whiteSrv_ != nullptr) {
-                const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
-                const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
-                const float padX = 4.0f * (2.0f / vw);
-                const float padY = 2.0f * (2.0f / vh);
+                const float padX = 4.0f * pxToNdcX;
+                const float padY = 2.0f * pxToNdcY;
                 const float bgMinX = std::max(-1.0f, q.ndcMinX - padX);
                 const float bgMaxX = std::min(1.0f, q.ndcMaxX + padX);
                 const float bgMinY = std::max(-1.0f, q.ndcMinY - padY);
@@ -1414,67 +1415,47 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
                 }
             }
 
-            // Optional 1px dark drop shadow pass batched on fontSrv_.
-            if (textDropShadow_) {
-                const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
-                const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
-                const float shDx = 2.0f / vw;
-                const float shDy = 2.0f / vh;
-                const HudOverlayColor shColor{0.02f, 0.03f, 0.02f, 0.90f * q.color.a};
+            auto emitStringPass = [&](float offsetX, float offsetY, const HudOverlayColor& col, bool countGlyphs) -> HRESULT {
                 for (std::size_t row = 0u; row < lines.size(); ++row) {
                     const std::string_view line = lines[row];
-                    const float rowMaxY = q.ndcMaxY - stepY * static_cast<float>(row);
-                    const float rowMinY = rowMaxY - stepY;
-                    for (std::size_t col = 0u; col < line.size(); ++col) {
-                        const unsigned char ch = static_cast<unsigned char>(line[col]);
-                        if (ch <= 32u || ch > 126u) {
+                    const float rowMaxY = q.ndcMaxY - lineNdcH * static_cast<float>(row) + offsetY;
+                    const float rowMinY = rowMaxY - lineNdcH;
+                    float curX = q.ndcMinX + offsetX;
+                    for (std::size_t colIdx = 0u; colIdx < line.size(); ++colIdx) {
+                        const unsigned char ch = static_cast<unsigned char>(line[colIdx]);
+                        if (ch < 32u || ch > 127u) {
                             continue;
                         }
-                        const std::uint32_t glyphIdx = static_cast<std::uint32_t>(ch - 32u);
-                        const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
-                        const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
-                        const float u0 = gx / kTexW;
-                        const float v0 = gy / kTexH;
-                        const float u1 = (gx + 5.0f) / kTexW;
-                        const float v1 = (gy + 7.0f) / kTexH;
-                        const float gMinX = q.ndcMinX + stepX * static_cast<float>(col);
-                        const float gMaxX = gMinX + stepX * (5.0f / 6.0f);
-                        const HRESULT shHr = pushQuad(fontSrv_, mode,
-                                                      gMinX + shDx, rowMinY - shDy,
-                                                      gMaxX + shDx, rowMaxY - shDy,
-                                                      u0, v0, u1, v1, shColor, true);
-                        if (FAILED(shHr)) {
-                            return shHr;
+                        const AuthenticGlyphInfo& g = fontGlyphs_[ch - 32u];
+                        const float advW = cellNdcW * g.advanceRatio;
+                        if (ch > 32u && g.hasInk) {
+                            const HRESULT hr = pushQuad(fontSrv_.get(), mode,
+                                                        curX, rowMinY, curX + advW, rowMaxY,
+                                                        g.u0, g.v0, g.u1, g.v1, col, true);
+                            if (FAILED(hr)) {
+                                return hr;
+                            }
+                            if (countGlyphs) {
+                                ++lastTextGlyphQuadCount_;
+                            }
                         }
+                        curX += advW;
                     }
+                }
+                return S_OK;
+            };
+
+            if (textDropShadow_) {
+                const HudOverlayColor shColor{0.02f, 0.03f, 0.02f, 0.85f * q.color.a};
+                const HRESULT shHr = emitStringPass(1.5f * pxToNdcX * 0.5f, -1.5f * pxToNdcY * 0.5f, shColor, false);
+                if (FAILED(shHr)) {
+                    return shHr;
                 }
             }
 
-            for (std::size_t row = 0u; row < lines.size(); ++row) {
-                const std::string_view line = lines[row];
-                const float rowMaxY = q.ndcMaxY - stepY * static_cast<float>(row);
-                const float rowMinY = rowMaxY - stepY;
-                for (std::size_t col = 0u; col < line.size(); ++col) {
-                    const unsigned char ch = static_cast<unsigned char>(line[col]);
-                    if (ch <= 32u || ch > 126u) {
-                        continue;
-                    }
-                    const std::uint32_t glyphIdx = static_cast<std::uint32_t>(ch - 32u);
-                    const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
-                    const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
-                    const float u0 = gx / kTexW;
-                    const float v0 = gy / kTexH;
-                    const float u1 = (gx + 5.0f) / kTexW;
-                    const float v1 = (gy + 7.0f) / kTexH;
-                    const float gMinX = q.ndcMinX + stepX * static_cast<float>(col);
-                    const float gMaxX = gMinX + stepX * (5.0f / 6.0f);
-                    const HRESULT hr = pushQuad(fontSrv_, mode, gMinX, rowMinY, gMaxX, rowMaxY,
-                                                u0, v0, u1, v1, q.color, true);
-                    if (FAILED(hr)) {
-                        return hr;
-                    }
-                    ++lastTextGlyphQuadCount_;
-                }
+            const HRESULT fgHr = emitStringPass(0.0f, 0.0f, q.color, true);
+            if (FAILED(fgHr)) {
+                return fgHr;
             }
             continue;
         }
@@ -1486,18 +1467,20 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
             continue;
         }
 
-        HudOverlayColor drawColor = isTextured ? q.spriteTint : q.color;
-        d3d11::BlendMode drawMode = mode;
-        float u0 = q.uvMinX;
-        float v0 = q.uvMinY;
-        float u1 = q.uvMaxX;
-        float v1 = q.uvMaxY;
-        ID3D11ShaderResourceView* drawSrv = srv;
-        if (!isTextured) {
-            drawSrv = resolveFallbackSrv(q, drawMode, drawColor, u0, v0, u1, v1);
+        // Authentic UI rule: never synthesize fake circles, vector bars, or white
+        // placeholder squares for missing HUD sprites. Allow untextured solid
+        // color washes only for full-screen HurtFlash / NightVision tints.
+        const bool isScreenTintWash =
+            (q.category == HudOverlayCategory::HurtFlash ||
+             q.category == HudOverlayCategory::NightVision);
+        if (!isTextured && !isScreenTintWash) {
+            ++lastSkippedQuadCount_;
+            continue;
         }
-        const HRESULT hr = pushQuad(drawSrv, drawMode, q.ndcMinX, q.ndcMinY, q.ndcMaxX, q.ndcMaxY,
-                                    u0, v0, u1, v1, drawColor, isTextured);
+
+        const HudOverlayColor drawColor = isTextured ? q.spriteTint : q.color;
+        const HRESULT hr = pushQuad(srv, mode, q.ndcMinX, q.ndcMinY, q.ndcMaxX, q.ndcMaxY,
+                                    q.uvMinX, q.uvMinY, q.uvMaxX, q.uvMaxY, drawColor, isTextured);
         if (FAILED(hr)) {
             return hr;
         }

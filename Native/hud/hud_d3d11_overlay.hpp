@@ -141,12 +141,41 @@ public:
 
     // Load and upload .stx textures from a flat directory into the SRV cache.
     // Returns the number of textures successfully uploaded.
+    // Existing higher-resolution textures (e.g. Clint's Topaz uprez PNGs) are preserved.
     std::size_t loadStexDirectory(const std::filesystem::path& stxDir,
                                   std::vector<std::string>* errors = nullptr);
+
+    // Load an authentic original Primal Prey bitmap font TGA from Interface\fonts\
+    // (8x12 ASCII 32..127 grid with bottom-left or top-left origin).
+    HRESULT loadFontTga(const std::filesystem::path& tgaPath,
+                        std::string* error = nullptr);
+
+    // Load authentic bitmap fonts from Home\2d art\Interface\fonts\ (prefers
+    // f_info_14.tga as primary HUD font; also records f_16/f_12/f_11/f_8).
+    std::size_t loadInterfaceFontsDirectory(const std::filesystem::path& fontsDir,
+                                            std::vector<std::string>* errors = nullptr);
+
+    // Load an external image file (PNG/JPG/BMP via WIC) at full native resolution.
+    // When the image has no embedded alpha (e.g. Topaz 24bpp RGB PNGs), alpha is
+    // sourced from alphaMaskPath (grayscale image) or alphaStex when provided.
+    HRESULT registerImageFile(std::string_view stemOrFilename,
+                              const std::filesystem::path& imagePath,
+                              const std::filesystem::path& alphaMaskPath = {},
+                              const pp::StexTexture* alphaStex = nullptr,
+                              bool preserveHigherRes = true);
+
+    // Load authentic HUD fonts and sprites, preferring Clint's Topaz uprez PNGs
+    // in uprezEmbeddedDir at full resolution over sibling .jpg / embedded .stx.
+    std::size_t loadAuthenticHudAssets(const std::filesystem::path& homeDir,
+                                       const std::filesystem::path& uprezEmbeddedDir = {},
+                                       const std::filesystem::path& stxDir = {},
+                                       std::vector<std::string>* errors = nullptr);
 
     void clearTextureCache() noexcept;
     bool hasTexture(std::string_view stemOrFilename) const;
     std::size_t loadedTextureCount() const noexcept { return textureCache_.size(); }
+    std::uint32_t loadedTextureWidth(std::string_view stemOrFilename) const;
+    std::uint32_t loadedTextureHeight(std::string_view stemOrFilename) const;
 
     HRESULT draw(d3d11::D3D11Renderer& renderer,
                  const d3d11::OffscreenPassTarget& target,
@@ -174,16 +203,16 @@ public:
     void setSkipUntexturedTextQuads(bool skip) noexcept { skipUntexturedTextQuads_ = skip; }
     bool skipUntexturedTextQuads() const noexcept { return skipUntexturedTextQuads_; }
 
-    // When true, untextured quads carrying a non-empty label are rendered as
-    // crisp textured ASCII glyphs from the built-in 5x7 bitmap font atlas SRV.
-    // Takes precedence over setSkipUntexturedTextQuads(true) for labelled quads.
+    // When true, labelled HUD quads are rendered using the loaded authentic
+    // original Primal Prey bitmap font TGA from Interface\fonts\.
     void setRenderTextGlyphs(bool enable) noexcept { renderTextGlyphs_ = enable; }
     bool renderTextGlyphs() const noexcept { return renderTextGlyphs_; }
-    bool hasFontAtlas() const noexcept { return fontSrv_ != nullptr; }
+    bool hasFontAtlas() const noexcept { return fontSrv_.get() != nullptr; }
+    const std::string& loadedFontName() const noexcept { return loadedFontName_; }
+    std::size_t loadedFontCount() const noexcept { return loadedFontCount_; }
 
-    // Draw a subtle dark drop-shadow and semi-transparent dark backdrop pill
-    // behind HUD text labels so white text (e.g. wind readout) stays readable
-    // against bright sky clouds. Both default to true.
+    // Optional subtle drop-shadow for readability over bright sky. Dark backing
+    // pills are disabled by default per authentic UI rules.
     void setTextDropShadow(bool enable) noexcept { textDropShadow_ = enable; }
     bool textDropShadow() const noexcept { return textDropShadow_; }
     void setTextBackdrop(bool enable) noexcept { textBackdrop_ = enable; }
@@ -196,50 +225,53 @@ public:
     std::size_t lastDrawCallCount() const noexcept { return lastDrawCallCount_; }
 
 private:
+    struct AuthenticGlyphInfo {
+        float u0 = 0.0f;
+        float v0 = 0.0f;
+        float u1 = 1.0f;
+        float v1 = 1.0f;
+        float advanceRatio = 0.6f; // fraction of glyph cell width
+        bool hasInk = false;
+    };
+
+    struct TextureEntry {
+        d3d11::ComRef<ID3D11ShaderResourceView> srv;
+        std::uint32_t width = 0u;
+        std::uint32_t height = 0u;
+    };
+
     template <typename Submitter>
     HRESULT drawImpl(Submitter& submitter,
                      const d3d11::OffscreenPassTarget& target,
                      const HudOverlayDrawList& drawList);
     ID3D11ShaderResourceView* resolveSrv(std::string_view stem, bool& outTextured) const noexcept;
-    HRESULT createBitmapFontAtlas(ID3D11Device* device);
-    HRESULT createFallbackSprites(ID3D11Device* device);
     HRESULT createRgbaTextureSrv(ID3D11Device* device,
                                std::uint32_t width,
                                std::uint32_t height,
                                const std::vector<std::uint32_t>& rgbaPixels,
                                d3d11::ComRef<ID3D11ShaderResourceView>& outSrv);
-    ID3D11ShaderResourceView* resolveFallbackSrv(const HudOverlayQuad& q,
-                                                 d3d11::BlendMode& inOutMode,
-                                                 HudOverlayColor& inOutColor,
-                                                 float& inOutU0,
-                                                 float& inOutV0,
-                                                 float& inOutU1,
-                                                 float& inOutV1) const noexcept;
+    HRESULT storeTextureEntry(std::string_view stemOrFilename,
+                              std::uint32_t width,
+                              std::uint32_t height,
+                              d3d11::ComRef<ID3D11ShaderResourceView> srv,
+                              bool preserveHigherRes);
 
     ID3D11Device* device_ = nullptr; // non-owning; valid between initialize() and shutdown()
     ID3D11Texture2D* whiteTexture_ = nullptr;
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
-    ID3D11Texture2D* fontTexture_ = nullptr;
-    ID3D11ShaderResourceView* fontSrv_ = nullptr;
-    d3d11::ComRef<ID3D11ShaderResourceView> transparentSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> reticleCrossFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> reticleRingFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> dotFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> radarDiscFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> radarSweepFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> radarCompassFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> hudIconHealthFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> hudIconAmmoFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> hudBarFrameFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> hudBarFillFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> hudCompassStripFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> scopeOverlayFallbackSrv_;
-    d3d11::ComRef<ID3D11ShaderResourceView> binocOverlayFallbackSrv_;
-    std::unordered_map<std::string, d3d11::ComRef<ID3D11ShaderResourceView>> textureCache_;
+    d3d11::ComRef<ID3D11ShaderResourceView> fontSrv_;
+    std::string loadedFontName_;
+    std::size_t loadedFontCount_ = 0u;
+    std::uint32_t fontTexWidth_ = 0u;
+    std::uint32_t fontTexHeight_ = 0u;
+    float fontCellW_ = 0.0f;
+    float fontCellH_ = 0.0f;
+    AuthenticGlyphInfo fontGlyphs_[96]{};
+    std::unordered_map<std::string, TextureEntry> textureCache_;
     bool skipUntexturedTextQuads_ = false;
     bool renderTextGlyphs_ = false;
     bool textDropShadow_ = true;
-    bool textBackdrop_ = true;
+    bool textBackdrop_ = false;
     std::size_t lastSubmittedQuadCount_ = 0u;
     std::size_t lastTexturedQuadCount_ = 0u;
     std::size_t lastSkippedQuadCount_ = 0u;

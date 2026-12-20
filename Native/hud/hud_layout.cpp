@@ -90,9 +90,9 @@ CrosshairBlendMode parseCrosshairBlendMode(const pp::sss::Document& doc) {
 const char* reticleSpriteStem(ReticleMode mode, ReticleColor color) noexcept {
     switch (mode) {
     case ReticleMode::Indicator:
-        return "crosshair_indicator";
+        return (color == ReticleColor::Red) ? "crosshair_red" : "crosshair_green";
     case ReticleMode::Scope:
-        return "crosshair_reticle_cross";
+        return "scope";
     case ReticleMode::Binoculars:
         return "binoculars";
     case ReticleMode::Default:
@@ -100,10 +100,10 @@ const char* reticleSpriteStem(ReticleMode mode, ReticleColor color) noexcept {
         break;
     }
     switch (color) {
-    case ReticleColor::Green: return "crosshair_reticle_green";
-    case ReticleColor::Red:   return "crosshair_reticle_red";
+    case ReticleColor::Red:     return "crosshair_red";
+    case ReticleColor::Green:
     case ReticleColor::Neutral:
-    default:                  return "crosshair_reticle_cross";
+    default:                    return "crosshair_green";
     }
 }
 
@@ -203,7 +203,7 @@ ReticleLayout computeReticleLayout(float viewportW,
         const float ringSizeF = clampToFloat(ringSize);
         HudSpriteCommand ring;
         ring.id = "reticle_indicator_ring";
-        ring.textureStem = "crosshair_indicator_ring";
+        ring.textureStem = (color == ReticleColor::Red) ? "crosshair_red" : "crosshair_green";
         ring.rect = {clampToFloat(cx - ringSize * 0.5), clampToFloat(cy - ringSize * 0.5), ringSizeF, ringSizeF};
         ring.tint = tint;
         ring.blend = CrosshairBlendMode::Additive;
@@ -211,13 +211,13 @@ ReticleLayout computeReticleLayout(float viewportW,
         layout.sprites.push_back(std::move(ring));
     }
 
-    // Center dot for aiming precision.
+    // Center dot for aiming precision using authentic Home/Topaz crosshair stems.
     const double dotSize = 4.0;
     HudSpriteCommand dot;
     dot.id = "reticle_dot";
     dot.textureStem = (color == ReticleColor::Red)
-                          ? "crosshair_reticle_red"
-                          : "crosshair_reticle_green";
+                          ? "crosshair_red"
+                          : "crosshair_green";
     dot.rect = {clampToFloat(cx - dotSize * 0.5), clampToFloat(cy - dotSize * 0.5),
                 static_cast<float>(dotSize), static_cast<float>(dotSize)};
     dot.tint = tint;
@@ -523,27 +523,25 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
                          ? static_cast<double>(margin)
                          : 0.0;
 
-    // Exact pixel dimensions are provisional until screens.scr is parsed.
-    const double weaponW = std::min(220.0, w * 0.28); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const double weaponH = 72.0;                      // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudWeapon = {clampToFloat(w - m - weaponW),
-                         clampToFloat(h - m - weaponH),
-                         clampToFloat(weaponW),
-                         clampToFloat(weaponH)};
+    // Exact screens.scr group positions (yb = viewport height):
+    //   hudweapon:  0, yb-80, 200, yb-60
+    //   hudcallbox: 0, yb-80, 200, yb-60 (shares slot with hudweapon)
+    //   hudtime:    0, yb-50, 200, yb-25
+    const double slotW = std::min(200.0, w);
+    anchors.hudWeapon = {0.0f,
+                         clampToFloat(std::max(0.0, h - 80.0)),
+                         clampToFloat(slotW),
+                         clampToFloat(std::min(20.0, h))};
 
-    const double callboxW = std::min(220.0, w * 0.30); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const double callboxH = 44.0;                      // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudCallbox = {clampToFloat(w - m - callboxW),
-                          clampToFloat(m),
-                          clampToFloat(callboxW),
-                          clampToFloat(callboxH)};
+    anchors.hudCallbox = {0.0f,
+                          clampToFloat(std::max(0.0, h - 80.0)),
+                          clampToFloat(slotW),
+                          clampToFloat(std::min(20.0, h))};
 
-    const double timeW = 96.0; // PLACEHOLDER: pending PrimalPrey.exe parity
-    const double timeH = 24.0; // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudTime = {clampToFloat(w * 0.5 - timeW * 0.5),
-                       clampToFloat(h - m - timeH),
-                       clampToFloat(timeW),
-                       clampToFloat(timeH)};
+    anchors.hudTime = {0.0f,
+                       clampToFloat(std::max(0.0, h - 50.0)),
+                       clampToFloat(slotW),
+                       clampToFloat(std::min(25.0, h))};
 
     // screens.scr:hiresbinoc (0x005F16B8) vs screens.scr:lowresbinoc (0x005F16E4)
     anchors.binocHighRes = (w >= 800.0); // PLACEHOLDER: pending PrimalPrey.exe parity
@@ -679,9 +677,13 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         }
     }
 
-    // Bottom-left vitals: health & stamina bars.
+    // Bottom-left vitals: health & stamina bars stacked cleanly above the
+    // screens.scr hudcallbox / hudweapon / hudtime slots (yb-80 and yb-50).
     const float barW = 140.0f;
     const float barH = 14.0f;
+    const float vitalsBottomY = std::max(barH * 2.0f + 4.0f, layout.anchors.hudCallbox.y - 8.0f);
+    const float healthY = vitalsBottomY - barH * 2.0f - 4.0f;
+    const float staminaY = vitalsBottomY - barH;
     const float healthFrac =
         (std::isfinite(snapshot.vitals.maxHealth) && snapshot.vitals.maxHealth > 0.0f)
             ? clampf(snapshot.vitals.health / snapshot.vitals.maxHealth, 0.0f, 1.0f)
@@ -694,22 +696,21 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
     healthIcon.textureStem = "hud_icon_health";
-    healthIcon.rect = {margin, h - margin - barH * 2.0f - 8.0f, barH, barH};
+    healthIcon.rect = {margin, healthY, barH, barH};
     healthIcon.layer = 3;
     layout.sprites.push_back(std::move(healthIcon));
 
     HudSpriteCommand healthBg;
     healthBg.id = "hud_health_bar_bg";
     healthBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
-    healthBg.rect = {margin + barH + 6.0f, h - margin - barH * 2.0f - 8.0f, barW, barH};
+    healthBg.rect = {margin + barH + 6.0f, healthY, barW, barH};
     healthBg.layer = 2;
     layout.sprites.push_back(std::move(healthBg));
 
     HudSpriteCommand healthFill;
     healthFill.id = "hud_health_bar_fill";
     healthFill.textureStem = hudBarSpriteStem(HudBarState::Full, true);
-    healthFill.rect = {margin + barH + 6.0f, h - margin - barH * 2.0f - 8.0f,
-                       barW * healthFrac, barH};
+    healthFill.rect = {margin + barH + 6.0f, healthY, barW * healthFrac, barH};
     healthFill.fillFraction = healthFrac;
     healthFill.tint = {220, 64, 64, 255};
     healthFill.layer = 3;
@@ -718,7 +719,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     HudSpriteCommand staminaBg;
     staminaBg.id = "hud_stamina_bar_bg";
     staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
-    staminaBg.rect = {margin + barH + 6.0f, h - margin - barH, barW, barH};
+    staminaBg.rect = {margin + barH + 6.0f, staminaY, barW, barH};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 
@@ -726,7 +727,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     staminaFill.id = "hud_stamina_bar_fill";
     staminaFill.textureStem = hudBarSpriteStem(
         snapshot.vitals.coverScentActive ? HudBarState::Full : HudBarState::Unavailable, false);
-    staminaFill.rect = {margin + barH + 6.0f, h - margin - barH, barW * staminaFrac, barH};
+    staminaFill.rect = {margin + barH + 6.0f, staminaY, barW * staminaFrac, barH};
     staminaFill.fillFraction = staminaFrac;
     staminaFill.tint = {96, 200, 255, 255};
     staminaFill.layer = 3;
@@ -737,7 +738,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         HudSpriteCommand scent;
         scent.id = "hud_cover_scent";
         scent.textureStem = "cover_scent";
-        scent.rect = {margin, h - margin - barH * 3.0f - 20.0f, 24.0f, 24.0f};
+        scent.rect = {margin, std::max(0.0f, healthY - 28.0f), 24.0f, 24.0f};
         scent.fillFraction = clampf(snapshot.vitals.coverScentRemaining, 0.0f, 1.0f);
         scent.layer = 3;
         layout.sprites.push_back(std::move(scent));
@@ -939,7 +940,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         areaText.text = abuf;
         const float aw = config.font.measureTextWidth(areaText.text);
         areaText.x = clampToFloat((static_cast<double>(w) - static_cast<double>(aw)) * 0.5);
-        areaText.y = clampToFloat(static_cast<double>(layout.anchors.hudTime.y) - static_cast<double>(safeLineSpacing) - 6.0);
+        // Keep area limits in the bottom margin strictly below screens.scr hudtime
+        // (yb-50..yb-25) so it never collides with hudcallbox (0..200, yb-80..yb-60)
+        // or the bottom-left vitals stack on 640x480 / 1024x768 viewports.
+        const double belowTimeY = std::max(
+            static_cast<double>(layout.anchors.hudTime.bottom()) + 4.0,
+            static_cast<double>(h) - static_cast<double>(safeLineSpacing) - 4.0);
+        const double maxVisibleY = std::max(
+            0.0,
+            static_cast<double>(h) - static_cast<double>(safeGlyphHeight) - 2.0);
+        areaText.y = clampToFloat(std::min(belowTimeY, maxVisibleY));
         areaText.color = {240, 220, 140, 255};
         layout.texts.push_back(std::move(areaText));
     }

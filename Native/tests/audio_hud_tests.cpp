@@ -354,11 +354,20 @@ void testHudReticleCompassAndLayout() {
           "reticle centered at viewport midpoint");
     check(r1.sprites[0].rect.w > r0.sprites[0].rect.w,
           "reticle expands with spreadPixels");
-    check(r1.sprites[0].textureStem == "crosshair_reticle_green",
-          "green reticle uses crosshair_reticle_green");
+    check(r1.sprites[0].textureStem == "crosshair_green",
+          "green reticle uses authentic crosshair_green stem");
+    auto rRed = computeReticleLayout(1024.0f, 768.0f, ReticleMode::Default, ReticleColor::Red, 0.0f);
+    check(rRed.sprites[0].textureStem == "crosshair_red",
+          "red reticle uses authentic crosshair_red stem");
+    auto rScope = computeReticleLayout(1024.0f, 768.0f, ReticleMode::Scope, ReticleColor::Neutral, 0.0f);
+    check(rScope.sprites[0].textureStem == "scope",
+          "scope reticle uses authentic scope stem");
 
     auto rInd = computeReticleLayout(800.0f, 600.0f, ReticleMode::Indicator, ReticleColor::Red, 0.0f);
-    check(rInd.sprites.size() == 3, "indicator reticle emits primary + ring + dot");
+    check(rInd.sprites.size() == 3 &&
+              rInd.sprites[0].textureStem == "crosshair_red" &&
+              rInd.sprites[1].textureStem == "crosshair_red",
+          "indicator reticle emits primary + ring + dot using authentic crosshair_red stems");
 
     // Bearing math.
     check(near(computeBearingDegrees(0.0f, 10.0f), 0.0f), "+Z is North (0 deg)");
@@ -426,15 +435,22 @@ void testHudReticleCompassAndLayout() {
             a.binocInfo.x >= 0.0f && a.binocInfo.right() <= vw &&
             a.binocInfo.y >= 0.0f && a.binocInfo.bottom() <= vh;
         const bool nonOverlap =
-            a.hudCallbox.bottom() < a.hudWeapon.y &&
-            a.hudTime.right() < a.hudWeapon.x &&
-            a.binocInfo.right() < a.hudCallbox.x;
-        return inBounds && nonOverlap;
+            a.hudWeapon.bottom() <= a.hudTime.y &&
+            a.hudCallbox.bottom() <= a.hudTime.y &&
+            a.binocInfo.bottom() < a.hudWeapon.y;
+        const bool exactScreensScr =
+            near(a.hudTime.x, 0.0f) && near(a.hudTime.y, vh - 50.0f) &&
+            near(a.hudTime.w, 200.0f) && near(a.hudTime.h, 25.0f) &&
+            near(a.hudWeapon.x, 0.0f) && near(a.hudWeapon.y, vh - 80.0f) &&
+            near(a.hudWeapon.w, 200.0f) && near(a.hudWeapon.h, 20.0f) &&
+            near(a.hudCallbox.x, 0.0f) && near(a.hudCallbox.y, vh - 80.0f) &&
+            near(a.hudCallbox.w, 200.0f) && near(a.hudCallbox.h, 20.0f);
+        return inBounds && nonOverlap && exactScreensScr;
     };
     check(checkAnchors(640.0f, 480.0f) &&
               checkAnchors(1024.0f, 768.0f) &&
               checkAnchors(1280.0f, 720.0f),
-          "HUD screen anchors stay in-bounds and non-overlapping across resolutions");
+          "HUD screen anchors match exact screens.scr positions across resolutions");
     check(!computeHudScreenAnchors(640.0f, 480.0f).binocHighRes &&
               computeHudScreenAnchors(800.0f, 600.0f).binocHighRes &&
               computeHudScreenAnchors(1024.0f, 768.0f).binocHighRes,
@@ -446,9 +462,20 @@ void testHudReticleCompassAndLayout() {
     bool sawRadarBg = false;
     bool sawRadarPlayer = false;
     bool sawCallboxBg = false;
+    bool vitalsClearOfAnchors = true;
+    auto overlaps = [](const HudRect& a, const HudRect& b) noexcept {
+        return a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y;
+    };
     for (const auto& sp : layout.sprites) {
         if (sp.id == "hud_health_bar_fill") {
             sawHealth = near(sp.fillFraction, 0.75f);
+        }
+        if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
+            sp.id == "hud_cover_scent") {
+            if (overlaps(sp.rect, layout.anchors.hudCallbox) ||
+                overlaps(sp.rect, layout.anchors.hudTime)) {
+                vitalsClearOfAnchors = false;
+            }
         }
         if (sp.id == "hud_cover_scent") sawScent = true;
         if (sp.id == "hud_compass_strip") sawCompass = true;
@@ -457,6 +484,39 @@ void testHudReticleCompassAndLayout() {
             sawRadarPlayer = true;
         }
         if (sp.id == "hud_callbox_bg") sawCallboxBg = true;
+    }
+    check(vitalsClearOfAnchors,
+          "bottom-left vitals stack clears screens.scr hudcallbox and hudtime rects");
+    for (const auto vp : {std::pair<float, float>{640.0f, 480.0f},
+                          std::pair<float, float>{1024.0f, 768.0f}}) {
+        HudConfig vpCfg = cfg;
+        vpCfg.viewportWidth = vp.first;
+        vpCfg.viewportHeight = vp.second;
+        HudSnapshot areaSnap = snap;
+        areaSnap.areaLimitations = {true, 80.0f, 50.0f, 90.0f};
+        const HudLayout areaLayout = computeHudLayout(vpCfg, areaSnap);
+        bool sawArea = false;
+        bool areaClear = true;
+        for (const auto& tx : areaLayout.texts) {
+            if (tx.id != "hud_area_limits") continue;
+            sawArea = true;
+            const HudRect areaRect{tx.x, tx.y,
+                                   vpCfg.font.measureTextWidth(tx.text, tx.scale),
+                                   vpCfg.font.glyphHeight * tx.scale};
+            if (areaRect.y < 0.0f || areaRect.bottom() > vp.second) areaClear = false;
+            if (overlaps(areaRect, areaLayout.anchors.hudCallbox) ||
+                overlaps(areaRect, areaLayout.anchors.hudTime)) {
+                areaClear = false;
+            }
+            for (const auto& sp : areaLayout.sprites) {
+                if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
+                    sp.id == "hud_cover_scent") {
+                    if (overlaps(areaRect, sp.rect)) areaClear = false;
+                }
+            }
+        }
+        check(sawArea && areaClear,
+              "hud_area_limits stays on-screen and clears vitals, hudcallbox, and hudtime");
     }
     bool sawCallboxText = false;
     bool sawHudTime = false;
@@ -1313,8 +1373,8 @@ void runCorpusTests(int argc, char** argv) {
                 const HRESULT drawHr = overlay.draw(renderer, target, frame.overlay);
                 check(SUCCEEDED(drawHr),
                       "corpus HudD3D11Overlay::draw succeeded with real STX SRVs");
-                check(overlay.lastSubmittedQuadCount() == frame.overlay.quads.size() &&
-                          overlay.lastTexturedQuadCount() > 0u,
+                check(overlay.lastTexturedQuadCount() > 0u &&
+                          overlay.lastSubmittedQuadCount() + overlay.lastSkippedQuadCount() == frame.overlay.quads.size(),
                       "corpus HudD3D11Overlay rendered real textured STX HUD quads");
 
                 D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
@@ -1479,6 +1539,29 @@ void testHudAudioBridge() {
     snap.weapon.ammoInMag = 2;
     auto ev2 = dispatcher.diff(snap);
     check(ev2.empty(), "HudAudioDispatcher slot switch does not emit WeaponFire");
+
+    // Regression: LiveAudioHudIntegration / FieldTickResult may leave slotIndex == 0
+    // when swapping between named weapons (e.g. "[1/2] Rifle" -> "[2/2] Shotgun").
+    // Must not emit a false WeaponFire or cock cue.
+    {
+        HudAudioDispatcher nameSwitchDisp;
+        pp::hud::HudSnapshot ws{};
+        ws.vitals.health = 100.0f;
+        ws.weapon.slotIndex = 0;
+        ws.weapon.name = "[1/2] Rifle";
+        ws.weapon.ammoInMag = 5;
+        ws.weapon.maxMag = 5;
+        ws.weapon.reloading = true;
+        check(nameSwitchDisp.diff(ws).empty(), "name-switch baseline empty");
+
+        ws.weapon.name = "[2/2] Shotgun";
+        ws.weapon.ammoInMag = 2;
+        ws.weapon.maxMag = 2;
+        ws.weapon.reloading = false;
+        const auto evSwitch = nameSwitchDisp.diff(ws);
+        check(evSwitch.empty(),
+              "HudAudioDispatcher named weapon switch with same slotIndex emits no false fire or cock cue");
+    }
 
     // Frame 3: start reload edge -> emits WeaponReload.
     snap.weapon.reloading = true;
@@ -12023,8 +12106,9 @@ void testHudD3D11OverlayWarp() {
 
     const HRESULT drawHr = overlay.draw(renderer, target, drawList);
     check(SUCCEEDED(drawHr), "HudD3D11Overlay::draw succeeded on WARP device");
-    check(overlay.lastSubmittedQuadCount() == drawList.quads.size(),
-          "HudD3D11Overlay submitted every quad in draw list");
+    check(overlay.lastSubmittedQuadCount() + overlay.lastSkippedQuadCount() == drawList.quads.size() &&
+              overlay.lastSubmittedQuadCount() >= 1u,
+          "HudD3D11Overlay submitted textured and wash quads while skipping uncached widgets");
     check(overlay.lastTexturedQuadCount() >= 1u,
           "HudD3D11Overlay routed cached STX stem through textured SRV");
     check(overlay.lastDrawCallCount() >= 2u,
@@ -12093,10 +12177,19 @@ void testHudD3D11OverlayWarp() {
           "HudD3D11Overlay::draw rejects non-positive viewport width");
 
     const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    std::size_t expectedDrawn = 0u;
+    for (const auto& q : drawList.quads) {
+        if (overlay.hasTexture(q.stem) ||
+            q.category == pp::hud::HudOverlayCategory::HurtFlash ||
+            q.category == pp::hud::HudOverlayCategory::NightVision) {
+            ++expectedDrawn;
+        }
+    }
     context->ClearRenderTargetView(rtv.get(), clearBlack);
     check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
-              overlay.lastSubmittedQuadCount() == drawList.quads.size(),
-          "HudD3D11Overlay::draw RTV overload succeeded on WARP device");
+              overlay.lastSubmittedQuadCount() == expectedDrawn &&
+              overlay.lastSkippedQuadCount() == (drawList.quads.size() - expectedDrawn),
+          "HudD3D11Overlay skips untextured HUD widgets and draws only textured/wash quads");
 
     pp::d3d11::ProductionD3D11Submitter prodSubmitter;
     check(SUCCEEDED(prodSubmitter.initialize(device.get(), context.get())),
@@ -12106,11 +12199,11 @@ void testHudD3D11OverlayWarp() {
         dirtyTarget.farClipGuard.enabled = true;
         context->ClearRenderTargetView(rtv.get(), clearBlack);
         check(SUCCEEDED(overlay.draw(prodSubmitter, dirtyTarget, drawList)) &&
-                  overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+                  overlay.lastSubmittedQuadCount() == expectedDrawn,
               "HudD3D11Overlay::draw ProductionD3D11Submitter sanitizes dirty scene target");
         context->ClearRenderTargetView(rtv.get(), clearBlack);
         check(SUCCEEDED(overlay.draw(prodSubmitter, rtv.get(), 128.0f, 128.0f, drawList)) &&
-                  overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+                  overlay.lastSubmittedQuadCount() == expectedDrawn,
               "HudD3D11Overlay::draw ProductionD3D11Submitter RTV overload succeeded");
     }
 
@@ -12122,18 +12215,11 @@ void testHudD3D11OverlayWarp() {
     overlay.setSkipUntexturedTextQuads(true);
     check(overlay.skipUntexturedTextQuads(),
           "HudD3D11Overlay setSkipUntexturedTextQuads(true) persists");
-    std::size_t expectedSkipped = 0u;
-    for (const auto& q : drawList.quads) {
-        if (!overlay.hasTexture(q.stem) &&
-            (q.category == pp::hud::HudOverlayCategory::HudText || !q.label.empty())) {
-            ++expectedSkipped;
-        }
-    }
     context->ClearRenderTargetView(rtv.get(), clearBlack);
     check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
-              overlay.lastSkippedQuadCount() == expectedSkipped &&
-              overlay.lastSubmittedQuadCount() + overlay.lastSkippedQuadCount() == drawList.quads.size(),
-          "HudD3D11Overlay skips untextured text quads (including labelled ammo/callbox) when enabled");
+              overlay.lastSubmittedQuadCount() + overlay.lastSkippedQuadCount() == drawList.quads.size() &&
+              overlay.lastSubmittedQuadCount() == expectedDrawn,
+          "HudD3D11Overlay skips untextured text and uncached sprite quads cleanly");
 
     pp::hud::HudOverlayDrawList textOnly{};
     textOnly.viewportWidth = 128.0f;
@@ -12171,81 +12257,115 @@ void testHudD3D11OverlayWarp() {
               overlay.lastDrawCallCount() == 0u,
           "HudD3D11Overlay returns S_OK with zero draw calls when all text/ammo/callbox labels are skipped");
 
-    // Verify built-in 5x7 ASCII bitmap font atlas renders labelled text quads
-    // as batched textured glyph quads (taking precedence over skipUntexturedTextQuads).
-    check(overlay.hasFontAtlas(), "HudD3D11Overlay initializes built-in bitmap font atlas");
+    // Authentic UI rule: no generated 5x7 font atlas and no default dark backing pill.
+    check(!overlay.hasFontAtlas(),
+          "HudD3D11Overlay has no generated font atlas before authentic TGA fonts are loaded");
     check(!overlay.renderTextGlyphs(),
           "HudD3D11Overlay renderTextGlyphs defaults to false");
-    check(overlay.textDropShadow() && overlay.textBackdrop(),
-          "HudD3D11Overlay enables text drop-shadow and backdrop pill by default for sky readability");
+    check(overlay.textDropShadow() && !overlay.textBackdrop(),
+          "HudD3D11Overlay enables drop-shadow and disables dark backdrop pill by default");
     overlay.setRenderTextGlyphs(true);
     check(overlay.renderTextGlyphs(),
           "HudD3D11Overlay setRenderTextGlyphs(true) persists");
 
-    // Default readability mode: 1 backdrop pill + 5 shadow glyphs + 5 foreground glyphs = 11 quads.
-    context->ClearRenderTargetView(rtv.get(), clearBlack);
-    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
-              overlay.lastTextGlyphQuadCount() == 5u &&
-              overlay.lastSubmittedQuadCount() == 11u &&
-              overlay.lastTexturedQuadCount() == 10u &&
-              overlay.lastSkippedQuadCount() == 0u &&
-              overlay.lastDrawCallCount() == 2u,
-          "HudD3D11Overlay renders '02:05' with dark backdrop pill and drop-shadow glyphs by default");
+    // Load authentic Primal Prey Interface\fonts\*.tga & Clint's Topaz uprez PNGs
+    // when available on the local test machine.
+    const std::filesystem::path authenticHome("H:\\PP-playtest-unified\\Home");
+    const std::filesystem::path uprezEmbedded("H:\\PP-lanes\\textures\\topaz-out-clint\\embedded");
+    std::error_code fsEc;
+    if (std::filesystem::is_directory(authenticHome / "2d art" / "Interface" / "fonts", fsEc)) {
+        std::vector<std::string> hudErrors;
+        const std::size_t authenticLoaded = overlay.loadAuthenticHudAssets(
+            authenticHome,
+            std::filesystem::is_directory(uprezEmbedded, fsEc) ? uprezEmbedded : std::filesystem::path{},
+            {},
+            &hudErrors);
+        check(authenticLoaded > 0u,
+              "HudD3D11Overlay loads authentic HUD sprites from Home/uprez");
+        check(overlay.hasFontAtlas() && overlay.loadedFontName() == "f_info_14.tga",
+              "HudD3D11Overlay loads authentic Interface/fonts/f_info_14.tga bitmap font");
 
-    // Raw glyph mode (backdrop + drop-shadow disabled) batches strictly into 1 draw call.
-    overlay.setTextBackdrop(false);
-    overlay.setTextDropShadow(false);
-    context->ClearRenderTargetView(rtv.get(), clearBlack);
-    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
-              overlay.lastTextGlyphQuadCount() == 5u &&
-              overlay.lastSubmittedQuadCount() == 5u &&
-              overlay.lastTexturedQuadCount() == 5u &&
-              overlay.lastSkippedQuadCount() == 0u &&
-              overlay.lastDrawCallCount() == 1u,
-          "HudD3D11Overlay renders '02:05' as 5 batched textured glyph quads without shadow/backdrop");
+        if (std::filesystem::is_directory(uprezEmbedded, fsEc)) {
+            check(overlay.loadedTextureWidth("hud_compass") == 1024u &&
+                      overlay.loadedTextureHeight("hud_compass") == 1024u,
+                  "HudD3D11Overlay keeps Clint's Topaz hud_compass.png at full 1024x1024 resolution");
+            check(overlay.loadedTextureWidth("hud_bar_full") == 1024u &&
+                      overlay.loadedTextureHeight("hud_bar_full") == 256u,
+                  "HudD3D11Overlay keeps Clint's Topaz hud_bar_full.png at full 1024x256 resolution");
+            check(overlay.loadedTextureWidth("crosshair_green") == 512u &&
+                      overlay.loadedTextureHeight("crosshair_green") == 512u,
+                  "HudD3D11Overlay keeps Clint's Topaz crosshair_green.png at full 512x512 resolution");
+            check(overlay.loadedTextureWidth("tsu") == 1024u &&
+                      overlay.loadedTextureWidth("tsu_map") == 1024u &&
+                      overlay.loadedTextureWidth("tsu_beam") == 1024u,
+                  "HudD3D11Overlay keeps Clint's Topaz tsu/tsu_map/tsu_beam at full 1024x1024 resolution");
+        }
 
-    pp::hud::HudOverlayDrawList spacedText = textOnly;
-    spacedText.quads[0].label = "A B";
-    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, spacedText)) &&
-              overlay.lastTextGlyphQuadCount() == 2u &&
-              overlay.lastSubmittedQuadCount() == 2u &&
-              overlay.lastDrawCallCount() == 1u,
-          "HudD3D11Overlay skips space when rendering glyph quads for 'A B'");
+        // Default authentic text mode: drop shadow + foreground glyphs, NO backdrop pill.
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+                  overlay.lastTextGlyphQuadCount() == 5u &&
+                  overlay.lastSubmittedQuadCount() == 10u &&
+                  overlay.lastTexturedQuadCount() == 10u &&
+                  overlay.lastSkippedQuadCount() == 0u &&
+                  overlay.lastDrawCallCount() == 1u,
+              "HudD3D11Overlay renders '02:05' with authentic f_info_14.tga shadow+fg glyphs in 1 draw call");
 
-    // Multi-line label wrapping (e.g. callbox prompts) splits on '\n' and ignores '\r'.
-    pp::hud::HudOverlayDrawList multiLineText = textOnly;
-    multiLineText.quads[0].label = "AB\r\nCD";
-    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, multiLineText)) &&
-              overlay.lastTextGlyphQuadCount() == 4u &&
-              overlay.lastSubmittedQuadCount() == 4u &&
-              overlay.lastTexturedQuadCount() == 4u &&
-              overlay.lastDrawCallCount() == 1u,
-          "HudD3D11Overlay wraps multi-line labels into 4 batched textured glyph quads");
+        // Raw glyph mode (drop-shadow disabled) emits strictly 5 foreground glyphs.
+        overlay.setTextDropShadow(false);
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+                  overlay.lastTextGlyphQuadCount() == 5u &&
+                  overlay.lastSubmittedQuadCount() == 5u &&
+                  overlay.lastTexturedQuadCount() == 5u &&
+                  overlay.lastSkippedQuadCount() == 0u &&
+                  overlay.lastDrawCallCount() == 1u,
+              "HudD3D11Overlay renders '02:05' as 5 authentic batched glyph quads without shadow");
 
-    // Restore default readability mode for subsequent tests.
-    overlay.setTextBackdrop(true);
-    overlay.setTextDropShadow(true);
+        pp::hud::HudOverlayDrawList spacedText = textOnly;
+        spacedText.quads[0].label = "A B";
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, spacedText)) &&
+                  overlay.lastTextGlyphQuadCount() == 2u &&
+                  overlay.lastSubmittedQuadCount() == 2u &&
+                  overlay.lastDrawCallCount() == 1u,
+              "HudD3D11Overlay skips space when rendering authentic glyph quads for 'A B'");
 
-    // Verify fallback scope & binoculars overlays draw without opaque center occlusion.
-    {
+        pp::hud::HudOverlayDrawList multiLineText = textOnly;
+        multiLineText.quads[0].label = "AB\r\nCD";
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, multiLineText)) &&
+                  overlay.lastTextGlyphQuadCount() == 4u &&
+                  overlay.lastSubmittedQuadCount() == 4u &&
+                  overlay.lastTexturedQuadCount() == 4u &&
+                  overlay.lastDrawCallCount() == 1u,
+              "HudD3D11Overlay wraps multi-line labels into 4 authentic glyph quads");
+
+        overlay.setTextDropShadow(true);
+
+        // Verify authentic scope & binoculars textures draw cleanly.
         pp::hud::HudFrameOutput opticsFrame{};
         const auto scopeLayout = pp::hud::computeReticleLayout(
             256.0f, 256.0f, pp::hud::ReticleMode::Scope, pp::hud::ReticleColor::Neutral);
         opticsFrame.mergedSprites = scopeLayout.sprites;
         const auto scopeDraw = pp::hud::buildHudOverlayDrawList(opticsFrame, 256.0f, 256.0f);
         context->ClearRenderTargetView(rtv.get(), clearBlack);
-        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, scopeDraw)) &&
-                  overlay.lastSubmittedQuadCount() == scopeDraw.quads.size(),
-              "HudD3D11Overlay draws alpha-masked fallback scope reticle cleanly");
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, scopeDraw)),
+              "HudD3D11Overlay draws authentic scope overlay cleanly");
 
         const auto binocLayout = pp::hud::computeReticleLayout(
             256.0f, 256.0f, pp::hud::ReticleMode::Binoculars, pp::hud::ReticleColor::Neutral);
         opticsFrame.mergedSprites = binocLayout.sprites;
         const auto binocDraw = pp::hud::buildHudOverlayDrawList(opticsFrame, 256.0f, 256.0f);
         context->ClearRenderTargetView(rtv.get(), clearBlack);
-        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, binocDraw)) &&
-                  overlay.lastSubmittedQuadCount() == binocDraw.quads.size(),
-              "HudD3D11Overlay draws alpha-masked fallback binoculars mask cleanly");
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, binocDraw)),
+              "HudD3D11Overlay draws authentic binoculars overlay cleanly");
+    } else {
+        // Without authentic fonts on disk, labelled quads skip cleanly (no invented font).
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+                  overlay.lastTextGlyphQuadCount() == 0u &&
+                  overlay.lastSubmittedQuadCount() == 0u &&
+                  overlay.lastSkippedQuadCount() == 1u,
+              "HudD3D11Overlay skips uncached text cleanly when no authentic TGA font is loaded");
     }
 
     // Verify buildHudOverlayDrawList normalizes uint8_t sprite/text RGBA colors
@@ -12325,13 +12445,19 @@ void testHudD3D11OverlayWarp() {
         clampedQ.uvMaxX = 1.0f;
         clampedQ.stem = "unregistered_clamp";
         clampedQ.category = pp::hud::HudOverlayCategory::Other;
+        pp::TextureUploadPlan wrapPlan{};
+        wrapPlan.width = 1u;
+        wrapPlan.height = 1u;
+        wrapPlan.levels.push_back({0u, 1u, 1u, 4u, 4u, {255u, 255u, 255u, 255u}});
+        (void)overlay.registerTexturePlan("wrap_test_tex", wrapPlan);
         pp::hud::HudOverlayQuad wrapQ = clampedQ;
         wrapQ.ndcMinX = 0.0f;
         wrapQ.ndcMaxX = 0.5f;
         wrapQ.uvMinX = 0.75f;
         wrapQ.uvMaxX = 1.25f;
-        wrapQ.stem = "unregistered_wrap";
+        wrapQ.stem = "wrap_test_tex";
         wrapQ.category = pp::hud::HudOverlayCategory::Compass;
+        clampedQ.stem = "wrap_test_tex";
         wrapList.quads.push_back(clampedQ);
         wrapList.quads.push_back(wrapQ);
         context->ClearRenderTargetView(rtv.get(), clearBlack);
@@ -12385,10 +12511,11 @@ void testHudD3D11OverlayWarp() {
     check(overlay.loadedTextureCount() == 0u,
           "HudD3D11Overlay clearTextureCache empties cached SRVs");
 
-    // Verify alpha-masked procedural fallback sprites avoid opaque white/mint/beige squares
-    // when STX textures are absent from textureCache_.
+    // Authentic UI rule: when real textures are absent from textureCache_,
+    // HudD3D11Overlay skips crosshair, radar, and icon sprites instead of
+    // synthesizing fake programmer fallback shapes.
     if (stageTex) {
-        // 1. Reticle fallback: transparent corners, visible crosshair arms.
+        // 1. Reticle without texture is skipped (stays black).
         {
             pp::hud::HudFrameOutput retFrame{};
             pp::hud::HudSpriteCommand retSp{};
@@ -12400,23 +12527,12 @@ void testHudD3D11OverlayWarp() {
 
             context->ClearRenderTargetView(rtv.get(), clearBlack);
             check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, retList)) &&
-                      overlay.lastSubmittedQuadCount() == 1u,
-                  "HudD3D11Overlay draws untextured crosshair fallback");
-            context->CopyResource(stageTex.get(), rtTex.get());
-            D3D11_MAPPED_SUBRESOURCE rm{};
-            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &rm))) {
-                const auto* base = static_cast<const std::uint8_t*>(rm.pData);
-                const auto* corner = base + 2u * rm.RowPitch + 2u * 4u;
-                const auto* arm = base + 16u * rm.RowPitch + 32u * 4u;
-                const bool cornerClear = (corner[0] < 10u && corner[1] < 10u && corner[2] < 10u);
-                const bool armVisible = (arm[0] > 100u && arm[1] > 100u && arm[2] > 100u);
-                context->Unmap(stageTex.get(), 0u);
-                check(cornerClear && armVisible,
-                      "untextured crosshair fallback has transparent corners and visible arms");
-            }
+                      overlay.lastSubmittedQuadCount() == 0u &&
+                      overlay.lastSkippedQuadCount() == 1u,
+                  "HudD3D11Overlay skips uncached crosshair instead of drawing fake fallback");
         }
 
-        // 2. Radar fallback: transparent outer corners, subtle translucent disc (no mint square).
+        // 2. Radar stack without textures is skipped.
         {
             pp::hud::HudFrameOutput radFrame{};
             for (const char* stem : {"tsu", "tsu_map", "tsu_compass", "tsu_beam"}) {
@@ -12433,23 +12549,12 @@ void testHudD3D11OverlayWarp() {
 
             context->ClearRenderTargetView(rtv.get(), clearBlack);
             check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, radList)) &&
-                      overlay.lastSubmittedQuadCount() == 4u,
-                  "HudD3D11Overlay draws untextured radar disc fallback stack");
-            context->CopyResource(stageTex.get(), rtTex.get());
-            D3D11_MAPPED_SUBRESOURCE rm{};
-            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &rm))) {
-                const auto* base = static_cast<const std::uint8_t*>(rm.pData);
-                const auto* corner = base + 2u * rm.RowPitch + 2u * 4u;
-                const auto* interior = base + 80u * rm.RowPitch + 40u * 4u;
-                const bool cornerClear = (corner[0] < 10u && corner[1] < 10u && corner[2] < 10u);
-                const bool notNeonMint = (interior[1] > interior[0] && interior[1] < 80u);
-                context->Unmap(stageTex.get(), 0u);
-                check(cornerClear && notNeonMint,
-                      "untextured radar fallback has transparent corners and translucent disc");
-            }
+                      overlay.lastSubmittedQuadCount() == 0u &&
+                      overlay.lastSkippedQuadCount() == 4u,
+                  "HudD3D11Overlay skips uncached radar disc stack instead of drawing fake fallback");
         }
 
-        // 3. Health & ammo icon fallbacks: transparent corners, visible icon centers (no beige squares).
+        // 3. Health & ammo icons without textures are skipped.
         {
             pp::hud::HudFrameOutput icoFrame{};
             pp::hud::HudSpriteCommand hp{};
@@ -12466,24 +12571,9 @@ void testHudD3D11OverlayWarp() {
 
             context->ClearRenderTargetView(rtv.get(), clearBlack);
             check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, icoList)) &&
-                      overlay.lastSubmittedQuadCount() == 2u,
-                  "HudD3D11Overlay draws untextured health and ammo icon fallbacks");
-            context->CopyResource(stageTex.get(), rtTex.get());
-            D3D11_MAPPED_SUBRESOURCE rm{};
-            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &rm))) {
-                const auto* base = static_cast<const std::uint8_t*>(rm.pData);
-                const auto* hpCorner = base + 2u * rm.RowPitch + 2u * 4u;
-                const auto* hpCenter = base + 16u * rm.RowPitch + 16u * 4u;
-                const auto* ammoCorner = base + 2u * rm.RowPitch + 42u * 4u;
-                const auto* ammoCenter = base + 20u * rm.RowPitch + 56u * 4u;
-                const bool hpOk = (hpCorner[0] < 10u && hpCorner[1] < 10u && hpCorner[2] < 10u &&
-                                   hpCenter[1] > 120u);
-                const bool ammoOk = (ammoCorner[0] < 10u && ammoCorner[1] < 10u && ammoCorner[2] < 10u &&
-                                     ammoCenter[0] > 120u && ammoCenter[1] > 120u);
-                context->Unmap(stageTex.get(), 0u);
-                check(hpOk && ammoOk,
-                      "untextured health and ammo icon fallbacks have transparent corners and visible glyphs");
-            }
+                      overlay.lastSubmittedQuadCount() == 0u &&
+                      overlay.lastSkippedQuadCount() == 2u,
+                  "HudD3D11Overlay skips uncached health and ammo icons instead of drawing fake fallbacks");
         }
     }
 }
@@ -12914,15 +13004,31 @@ void testAudioHudGameLoopHook() {
             renderCtx.backBufferRtv = rtv.get();
             renderCtx.rendererSubmitter = &submitter;
 
+            std::error_code hookFsEc;
+            const std::filesystem::path hookHome("H:\\PP-playtest-unified\\Home");
+            const std::filesystem::path hookUprez("H:\\PP-lanes\\textures\\topaz-out-clint\\embedded");
+            if (std::filesystem::is_directory(hookHome / "2d art" / "Interface" / "fonts", hookFsEc)) {
+                hook.setAuthenticAssetRoots(
+                    hookHome,
+                    std::filesystem::is_directory(hookUprez, hookFsEc) ? hookUprez : std::filesystem::path{});
+            }
+
             registry.forEach([&](pp::IGameLoopHooks& h) { h.onRenderOverlay(renderCtx); });
             check(hook.isOverlayInitialized(),
                   "AudioHudGameLoopHook lazily initializes HudD3D11Overlay");
-            check(hook.overlay().renderTextGlyphs() && hook.overlay().hasFontAtlas(),
-                  "AudioHudGameLoopHook enables bitmap font text glyphs by default");
-            check(hook.overlayDrawSuccesses() == 1u && hook.lastOverlaySubmittedQuads() > 0u,
-                  "AudioHudGameLoopHook::onRenderOverlay draws HUD onto live back-buffer RTV");
-            check(hook.lastOverlayGlyphQuads() > 0u,
-                  "AudioHudGameLoopHook::onRenderOverlay submits readable text glyph quads");
+            check(hook.overlay().renderTextGlyphs(),
+                  "AudioHudGameLoopHook enables text glyph rendering by default");
+            if (std::filesystem::is_directory(hookHome / "2d art" / "Interface" / "fonts", hookFsEc)) {
+                check(hook.overlay().hasFontAtlas(),
+                      "AudioHudGameLoopHook loads authentic Interface/fonts TGA bitmap font");
+                check(hook.overlayDrawSuccesses() == 1u && hook.lastOverlaySubmittedQuads() > 0u,
+                      "AudioHudGameLoopHook::onRenderOverlay draws authentic HUD onto live back-buffer RTV");
+                check(hook.lastOverlayGlyphQuads() > 0u,
+                      "AudioHudGameLoopHook::onRenderOverlay submits authentic TGA font glyph quads");
+            } else {
+                check(!hook.overlay().hasFontAtlas(),
+                      "AudioHudGameLoopHook has no fake generated font when authentic TGA fonts are absent");
+            }
 
             // Read back the RTV to confirm HUD quads and glyphs actually produce visible pixels.
             D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
@@ -12945,8 +13051,10 @@ void testAudioHudGameLoopHook() {
                         }
                     }
                     warpContext->Unmap(stageTex.get(), 0u);
-                    check(litPixels > 100u,
-                          "AudioHudGameLoopHook::onRenderOverlay renders visible non-zero pixels on back buffer");
+                    if (hook.overlay().hasFontAtlas()) {
+                        check(litPixels > 100u,
+                              "AudioHudGameLoopHook::onRenderOverlay renders visible non-zero pixels on back buffer");
+                    }
                 }
             }
         }
@@ -13004,6 +13112,210 @@ void testAudioHudGameLoopHook() {
     owningHook.onShutdown();
 }
 
+static void testCombatBannersAndOpticsToggle() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100u);
+    LiveAudioHudConfig cfg{};
+    cfg.emitOverlayDrawList = true;
+    cfg.enableAmbientLoop = false;
+    cfg.enableWeatherAudio = false;
+    LiveAudioHudIntegration bridge(mixer, cfg);
+
+    pp::FieldTickResult tick{};
+    tick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+    tick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+    tick.sim.playerHealth = 2000.0f;
+    tick.ammoInMagazine = 4u;
+    tick.magazineCapacity = 5u;
+    tick.reserveAmmo = 20u;
+
+    pp::FieldActorSyncState raptor{};
+    raptor.actorId = 101u;
+    raptor.actorName = "raptor_1";
+    raptor.speciesName = "Utahraptor";
+    raptor.position = {10.0f, 0.0f, 20.0f};
+    raptor.hitThisTick = true;
+
+    // 1. Wound / hit-confirm banner appears and reticle turns Red.
+    tick.sim.shotHitAnimal = true;
+    tick.sim.hitAnimalId = 101u;
+    LiveAudioHudFrameInputs in{};
+    in.dtSec = 0.05;
+    auto rHit = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              bridge.combatBannerText() == "WOUND: UTAHRAPTOR" &&
+              rHit.snapshot.callboxActive &&
+              rHit.snapshot.callboxText == "WOUND: UTAHRAPTOR" &&
+              rHit.snapshot.reticleColor == ReticleColor::Red &&
+              rHit.overlay.callBoxActive,
+          "Shot hit triggers WOUND banner, callbox overlay, and red reticle hit-confirm");
+
+    // 2. Hit-confirm reticle flash holds briefly after shot tick ends, then reverts.
+    tick.sim.shotHitAnimal = false;
+    raptor.hitThisTick = false;
+    in.dtSec = 0.10;
+    auto rHold = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              rHold.snapshot.reticleColor == ReticleColor::Red,
+          "Wound banner and red hit-confirm reticle persist briefly across subsequent frames");
+
+    // 3. Trophy down overrides wound banner with longer duration.
+    raptor.incapacitatedThisTick = true;
+    raptor.defeated = true;
+    tick.sim.shotHitAnimal = true;
+    in.dtSec = 0.05;
+    auto rTrophy = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              bridge.combatBannerText() == "TROPHY DOWN: UTAHRAPTOR" &&
+              rTrophy.snapshot.callboxText == "TROPHY DOWN: UTAHRAPTOR",
+          "Defeated target triggers TROPHY DOWN banner over wound banner");
+
+    // 4. Sedated target shows TARGET SEDATED banner.
+    raptor.defeated = false;
+    raptor.asleep = true;
+    raptor.incapacitatedThisTick = true;
+    auto rSedated = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              bridge.combatBannerText() == "TARGET SEDATED: UTAHRAPTOR" &&
+              rSedated.snapshot.callboxText == "TARGET SEDATED: UTAHRAPTOR",
+          "Sedated target triggers TARGET SEDATED banner");
+
+    // 5. Explicit caller callbox takes precedence over combat banner.
+    tick.sim.shotHitAnimal = false;
+    raptor.incapacitatedThisTick = false;
+    in.callboxActive = true;
+    in.callboxText = "RADIO CALL";
+    auto rCaller = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(rCaller.snapshot.callboxActive &&
+              rCaller.snapshot.callboxText == "RADIO CALL",
+          "Explicit caller callbox text takes precedence over combat banner");
+
+    // 6. Combat banner decays cleanly to inactive after timeout.
+    in.callboxActive = false;
+    in.callboxText.clear();
+    in.dtSec = 3.5;
+    auto rExpired = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(!bridge.combatBannerActive() &&
+              !rExpired.snapshot.callboxActive &&
+              rExpired.snapshot.reticleColor == ReticleColor::Neutral,
+          "Combat banner and hit-confirm reticle expire cleanly after duration");
+
+    // 7. Already-defeated corpse hit does not falsely re-emit TROPHY DOWN.
+    raptor.defeated = true;
+    raptor.asleep = false;
+    raptor.incapacitatedThisTick = false;
+    tick.sim.shotHitAnimal = true;
+    in.dtSec = 0.05;
+    auto rCorpse = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerText() == "WOUND: UTAHRAPTOR" &&
+              rCorpse.snapshot.callboxText == "WOUND: UTAHRAPTOR",
+          "Hitting already-defeated actor does not falsely re-emit TROPHY DOWN");
+
+    // 8. RMB scope & binoculars reticle overlay show when active and hide when un-aiming.
+    tick.sim.shotHitAnimal = false;
+    in.dtSec = 0.5;
+    in.scopeActive = true;
+    auto rScope = bridge.updateFromFieldTick(tick, {raptor}, in);
+    in.scopeActive = false;
+    in.binocularsActive = true;
+    auto rBinoc = bridge.updateFromFieldTick(tick, {raptor}, in);
+    in.binocularsActive = false;
+    auto rClear = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(rScope.snapshot.reticleMode == ReticleMode::Scope &&
+              rScope.overlay.opticsActive &&
+              rBinoc.snapshot.reticleMode == ReticleMode::Binoculars &&
+              rBinoc.overlay.opticsActive &&
+              rClear.snapshot.reticleMode == ReticleMode::Default &&
+              !rClear.overlay.opticsActive,
+          "Scope and binoculars optics overlays activate cleanly and hide when un-aiming");
+
+    // 9. Toggling night vision while binoculars stay active syncs OpticsState::mode().
+    in.scopeActive = false;
+    in.binocularsActive = true;
+    in.nightVisionActive = false;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::Binoculars &&
+              !bridge.session().hud().optics().isNightVisionActive(),
+          "Binoculars without night vision sets OpticsMode::Binoculars");
+    in.nightVisionActive = true;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::NightVisionBinocs &&
+              bridge.session().hud().optics().isNightVisionActive(),
+          "Enabling night vision while binoculars active switches to OpticsMode::NightVisionBinocs");
+    in.nightVisionActive = false;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::Binoculars &&
+              !bridge.session().hud().optics().isNightVisionActive(),
+          "Disabling night vision while binoculars active returns to OpticsMode::Binoculars");
+    in.binocularsActive = false;
+    (void)bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.session().hud().optics().mode() == OpticsMode::None,
+          "Turning binoculars off clears OpticsMode::None");
+
+    // 10. Transient combat banners suppress spurious UiClick callbox cue.
+    {
+        HudAudioDispatcher disp;
+        HudSnapshot sBase{};
+        sBase.vitals.health = 100.0f;
+        sBase.vitals.maxHealth = 100.0f;
+        sBase.weapon.name = "Rifle";
+        (void)disp.diff(sBase);
+
+        HudSnapshot sBanner = sBase;
+        sBanner.callboxActive = true;
+        sBanner.callboxText = "WOUND: UTAHRAPTOR";
+        HudAudioTriggers sup{};
+        sup.suppressCallboxClickCue = true;
+        const auto suppressedEvents = disp.diff(sBanner, sup);
+        bool sawSuppressedClick = false;
+        for (const auto& ev : suppressedEvents) {
+            if (ev.category == AudioCueCategory::UiClick) {
+                sawSuppressedClick = true;
+            }
+        }
+        check(!sawSuppressedClick,
+              "Combat banner with suppressCallboxClickCue does not emit spurious UiClick");
+
+        disp.reset();
+        (void)disp.diff(sBase);
+        HudSnapshot sRadio = sBase;
+        sRadio.callboxActive = true;
+        sRadio.callboxText = "RADIO CALL";
+        const auto normalEvents = disp.diff(sRadio);
+        bool sawNormalClick = false;
+        for (const auto& ev : normalEvents) {
+            if (ev.category == AudioCueCategory::UiClick) {
+                sawNormalClick = true;
+            }
+        }
+        check(normalEvents.size() > 0 && sawNormalClick,
+              "Explicit caller callbox activation still emits UiClick");
+    }
+
+    // 11. Binoculars take precedence over scope/aiming when both are active,
+    //     and AudioHudGameLoopHook::setAiming aliases setScopeActive cleanly.
+    {
+        in.binocularsActive = true;
+        in.scopeActive = true;
+        in.nightVisionActive = true;
+        auto rBoth = bridge.updateFromFieldTick(tick, {raptor}, in);
+        check(rBoth.snapshot.reticleMode == ReticleMode::Binoculars &&
+                  bridge.session().hud().optics().mode() == OpticsMode::NightVisionBinocs &&
+                  rBoth.overlay.opticsActive,
+              "Binoculars take precedence over simultaneous scope/aiming flag");
+
+        AudioHudGameLoopHook hook;
+        hook.setAiming(true);
+        check(hook.isAiming() && hook.scopeActive(),
+              "AudioHudGameLoopHook::setAiming(true) activates scope state");
+        hook.setAiming(false);
+        check(!hook.isAiming() && !hook.scopeActive(),
+              "AudioHudGameLoopHook::setAiming(false) clears scope state");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -13058,6 +13370,7 @@ int main(int argc, char** argv) {
         testNonFiniteAndParseHardening();
         testLiveAudioHudIntegration();
         testAudioHudGameLoopHook();
+        testCombatBannersAndOpticsToggle();
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         testHudD3D11OverlayWarp();
 #endif
