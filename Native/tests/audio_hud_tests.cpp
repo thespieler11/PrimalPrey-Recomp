@@ -18607,6 +18607,94 @@ void testAudioHudGameLoopHook() {
                                                 check(noPausedChg == 0u,
                                                       "renderWhenPaused=false AudioHudGameLoopHook::onRenderOverlay leaves back buffer untouched when Paused at 1024x768");
                                                 noPausedHook.onShutdown();
+
+                                                // enableHudOverlayD3D11=false must never initialize the overlay
+                                                // and must leave zero pixels changed while Playing.
+                                                AudioHudHookConfig disabledOverlayCfg = cleanHook.hookConfig();
+                                                disabledOverlayCfg.enableHudOverlayD3D11 = false;
+                                                SoftwareAudioMixer disabledOverlayMixer(44100u);
+                                                AudioHudGameLoopHook disabledOverlayHook(disabledOverlayMixer, disabledOverlayCfg);
+                                                disabledOverlayHook.onInit(fullCtx);
+                                                disabledOverlayHook.setFrameInputs(fullIn);
+                                                disabledOverlayHook.onAfterStep(fullCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                disabledOverlayHook.onRenderOverlay(fullCtx);
+
+                                                std::uint32_t disabledOverlayChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 4u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 4u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++disabledOverlayChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "ENABLE_OVERLAY_FALSE_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " init=" << (disabledOverlayHook.isOverlayInitialized() ? 1 : 0)
+                                                          << " changedPixels=" << disabledOverlayChg << "\n";
+                                                check(!disabledOverlayHook.isOverlayInitialized() && disabledOverlayChg == 0u,
+                                                      "enableHudOverlayD3D11=false keeps overlay uninitialized and leaves back buffer untouched at 1024x768");
+                                                disabledOverlayHook.onShutdown();
+
+                                                // clearOpticsState() must drop optics/NVG tint and restore
+                                                // clean in-hunt HUD pixels at 1024x768.
+                                                pp::FieldTickResult clearTick = fullTick;
+                                                clearTick.sim.playerDamageTaken = 0.0f;
+                                                clearTick.sim.hurtFlash.active = false;
+                                                clearTick.sim.hurtFlash.alpha = 0.0f;
+                                                pp::GameLoopFrameContext clearCtx = fullCtx;
+                                                clearCtx.lastTick = &clearTick;
+                                                SoftwareAudioMixer clearOpticsMixer(44100u);
+                                                AudioHudGameLoopHook clearOpticsHook(clearOpticsMixer, cleanHook.hookConfig());
+                                                clearOpticsHook.onInit(clearCtx);
+                                                clearOpticsHook.setFrameInputs(fullIn);
+                                                clearOpticsHook.setScopeActive(true);
+                                                clearOpticsHook.setBinocularsActive(true);
+                                                clearOpticsHook.setNightVisionActive(true);
+                                                clearOpticsHook.clearOpticsState();
+                                                clearOpticsHook.onAfterStep(clearCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                clearOpticsHook.onRenderOverlay(clearCtx);
+
+                                                std::uint32_t clearOpticsChg = 0u;
+                                                int clearCornerR = 0, clearCornerG = 0, clearCornerB = 0;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    const std::uint8_t* cRow = srcBytes + static_cast<std::size_t>(384u) * mapFull.RowPitch;
+                                                    clearCornerR = cRow[940u * 4u + 0];
+                                                    clearCornerG = cRow[940u * 4u + 1];
+                                                    clearCornerB = cRow[940u * 4u + 2];
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 4u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 4u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++clearOpticsChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "CLEAR_OPTICS_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " changedPixels=" << clearOpticsChg
+                                                          << " cornerRGB=(" << clearCornerR << "," << clearCornerG << "," << clearCornerB << ")\n";
+                                                check(clearOpticsChg > 1000u &&
+                                                          std::abs(clearCornerR - 32) <= 4 &&
+                                                          std::abs(clearCornerG - 64) <= 4 &&
+                                                          std::abs(clearCornerB - 96) <= 4,
+                                                      "clearOpticsState() removes optics/NVG wash and preserves authentic in-hunt HUD pixels at 1024x768");
+                                                clearOpticsHook.onShutdown();
                                             }
                                         }
                                     }
