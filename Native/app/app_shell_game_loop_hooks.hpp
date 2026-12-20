@@ -113,6 +113,15 @@ public:
         }
 
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
+        if (msg == win32_msg::kCaptureChanged) {
+            // Do not synthesize a phantom mouseLeftReleased click in menus if
+            // Windows steals mouse capture while LMB is held down.
+            prevMenuMouseLeft_ = false;
+            suppressMenuMouseRelease_ = false;
+            lastMenuInput_.mouseLeftDown = false;
+            lastMenuInput_.mouseLeftPressed = false;
+            lastMenuInput_.mouseLeftReleased = false;
+        }
         if (res.closeRequested || res.destroyReceived) {
             quitRequested_ = true;
             effectiveFocused_ = false;

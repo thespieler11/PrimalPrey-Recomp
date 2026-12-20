@@ -39393,6 +39393,141 @@ void testMenuSameFrameKeyTapsRepeatGatingAndPlayingResizePauseCursor() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenuCaptureChangedSuppressesPhantomClickAndPadNav() {
+    auto noop = [](const GameLoopFrameContext&) {};
+    auto packLp = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks appShell(cfg);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    stepper.setPhase(GameLoopPhase::Menu);
+
+    // 1. Holding LMB on MainMenu "hunt" at 1280x720 (pillarboxed) and losing
+    //    mouse capture via WM_CAPTURECHANGED must NOT synthesize a phantom
+    //    mouseLeftReleased click edge on the next frame.
+    const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
+    const CanvasPoint hunt720 = vp720.virtualToClient(320.0f, 206.0f);
+    const std::int32_t hx = static_cast<std::int32_t>(std::lround(hunt720.x));
+    const std::int32_t hy = static_cast<std::int32_t>(std::lround(hunt720.y));
+    appShell.routeWindowMessage(win32_msg::kMouseMove, 0, packLp(hx, hy));
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 0, packLp(hx, hy));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().mouseLeftPressed);
+    CHECK(appShell.lastMenuInput().mouseLeftDown);
+    const ScreenButtonRect* hit = appShell.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hit != nullptr && hit->id == 500 && hit->name == "hunt");
+
+    appShell.routeWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().mouseLeftDown);
+    CHECK(!appShell.lastMenuInput().mouseLeftPressed);
+    CHECK(!appShell.lastMenuInput().mouseLeftReleased);
+    CHECK(!appShell.lastMenuInput().hasCursorPos);
+
+    // A subsequent genuine click on "hunt" after capture recovery still works.
+    appShell.routeWindowMessage(win32_msg::kMouseMove, 0, packLp(hx, hy));
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 0, packLp(hx, hy));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().mouseLeftPressed);
+    CHECK(appShell.lastMenuInput().cursorInsideCanvas);
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0, packLp(hx, hy));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().mouseLeftReleased);
+    CHECK(!appShell.lastMenuInput().mouseLeftDown);
+
+    // 2. Gamepad D-pad, left stick threshold (+/-0.6), South (confirm), and
+    //    Start (cancel/pause) reach MenuInputSnapshot on rising edge only.
+    RawFrameInput pad{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.setPad(AppPadBtn::DPadUp, true);
+    pad.setPad(AppPadBtn::South, true);
+    appShell.setRawInputOverride(pad);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().upPressed);
+    CHECK(appShell.lastMenuInput().confirmPressed);
+    CHECK(!appShell.lastMenuInput().downPressed);
+    CHECK(!appShell.lastMenuInput().cancelPressed);
+
+    // Held frame must NOT re-fire rising edges.
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().upPressed);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+
+    // Left stick past -0.6 triggers downPressed / leftPressed; Start triggers cancelPressed.
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.moveStickY = -0.75f;
+    pad.moveStickX = -0.75f;
+    pad.setPad(AppPadBtn::Start, true);
+    appShell.setRawInputOverride(pad);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().downPressed);
+    CHECK(appShell.lastMenuInput().leftPressed);
+    CHECK(appShell.lastMenuInput().cancelPressed);
+    CHECK(!appShell.lastMenuInput().rightPressed);
+
+    // Right stick neutral / left stick right triggers rightPressed cleanly.
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.moveStickX = 0.75f;
+    appShell.setRawInputOverride(pad);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().rightPressed);
+    CHECK(!appShell.lastMenuInput().leftPressed);
+    CHECK(!appShell.lastMenuInput().downPressed);
+    CHECK(!appShell.lastMenuInput().cancelPressed);
+
+    // Releasing everything clears edges cleanly.
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    appShell.setRawInputOverride(pad);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().upPressed);
+    CHECK(!appShell.lastMenuInput().downPressed);
+    CHECK(!appShell.lastMenuInput().leftPressed);
+    CHECK(!appShell.lastMenuInput().rightPressed);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+    CHECK(!appShell.lastMenuInput().cancelPressed);
+
+    // 3. In Menu, WM_CAPTURECHANGED while holding LMB does NOT prevent subsequent
+    //    Escape-from-Playing pause opening and cursor restoration.
+    appShell.clearRawInputOverride();
+    stepper.setPhase(GameLoopPhase::Playing);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.paused());
+    CHECK(!appShell.isCursorHidden());
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -39737,6 +39872,7 @@ int main(int argc, char** argv) {
             testMenuCursorLiveResizeAndExternalPauseLmbSuppression();
             testAuthenticCursorFallbackOptionsAndDisplayChangeResize();
             testMenuSameFrameKeyTapsRepeatGatingAndPlayingResizePauseCursor();
+            testMenuCaptureChangedSuppressesPhantomClickAndPadNav();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
