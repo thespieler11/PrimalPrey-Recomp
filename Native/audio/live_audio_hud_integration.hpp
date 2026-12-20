@@ -127,6 +127,11 @@ public:
     // Non-positive or non-finite values are ignored.
     void setViewportSize(float width, float height) noexcept;
 
+    // Enable or disable WASAPI output attempt before initializeOutput().
+    void setUseWasapiIfAvailable(bool enable) noexcept {
+        config_.useWasapiIfAvailable = enable;
+    }
+
     // Reset runtime state and stats (keeps loaded corpus and output backend intact).
     void reset();
 

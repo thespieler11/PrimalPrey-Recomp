@@ -44,6 +44,12 @@ public:
     AudioHudGameLoopHook(const AudioHudGameLoopHook&) = delete;
     AudioHudGameLoopHook& operator=(const AudioHudGameLoopHook&) = delete;
 
+    // Drop-in compatibility setters matching legacy pp::AudioHudHook so W1 can
+    // swap the hook type in main.cpp without modifying audio/hud internals.
+    void setUseWasapiIfAvailable(bool enable) noexcept;
+    void setSkipUntexturedTextQuads(bool skip) noexcept;
+    void setRenderTextGlyphs(bool enable) noexcept;
+
     // Optional corpus path override before onInit().
     void setCorpusPaths(const std::filesystem::path& audioDir,
                         const std::filesystem::path& scriptsDir,
@@ -66,6 +72,8 @@ public:
     const AudioHudHookConfig& hookConfig() const noexcept { return config_; }
     const LiveAudioHudFrameResult& lastFrameResult() const noexcept { return lastFrame_; }
     bool hasLastFrameResult() const noexcept { return hasLastFrame_; }
+    bool isInitialized() const noexcept { return initialized_; }
+    std::uint64_t framesStepped() const noexcept { return integration_.stats().framesProcessed; }
     bool isCorpusLoaded() const noexcept { return corpusLoaded_; }
     bool isOverlayInitialized() const noexcept;
     const std::vector<std::string>& lastLoadErrors() const noexcept { return lastLoadErrors_; }
@@ -88,6 +96,7 @@ private:
     LiveAudioHudFrameResult lastFrame_{};
     std::vector<std::string> lastLoadErrors_;
     bool corpusLoaded_ = false;
+    bool initialized_ = false;
     bool hasLastFrame_ = false;
     bool voicesPaused_ = false;
     std::uint64_t overlayDrawAttempts_ = 0u;

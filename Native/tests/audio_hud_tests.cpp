@@ -12376,8 +12376,20 @@ void testAudioHudGameLoopHook() {
     initCtx.viewportHeight = 768u;
     initCtx.phase = pp::GameLoopPhase::Playing;
 
+    check(!hook.isInitialized() && hook.framesStepped() == 0u,
+          "AudioHudGameLoopHook starts uninitialized with zero frames stepped");
+    hook.setUseWasapiIfAvailable(false);
+    hook.setSkipUntexturedTextQuads(true);
+    hook.setRenderTextGlyphs(true);
+    check(!hook.integration().config().useWasapiIfAvailable &&
+              hook.hookConfig().skipUntexturedTextQuads &&
+              hook.hookConfig().renderTextGlyphs,
+          "AudioHudGameLoopHook drop-in compatibility setters update hook and live config");
+
     check(registry.forEachWhileTrue([&](pp::IGameLoopHooks& h) { return h.onInit(initCtx); }),
           "AudioHudGameLoopHook::onInit succeeds through GameLoopHookRegistry");
+    check(hook.isInitialized(),
+          "AudioHudGameLoopHook::isInitialized is true after onInit");
     check(near(hook.integration().config().viewportWidth, 1024.0f) &&
               near(hook.integration().config().viewportHeight, 768.0f),
           "AudioHudGameLoopHook::onInit syncs viewport dimensions");
@@ -12465,8 +12477,8 @@ void testAudioHudGameLoopHook() {
     stepCtx.lastTick = &tick;
 
     registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(stepCtx); });
-    check(hook.hasLastFrameResult(),
-          "AudioHudGameLoopHook::onAfterStep produces a frame result");
+    check(hook.hasLastFrameResult() && hook.framesStepped() == 1u,
+          "AudioHudGameLoopHook::onAfterStep produces a frame result and increments framesStepped");
     const auto& frame = hook.lastFrameResult();
     check(frame.fieldSoundEvents.size() == 7u,
           "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, unnamed FieldSession dino call, raw weapon loop stem, and dino splash cues");
@@ -12701,7 +12713,7 @@ void testAudioHudGameLoopHook() {
 #endif
 
     registry.forEachReverse([](pp::IGameLoopHooks& h) { h.onShutdown(); });
-    check(!hook.hasLastFrameResult() && !hook.isOverlayInitialized(),
+    check(!hook.isInitialized() && !hook.hasLastFrameResult() && !hook.isOverlayInitialized(),
           "AudioHudGameLoopHook::onShutdown releases overlay and clears frame state");
 
     // Starting on a paused first frame seeds the HUD snapshot but must still
