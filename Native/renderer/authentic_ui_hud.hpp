@@ -11,6 +11,8 @@
 // Safe to include in headless/Win32 builds (D3D11/WIC paths guarded by
 // defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)).
 
+#include "core/stex.hpp"
+#include "core/texture_upload.hpp"
 #include "hud/hud_d3d11_overlay.hpp"
 #include "hud/hud_layout.hpp"
 #include "ui/live_menu_integration.hpp"
@@ -32,8 +34,6 @@
 #include <vector>
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
-#include "core/stex.hpp"
-#include "core/texture_upload.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/external_images.hpp"
 #include "renderer/texture_upload.hpp"

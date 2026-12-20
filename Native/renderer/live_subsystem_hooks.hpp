@@ -522,7 +522,9 @@ public:
             menuDrawsRejected_ = 0u;
             lastAuthenticQuadsSubmitted_ = 0u;
             lastAuthenticQuadsRejected_ = 0u;
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
             lastAuthenticSubmitHr_ = S_OK;
+#endif
             lastMenuQuadCount_ = 0u;
             initialized_ = true;
             return true;
