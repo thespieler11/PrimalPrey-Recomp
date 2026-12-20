@@ -385,8 +385,17 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
     for (const UiDrawPrimitive& p : drawList.primitives) {
         switch (p.kind) {
             case UiPrimitiveKind::FilledRect: {
-                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
-                if (p.borderColor.a > 0u) {
+                const bool isFullScreenBackdrop =
+                    p.rect.w >= batch.viewportW * 0.98f &&
+                    p.rect.h >= batch.viewportH * 0.98f;
+                UiColor fill = p.color;
+                if (isFullScreenBackdrop) {
+                    // Keep full-screen menu backdrop translucent so the live 3D world
+                    // stays visible behind the menu chrome (matching host parity).
+                    fill.a = std::min<std::uint8_t>(fill.a, 148u);
+                }
+                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, fill);
+                if (!isFullScreenBackdrop && p.borderColor.a > 0u) {
                     const float borderT = (p.focused || p.hovered || p.selected) ? 2.0f : 1.0f;
                     pushBorderRect(batch, p.rect, p.borderColor, borderT);
                 }
@@ -437,7 +446,7 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
             }
             case UiPrimitiveKind::ImageQuad: {
                 const bool isBackdrop = (p.itemId == "backdrop");
-                const UiColor cardBg = isBackdrop ? UiColor{18, 24, 28, 180} : UiColor{24, 34, 38, 225};
+                const UiColor cardBg = isBackdrop ? UiColor{18, 24, 28, 72} : UiColor{24, 34, 38, 225};
                 pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, cardBg);
                 if (!isBackdrop) {
                     const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : UiColor{120, 140, 130, 255};
@@ -467,7 +476,86 @@ void MenuD3D11Rasterizer::setError(const char* message) noexcept {
     }
 }
 
+void MenuD3D11Rasterizer::setInterfaceRoot(std::filesystem::path root) {
+    releaseTextureCache();
+    assetCache_.setInterfaceRoot(std::move(root));
+}
+
+void MenuD3D11Rasterizer::releaseTextureCache() noexcept {
+    for (auto& kv : srvCache_) {
+        safeRelease(kv.second.srv);
+        safeRelease(kv.second.tex);
+    }
+    srvCache_.clear();
+}
+
+ID3D11ShaderResourceView* MenuD3D11Rasterizer::getOrUploadTexture(
+    const std::string& cacheKey,
+    const DecodedImageRgba8& image) noexcept {
+    if (!device_ || image.empty()) {
+        return nullptr;
+    }
+    if (auto it = srvCache_.find(cacheKey); it != srvCache_.end()) {
+        return it->second.srv;
+    }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = image.width;
+    td.Height = image.height;
+    td.MipLevels = 1u;
+    td.ArraySize = 1u;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1u;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = image.rgba.data();
+    init.SysMemPitch = image.width * 4u;
+
+    CachedTexture entry{};
+    entry.width = image.width;
+    entry.height = image.height;
+    if (FAILED(device_->CreateTexture2D(&td, &init, &entry.tex))) {
+        return nullptr;
+    }
+    if (FAILED(device_->CreateShaderResourceView(entry.tex, nullptr, &entry.srv))) {
+        safeRelease(entry.tex);
+        return nullptr;
+    }
+    auto [it, ok] = srvCache_.emplace(cacheKey, entry);
+    (void)ok;
+    return it->second.srv;
+}
+
+ID3D11ShaderResourceView* MenuD3D11Rasterizer::getOrLoadImageSrv(
+    std::string_view assetKey) noexcept {
+    if (assetKey.empty() || !assetCache_.hasInterfaceRoot()) {
+        return nullptr;
+    }
+    std::string key("img:");
+    key.append(assetKey);
+    if (auto it = srvCache_.find(key); it != srvCache_.end()) {
+        return it->second.srv;
+    }
+    const DecodedImageRgba8* img = assetCache_.getImage(assetKey);
+    if (!img) {
+        return nullptr;
+    }
+    return getOrUploadTexture(key, *img);
+}
+
+ID3D11ShaderResourceView* MenuD3D11Rasterizer::getOrLoadFontSrv(
+    const AuthenticBitmapFont& font) noexcept {
+    if (!font.valid()) {
+        return nullptr;
+    }
+    std::string key("font:");
+    key.append(font.aliasKey);
+    return getOrUploadTexture(key, font.atlas);
+}
+
 void MenuD3D11Rasterizer::shutdown() noexcept {
+    releaseTextureCache();
+    safeRelease(linearSamplerState_);
     safeRelease(vertexBuffer_);
     safeRelease(atlasSrv_);
     safeRelease(atlasTex_);
@@ -596,6 +684,22 @@ HRESULT MenuD3D11Rasterizer::initialize(ID3D11Device* device) noexcept {
         return hr;
     }
 
+    D3D11_SAMPLER_DESC linDesc = sampDesc;
+    linDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    hr = device_->CreateSamplerState(&linDesc, &linearSamplerState_);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create linear sampler state");
+        shutdown();
+        return hr;
+    }
+
+    if (!assetCache_.hasInterfaceRoot()) {
+        const std::filesystem::path discovered = discoverInterfaceRoot();
+        if (!discovered.empty()) {
+            assetCache_.setInterfaceRoot(discovered);
+        }
+    }
+
     const std::vector<std::uint8_t> atlasPixels = buildMenuAtlasRgba8();
     D3D11_TEXTURE2D_DESC texDesc{};
     texDesc.Width = kMenuAtlasWidth;
@@ -674,12 +778,396 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
         return E_INVALIDARG;
     }
 
-    const MenuRasterBatch batch = buildMenuRasterBatch(drawList, viewportWidth, viewportHeight);
-    if (batch.vertices.empty()) {
-        return S_OK;
+    struct DrawSpan {
+        ID3D11ShaderResourceView* srv = nullptr;
+        ID3D11SamplerState* sampler = nullptr;
+        std::size_t startVertex = 0u;
+        std::size_t vertexCount = 0u;
+    };
+
+    std::vector<MenuRasterVertex> authVertices;
+    std::vector<DrawSpan> spans;
+    std::size_t quadCount = 0u;
+    std::size_t glyphCount = 0u;
+
+    auto appendSpanQuad = [&](ID3D11ShaderResourceView* srv,
+                              ID3D11SamplerState* samp,
+                              float x, float y, float w, float h,
+                              float u0, float v0, float u1, float v1,
+                              const UiColor& color,
+                              bool isGlyph) {
+        if (!srv || w <= 0.0f || h <= 0.0f || color.a == 0u) {
+            return;
+        }
+        const float invW = 2.0f / viewportWidth;
+        const float invH = 2.0f / viewportHeight;
+        const float x0 = x * invW - 1.0f;
+        const float x1 = (x + w) * invW - 1.0f;
+        const float y0 = 1.0f - y * invH;
+        const float y1 = 1.0f - (y + h) * invH;
+        const float r = static_cast<float>(color.r) * (1.0f / 255.0f);
+        const float g = static_cast<float>(color.g) * (1.0f / 255.0f);
+        const float b = static_cast<float>(color.b) * (1.0f / 255.0f);
+        const float a = static_cast<float>(color.a) * (1.0f / 255.0f);
+
+        if (spans.empty() || spans.back().srv != srv || spans.back().sampler != samp) {
+            spans.push_back(DrawSpan{srv, samp, authVertices.size(), 0u});
+        }
+        const MenuRasterVertex tl{x0, y0, u0, v0, r, g, b, a};
+        const MenuRasterVertex tr{x1, y0, u1, v0, r, g, b, a};
+        const MenuRasterVertex bl{x0, y1, u0, v1, r, g, b, a};
+        const MenuRasterVertex br{x1, y1, u1, v1, r, g, b, a};
+        authVertices.push_back(tl);
+        authVertices.push_back(tr);
+        authVertices.push_back(br);
+        authVertices.push_back(tl);
+        authVertices.push_back(br);
+        authVertices.push_back(bl);
+        spans.back().vertexCount += 6u;
+        ++quadCount;
+        if (isGlyph) {
+            ++glyphCount;
+        }
+    };
+
+    if (assetCache_.hasInterfaceRoot()) {
+        const ScreenTransform640 t = computeScreenTransform640(viewportWidth, viewportHeight);
+        auto appendFallbackPrimitive = [&](const UiDrawPrimitive& prim) {
+            if (!atlasSrv_) {
+                return;
+            }
+            UiDrawList singleDl;
+            singleDl.viewportW = viewportWidth;
+            singleDl.viewportH = viewportHeight;
+            singleDl.primitives.push_back(prim);
+            const MenuRasterBatch fb = buildMenuRasterBatch(singleDl, viewportWidth, viewportHeight);
+            if (fb.vertices.empty()) {
+                return;
+            }
+            if (spans.empty() || spans.back().srv != atlasSrv_ || spans.back().sampler != samplerState_) {
+                spans.push_back(DrawSpan{atlasSrv_, samplerState_, authVertices.size(), 0u});
+            }
+            authVertices.insert(authVertices.end(), fb.vertices.begin(), fb.vertices.end());
+            spans.back().vertexCount += fb.vertices.size();
+            quadCount += fb.quadCount;
+            glyphCount += fb.textGlyphCount;
+        };
+        authVertices.reserve(drawList.primitives.size() * 24u);
+        for (const UiDrawPrimitive& p : drawList.primitives) {
+            if (p.kind == UiPrimitiveKind::ImageQuad && !p.assetKey.empty()) {
+                ID3D11ShaderResourceView* srv = getOrLoadImageSrv(p.assetKey);
+                if (srv) {
+                    appendSpanQuad(srv, linearSamplerState_,
+                                   p.rect.x, p.rect.y, p.rect.w, p.rect.h,
+                                   p.u0, p.v0, p.u1, p.v1,
+                                   p.color.a > 0u ? p.color : UiColor{255, 255, 255, 255},
+                                   false);
+                    continue;
+                }
+                appendFallbackPrimitive(p);
+                continue;
+            } else if (p.kind == UiPrimitiveKind::Text && !p.text.empty()) {
+                const AuthenticBitmapFont* font = assetCache_.getFont(
+                    p.fontAlias.empty() ? std::string_view("font:f_info_14") : std::string_view(p.fontAlias));
+                if (font && font->valid()) {
+                    ID3D11ShaderResourceView* fontSrv = getOrLoadFontSrv(*font);
+                    if (fontSrv) {
+                        // Scale font cell natively to match the uniform 640x480 screen scale.
+                        const float drawScale = std::max(0.25f, t.scale);
+                        const float lineH = font->lineHeight * drawScale;
+                        const bool hasNewline = p.text.find('\n') != std::string::npos;
+                        const bool allowWrap = hasNewline || (p.rect.h >= lineH * 1.8f);
+
+                        std::vector<std::string_view> lines;
+                        if (allowWrap) {
+                            auto pushWrapped = [&](std::string_view para) {
+                                if (para.empty()) {
+                                    lines.emplace_back();
+                                    return;
+                                }
+                                std::size_t pos = 0u;
+                                while (pos < para.size()) {
+                                    while (pos < para.size() && (para[pos] == ' ' || para[pos] == '\t')) {
+                                        ++pos;
+                                    }
+                                    if (pos >= para.size()) {
+                                        break;
+                                    }
+                                    const std::string_view rest = para.substr(pos);
+                                    if (p.rect.w <= 8.0f || font->measureText(rest, drawScale) <= p.rect.w) {
+                                        lines.push_back(rest);
+                                        break;
+                                    }
+                                    std::size_t fitCount = 0u;
+                                    std::size_t lastSpace = std::string_view::npos;
+                                    float accW = 0.0f;
+                                    while (fitCount < rest.size()) {
+                                        const unsigned char ch = static_cast<unsigned char>(rest[fitCount]);
+                                        const float adv = (ch >= 32u && ch <= 127u && font->glyphs[ch - 32u].valid)
+                                            ? font->glyphs[ch - 32u].advance * drawScale
+                                            : font->spaceAdvance * drawScale;
+                                        if (fitCount > 0u && accW + adv > p.rect.w) {
+                                            break;
+                                        }
+                                        if (ch == ' ' || ch == '\t') {
+                                            lastSpace = fitCount;
+                                        }
+                                        accW += adv;
+                                        ++fitCount;
+                                    }
+                                    if (fitCount == 0u) {
+                                        fitCount = 1u;
+                                    } else if (fitCount < rest.size() && lastSpace != std::string_view::npos && lastSpace > 0u) {
+                                        fitCount = lastSpace;
+                                    }
+                                    lines.push_back(rest.substr(0u, fitCount));
+                                    pos += fitCount;
+                                }
+                            };
+                            std::size_t lineStart = 0u;
+                            for (std::size_t i = 0u; i <= p.text.size(); ++i) {
+                                if (i == p.text.size() || p.text[i] == '\n') {
+                                    std::size_t lineEnd = i;
+                                    if (lineEnd > lineStart && p.text[lineEnd - 1u] == '\r') {
+                                        --lineEnd;
+                                    }
+                                    pushWrapped(std::string_view(p.text.data() + lineStart, lineEnd - lineStart));
+                                    lineStart = i + 1u;
+                                }
+                            }
+                        } else {
+                            lines.emplace_back(p.text);
+                        }
+
+                        if (!lines.empty()) {
+                            float maxLineW = 0.0f;
+                            for (std::string_view ln : lines) {
+                                maxLineW = std::max(maxLineW, font->measureText(ln, drawScale));
+                            }
+                            const float fitScale = (!allowWrap && p.rect.w > 8.0f && maxLineW > p.rect.w)
+                                ? drawScale * (p.rect.w / maxLineW)
+                                : drawScale;
+                            const float fittedH = font->lineHeight * fitScale;
+                            const float lineStep = allowWrap ? (fittedH + std::max(1.0f, 2.0f * fitScale)) : fittedH;
+                            const float totalH = static_cast<float>(lines.size() - 1u) * lineStep + fittedH;
+                            float cy = p.rect.y;
+                            if (p.centerVert && p.rect.h > totalH) {
+                                cy = p.rect.y + (p.rect.h - totalH) * 0.5f;
+                            }
+                            const float maxY = p.rect.y + p.rect.h;
+                            for (std::string_view ln : lines) {
+                                if (allowWrap && cy >= maxY) {
+                                    break;
+                                }
+                                const float fittedW = font->measureText(ln, fitScale);
+                                float cx = p.rect.x;
+                                if (p.centerHoriz && p.rect.w > fittedW) {
+                                    cx = p.rect.x + (p.rect.w - fittedW) * 0.5f;
+                                }
+                                for (unsigned char rawCh : ln) {
+                                    if (rawCh < 32u || rawCh > 127u) {
+                                        cx += font->spaceAdvance * fitScale;
+                                        continue;
+                                    }
+                                    const AuthenticGlyphMetrics& g = font->glyphs[rawCh - 32u];
+                                    if (rawCh == ' ' || !g.valid) {
+                                        cx += (g.valid ? g.advance : font->spaceAdvance) * fitScale;
+                                        continue;
+                                    }
+                                    const float gw = g.width * fitScale;
+                                    appendSpanQuad(fontSrv, linearSamplerState_,
+                                                   cx, cy, gw, fittedH,
+                                                   g.u0, g.v0, g.u1, g.v1,
+                                                   p.color, true);
+                                    cx += g.advance * fitScale;
+                                }
+                                cy += lineStep;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                appendFallbackPrimitive(p);
+            } else if (p.kind == UiPrimitiveKind::StrokedRect) {
+                const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : p.color;
+                const float bt = std::min({(p.focused || p.hovered) ? 2.0f : 1.0f,
+                                           p.rect.w * 0.5f, p.rect.h * 0.5f});
+                if (border.a > 0u && bt > 0.0f && p.rect.w > 0.0f && p.rect.h > 0.0f) {
+                    const auto appendSolid = [&](float sx, float sy, float sw, float sh) {
+                        appendSpanQuad(atlasSrv_, samplerState_, sx, sy, sw, sh,
+                                       kSolidU, kSolidV, kSolidU, kSolidV, border, false);
+                    };
+                    appendSolid(p.rect.x, p.rect.y, p.rect.w, bt);
+                    appendSolid(p.rect.x, p.rect.y + p.rect.h - bt, p.rect.w, bt);
+                    appendSolid(p.rect.x, p.rect.y + bt, bt, p.rect.h - 2.0f * bt);
+                    appendSolid(p.rect.x + p.rect.w - bt, p.rect.y + bt, bt, p.rect.h - 2.0f * bt);
+                }
+            } else if (p.kind == UiPrimitiveKind::FilledRect) {
+                // Only draw explicit matte backdrops (letterbox / pause dim) — never invented dark boxes.
+                if (p.itemId == "letterbox_bg" || p.itemId == "pause_dim") {
+                    appendSpanQuad(atlasSrv_, samplerState_,
+                                   p.rect.x, p.rect.y, p.rect.w, p.rect.h,
+                                   kSolidU, kSolidV, kSolidU, kSolidV,
+                                   p.color, false);
+                }
+            } else if (p.kind == UiPrimitiveKind::SliderBar) {
+                const float prog = std::isfinite(p.progress)
+                    ? std::max(0.0f, std::min(1.0f, p.progress))
+                    : 0.0f;
+                const auto appendSolid = [&](float sx, float sy, float sw, float sh, const UiColor& sc) {
+                    appendSpanQuad(atlasSrv_, samplerState_, sx, sy, sw, sh,
+                                   kSolidU, kSolidV, kSolidU, kSolidV, sc, false);
+                };
+                const auto appendBorder = [&](const UiRect& r, const UiColor& bc, float thickness) {
+                    if (bc.a == 0u || r.w <= 0.0f || r.h <= 0.0f || thickness <= 0.0f) {
+                        return;
+                    }
+                    const float bt = std::min({thickness, r.w * 0.5f, r.h * 0.5f});
+                    appendSolid(r.x, r.y, r.w, bt, bc);
+                    appendSolid(r.x, r.y + r.h - bt, r.w, bt, bc);
+                    appendSolid(r.x, r.y + bt, bt, r.h - 2.0f * bt, bc);
+                    appendSolid(r.x + r.w - bt, r.y + bt, bt, r.h - 2.0f * bt, bc);
+                };
+                const UiColor trackBg{18, 24, 28, 230};
+                appendSolid(p.rect.x, p.rect.y, p.rect.w, p.rect.h, trackBg);
+                const float fillW = p.rect.w * prog;
+                if (fillW > 0.0f) {
+                    appendSolid(p.rect.x, p.rect.y, fillW, p.rect.h, p.color);
+                }
+                const float thumbW = std::min(6.0f, std::max(3.0f, p.rect.h * 0.4f));
+                const float thumbX = std::max(
+                    p.rect.x,
+                    std::min(p.rect.x + p.rect.w - thumbW, p.rect.x + fillW - thumbW * 0.5f));
+                appendSolid(thumbX, p.rect.y - 2.0f, thumbW, p.rect.h + 4.0f,
+                            p.focused ? UiColor{255, 224, 130, 255} : UiColor{235, 240, 242, 255});
+                appendBorder(p.rect, p.borderColor, p.focused ? 2.0f : 1.0f);
+                if (!p.text.empty()) {
+                    bool renderedAuthText = false;
+                    const AuthenticBitmapFont* font = assetCache_.getFont(
+                        p.fontAlias.empty() ? std::string_view("font:f_11") : std::string_view(p.fontAlias));
+                    if (font && font->valid()) {
+                        ID3D11ShaderResourceView* fontSrv = getOrLoadFontSrv(*font);
+                        if (fontSrv) {
+                            const float drawScale = std::max(0.25f, t.scale);
+                            const float textW = font->measureText(p.text, drawScale);
+                            const float fitScale = (p.rect.w > 4.0f && textW > p.rect.w - 4.0f)
+                                ? drawScale * ((p.rect.w - 4.0f) / textW)
+                                : drawScale;
+                            const float fittedW = font->measureText(p.text, fitScale);
+                            const float fittedH = font->lineHeight * fitScale;
+                            float cx = p.rect.x + std::max(0.0f, (p.rect.w - fittedW) * 0.5f);
+                            const float cy = p.rect.y + std::max(0.0f, (p.rect.h - fittedH) * 0.5f);
+                            const UiColor textColor{240, 244, 246, 255};
+                            for (unsigned char rawCh : p.text) {
+                                if (rawCh < 32u || rawCh > 127u) {
+                                    cx += font->spaceAdvance * fitScale;
+                                    continue;
+                                }
+                                const AuthenticGlyphMetrics& g = font->glyphs[rawCh - 32u];
+                                if (rawCh == ' ' || !g.valid) {
+                                    cx += (g.valid ? g.advance : font->spaceAdvance) * fitScale;
+                                    continue;
+                                }
+                                appendSpanQuad(fontSrv, linearSamplerState_,
+                                               cx, cy, g.width * fitScale, fittedH,
+                                               g.u0, g.v0, g.u1, g.v1,
+                                               textColor, true);
+                                cx += g.advance * fitScale;
+                            }
+                            renderedAuthText = true;
+                        }
+                    }
+                    if (!renderedAuthText) {
+                        UiDrawPrimitive txt = p;
+                        txt.kind = UiPrimitiveKind::Text;
+                        txt.color = UiColor{240, 244, 246, 255};
+                        txt.fontSize = std::max(10.0f, p.fontSize - 2.0f);
+                        txt.centerHoriz = true;
+                        txt.centerVert = true;
+                        appendFallbackPrimitive(txt);
+                    }
+                }
+            } else if (p.kind == UiPrimitiveKind::Badge) {
+                const auto appendSolid = [&](float sx, float sy, float sw, float sh, const UiColor& sc) {
+                    appendSpanQuad(atlasSrv_, samplerState_, sx, sy, sw, sh,
+                                   kSolidU, kSolidV, kSolidU, kSolidV, sc, false);
+                };
+                appendSolid(p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
+                const UiColor fg = (p.borderColor.a > 0u) ? p.borderColor : UiColor{240, 244, 246, 255};
+                const float bt = std::min({1.0f, p.rect.w * 0.5f, p.rect.h * 0.5f});
+                if (bt > 0.0f) {
+                    appendSolid(p.rect.x, p.rect.y, p.rect.w, bt, fg);
+                    appendSolid(p.rect.x, p.rect.y + p.rect.h - bt, p.rect.w, bt, fg);
+                    appendSolid(p.rect.x, p.rect.y + bt, bt, p.rect.h - 2.0f * bt, fg);
+                    appendSolid(p.rect.x + p.rect.w - bt, p.rect.y + bt, bt, p.rect.h - 2.0f * bt, fg);
+                }
+                if (!p.text.empty()) {
+                    bool renderedAuthText = false;
+                    const AuthenticBitmapFont* font = assetCache_.getFont(
+                        p.fontAlias.empty() ? std::string_view("font:f_11") : std::string_view(p.fontAlias));
+                    if (font && font->valid()) {
+                        ID3D11ShaderResourceView* fontSrv = getOrLoadFontSrv(*font);
+                        if (fontSrv) {
+                            const float drawScale = std::max(0.25f, t.scale);
+                            const float textW = font->measureText(p.text, drawScale);
+                            const float fitScale = (p.rect.w > 4.0f && textW > p.rect.w - 2.0f)
+                                ? drawScale * ((p.rect.w - 2.0f) / textW)
+                                : drawScale;
+                            const float fittedW = font->measureText(p.text, fitScale);
+                            const float fittedH = font->lineHeight * fitScale;
+                            float cx = p.rect.x + std::max(0.0f, (p.rect.w - fittedW) * 0.5f);
+                            const float cy = p.rect.y + std::max(0.0f, (p.rect.h - fittedH) * 0.5f);
+                            for (unsigned char rawCh : p.text) {
+                                if (rawCh < 32u || rawCh > 127u) {
+                                    cx += font->spaceAdvance * fitScale;
+                                    continue;
+                                }
+                                const AuthenticGlyphMetrics& g = font->glyphs[rawCh - 32u];
+                                if (rawCh == ' ' || !g.valid) {
+                                    cx += (g.valid ? g.advance : font->spaceAdvance) * fitScale;
+                                    continue;
+                                }
+                                appendSpanQuad(fontSrv, linearSamplerState_,
+                                               cx, cy, g.width * fitScale, fittedH,
+                                               g.u0, g.v0, g.u1, g.v1,
+                                               fg, true);
+                                cx += g.advance * fitScale;
+                            }
+                            renderedAuthText = true;
+                        }
+                    }
+                    if (!renderedAuthText) {
+                        UiDrawPrimitive txt = p;
+                        txt.kind = UiPrimitiveKind::Text;
+                        txt.color = fg;
+                        txt.centerHoriz = true;
+                        txt.centerVert = true;
+                        appendFallbackPrimitive(txt);
+                    }
+                }
+            }
+        }
     }
 
-    HRESULT hr = ensureVertexBuffer(device_, batch.vertices.size());
+    MenuRasterBatch fallbackBatch;
+    const MenuRasterVertex* uploadPtr = nullptr;
+    std::size_t uploadCount = 0u;
+    if (!spans.empty()) {
+        uploadPtr = authVertices.data();
+        uploadCount = authVertices.size();
+    } else {
+        fallbackBatch = buildMenuRasterBatch(drawList, viewportWidth, viewportHeight);
+        if (fallbackBatch.vertices.empty()) {
+            return S_OK;
+        }
+        uploadPtr = fallbackBatch.vertices.data();
+        uploadCount = fallbackBatch.vertices.size();
+        quadCount = fallbackBatch.quadCount;
+        glyphCount = fallbackBatch.textGlyphCount;
+        spans.push_back(DrawSpan{atlasSrv_, samplerState_, 0u, uploadCount});
+    }
+
+    HRESULT hr = ensureVertexBuffer(device_, uploadCount);
     if (FAILED(hr)) {
         return hr;
     }
@@ -690,7 +1178,7 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
         setError("MenuD3D11Rasterizer::render: Map failed");
         return hr;
     }
-    std::memcpy(mapped.pData, batch.vertices.data(), batch.vertices.size() * sizeof(MenuRasterVertex));
+    std::memcpy(mapped.pData, uploadPtr, uploadCount * sizeof(MenuRasterVertex));
     context->Unmap(vertexBuffer_, 0u);
 
     // Save pipeline state so the 3D scene pass is never disturbed.
@@ -759,10 +1247,12 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
     context->IASetVertexBuffers(0u, 1u, &vertexBuffer_, &stride, &offset);
     context->VSSetShader(vs_, nullptr, 0u);
     context->PSSetShader(ps_, nullptr, 0u);
-    context->PSSetShaderResources(0u, 1u, &atlasSrv_);
-    context->PSSetSamplers(0u, 1u, &samplerState_);
 
-    context->Draw(static_cast<UINT>(batch.vertices.size()), 0u);
+    for (const DrawSpan& span : spans) {
+        context->PSSetShaderResources(0u, 1u, &span.srv);
+        context->PSSetSamplers(0u, 1u, &span.sampler);
+        context->Draw(static_cast<UINT>(span.vertexCount), static_cast<UINT>(span.startVertex));
+    }
 
     // Restore prior pipeline state.
     context->PSSetSamplers(0u, 1u, &prevSamp);
@@ -792,10 +1282,10 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
     safeRelease(prevDsv);
     safeRelease(prevRtv);
 
-    lastVertexCount_ = batch.vertices.size();
-    lastQuadCount_ = batch.quadCount;
-    lastTextGlyphCount_ = batch.textGlyphCount;
-    lastDrawCallCount_ = 1u;
+    lastVertexCount_ = uploadCount;
+    lastQuadCount_ = quadCount;
+    lastTextGlyphCount_ = glyphCount;
+    lastDrawCallCount_ = spans.size();
     lastError_.clear();
     return S_OK;
 }

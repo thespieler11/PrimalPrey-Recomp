@@ -13,11 +13,14 @@
 // atlas (5x7 ASCII bitmap font + solid white texel block) with straight alpha
 // blending, depth disabled, cull disabled, and full D3D11 state save/restore.
 
+#include "ui/authentic_menu_assets.hpp"
 #include "ui/live_menu_integration.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #if defined(_WIN32) && defined(_WIN64)
@@ -81,6 +84,13 @@ public:
     HRESULT initialize(ID3D11Device* device) noexcept;
     void shutdown() noexcept;
 
+    // Optional override for Home\2d art\Interface\. If unset, discoverInterfaceRoot()
+    // is called during initialize().
+    void setInterfaceRoot(std::filesystem::path root);
+    const std::filesystem::path& interfaceRoot() const noexcept { return assetCache_.interfaceRoot(); }
+    bool hasAuthenticAssets() const noexcept { return assetCache_.hasInterfaceRoot(); }
+    std::size_t cachedTextureCount() const noexcept { return srvCache_.size(); }
+
     bool isInitialized() const noexcept { return initialized_; }
 
     HRESULT render(ID3D11DeviceContext* context,
@@ -102,8 +112,24 @@ public:
     const std::string& lastError() const noexcept { return lastError_; }
 
 private:
+    struct CachedTexture {
+        ID3D11Texture2D* tex = nullptr;
+        ID3D11ShaderResourceView* srv = nullptr;
+        std::uint32_t width = 0u;
+        std::uint32_t height = 0u;
+    };
+
     HRESULT ensureVertexBuffer(ID3D11Device* device, std::size_t vertexCount) noexcept;
+    ID3D11ShaderResourceView* getOrUploadTexture(const std::string& cacheKey,
+                                                 const DecodedImageRgba8& image) noexcept;
+    ID3D11ShaderResourceView* getOrLoadImageSrv(std::string_view assetKey) noexcept;
+    ID3D11ShaderResourceView* getOrLoadFontSrv(const AuthenticBitmapFont& font) noexcept;
+    void releaseTextureCache() noexcept;
     void setError(const char* message) noexcept;
+
+    AuthenticMenuAssetCache assetCache_;
+    std::unordered_map<std::string, CachedTexture> srvCache_;
+    ID3D11SamplerState* linearSamplerState_ = nullptr;
 
     bool initialized_ = false;
     ID3D11Device* device_ = nullptr; // non-owning; released? AddRef'd for safety

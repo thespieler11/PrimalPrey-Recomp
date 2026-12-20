@@ -71,9 +71,34 @@ public:
     }
 
     // Optional caller-supplied career catalog (owning mode only; call before onInit()).
+    // When unset, makeDefaultSyntheticCatalog() is used so drop-in host smoke runs
+    // and standalone menu boots always have a valid playable contract.
     void setCatalog(CareerCatalog catalog) {
         customCatalog_ = std::move(catalog);
         hasCustomCatalog_ = true;
+    }
+
+    // Optional caller-supplied Dinopedia catalog (owning mode only; call before onInit()).
+    void setDinopedia(DinopediaCatalog dinopedia) {
+        customDinopedia_ = std::move(dinopedia);
+        hasCustomDinopedia_ = true;
+    }
+
+    static CareerCatalog makeDefaultSyntheticCatalog() {
+        pp::MissionScript ms{};
+        pp::MissionSpec m{};
+        m.objectName = "Hunt_TRex_01";
+        m.displayName = "Tyrannosaur Hunt";
+        m.mapName = "cretaceous13.zon";
+        m.missionRank = 1;
+        m.resolvedFields["episode"] = "1";
+        m.resolvedFields["pay"] = "5000";
+        m.resolvedFields["name"] = "Tyrannosaur Hunt";
+        ms.missions.push_back(std::move(m));
+
+        pp::ProjectileScript ps{};
+        pp::EquipmentScript es{};
+        return CareerCatalog::build(ms, ps, es, nullptr);
     }
 
     LiveMenuIntegration& integration() noexcept { return *integration_; }
@@ -85,6 +110,7 @@ public:
         return integration_ ? integration_->currentScreen() : ScreenId::MainMenu;
     }
     const std::string& lastError() const noexcept { return lastError_; }
+    const std::filesystem::path& sandboxDir() const noexcept { return ownedSandboxDir_; }
 
     // When true (e.g. bare --headless-frames starting directly in Playing),
     // do not force Menu phase or draw un-entered menu chrome over an active Playing frame.
@@ -177,8 +203,27 @@ public:
     void setHuntLaunchCallback(HuntLaunchCallback cb) { onHuntLaunch_ = std::move(cb); }
     void setHuntCompleteCallback(HuntCompleteCallback cb) { onHuntComplete_ = std::move(cb); }
     void setSettingsAppliedCallback(SettingsAppliedCallback cb) { onSettingsApplied_ = std::move(cb); }
+    // When false, onAfterStep() will not auto-call completeHuntFromFieldRuntime()
+    // without a TrophyRecord, allowing hosts (e.g. Native/main.cpp) to call
+    // completeHuntFromFieldRuntime(fieldRuntime, buildHuntTrophyRecord(...)) once.
+    void setAutoCompleteHunt(bool enabled) noexcept { autoCompleteHunt_ = enabled; }
+    bool autoCompleteHunt() const noexcept { return autoCompleteHunt_; }
     void setAutoRenderD3D11(bool enabled) noexcept { autoRenderD3D11_ = enabled; }
     bool autoRenderD3D11() const noexcept { return autoRenderD3D11_; }
+    void setInterfaceRoot(std::filesystem::path root) {
+#if defined(_WIN32) && defined(_WIN64)
+        menuRasterizer_.setInterfaceRoot(std::move(root));
+#else
+        (void)root;
+#endif
+    }
+    bool hasAuthenticAssets() const noexcept {
+#if defined(_WIN32) && defined(_WIN64)
+        return menuRasterizer_.hasAuthenticAssets();
+#else
+        return false;
+#endif
+    }
     bool isRasterizerInitialized() const noexcept {
 #if defined(_WIN32) && defined(_WIN64)
         return menuRasterizer_.isInitialized();
@@ -328,9 +373,19 @@ public:
                 const pp::profile::SandboxRoot root =
                     pp::profile::SandboxRoot::fromPath(ownedSandboxDir_);
                 ownedStore_ = std::make_unique<pp::profile::SandboxProfileStore>(root);
-                ownedCatalog_ = hasCustomCatalog_ ? customCatalog_ : CareerCatalog{};
+                ownedCatalog_ = hasCustomCatalog_
+                                    ? customCatalog_
+                                    : makeDefaultSyntheticCatalog();
+                if (hasCustomDinopedia_) {
+                    ownedDinopedia_ = customDinopedia_;
+                }
                 ownedIntegration_ = std::make_unique<LiveMenuIntegration>(
-                    *ownedStore_, ownedCatalog_, nullptr, nullptr, nullptr, false);
+                    *ownedStore_,
+                    ownedCatalog_,
+                    hasCustomDinopedia_ ? &ownedDinopedia_ : nullptr,
+                    nullptr,
+                    nullptr,
+                    false);
                 integration_ = ownedIntegration_.get();
             } catch (const std::exception& e) {
                 lastError_ = e.what();
@@ -516,7 +571,8 @@ public:
         if (!integration_) {
             return;
         }
-        if (integration_->isInLiveHunt() &&
+        if (autoCompleteHunt_ &&
+            integration_->isInLiveHunt() &&
             !activeHuntCompleted_ &&
             ctx.field != nullptr &&
             ctx.field->missionStatus() != pp::MissionStatus::Active) {
@@ -709,6 +765,9 @@ private:
     CareerCatalog customCatalog_{};
     CareerCatalog ownedCatalog_{};
     bool hasCustomCatalog_ = false;
+    DinopediaCatalog customDinopedia_{};
+    DinopediaCatalog ownedDinopedia_{};
+    bool hasCustomDinopedia_ = false;
     std::unique_ptr<pp::profile::SandboxProfileStore> ownedStore_{};
     std::unique_ptr<LiveMenuIntegration> ownedIntegration_{};
     std::string lastError_{};
@@ -731,6 +790,7 @@ private:
     std::uint64_t inputEventsProcessed_ = 0u;
     std::uint64_t lastSettingsApplyCount_ = 0u;
     bool suppressMenuWhenDirectPlay_ = false;
+    bool autoCompleteHunt_ = true;
     bool autoRenderD3D11_ = true;
     bool rasterizerInitAttempted_ = false;
     std::size_t lastRasterDrawCallCount_ = 0u;
