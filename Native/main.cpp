@@ -1586,6 +1586,8 @@ struct LiveGameApp {
             return false;
         }
         activeWeaponSlot = slot;
+        muzzleFlashTimer = 0.0f;
+        audioHudHook.setMuzzleFlashActive(0.0f);
         buildWeaponViewmodel(targetId);
         uploadWeaponViewmodelTextures();
         applyActiveWeaponToFieldRuntime(targetId);
@@ -3070,7 +3072,7 @@ struct LiveGameApp {
                     const float turnSign = turnRightHeld ? 1.0f : -1.0f;
                     tickInput.walk.lookYawDeltaRad += turnSign * kArrowTurnRateRadPerSec * arrowTurnDt;
                 }
-                tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
+                tickInput.weapon.fireHeld = !binocularsActive && sample.actions.effectiveFireHeld();
                 tickInput.weapon.aimHeld = sample.actions.aimHeld;
                 tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
                 const std::uint32_t curDiagAmmo =
@@ -3084,7 +3086,7 @@ struct LiveGameApp {
                 const bool anyMove =
                     std::fabs(sample.input.forward) > 1e-4f ||
                     std::fabs(sample.input.right) > 1e-4f;
-                const bool fireNow = sample.actions.effectiveFireHeld();
+                const bool fireNow = tickInput.weapon.fireHeld;
                 if (anyMove || anyTurnOrLook || fireNow || ammoChanged) {
                     ++huntInputEventTick;
                     const bool shouldLog =
@@ -5323,7 +5325,12 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.equippedWeaponIds = {"rifleproj", "shotgunproj"};
             app.activeWeaponSlot = 0u;
             app.activeWeaponId = "rifleproj";
+            app.muzzleFlashTimer = decltype(app)::kMuzzleFlashDurationSec;
+            app.audioHudHook.setMuzzleFlashActive(1.0f);
             require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) failed");
+            require(app.muzzleFlashTimer == 0.0f &&
+                        app.audioHudHook.muzzleFlashIntensity() == 0.0f,
+                    "selectWeaponSlot did not clear active muzzle flash");
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
                     "weapon slot did not switch to shotgunproj");
