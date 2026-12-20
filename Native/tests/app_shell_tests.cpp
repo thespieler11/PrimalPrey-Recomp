@@ -34881,6 +34881,44 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.onAfterStep(ctx);
     }
 
+    // 17. External Paused -> Playing resume (e.g. clicking Resume in PauseMenu)
+    //     must unpause and re-hide/clip the cursor even if the host never called
+    //     consumePauseToggle() after the Escape press that opened Pause.
+    {
+        FieldTickInput ti{};
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorHidden() && hooks.isCursorClipped());
+
+        // Press Escape to pause; deliberately do NOT call consumePauseToggle().
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        CHECK(ctx.phase == GameLoopPhase::Paused);
+        CHECK(hooks.paused());
+        CHECK(!hooks.isCursorHidden() && !hooks.isCursorClipped());
+
+        // Host resumes externally (e.g. mouse click on Resume) with W held.
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+        CHECK(hooks.isCursorHidden() && hooks.isCursorClipped());
+        CHECK(ti.walk.forward > 0.5f);
+
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 'W', 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

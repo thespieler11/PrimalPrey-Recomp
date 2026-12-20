@@ -199,6 +199,7 @@ public:
     void setPaused(bool paused) noexcept {
         if (paused != paused_) {
             paused_ = paused;
+            pauseTogglePending_ = false;
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
@@ -446,11 +447,11 @@ public:
                 suppressMenuEdgesForFrame();
             }
         } else if (ctx.phase == GameLoopPhase::Playing &&
-                   (paused_ || prevPhase != GameLoopPhase::Playing) &&
-                   !pauseTogglePending_) {
+                   (paused_ || prevPhase != GameLoopPhase::Playing)) {
             externalPhaseSync = true;
             const bool wasPaused = paused_;
             paused_ = false;
+            pauseTogglePending_ = false;
             controls_.releaseAll();
             RawFrameInput latchRaw = raw;
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
