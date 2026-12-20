@@ -764,6 +764,68 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
 
     // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();
+
+    // Dispatch spatial dino pain / death audio (+ delayed death-drop thud) when
+    // FieldRuntime reports a hit or incapacitation, since FieldSession::step()
+    // only emits idle vocal calls and footsteps.
+    if (sr.soundEnabled()) {
+        std::size_t dispatchedActors = 0u;
+        for (const pp::FieldActorSyncState& actor : actors) {
+            const bool isHitTarget =
+                actor.hitThisTick ||
+                (tick.sim.shotHitAnimal &&
+                 tick.sim.hitAnimalId != pp::kInvalidActorId &&
+                 actor.actorId == tick.sim.hitAnimalId);
+            if (!actor.incapacitatedThisTick && !isHitTarget) {
+                continue;
+            }
+            const std::string_view speciesOrName =
+                !actor.speciesName.empty()
+                    ? std::string_view(actor.speciesName)
+                    : std::string_view(actor.actorName);
+            SpatialSoundParams dinoParams{};
+            dinoParams.positional = true;
+            dinoParams.loop = false;
+            dinoParams.baseGain = 1.0f;
+            dinoParams.minDistance = config_.defaultMinDistance;
+            dinoParams.maxDistance = config_.maxAudioDistance;
+            dinoParams.position = Vec3{actor.position.x, actor.position.y, actor.position.z};
+            const std::size_t variant = static_cast<std::size_t>(actor.actorId);
+            if (actor.incapacitatedThisTick && actor.defeated) {
+                const CuePlayResult res =
+                    sr.playDinoCueAt(speciesOrName, DinoCueKind::Death, dinoParams, variant);
+                sr.scheduleDinoDeathDrop(speciesOrName, dinoParams, variant);
+                if (res.ok()) {
+                    out.fieldSoundEvents.push_back(res);
+                    ++stats_.fieldAudioCuesDispatched;
+                }
+            } else {
+                const CuePlayResult res =
+                    sr.playDinoCueAt(speciesOrName, DinoCueKind::Pain, dinoParams, variant);
+                if (res.ok()) {
+                    out.fieldSoundEvents.push_back(res);
+                    ++stats_.fieldAudioCuesDispatched;
+                }
+            }
+            ++dispatchedActors;
+        }
+        if (dispatchedActors == 0u && tick.sim.shotHitAnimal &&
+            tick.sim.hitAnimalId == pp::kInvalidActorId) {
+            SpatialSoundParams dinoParams{};
+            dinoParams.positional = true;
+            dinoParams.loop = false;
+            dinoParams.baseGain = 1.0f;
+            dinoParams.minDistance = config_.defaultMinDistance;
+            dinoParams.maxDistance = config_.maxAudioDistance;
+            dinoParams.position = out.listener.position;
+            const CuePlayResult res =
+                sr.playDinoCueAt({}, DinoCueKind::Pain, dinoParams, 0u);
+            if (res.ok()) {
+                out.fieldSoundEvents.push_back(res);
+                ++stats_.fieldAudioCuesDispatched;
+            }
+        }
+    }
     if (sr.ambientSoundsEnabled() != config_.enableAmbientLoop) {
         sr.setAmbientSoundsEnabled(config_.enableAmbientLoop);
     }

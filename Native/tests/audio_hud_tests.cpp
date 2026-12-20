@@ -11954,8 +11954,8 @@ void testLiveAudioHudIntegration() {
     }
 
     const auto r2 = bridge.updateFromFieldTick(tick2, actors, in1);
-    check(r2.fieldSoundEvents.size() == 3u,
-          "live bridge dispatches weapon, dino vocal, and player footstep cues");
+    check(r2.fieldSoundEvents.size() == 4u,
+          "live bridge dispatches weapon, dino vocal, player footstep, and dino hit pain cues");
     check(mixer.activeVoiceCount() >= 3u,
           "live bridge activates voices on backend mixer for dispatched cues");
     std::vector<float> pcm;
@@ -11970,6 +11970,7 @@ void testLiveAudioHudIntegration() {
     // Frame 3: optics (scope) + callbox + night vision + hurt flash.
     pp::FieldTickResult tick3 = tick2;
     tick3.sim.audioCues.clear();
+    tick3.sim.shotHitAnimal = false;
     tick3.sim.playerDamageTaken = 200.0f;
     tick3.sim.playerHealth = 1800.0f;
     tick3.sim.hurtFlash.active = true;
@@ -11990,7 +11991,7 @@ void testLiveAudioHudIntegration() {
     check(r3.overlay.callBoxActive, "live bridge emits callbox overlay quads");
     check(bridge.stats().framesProcessed == 3u &&
               bridge.stats().listenerUpdates == 3u &&
-              bridge.stats().fieldAudioCuesDispatched == 3u &&
+              bridge.stats().fieldAudioCuesDispatched == 4u &&
               bridge.stats().hurtFlashFrames == 1u &&
               bridge.stats().nightVisionFrames == 1u,
           "live bridge tracks accurate per-frame stats");
@@ -19502,6 +19503,84 @@ static void testCombatBannersAndOpticsToggle() {
         hook.setAiming(false);
         check(!hook.isAiming() && !hook.scopeActive(),
               "AudioHudGameLoopHook::setAiming(false) clears scope state");
+    }
+
+    // 12. Dino hit, defeat, and sedation dispatch spatial DinoPain/DinoDeath
+    //     audio cues (and schedule a death-drop thud on defeat).
+    {
+        SoftwareAudioMixer dinoMixer(44100u);
+        LiveAudioHudConfig dinoCfg{};
+        dinoCfg.emitOverlayDrawList = false;
+        dinoCfg.enableAmbientLoop = false;
+        dinoCfg.enableWeatherAudio = false;
+        LiveAudioHudIntegration dinoBridge(dinoMixer, dinoCfg);
+
+        auto& bank = dinoBridge.session().sound().bank();
+        auto makeTone = [](const char* stem, AudioCueCategory cat) {
+            AudioClip c{};
+            c.basename = std::string(stem) + ".wav";
+            c.stem = stem;
+            c.formatTag = 1u;
+            c.channels = 1u;
+            c.sampleRate = 44100u;
+            c.decodedFrames = 441u;
+            c.category = cat;
+            c.pcm.assign(441u, static_cast<std::int16_t>(8192));
+            return c;
+        };
+        bank.addClip(makeTone("raptor_pain", AudioCueCategory::DinoPain));
+        bank.addClip(makeTone("raptor_death", AudioCueCategory::DinoDeath));
+        dinoBridge.session().sound().cues().bind("dino:utahraptor:pain", "raptor_pain");
+        dinoBridge.session().sound().cues().bind("dino:utahraptor:death", "raptor_death");
+
+        pp::FieldTickResult dTick{};
+        dTick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+        dTick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        dTick.sim.playerHealth = 2000.0f;
+
+        pp::FieldActorSyncState target{};
+        target.actorId = 202u;
+        target.actorName = "raptor_2";
+        target.speciesName = "Utahraptor";
+        target.position = {12.0f, 0.0f, 16.0f};
+
+        LiveAudioHudFrameInputs dIn{};
+        dIn.dtSec = 0.05;
+
+        // 12a. Hit dispatches DinoPain.
+        target.hitThisTick = true;
+        target.incapacitatedThisTick = false;
+        target.defeated = false;
+        target.asleep = false;
+        auto rPain = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rPain.fieldSoundEvents.size() == 1u &&
+                  rPain.fieldSoundEvents[0].stem == "raptor_pain" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 1u &&
+                  dinoBridge.session().sound().stats().pendingScheduled == 0u,
+              "Dino hit dispatches spatial DinoPain cue without scheduling death drop");
+
+        // 12b. Defeat dispatches DinoDeath and schedules delayed death-drop thud.
+        target.hitThisTick = false;
+        target.incapacitatedThisTick = true;
+        target.defeated = true;
+        auto rDeath = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rDeath.fieldSoundEvents.size() == 1u &&
+                  rDeath.fieldSoundEvents[0].stem == "raptor_death" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 2u &&
+                  dinoBridge.session().sound().stats().pendingScheduled == 1u,
+              "Dino defeat dispatches spatial DinoDeath cue and schedules death-drop thud");
+
+        // 12c. Sedation dispatches DinoPain (not DinoDeath) and does not schedule a new death drop.
+        //      (The 0s-delay death drop queued by 12b fires during this step's scheduler tick.)
+        target.defeated = false;
+        target.asleep = true;
+        target.incapacitatedThisTick = true;
+        auto rSed = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rSed.fieldSoundEvents.size() == 1u &&
+                  rSed.fieldSoundEvents[0].stem == "raptor_pain" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 3u &&
+                  dinoBridge.session().sound().stats().pendingScheduled == 0u,
+              "Dino sedation dispatches spatial DinoPain cue without scheduling death drop");
     }
 }
 
