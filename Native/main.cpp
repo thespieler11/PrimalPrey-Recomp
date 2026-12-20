@@ -2768,9 +2768,15 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (app->menusSavesHook.isConfirmDeleteHunterOpen()) {
                         if (wParam == VK_ESCAPE) {
                             app->menusSavesHook.setConfirmDeleteHunterOpen(false);
+                        } else if (wParam == VK_LEFT || wParam == 'A') {
+                            app->menusSavesHook.setModalFocusYes(true);
+                        } else if (wParam == VK_RIGHT || wParam == 'D') {
+                            app->menusSavesHook.setModalFocusYes(false);
+                        } else if (wParam == VK_TAB || wParam == VK_UP || wParam == VK_DOWN ||
+                                   wParam == 'W' || wParam == 'S') {
+                            app->menusSavesHook.setModalFocusYes(!app->menusSavesHook.modalFocusYes());
                         } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
-                            auto* menu = app->menusSavesHook.menu();
-                            if (menu && menu->focusedIndex() == 0) {
+                            if (app->menusSavesHook.modalFocusYes()) {
                                 (void)app->menusSavesHook.confirmDeleteActiveHunter();
                             } else {
                                 app->menusSavesHook.setConfirmDeleteHunterOpen(false);
@@ -2781,12 +2787,20 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (app->menusSavesHook.isQuickExitDialogOpen()) {
                         if (wParam == VK_ESCAPE) {
                             app->menusSavesHook.setQuickExitDialogOpen(false);
+                        } else if (wParam == VK_LEFT || wParam == 'A') {
+                            app->menusSavesHook.setModalFocusYes(true);
+                        } else if (wParam == VK_RIGHT || wParam == 'D') {
+                            app->menusSavesHook.setModalFocusYes(false);
+                        } else if (wParam == VK_TAB || wParam == VK_UP || wParam == VK_DOWN ||
+                                   wParam == 'W' || wParam == 'S') {
+                            app->menusSavesHook.setModalFocusYes(!app->menusSavesHook.modalFocusYes());
                         } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
-                            auto* menu = app->menusSavesHook.menu();
-                            if (menu && menu->focusedIndex() == 0) {
-                                pp::ui::LiveMenuStepResult res{};
-                                res.exitedApp = true;
-                                applyMenuStepResult(*app, *menu, res);
+                            if (app->menusSavesHook.modalFocusYes()) {
+                                if (auto* menu = app->menusSavesHook.menu()) {
+                                    pp::ui::LiveMenuStepResult res{};
+                                    res.exitedApp = true;
+                                    applyMenuStepResult(*app, *menu, res);
+                                }
                             } else {
                                 app->menusSavesHook.setQuickExitDialogOpen(false);
                             }

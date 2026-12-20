@@ -1017,16 +1017,28 @@ public:
     }
 
     void setConfirmDeleteHunterOpen(bool open) noexcept {
+        if (open && !confirmDeleteHunterOpen_) {
+            modalFocusYes_ = false;
+        }
         confirmDeleteHunterOpen_ = open;
     }
 
     bool isConfirmDeleteHunterOpen() const noexcept { return confirmDeleteHunterOpen_; }
 
     void setQuickExitDialogOpen(bool open) noexcept {
+        if (open && !quickExitDialogOpen_) {
+            modalFocusYes_ = false;
+        }
         quickExitDialogOpen_ = open;
     }
 
     bool isQuickExitDialogOpen() const noexcept { return quickExitDialogOpen_; }
+
+    void setModalFocusYes(bool focusYes) noexcept {
+        modalFocusYes_ = focusYes;
+    }
+
+    bool modalFocusYes() const noexcept { return modalFocusYes_; }
 
     // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
     static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
@@ -1475,8 +1487,9 @@ public:
                     drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                     drawText(fDlg, "Quit Game Confirmation", 320.0f + 2.0f, 240.0f - 55.0f, true);
                     drawText(fDlg, "Quit Primal Prey?", 320.0f, 240.0f - 12.0f, true);
-                    const bool hiYes = (focused == 0) || (hoveredBtnId == "confirm_exit_yes");
-                    const bool hiNo = (focused != 0 && hoveredBtnId != "confirm_exit_yes") || (hoveredBtnId == "confirm_exit_no");
+                    const bool hiYes = (hoveredBtnId == "confirm_exit_yes") ||
+                                       (hoveredBtnId != "confirm_exit_no" && modalFocusYes_);
+                    const bool hiNo = !hiYes;
                     drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
                             320.0f - 100.0f, 240.0f + 32.0f);
                     drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
@@ -1730,8 +1743,9 @@ public:
                     drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                     drawText(fDlg, "Delete hunter Confirmation", 320.0f + 2.0f, 240.0f - 55.0f, true);
                     drawText(fDlg, "Delete Current Hunter?", 320.0f, 240.0f - 12.0f, true);
-                    const bool hiYes = (focused == 0) || (hoveredBtnId == "confirm_delete_yes");
-                    const bool hiNo = (focused != 0 && hoveredBtnId != "confirm_delete_yes") || (hoveredBtnId == "confirm_delete_no");
+                    const bool hiYes = (hoveredBtnId == "confirm_delete_yes") ||
+                                       (hoveredBtnId != "confirm_delete_no" && modalFocusYes_);
+                    const bool hiNo = !hiYes;
                     drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
                             320.0f - 100.0f, 240.0f + 32.0f);
                     drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
@@ -2055,6 +2069,7 @@ private:
     int activeLoadoutTab_ = 0;
     bool confirmDeleteHunterOpen_ = false;
     bool quickExitDialogOpen_ = false;
+    bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
     AuthenticBitmapFont font16_;

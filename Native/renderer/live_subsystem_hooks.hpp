@@ -763,6 +763,20 @@ public:
         return false;
 #endif
     }
+    void setModalFocusYes(bool focusYes) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setModalFocusYes(focusYes);
+#else
+        (void)focusYes;
+#endif
+    }
+    bool modalFocusYes() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.modalFocusYes();
+#else
+        return false;
+#endif
+    }
     bool confirmDeleteActiveHunter() {
         setConfirmDeleteHunterOpen(false);
         if (!store_ || !menu_) return false;
