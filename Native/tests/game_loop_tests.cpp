@@ -734,6 +734,9 @@ void testLiveSubsystemHooksFullRoute() {
     pad.moveStickY = 1.0f;
     appShellHook.setExternalControllerInput(pad);
     stepper.setPhase(pp::GameLoopPhase::Playing);
+    visualsHook.setWeaponKey("shotgunproj");
+    visualsHook.setBinocularsActive(true);
+    visualsHook.setNightVisionActive(true);
 
     pp::FieldTickInput huntIn{};
     huntIn.focused = true;
@@ -756,6 +759,17 @@ void testLiveSubsystemHooksFullRoute() {
     GL_REQUIRE(appShellHook.inputMergedFrames() >= 1u);
     GL_REQUIRE(visualsHook.hasBinding());
     GL_REQUIRE(visualsHook.framesStepped() >= 6u);
+    GL_REQUIRE(visualsHook.activeWeaponKey() == "shotgunproj");
+    GL_REQUIRE(visualsHook.lastOutput().viewmodel.modelStem == "v_shotgun");
+    GL_REQUIRE(visualsHook.binocularsActive() && visualsHook.nightVisionActive());
+    GL_REQUIRE(visualsHook.lastOutput().viewmodel.nightVisionActive);
+    GL_REQUIRE(visualsHook.lastOutput().viewmodel.opticsOverlay.has_value());
+    visualsHook.clearOpticsState();
+    visualsHook.setWeaponKey("rifleproj");
+    (void)runOne(1.0 / 60.0, pp::FieldTickInput{});
+    GL_REQUIRE(visualsHook.lastOutput().viewmodel.modelStem == "v_rifle");
+    GL_REQUIRE(!visualsHook.lastOutput().viewmodel.nightVisionActive);
+    GL_REQUIRE(!visualsHook.lastOutput().viewmodel.opticsOverlay.has_value());
     GL_REQUIRE(audioHudHook.framesStepped() >= 6u);
     GL_REQUIRE(audioHudHook.overlayQuadsEmitted() > 0u);
 #if defined(_WIN32) && defined(_WIN64)
