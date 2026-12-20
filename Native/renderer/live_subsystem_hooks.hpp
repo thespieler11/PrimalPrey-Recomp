@@ -111,32 +111,20 @@ public:
             ++controllerConnectedCount_;
         }
         if (ctx.phase == GameLoopPhase::Playing) {
-            // Forward injected/XInput controller movement when live host supplies it.
-            const auto& pad = injectedPad_;
-            if (hasInjectedPad_ && pad.padConnected) {
-                input.walk.forward = std::clamp(input.walk.forward + pad.moveStickY, -1.0f, 1.0f);
-                input.walk.right = std::clamp(input.walk.right + pad.moveStickX, -1.0f, 1.0f);
-                input.walk.lookRight = std::clamp(input.walk.lookRight + pad.lookStickX, -1.0f, 1.0f);
-                input.walk.lookUp = std::clamp(input.walk.lookUp + pad.lookStickY, -1.0f, 1.0f);
-                input.walk.lookYawDeltaRad += pad.lookStickX * 0.05f;
-                input.walk.lookPitchDeltaRad += pad.lookStickY * 0.04f;
-                if (pad.hasPad(pp::app::AppPadBtn::East)) {
-                    input.walk.crouch = true;
-                }
-                if (pad.hasPad(pp::app::AppPadBtn::L3) && !input.walk.crouch) {
-                    input.walk.sprint = true;
-                }
-                if (pad.hasPad(pp::app::AppPadBtn::RT)) {
-                    input.weapon.fireHeld = true;
-                }
-                if (pad.hasPad(pp::app::AppPadBtn::LT)) {
-                    input.weapon.aimHeld = true;
-                }
-                if (pad.hasPad(pp::app::AppPadBtn::West)) {
-                    input.weapon.reloadHeld = true;
-                }
+            // Forward injected or live XInput controller movement and actions.
+            if (hasInjectedPad_ && injectedPad_.padConnected) {
+                applyPadInputToFieldTick(injectedPad_, input);
                 ++inputMergedFrames_;
             } else if (lastFrame_.controllerConnected) {
+#ifdef _WIN32
+                if (enableXInput_ && !headless_) {
+                    const pp::app::RawFrameInput livePad =
+                        pp::app::LiveGameHost::pollWin32XInputSlot(0);
+                    if (livePad.padConnected) {
+                        applyPadInputToFieldTick(livePad, input);
+                    }
+                }
+#endif
                 ++inputMergedFrames_;
             }
         }
@@ -174,6 +162,31 @@ public:
     const std::string& lastError() const noexcept { return lastError_; }
 
 private:
+    static void applyPadInputToFieldTick(const pp::app::RawFrameInput& pad,
+                                         FieldTickInput& input) noexcept {
+        input.walk.forward = std::clamp(input.walk.forward + pad.moveStickY, -1.0f, 1.0f);
+        input.walk.right = std::clamp(input.walk.right + pad.moveStickX, -1.0f, 1.0f);
+        input.walk.lookRight = std::clamp(input.walk.lookRight + pad.lookStickX, -1.0f, 1.0f);
+        input.walk.lookUp = std::clamp(input.walk.lookUp + pad.lookStickY, -1.0f, 1.0f);
+        input.walk.lookYawDeltaRad += pad.lookStickX * 0.05f;
+        input.walk.lookPitchDeltaRad += pad.lookStickY * 0.04f;
+        if (pad.hasPad(pp::app::AppPadBtn::East)) {
+            input.walk.crouch = true;
+        }
+        if (pad.hasPad(pp::app::AppPadBtn::L3) && !input.walk.crouch) {
+            input.walk.sprint = true;
+        }
+        if (pad.hasPad(pp::app::AppPadBtn::RT)) {
+            input.weapon.fireHeld = true;
+        }
+        if (pad.hasPad(pp::app::AppPadBtn::LT)) {
+            input.weapon.aimHeld = true;
+        }
+        if (pad.hasPad(pp::app::AppPadBtn::West)) {
+            input.weapon.reloadHeld = true;
+        }
+    }
+
     pp::app::LiveGameHost host_{};
     pp::app::Win32WindowAdapter windowAdapter_{};
     pp::app::LiveGameHostFrameResult lastFrame_{};
