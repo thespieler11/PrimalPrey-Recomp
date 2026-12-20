@@ -2893,8 +2893,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::InHunt, true, false,
                             160.0f + 258.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
-                            hitId == "resume",
-                        "screens.scr Pause Resume hit-test mismatch");
+                            hitId == "exit_hunt" && hitIdx == 0,
+                        "screens.scr Pause Exit (Yes) hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::InHunt, true, false,
+                            160.0f + 383.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "resume" && hitIdx == 1,
+                        "screens.scr Pause Resume (No) hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::InHunt, true, false,
+                            160.0f + 320.0f * 1.5f, 318.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "pause_options" && hitIdx == 2,
+                        "screens.scr Pause Options hit-test mismatch");
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::ContractSelect, false, false,
                             160.0f + 141.0f * 1.5f, 164.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
@@ -3218,12 +3228,36 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
                         "authentic UI submitted zero quads on Pause menu");
             }
-            if (!smokeCapDir.empty()) {
+            {
                 std::vector<std::uint8_t> pauseBgra;
                 if (readbackOffscreenBgra(
                         app.device.get(), app.context.get(), app.swapChain.colorTexture(),
                         pauseBgra, fbW, fbH)) {
-                    (void)saveBgraBmp(smokeCapDir / "05_pause.bmp", pauseBgra, fbW, fbH);
+                    if (app.menusSavesHook.isAuthenticUiReady()) {
+                        std::size_t magentaPixels = 0u;
+                        std::size_t glyphPixels = 0u;
+                        const std::size_t nPx =
+                            static_cast<std::size_t>(fbW) * static_cast<std::size_t>(fbH);
+                        for (std::size_t i = 0u; i < nPx; ++i) {
+                            const std::size_t p = i * 4u;
+                            const std::uint8_t b = pauseBgra[p + 0u];
+                            const std::uint8_t g = pauseBgra[p + 1u];
+                            const std::uint8_t r = pauseBgra[p + 2u];
+                            if (r >= 180u && g <= 60u && b >= 180u) {
+                                ++magentaPixels;
+                            }
+                            if (g >= 160u && r <= 80u && b <= 80u) {
+                                ++glyphPixels;
+                            }
+                        }
+                        require(magentaPixels == 0u,
+                                "pause dialog rendered magenta color-key pixels");
+                        require(glyphPixels > 50u,
+                                "pause dialog missing green bitmap font glyph pixels");
+                    }
+                    if (!smokeCapDir.empty()) {
+                        (void)saveBgraBmp(smokeCapDir / "05_pause.bmp", pauseBgra, fbW, fbH);
+                    }
                 }
             }
             require(app.audioHudHook.isOverlaySuppressed(),
