@@ -671,12 +671,14 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.projectedBlips.push_back(std::move(p));
     }
 
+    double radarBottomY = static_cast<double>(margin);
     if (config.showRadarDisc) {
         RadarDiscConfig disc;
         const double discDia = std::min(148.0, std::min(static_cast<double>(w), static_cast<double>(h)) * 0.22);
         disc.diameter = clampToFloat(discDia);
         disc.centerX = clampToFloat(static_cast<double>(margin) + discDia * 0.5);
-        disc.centerY = clampToFloat(static_cast<double>(margin) + discDia * 0.5 + 22.0);
+        disc.centerY = clampToFloat(static_cast<double>(margin) + discDia * 0.5);
+        radarBottomY = static_cast<double>(margin) + discDia;
         // Animate the circular TSU sweep beam deterministically from missionTimeSeconds
         // (one full 360-degree clockwise sweep every 4 seconds).
         if (std::isfinite(snapshot.missionTimeSeconds) && snapshot.missionTimeSeconds > 0.0f) {
@@ -757,7 +759,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.sprites.push_back(std::move(scent));
     }
 
-    // Wind indicator (cl_showwind).
+    // Wind indicator (cl_showwind). Place beneath the TSU radar disc when shown
+    // so it never collides with top-center hud_compass_strip on narrow viewports
+    // such as 640x480.
     if (config.clShowWind) {
         const float windSpeedMps =
             (std::isfinite(snapshot.vitals.windSpeedMps) && snapshot.vitals.windSpeedMps > 0.0f)
@@ -772,7 +776,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         windText.id = "hud_wind";
         windText.text = buf;
         windText.x = margin;
-        windText.y = margin;
+        windText.y = config.showRadarDisc
+                         ? clampToFloat(radarBottomY + 6.0)
+                         : margin;
         layout.texts.push_back(std::move(windText));
     }
 

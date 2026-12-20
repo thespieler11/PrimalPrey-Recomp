@@ -599,6 +599,43 @@ void testHudReticleCompassAndLayout() {
               sawCallboxBg && sawCallboxText && sawHudTime,
           "layout emits compass, radar disc, health, scent, callbox, and mission timer");
     {
+        HudConfig cfg640 = cfg;
+        cfg640.viewportWidth = 640.0f;
+        cfg640.viewportHeight = 480.0f;
+        cfg640.clShowWind = true;
+        cfg640.showRadarDisc = true;
+        const auto lay640 = computeHudLayout(cfg640, snap);
+        HudRect radarRect{};
+        HudRect compassRect{};
+        bool haveRadar = false;
+        bool haveCompass = false;
+        for (const auto& sp : lay640.sprites) {
+            if (sp.id == "radar_disc_bg") {
+                radarRect = sp.rect;
+                haveRadar = true;
+            } else if (sp.id == "hud_compass_strip") {
+                compassRect = sp.rect;
+                haveCompass = true;
+            }
+        }
+        bool haveWind = false;
+        bool windBelowRadar = false;
+        bool windClearOfCompass = false;
+        for (const auto& tx : lay640.texts) {
+            if (tx.id == "hud_wind") {
+                haveWind = true;
+                const HudRect windRect{
+                    tx.x, tx.y,
+                    cfg640.font.measureTextWidth(tx.text),
+                    cfg640.font.glyphHeight};
+                windBelowRadar = tx.y >= radarRect.bottom();
+                windClearOfCompass = !overlaps(windRect, compassRect);
+            }
+        }
+        check(haveRadar && haveCompass && haveWind && windBelowRadar && windClearOfCompass,
+              "hud_wind sits below radar_disc_bg and clears top-center hud_compass_strip at 640x480");
+    }
+    {
         HudSnapshot nanSnap = snap;
         nanSnap.missionTimeSeconds = std::numeric_limits<float>::quiet_NaN();
         nanSnap.weapon.reloading = true;
