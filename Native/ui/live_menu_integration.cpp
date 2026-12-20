@@ -2040,7 +2040,7 @@ void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
     // Exact screens.scr:main layout
     emitAuthShell640(dl, t, "main_menu:pp_screen_02", "Welcome To Primal Prey", 152.0f, 296.0f);
 
-    std::size_t extraIdx = 0u;
+    float extraX = 33.0f;
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];
         const int idx = static_cast<int>(i);
@@ -2054,11 +2054,12 @@ void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
             pushHitRegion(dl, rect640(t, bx, by, 263.0f, 32.0f), a.id, idx, a.enabled);
         } else {
             // Secondary actions (e.g. Dinopedia, Credits, Loadout) placed along the bottom rail
-            // using authentic dialogs:button_bg_* art (78x21).
-            const float ex = 33.0f + static_cast<float>(extraIdx) * 86.0f;
+            // using authentic dialogs:button_bg_* art.
+            const float btnW = std::max(78.0f, std::min(148.0f,
+                static_cast<float>(a.label.size()) * 7.2f + 16.0f));
             const float ey = 425.0f;
-            pushAuthTextButton(dl, t, ex, ey, 78.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
-            ++extraIdx;
+            pushAuthTextButton(dl, t, extraX, ey, btnW, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
+            extraX += btnW + 8.0f;
         }
         if (focused && !a.tooltip.empty()) {
             dl.activeTooltip = a.tooltip;
@@ -2555,6 +2556,7 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
     emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
+    const ScreenRow* previewRow = nullptr;
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
         const int navIdx = static_cast<int>(i);
@@ -2564,31 +2566,63 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
         const float ry = 180.0f + static_cast<float>(slot) * 28.0f;
         if (focused || hovered || row.selected) {
             pushAuthImage(dl, t, 39.0f, ry, 219.0f, 22.0f, "choose_equipment:equip_focused", row.id, navIdx);
+            previewRow = &row;
         }
-        pushAuthText(dl, t, 46.0f, ry + 1.0f, 240.0f, 20.0f,
+        pushAuthText(dl, t, 46.0f, ry + 1.0f, 210.0f, 20.0f,
                      row.title, "font:f_12",
                      focused ? UiColor{255, 240, 175, 255} : UiColor{232, 232, 220, 255},
                      false, true, row.id, navIdx, 11.0f);
-        pushHitRegion(dl, rect640(t, 39.0f, ry, 240.0f, 22.0f), row.id, navIdx, row.selectable && !row.locked);
+        pushHitRegion(dl, rect640(t, 39.0f, ry, 219.0f, 22.0f), row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
     if (vm.rows.empty()) {
-        pushAuthText(dl, t, 46.0f, 210.0f, 250.0f, 24.0f,
+        pushAuthText(dl, t, 46.0f, 210.0f, 220.0f, 24.0f,
                      "No trophies recorded yet.", "font:f_12",
                      UiColor{225, 225, 215, 255}, false, true, "trophy_empty_hint", -1, 11.0f);
     }
 
+    if (!previewRow && !vm.rows.empty()) {
+        previewRow = &vm.rows[win.first];
+    }
     if (inspectedTrophy_.has_value()) {
-        pushAuthText(dl, t, 305.0f, 180.0f, 285.0f, 20.0f,
+        float dy = 180.0f;
+        if (!inspectedTrophy_->signAssetKey.empty()) {
+            pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 110.0f,
+                          inspectedTrophy_->signAssetKey, "trophy_detail_image");
+            dy = 294.0f;
+        }
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
                      inspectedTrophy_->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "trophy_detail_title", -1, 13.0f);
-        float dy = 204.0f;
+        dy += 24.0f;
         for (const auto& line : inspectedTrophy_->detailLines) {
-            if (dy + 18.0f > 410.0f) break;
-            pushAuthText(dl, t, 305.0f, dy, 285.0f, 18.0f,
+            if (dy + 16.0f > 416.0f) break;
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 16.0f,
                          line, "font:f_12", UiColor{230, 230, 218, 255}, false, true, {}, -1, 11.0f);
+            dy += 16.0f;
+        }
+    } else if (previewRow) {
+        float dy = 180.0f;
+        if (!previewRow->previewAssetKey.empty()) {
+            pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 110.0f,
+                          previewRow->previewAssetKey, "trophy_preview_image");
+            dy = 294.0f;
+        }
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
+                     previewRow->title, "font:f_info_14",
+                     UiColor{255, 235, 170, 255}, false, true, "trophy_preview_title", -1, 13.0f);
+        dy += 24.0f;
+        if (!previewRow->subtitle.empty()) {
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 18.0f,
+                         previewRow->subtitle, "font:f_12",
+                         UiColor{225, 225, 215, 255}, false, true, "trophy_preview_sub", -1, 11.0f);
             dy += 18.0f;
+        }
+        if (!previewRow->value.empty() && dy + 16.0f <= 416.0f) {
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 16.0f,
+                         previewRow->value, "font:f_12",
+                         UiColor{195, 220, 170, 255}, false, true, "trophy_preview_val", -1, 11.0f);
         }
     }
 
