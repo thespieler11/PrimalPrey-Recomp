@@ -38048,6 +38048,109 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         padHooks.onShutdown();
     }
 
+    // 47. AppShellGameLoopHooks phase-transition input isolation:
+    //     - Escape in Menu reports cancelPressed without pausing Menu.
+    //     - Holding LMB on HUNT across Menu -> Playing suppresses frame-1 gunfire until release.
+    //     - Tapping Escape while firing + moving in Playing opens Paused, releases gameplay input,
+    //       restores menu cursor policy, and suppresses trailing LMB release in Paused and Menu.
+    {
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.display.width = 1280;
+        cfg.display.height = 720;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+        AppShellGameLoopHooks isoHooks(cfg);
+
+        GameLoopFrameContext isoCtx{};
+        isoCtx.phase = GameLoopPhase::Menu;
+        isoCtx.focused = true;
+        isoCtx.viewportWidth = 1280u;
+        isoCtx.viewportHeight = 720u;
+        isoCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(isoHooks.onInit(isoCtx));
+
+        auto stepIso = [&]() -> FieldTickInput {
+            FieldTickInput in{};
+            isoHooks.onBeforeStep(isoCtx, in);
+            isoHooks.onAfterStep(isoCtx);
+            return in;
+        };
+
+        auto packLp = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+            const std::uint32_t ux = static_cast<std::uint16_t>(x);
+            const std::uint32_t uy = static_cast<std::uint16_t>(y);
+            return static_cast<std::intptr_t>(ux | (uy << 16));
+        };
+
+        // Escape in Menu emits cancelPressed and must never pause Menu.
+        isoHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        isoHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        (void)stepIso();
+        CHECK(isoCtx.phase == GameLoopPhase::Menu);
+        CHECK(!isoHooks.paused());
+        CHECK(!isoHooks.consumePauseToggle());
+        CHECK(isoHooks.lastMenuInput().cancelPressed);
+
+        // Click and hold LMB on ChooseEquipment "hunt" (id 175) in 1280x720, then enter Playing.
+        const CanvasPoint equipHunt = isoHooks.canvasViewport().virtualToClient(566.0f, 435.0f);
+        const std::intptr_t equipHuntLp = packLp(
+            static_cast<std::int32_t>(equipHunt.x), static_cast<std::int32_t>(equipHunt.y));
+        isoHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, equipHuntLp);
+        (void)stepIso();
+        CHECK(isoHooks.lastMenuInput().mouseLeftPressed);
+        CHECK(isoHooks.lastMenuInput().mouseLeftDown);
+
+        isoCtx.phase = GameLoopPhase::Playing;
+        FieldTickInput in = stepIso();
+        CHECK(isoHooks.isCursorHidden());
+        CHECK(!in.weapon.fireHeld); // Held HUNT click must not fire frame-1 shot.
+
+        // Release LMB in Playing, then fresh click fires cleanly.
+        isoHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, equipHuntLp);
+        in = stepIso();
+        CHECK(!in.weapon.fireHeld);
+
+        isoHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, equipHuntLp);
+        in = stepIso();
+        CHECK(in.weapon.fireHeld);
+
+        // Hold W + LMB and tap Escape -> Paused, gameplay zeroed, menu cursor restored.
+        isoHooks.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+        isoHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        isoHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        in = stepIso();
+        CHECK(isoCtx.phase == GameLoopPhase::Paused);
+        CHECK(isoHooks.paused());
+        CHECK(isoHooks.consumePauseToggle());
+        CHECK(!isoHooks.isCursorHidden());
+        CHECK(approxEq(in.walk.forward, 0.0f, 1e-6));
+        CHECK(!in.weapon.fireHeld);
+        CHECK(!isoHooks.lastMenuInput().cancelPressed);
+        CHECK(!isoHooks.lastMenuInput().mouseLeftReleased);
+
+        // Releasing the carried LMB inside Paused must not emit a phantom mouseLeftReleased.
+        isoHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, equipHuntLp);
+        (void)stepIso();
+        CHECK(!isoHooks.lastMenuInput().mouseLeftDown);
+        CHECK(!isoHooks.lastMenuInput().mouseLeftReleased);
+
+        // Re-hold LMB in Paused and transition back to Menu -> trailing release suppressed.
+        isoHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, equipHuntLp);
+        (void)stepIso();
+        CHECK(isoHooks.lastMenuInput().mouseLeftDown);
+        isoCtx.phase = GameLoopPhase::Menu;
+        isoHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, equipHuntLp);
+        (void)stepIso();
+        CHECK(!isoHooks.lastMenuInput().mouseLeftDown);
+        CHECK(!isoHooks.lastMenuInput().mouseLeftReleased);
+        CHECK(!isoHooks.isCursorHidden());
+
+        isoHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
