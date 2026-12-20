@@ -113,6 +113,15 @@ public:
         }
 
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
+        if (msg == win32_msg::kCaptureChanged) {
+            // Do not synthesize a phantom mouseLeftReleased click in menus if
+            // Windows steals mouse capture while LMB is held down.
+            prevMenuMouseLeft_ = false;
+            suppressMenuMouseRelease_ = false;
+            lastMenuInput_.mouseLeftDown = false;
+            lastMenuInput_.mouseLeftPressed = false;
+            lastMenuInput_.mouseLeftReleased = false;
+        }
         if (res.closeRequested || res.destroyReceived) {
             quitRequested_ = true;
             effectiveFocused_ = false;
@@ -175,7 +184,15 @@ public:
             }
         }
         if (res.displayChanged) {
-            updateCursorClip(false, false);
+            const bool keepHidden =
+                (display_.mode == DisplayMode::Windowed) &&
+                (lastSeenPhase_ == GameLoopPhase::Playing) &&
+                !paused_ && effectiveFocused_ && !minimized_;
+            if (keepHidden) {
+                releaseCursorClipOnly();
+            } else {
+                updateCursorClip(false, false);
+            }
             if (res.width > 0 && res.height > 0 &&
                 display_.mode != DisplayMode::Windowed) {
                 DisplayConfig next = display_;
@@ -346,7 +363,7 @@ public:
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
-        } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_ && !minimized_) {
+        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -418,7 +435,13 @@ public:
             savedWindowedHeight_ = display_.height;
         }
         windowPump_.resetCursorAnchor();
-        updateCursorClip(false, false);
+        const bool keepHidden =
+            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
+        if (keepHidden) {
+            releaseCursorClipOnly();
+        } else {
+            updateCursorClip(false, false);
+        }
         refreshAuthenticCursorScale();
     }
 
@@ -771,6 +794,13 @@ private:
     }
 #endif
 
+    void releaseCursorClipOnly() noexcept {
+        cursorClipped_ = false;
+#ifdef _WIN32
+        ClipCursor(nullptr);
+#endif
+    }
+
     void updateCursorClip(bool activeGameplay, bool focused) noexcept {
         const bool wantHide = activeGameplay && focused && !minimized_;
         const bool wantClip = config_.enableCursorClip && wantHide;
@@ -838,7 +868,7 @@ private:
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
-                } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_ && !minimized_) {
+                } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
                     SetCursor(authenticCursor_);
                 }
             }
