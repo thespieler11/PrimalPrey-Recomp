@@ -19926,6 +19926,26 @@ void testMenusSavesGameLoopHook() {
     pp::require(fEscResume.simStepsThisFrame == 1u,
                 "FieldRuntime must resume stepping after Escape unpause");
 
+    // Verify queued pause toggle stays paused even if the host lags in syncing
+    // stepper.setPhase(hook.desiredPhase()), while an explicit host Paused->Playing
+    // transition still resumes the hunt.
+    hook.enqueuePauseToggle();
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(live.isPauseMenuOpen() && hook.desiredPhase() == pp::GameLoopPhase::Paused,
+                "enqueuePauseToggle must open PauseMenu");
+    // Intentionally do NOT call stepper.setPhase(hook.desiredPhase()) on the next frame.
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(live.isPauseMenuOpen() && hook.desiredPhase() == pp::GameLoopPhase::Paused,
+                "PauseMenu must remain open when host ctx.phase lags at Playing");
+    // Now host syncs to Paused and subsequently resumes via setPaused(false).
+    stepper.setPhase(pp::GameLoopPhase::Paused);
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(live.isPauseMenuOpen(), "syncing host phase to Paused keeps PauseMenu open");
+    stepper.setPaused(false);
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(!live.isPauseMenuOpen() && live.isInLiveHunt(),
+                "explicit host Paused->Playing transition must resume hunt");
+
     pp::FieldTickInput extractInput{};
     extractInput.focused = true;
     extractInput.requestExtract = true;

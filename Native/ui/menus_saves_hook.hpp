@@ -200,6 +200,7 @@ public:
         lastObservedScreen_ = integration_.currentScreen();
         desiredPhase_ = computeDesiredPhase();
         lastEmittedPhase_ = desiredPhase_;
+        pauseOpenedByInput_ = false;
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
         rasterizerInitAttempted_ = false;
@@ -259,6 +260,11 @@ public:
                 integration_.isPauseMenuOpen() != beforePause ||
                 integration_.isSettingsOpen() != beforeSettings) {
                 inputChangedScreenOrOverlay = true;
+                if (!beforePause && integration_.isPauseMenuOpen()) {
+                    pauseOpenedByInput_ = true;
+                } else if (!integration_.isPauseMenuOpen()) {
+                    pauseOpenedByInput_ = false;
+                }
             }
 
             if (res.launchedHunt ||
@@ -292,6 +298,11 @@ public:
 
         // Honor host-driven pause/resume transitions (e.g. stepper.setPaused(true/false))
         // when no queued input event already changed screen/overlay state this frame.
+        // If PauseMenu was opened by queued input and the host has not yet synced
+        // stepper.setPhase(desiredPhase()) to Paused, do not immediately undo it.
+        if (incomingPhase == pp::GameLoopPhase::Paused || !integration_.isPauseMenuOpen()) {
+            pauseOpenedByInput_ = false;
+        }
         if (!inputChangedScreenOrOverlay && incomingPhase != lastEmittedPhase_) {
             if (incomingPhase == pp::GameLoopPhase::Paused &&
                 integration_.isInLiveHunt()) {
@@ -299,7 +310,8 @@ public:
             } else if (incomingPhase == pp::GameLoopPhase::Playing &&
                        lastEmittedPhase_ == pp::GameLoopPhase::Paused &&
                        integration_.isPauseMenuOpen() &&
-                       !integration_.isSettingsOpen()) {
+                       !integration_.isSettingsOpen() &&
+                       !pauseOpenedByInput_) {
                 (void)integration_.resumeHunt();
             }
         }
@@ -489,6 +501,7 @@ private:
     bool hasDrawList_ = false;
     pp::GameLoopPhase desiredPhase_ = pp::GameLoopPhase::Menu;
     pp::GameLoopPhase lastEmittedPhase_ = pp::GameLoopPhase::Menu;
+    bool pauseOpenedByInput_ = false;
     std::uint64_t overlayBuildCount_ = 0u;
     std::uint64_t inputEventsProcessed_ = 0u;
     bool autoRenderD3D11_ = true;
