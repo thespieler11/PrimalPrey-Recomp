@@ -229,6 +229,19 @@ inline void applyMagentaColorKey(std::vector<std::uint8_t>& rgba) noexcept {
     }
 }
 
+// Color-key pure black (0,0,0) and magenta (255,0,255) for legacy cursor BMPs (e.g. c_menu.bmp).
+inline void applyCursorColorKey(std::vector<std::uint8_t>& rgba) noexcept {
+    const std::size_t n = rgba.size() / 4u;
+    for (std::size_t i = 0u; i < n; ++i) {
+        const std::uint8_t r = rgba[i * 4u + 0u];
+        const std::uint8_t g = rgba[i * 4u + 1u];
+        const std::uint8_t b = rgba[i * 4u + 2u];
+        if ((r <= 8u && g <= 8u && b <= 8u) || (r >= 245u && g <= 16u && b >= 245u)) {
+            rgba[i * 4u + 3u] = 0u;
+        }
+    }
+}
+
 // Combine an RGB image with a grayscale/RGB alpha-mask image (e.g. compass.jpg + compass_a.jpg).
 inline void applyAlphaMask(std::vector<std::uint8_t>& rgbRgba,
                            std::uint32_t w,
@@ -878,12 +891,43 @@ public:
         loadKey("in_game:button_up", iface / "in_game" / "button_up.bmp", false, factory);
         loadKey("in_game:button_down", iface / "in_game" / "button_down.bmp", false, factory);
 
+        // Authentic cursor: Interface\cursors\c_menu.bmp (11x19)
+        {
+            const std::filesystem::path curPath = iface / "cursors" / "c_menu.bmp";
+            if (std::filesystem::is_regular_file(curPath)) {
+                std::uint32_t cw = 0u, ch = 0u;
+                std::vector<std::uint8_t> cRgba;
+                bool cAlpha = false;
+                if (decodeImageAnyWic(curPath, cw, ch, cRgba, cAlpha, factory)) {
+                    detail::applyCursorColorKey(cRgba);
+                    const pp::TextureUploadPlan cPlan =
+                        detail::buildFullMipPlanFromRgba(cw, ch, std::move(cRgba), true, false);
+                    if (SUCCEEDED(pp::d3d11::createTexture2DSrv(device_, cPlan, cursorSrv_)) && cursorSrv_) {
+                        cursorW_ = static_cast<float>(cw);
+                        cursorH_ = static_cast<float>(ch);
+                    }
+                }
+            }
+        }
+
+        // Preload key choose_mission preview thumbnails if present.
+        const std::filesystem::path previewDir = iface / "choose_mission" / "mission_previews";
+        if (std::filesystem::is_directory(previewDir)) {
+            loadKey("preview:e1_m1", previewDir / "e1_m1.JPG", false, factory);
+            loadKey("preview:random", previewDir / "random.JPG", false, factory);
+            loadKey("preview:trophy", previewDir / "trophy.JPG", false, factory);
+        }
+
         ready_ = hasKey("main_menu:pp_background");
         return ready_;
     }
 
     void shutdown() noexcept {
         textures_.clear();
+        cursorSrv_.reset();
+        cursorW_ = 11.0f;
+        cursorH_ = 19.0f;
+        hasMousePos_ = false;
         font25_.srv.reset();
         font16_.srv.reset();
         fontInfo14_.srv.reset();
@@ -896,7 +940,102 @@ public:
     }
 
     bool isReady() const noexcept { return ready_; }
+    bool hasCursorTexture() const noexcept { return static_cast<bool>(cursorSrv_); }
     std::size_t loadedTextureCount() const noexcept { return textures_.size(); }
+
+    void setMousePos(float px, float py) noexcept {
+        mouseX_ = px;
+        mouseY_ = py;
+        hasMousePos_ = std::isfinite(px) && std::isfinite(py);
+    }
+
+    // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
+    static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
+                                                        bool pauseOpen,
+                                                        bool settingsOpen) {
+        std::vector<ButtonRect> out;
+        if (pauseOpen && !settingsOpen) {
+            out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "resume", 0});
+            out.push_back({320.0f + 25.0f, 240.0f + 32.0f, 76.0f, 24.0f, "exit_hunt", 1});
+            return out;
+        }
+        if (settingsOpen) {
+            out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+            out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
+            return out;
+        }
+        switch (screen) {
+            case pp::ui::ScreenId::MainMenu:
+                out.push_back({189.0f, 190.0f, 263.0f, 32.0f, "hunt", 0});
+                out.push_back({181.0f, 235.0f, 263.0f, 32.0f, "newhunter", 1});
+                out.push_back({189.0f, 280.0f, 263.0f, 32.0f, "trophy_room", 2});
+                out.push_back({189.0f, 325.0f, 263.0f, 32.0f, "options", 3});
+                out.push_back({189.0f, 370.0f, 263.0f, 32.0f, "quit", 4});
+                break;
+            case pp::ui::ScreenId::ContractSelect:
+                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "next", -1});
+                out.push_back({112.0f, 154.0f, 19.0f, 20.0f, "episode", 0});
+                out.push_back({132.0f, 154.0f, 19.0f, 20.0f, "episode", 1});
+                out.push_back({151.0f, 154.0f, 20.0f, 20.0f, "episode", 2});
+                out.push_back({172.0f, 154.0f, 19.0f, 20.0f, "episode", 3});
+                for (int r = 0; r < 8; ++r) {
+                    out.push_back({39.0f, 180.0f + static_cast<float>(r) * 30.0f, 220.0f, 26.0f, "mission_row", r});
+                }
+                break;
+            case pp::ui::ScreenId::LoadoutStore:
+                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "hunt_now", -1});
+                out.push_back({38.0f, 154.0f, 66.0f, 20.0f, "tab_weapons", 0});
+                out.push_back({105.0f, 154.0f, 66.0f, 20.0f, "tab_equip", 1});
+                for (int r = 0; r < 10; ++r) {
+                    out.push_back({33.0f, 180.0f + static_cast<float>(r) * 24.0f, 210.0f, 22.0f, "equip_row", r});
+                }
+                break;
+            case pp::ui::ScreenId::ProfileSelect:
+                out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "ok", -1});
+                out.push_back({453.0f, 396.0f, 100.0f, 24.0f, "delete_hunter", -1});
+                for (int r = 0; r < 8; ++r) {
+                    out.push_back({33.0f, 180.0f + static_cast<float>(r) * 30.0f, 400.0f, 26.0f, "hunter_row", r});
+                }
+                break;
+            case pp::ui::ScreenId::Dinopedia:
+            case pp::ui::ScreenId::Credits:
+            case pp::ui::ScreenId::TrophyRoom:
+                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                break;
+            default:
+                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "ok", -1});
+                break;
+        }
+        return out;
+    }
+
+    static bool hitTestButton(pp::ui::ScreenId screen,
+                              bool pauseOpen,
+                              bool settingsOpen,
+                              float px,
+                              float py,
+                              float vw,
+                              float vh,
+                              std::string& outId,
+                              int& outIndex) {
+        outId.clear();
+        outIndex = -1;
+        const detail::VirtualScreenTransform vt = detail::VirtualScreenTransform::compute(vw, vh);
+        const float vx = vt.toVirtualX(px);
+        const float vy = vt.toVirtualY(py);
+        const auto rects = buttonRectsForScreen(screen, pauseOpen, settingsOpen);
+        for (const auto& br : rects) {
+            if (vx >= br.x && vx <= br.x + br.w && vy >= br.y && vy <= br.y + br.h) {
+                outId = br.itemId;
+                outIndex = br.itemIndex;
+                return true;
+            }
+        }
+        return false;
+    }
 
     // Draw the active screen from LiveMenuIntegration using authentic screens.scr layouts.
     HRESULT render(pp::d3d11::ProductionD3D11Submitter& submitter,
@@ -1021,6 +1160,11 @@ public:
             drawImg(focusExit ? "in_game:button_down" : "in_game:button_up",
                     320.0f + 25.0f, 240.0f + 32.0f);
             drawText(fDlg, "Exit", 320.0f + 63.0f, 240.0f + 35.0f, true);
+            if (hasMousePos_ && cursorSrv_) {
+                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
+                            cursorW_ * vt.scale, cursorH_ * vt.scale,
+                            0.0f, 0.0f, 1.0f, 1.0f);
+            }
             return S_OK;
         }
 
@@ -1082,6 +1226,13 @@ public:
                 // Exact screens.scr:choosemission coordinates.
                 drawCommonChrome("choose_mission:mission_bg");
                 drawText(fTitle, "Choose Mission", 320.0f, 114.0f, true, 0.85f);
+                drawImg("choose_mission:e1", 112.0f, 154.0f);
+                drawImg("choose_mission:e2", 132.0f, 154.0f);
+                drawImg("choose_mission:e3", 151.0f, 154.0f);
+                drawImg("choose_mission:e4", 172.0f, 154.0f);
+                if (hasKey("preview:e1_m1")) {
+                    drawImg("preview:e1_m1", 315.0f, 178.0f, 260.0f, 140.0f);
+                }
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
@@ -1190,6 +1341,11 @@ public:
                 break;
             }
         }
+        if (hasMousePos_ && cursorSrv_) {
+            drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
+                        cursorW_ * vt.scale, cursorH_ * vt.scale,
+                        0.0f, 0.0f, 1.0f, 1.0f);
+        }
         return S_OK;
     }
 
@@ -1223,6 +1379,12 @@ private:
     ID3D11Device* device_ = nullptr;
     std::filesystem::path interfaceDir_;
     pp::d3d11::ComRef<ID3D11ShaderResourceView> whiteSrv_;
+    pp::d3d11::ComRef<ID3D11ShaderResourceView> cursorSrv_;
+    float cursorW_ = 11.0f;
+    float cursorH_ = 19.0f;
+    float mouseX_ = 0.0f;
+    float mouseY_ = 0.0f;
+    bool hasMousePos_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
     AuthenticBitmapFont font16_;

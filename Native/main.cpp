@@ -2450,15 +2450,31 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         case WM_MOUSEMOVE: {
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
+                const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                app->menusSavesHook.setMenuMousePos(mx, my);
                 if (auto* menu = app->menusSavesHook.menu()) {
+                    const float vw = static_cast<float>(app->stepper.width());
+                    const float vh = static_cast<float>(app->stepper.height());
+                    std::string hitId;
+                    int hitIdx = -1;
+                    if (app->menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx) &&
+                        hitIdx >= 0 && hitIdx != menu->focusedIndex()) {
+                        const int cur = menu->focusedIndex();
+                        const int delta = hitIdx - cur;
+                        const int steps = std::min(12, delta < 0 ? -delta : delta);
+                        for (int s = 0; s < steps; ++s) {
+                            pp::ui::LiveMenuInputEvent mev{};
+                            if (delta > 0) mev.moveDown = true;
+                            else mev.moveUp = true;
+                            (void)menu->handleInput(mev, vw, vh);
+                        }
+                    }
                     pp::ui::LiveMenuInputEvent mev{};
                     mev.hasMousePos = true;
-                    mev.mouseX = static_cast<float>(static_cast<short>(LOWORD(lParam)));
-                    mev.mouseY = static_cast<float>(static_cast<short>(HIWORD(lParam)));
-                    (void)menu->handleInput(
-                        mev,
-                        static_cast<float>(app->stepper.width()),
-                        static_cast<float>(app->stepper.height()));
+                    mev.mouseX = mx;
+                    mev.mouseY = my;
+                    (void)menu->handleInput(mev, vw, vh);
                 }
                 return 0;
             }
@@ -2466,16 +2482,64 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         case WM_LBUTTONDOWN: {
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
+                const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                const float vw = static_cast<float>(app->stepper.width());
+                const float vh = static_cast<float>(app->stepper.height());
+                app->menusSavesHook.setMenuMousePos(mx, my);
                 if (auto* menu = app->menusSavesHook.menu()) {
+                    std::string hitId;
+                    int hitIdx = -1;
+                    if (app->menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx)) {
+                        pp::ui::LiveMenuStepResult res{};
+                        if (hitId == "hunt") {
+                            (void)menu->openContractSelect();
+                        } else if (hitId == "newhunter") {
+                            (void)menu->openProfileSelect();
+                        } else if (hitId == "trophy_room") {
+                            (void)menu->openTrophyRoom();
+                        } else if (hitId == "options") {
+                            (void)menu->openSettings();
+                        } else if (hitId == "quit") {
+                            res.exitedApp = true;
+                        } else if (hitId == "back") {
+                            pp::ui::LiveMenuInputEvent cancel{};
+                            cancel.cancel = true;
+                            res = menu->handleInput(cancel, vw, vh);
+                        } else if (hitId == "next" || hitId == "ok" || hitId == "hunt_now" || hitId == "apply") {
+                            pp::ui::LiveMenuInputEvent confirm{};
+                            confirm.confirm = true;
+                            res = menu->handleInput(confirm, vw, vh);
+                        } else if (hitId == "resume") {
+                            (void)menu->resumeHunt();
+                            res.launchedHunt = true;
+                            res.activatedId = "resume";
+                        } else if (hitId == "exit_hunt") {
+                            (void)menu->returnToMainMenu();
+                            res.returnedToMenu = true;
+                        } else if (hitIdx >= 0) {
+                            const int cur = menu->focusedIndex();
+                            const int delta = hitIdx - cur;
+                            const int steps = std::min(12, delta < 0 ? -delta : delta);
+                            for (int s = 0; s < steps; ++s) {
+                                pp::ui::LiveMenuInputEvent stepEv{};
+                                if (delta > 0) stepEv.moveDown = true;
+                                else stepEv.moveUp = true;
+                                (void)menu->handleInput(stepEv, vw, vh);
+                            }
+                            pp::ui::LiveMenuInputEvent confirm{};
+                            confirm.confirm = true;
+                            res = menu->handleInput(confirm, vw, vh);
+                        }
+                        applyMenuStepResult(*app, *menu, res);
+                        return 0;
+                    }
                     pp::ui::LiveMenuInputEvent mev{};
                     mev.hasMousePos = true;
                     mev.mouseClick = true;
-                    mev.mouseX = static_cast<float>(static_cast<short>(LOWORD(lParam)));
-                    mev.mouseY = static_cast<float>(static_cast<short>(HIWORD(lParam)));
-                    const auto res = menu->handleInput(
-                        mev,
-                        static_cast<float>(app->stepper.width()),
-                        static_cast<float>(app->stepper.height()));
+                    mev.mouseX = mx;
+                    mev.mouseY = my;
+                    const auto res = menu->handleInput(mev, vw, vh);
                     applyMenuStepResult(*app, *menu, res);
                 }
                 return 0;
@@ -2620,6 +2684,31 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "main menu draw list empty");
             require(app.menusSavesHook.menuDrawsSubmitted() >= 1u,
                     "main menu D3D11 overlay did not draw");
+
+            // Verify authentic screens.scr uniform-scaled hit-testing (640x480 -> 1280x720: scale=1.5, offsetX=160).
+            {
+                std::string hitId;
+                int hitIdx = -1;
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, false,
+                            640.0f, 309.0f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "hunt" && hitIdx == 0,
+                        "screens.scr MainMenu Hunt hit-test mismatch");
+                require(!pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, false,
+                            80.0f, 309.0f, 1280.0f, 720.0f, hitId, hitIdx),
+                        "screens.scr pillarbox margin should not hit-test");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ContractSelect, false, false,
+                            160.0f + 72.0f * 1.5f, 436.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "back",
+                        "screens.scr ContractSelect BACK hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::InHunt, true, false,
+                            160.0f + 258.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "resume",
+                        "screens.scr Pause Resume hit-test mismatch");
+            }
 
             // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt
             require(menu->openProfileSelect(), "openProfileSelect failed");
@@ -2923,6 +3012,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                       << " externalJpegs=" << app.externalImageCorpus.entries.size()
                       << " uprezEmbedded=" << app.uprezEmbeddedIndex.byRelStem.size()
                       << " authenticUiReady=" << (app.menusSavesHook.isAuthenticUiReady() ? 1 : 0)
+                      << " authenticCursor=" << (app.menusSavesHook.hasAuthenticCursor() ? 1 : 0)
                       << " authenticUiTextures=" << app.menusSavesHook.authenticUiTextureCount()
                       << " hudTextures=" << app.audioHudHook.loadedHudTextures()
                       << " terrainSrvs=" << app.loadedRealTextures

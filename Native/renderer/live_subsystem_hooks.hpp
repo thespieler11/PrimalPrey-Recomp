@@ -635,6 +635,38 @@ public:
         return false;
 #endif
     }
+    bool hasAuthenticCursor() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.hasCursorTexture();
+#else
+        return false;
+#endif
+    }
+    void setMenuMousePos(float px, float py) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setMousePos(px, py);
+#else
+        (void)px;
+        (void)py;
+#endif
+    }
+    bool hitTestAuthenticMenu(float px, float py, float vw, float vh,
+                              std::string& outId, int& outIndex) const {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        if (!menu_ || !authenticUi_.isReady()) return false;
+        return pp::authentic::AuthenticUiRenderer::hitTestButton(
+            menu_->currentScreen(), menu_->isPauseMenuOpen(), menu_->isSettingsOpen(),
+            px, py, vw, vh, outId, outIndex);
+#else
+        (void)px;
+        (void)py;
+        (void)vw;
+        (void)vh;
+        outId.clear();
+        outIndex = -1;
+        return false;
+#endif
+    }
     std::size_t authenticUiTextureCount() const noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         return authenticUi_.loadedTextureCount();
