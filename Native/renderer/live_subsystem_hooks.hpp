@@ -1122,6 +1122,47 @@ public:
                     if (authenticHudLoaded_) {
                         hudOverlay_.setTextBackdrop(false);
                     }
+                    loadedMuzzleFlashStems_.clear();
+                    const std::filesystem::path weaponsDir = homePath_ / "models" / "weapons";
+                    static const char* const kFlashStems[] = {
+                        "flash_rifle",
+                        "flash_shotgun",
+                        "flash_railgun",
+                        "flash_shock",
+                        "flash_shrink",
+                        "flash_sonic",
+                        "flash_stasis",
+                        "flash_tranqulizer",
+                    };
+                    for (const char* stem : kFlashStems) {
+                        const std::string relStem = std::string("models/weapons/") + stem;
+                        std::filesystem::path imgPath = embedded.findByRelStem(relStem);
+                        if (imgPath.empty()) {
+                            const std::filesystem::path cand = weaponsDir / (std::string(stem) + ".jpg");
+                            std::error_code ec;
+                            if (std::filesystem::is_regular_file(cand, ec) && !ec) {
+                                imgPath = cand;
+                            }
+                        }
+                        if (imgPath.empty()) {
+                            continue;
+                        }
+                        std::uint32_t fw = 0u, fh = 0u;
+                        std::vector<std::uint8_t> rgba;
+                        bool hasAlpha = false;
+                        if (pp::authentic::decodeImageAnyWic(imgPath, fw, fh, rgba, hasAlpha, nullptr) &&
+                            fw > 0u && fh > 0u) {
+                            const pp::TextureUploadPlan plan =
+                                pp::authentic::detail::buildFullMipPlanFromRgba(
+                                    fw, fh, std::move(rgba), hasAlpha, false);
+                            if (SUCCEEDED(hudOverlay_.registerTexturePlan(stem, plan))) {
+                                loadedMuzzleFlashStems_.push_back(stem);
+                                boundHudUprezEntries_.push_back(
+                                    imgPath.string() + " (" + std::to_string(fw) + "x" + std::to_string(fh) + ")");
+                                ++loadedHudTextures_;
+                            }
+                        }
+                    }
                 }
                 overlayInitialized_ = true;
             }
@@ -1207,34 +1248,61 @@ public:
                 const float cy = viewmodelAiming_ ? (vh * 0.54f) : (vh * 0.58f);
                 const float intensity = std::clamp(muzzleFlashIntensity_, 0.0f, 1.0f);
                 const float pulse = 0.70f + 0.30f * intensity;
-                auto pushFlashQuad = [&](float w, float h, float r, float g, float b, float a) {
+                const std::string flashStem = resolveMuzzleFlashStem();
+                if (!flashStem.empty()) {
+                    // Use authentic uprez'd models\weapons\flash_*.jpg sprite with additive blend.
+                    const float size = 240.0f * scale * pulse;
                     pp::hud::HudOverlayQuad q{};
-                    q.x = cx - w * 0.5f;
-                    q.y = cy - h * 0.5f;
-                    q.width = w;
-                    q.height = h;
+                    q.x = cx - size * 0.5f;
+                    q.y = cy - size * 0.5f;
+                    q.width = size;
+                    q.height = size;
                     q.ndcMinX = q.x * invW - 1.0f;
                     q.ndcMaxX = (q.x + q.width) * invW - 1.0f;
                     q.ndcMaxY = 1.0f - q.y * invH;
                     q.ndcMinY = 1.0f - (q.y + q.height) * invH;
+                    q.uvMinX = 0.0f;
+                    q.uvMinY = 0.0f;
+                    q.uvMaxX = 1.0f;
+                    q.uvMaxY = 1.0f;
                     q.layer = 100;
+                    q.stem = flashStem;
                     q.blendMode = pp::hud::CrosshairBlendMode::Additive;
-                    // HudD3D11Overlay::draw skips untextured quads unless they are a
-                    // screen tint wash (HurtFlash / NightVision). Use HurtFlash so the
-                    // additive muzzle flash actually rasterizes instead of silently skipping.
-                    q.category = pp::hud::HudOverlayCategory::HurtFlash;
+                    q.category = pp::hud::HudOverlayCategory::Other;
                     // D3D11Renderer's Additive blend uses ONE/ONE (ignores source alpha),
-                    // so premultiply RGB by intensity for a smooth, bright muzzle flash fade.
+                    // so premultiply RGB by intensity for a smooth fade.
                     q.color = pp::hud::HudOverlayColor{
-                        r * intensity, g * intensity, b * intensity, a * intensity};
+                        intensity, intensity, intensity, intensity};
                     q.spriteTint = q.color;
                     flashDl.quads.push_back(std::move(q));
-                };
-                // Outer warm-orange halo + crosshair star arms + bright yellow-white core.
-                pushFlashQuad(132.0f * scale * pulse, 132.0f * scale * pulse, 1.0f, 0.50f, 0.10f, 0.55f);
-                pushFlashQuad(190.0f * scale * pulse, 24.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
-                pushFlashQuad(24.0f * scale * pulse, 190.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
-                pushFlashQuad(72.0f * scale * pulse, 72.0f * scale * pulse, 1.0f, 0.98f, 0.78f, 1.00f);
+                } else {
+                    auto pushFlashQuad = [&](float w, float h, float r, float g, float b, float a) {
+                        pp::hud::HudOverlayQuad q{};
+                        q.x = cx - w * 0.5f;
+                        q.y = cy - h * 0.5f;
+                        q.width = w;
+                        q.height = h;
+                        q.ndcMinX = q.x * invW - 1.0f;
+                        q.ndcMaxX = (q.x + q.width) * invW - 1.0f;
+                        q.ndcMaxY = 1.0f - q.y * invH;
+                        q.ndcMinY = 1.0f - (q.y + q.height) * invH;
+                        q.layer = 100;
+                        q.blendMode = pp::hud::CrosshairBlendMode::Additive;
+                        // HudD3D11Overlay::draw skips untextured quads unless they are a
+                        // screen tint wash (HurtFlash / NightVision). Use HurtFlash so the
+                        // additive muzzle flash actually rasterizes when no flash texture exists.
+                        q.category = pp::hud::HudOverlayCategory::HurtFlash;
+                        q.color = pp::hud::HudOverlayColor{
+                            r * intensity, g * intensity, b * intensity, a * intensity};
+                        q.spriteTint = q.color;
+                        flashDl.quads.push_back(std::move(q));
+                    };
+                    // Fallback additive flash for synthetic runs without game assets.
+                    pushFlashQuad(132.0f * scale * pulse, 132.0f * scale * pulse, 1.0f, 0.50f, 0.10f, 0.55f);
+                    pushFlashQuad(190.0f * scale * pulse, 24.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
+                    pushFlashQuad(24.0f * scale * pulse, 190.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
+                    pushFlashQuad(72.0f * scale * pulse, 72.0f * scale * pulse, 1.0f, 0.98f, 0.78f, 1.00f);
+                }
                 if (!flashDl.quads.empty() &&
                     SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, flashDl)) &&
                     hudOverlay_.lastSubmittedQuadCount() > 0u) {
@@ -1360,6 +1428,28 @@ private:
     bool corpusLoaded_ = false;
     std::size_t loadedHudTextures_ = 0u;
     std::vector<std::string> boundHudUprezEntries_;
+    std::vector<std::string> loadedMuzzleFlashStems_;
+    std::string resolveMuzzleFlashStem() const {
+        if (loadedMuzzleFlashStems_.empty()) {
+            return {};
+        }
+        std::string lower = activeWeaponLabel_;
+        for (char& c : lower) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        std::string wanted = "flash_rifle";
+        if (lower.find("shot") != std::string::npos) wanted = "flash_shotgun";
+        else if (lower.find("rail") != std::string::npos) wanted = "flash_railgun";
+        else if (lower.find("shock") != std::string::npos || lower.find("electro") != std::string::npos) wanted = "flash_shock";
+        else if (lower.find("shrink") != std::string::npos) wanted = "flash_shrink";
+        else if (lower.find("sonic") != std::string::npos) wanted = "flash_sonic";
+        else if (lower.find("stasis") != std::string::npos) wanted = "flash_stasis";
+        else if (lower.find("tranq") != std::string::npos) wanted = "flash_tranqulizer";
+        for (const std::string& stem : loadedMuzzleFlashStems_) {
+            if (stem == wanted) return stem;
+        }
+        return loadedMuzzleFlashStems_.front();
+    }
     pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
     bool viewmodelAiming_ = false;
     bool binocularsActive_ = false;

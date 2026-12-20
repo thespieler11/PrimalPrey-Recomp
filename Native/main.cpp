@@ -697,7 +697,8 @@ struct LiveGameApp {
     std::uint32_t muzzleDiagLogCount = 0u;
     bool huntCompletionRouted = false;
     bool pendingActorDiagLog = false;
-    std::uint32_t actorDiagFollowupCount = 0u;
+    std::uint32_t actorDiagTurnFollowupCount = 0u;
+    std::uint32_t actorDiagMoveFollowupCount = 0u;
     float lastActorDiagYaw = 0.0f;
     Point lastActorDiagEye{};
     bool hasLastDiagAmmo = false;
@@ -2091,7 +2092,122 @@ struct LiveGameApp {
         bool hasBounds = false;
         float boundsMinY = 0.0f;
         float boundsMaxY = 0.0f;
+        bool hasNoDepthProbe = false;
+        long noDepthHr = 0;
+        int noDepthPixels = 0;
+        std::array<std::uint8_t, 4> noDepthCenterRgba{};
+        int noDepthMinX = -1;
+        int noDepthMinY = -1;
+        int noDepthMaxX = -1;
+        int noDepthMaxY = -1;
     };
+
+    void runActorNoDepthProbe(ActorPixelProbe& probe,
+                              const d3d11::OffscreenPassTarget& refTarget) {
+        if (!probe.valid || !device || !context) {
+            return;
+        }
+        const auto& pbActors = actorPlayback.actors();
+        if (probe.actorIndex >= pbActors.size() || pbActors[probe.actorIndex].batches.empty()) {
+            return;
+        }
+        const UINT w = swapChain.width();
+        const UINT h = swapChain.height();
+        if (w == 0u || h == 0u) {
+            return;
+        }
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = w;
+        td.Height = h;
+        td.MipLevels = 1u;
+        td.ArraySize = 1u;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1u;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        d3d11::ComRef<ID3D11Texture2D> colorTex;
+        d3d11::ComRef<ID3D11RenderTargetView> rtv;
+        if (FAILED(device->CreateTexture2D(&td, nullptr, colorTex.put())) || !colorTex ||
+            FAILED(device->CreateRenderTargetView(colorTex.get(), nullptr, rtv.put())) || !rtv) {
+            return;
+        }
+        const float clearMagenta[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+        context->ClearRenderTargetView(rtv.get(), clearMagenta);
+        d3d11::OffscreenPassTarget probeTarget{};
+        probeTarget.colorTarget = rtv.get();
+        probeTarget.depthTarget = nullptr;
+        probeTarget.viewport = refTarget.viewport;
+        probeTarget.boundaryFog = nullptr;
+        probeTarget.cameraXZ = refTarget.cameraXZ;
+
+        HRESULT lastHr = S_OK;
+        for (const auto& ab : pbActors[probe.actorIndex].batches) {
+            if (!ab.visibleAtSampleFrame || !ab.pmb.batch.texture.bound) {
+                continue;
+            }
+            ID3D11ShaderResourceView* srv = placedModelGpuCache.findSrv(ab.pmb.batch.texture.id);
+            if (!srv) {
+                continue;
+            }
+            DrawBatch copy = ab.pmb.batch;
+            copy.state.depth = DepthMode::Disabled;
+            const d3d11::BlendMode bm =
+                ab.pmb.usesAdditiveBlend ? d3d11::BlendMode::Additive : d3d11::BlendMode::Standard;
+            const HRESULT hr = submitter.submitBatch(probeTarget, copy, srv, bm);
+            if (FAILED(hr)) {
+                lastHr = hr;
+            }
+        }
+        probe.noDepthHr = static_cast<long>(lastHr);
+
+        D3D11_TEXTURE2D_DESC sd = td;
+        sd.Usage = D3D11_USAGE_STAGING;
+        sd.BindFlags = 0u;
+        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        d3d11::ComRef<ID3D11Texture2D> staging;
+        if (FAILED(device->CreateTexture2D(&sd, nullptr, staging.put())) || !staging) {
+            return;
+        }
+        context->CopyResource(staging.get(), colorTex.get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(staging.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) || !mapped.pData) {
+            return;
+        }
+        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+        int count = 0;
+        int minX = static_cast<int>(w);
+        int minY = static_cast<int>(h);
+        int maxX = -1;
+        int maxY = -1;
+        for (UINT y = 0u; y < h; ++y) {
+            const auto* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+            for (UINT x = 0u; x < w; ++x) {
+                const std::uint8_t* p = row + static_cast<std::size_t>(x) * 4u;
+                if (static_cast<int>(x) == probe.px && static_cast<int>(y) == probe.py) {
+                    probe.noDepthCenterRgba = {p[0], p[1], p[2], p[3]};
+                }
+                const int dr = std::abs(static_cast<int>(p[0]) - 255);
+                const int dg = static_cast<int>(p[1]) - 0;
+                const int db = std::abs(static_cast<int>(p[2]) - 255);
+                if (dr > 2 || dg > 2 || db > 2) {
+                    ++count;
+                    if (static_cast<int>(x) < minX) minX = static_cast<int>(x);
+                    if (static_cast<int>(y) < minY) minY = static_cast<int>(y);
+                    if (static_cast<int>(x) > maxX) maxX = static_cast<int>(x);
+                    if (static_cast<int>(y) > maxY) maxY = static_cast<int>(y);
+                }
+            }
+        }
+        context->Unmap(staging.get(), 0u);
+        probe.hasNoDepthProbe = true;
+        probe.noDepthPixels = count;
+        if (count > 0) {
+            probe.noDepthMinX = minX;
+            probe.noDepthMinY = minY;
+            probe.noDepthMaxX = maxX;
+            probe.noDepthMaxY = maxY;
+        }
+    }
 
     bool readBackBufferPatch3x3(int cx, int cy, std::array<std::uint8_t, 4> outPatch[9]) const {
         ID3D11Texture2D* backBuf = swapChain.colorTexture();
@@ -2329,6 +2445,18 @@ struct LiveGameApp {
                     " yBounds=(" + std::to_string(probe->hasBounds ? probe->boundsMinY : ab.worldBounds.min.y) + ".." +
                     std::to_string(probe->hasBounds ? probe->boundsMaxY : ab.worldBounds.max.y) + ")" +
                     " pass=" + std::to_string(static_cast<int>(ab.pmb.pass));
+            }
+            if (probe->hasNoDepthProbe) {
+                outText += " noDepthHr=" + std::to_string(probe->noDepthHr) +
+                    " noDepthPx=" + std::to_string(probe->noDepthPixels) +
+                    " noDepthCenter=(" + std::to_string(probe->noDepthCenterRgba[0]) + "," +
+                    std::to_string(probe->noDepthCenterRgba[1]) + "," +
+                    std::to_string(probe->noDepthCenterRgba[2]) + "," +
+                    std::to_string(probe->noDepthCenterRgba[3]) + ")" +
+                    " noDepthBox=(" + std::to_string(probe->noDepthMinX) + "," +
+                    std::to_string(probe->noDepthMinY) + ".." +
+                    std::to_string(probe->noDepthMaxX) + "," +
+                    std::to_string(probe->noDepthMaxY) + ")";
             }
             outText.push_back('\n');
         }
@@ -2796,15 +2924,20 @@ struct LiveGameApp {
                         wf.cameraPose.eye,
                         actorFrameFog);
                     bool wantActorDiagThisFrame = false;
+                    bool actorDiagIsMove = false;
                     const char* actorDiagStage = "hunt_frame_delta";
                     if (pendingActorDiagLog) {
                         wantActorDiagThisFrame = true;
                         actorDiagStage = "first_hunt_frame";
-                    } else if (!headless && actorDiagFollowupCount < 8u) {
+                    } else if (!headless) {
                         const float dyaw = std::fabs(wf.flyPose.yaw - lastActorDiagYaw);
                         const float dx = wf.cameraPose.eye.x - lastActorDiagEye.x;
                         const float dz = wf.cameraPose.eye.z - lastActorDiagEye.z;
-                        if (dyaw >= 0.75f || (dx * dx + dz * dz) >= 400.0f) {
+                        if ((dx * dx + dz * dz) >= 100.0f && actorDiagMoveFollowupCount < 6u) {
+                            wantActorDiagThisFrame = true;
+                            actorDiagIsMove = true;
+                            actorDiagStage = "hunt_frame_move";
+                        } else if (dyaw >= 0.75f && actorDiagTurnFollowupCount < 4u) {
                             wantActorDiagThisFrame = true;
                         }
                     }
@@ -2852,6 +2985,9 @@ struct LiveGameApp {
                                 }
                                 pixelProbe.changedPixels3x3 = changed;
                             }
+                            if (pixelProbe.changedPixels3x3 == 0) {
+                                runActorNoDepthProbe(pixelProbe, passTarget);
+                            }
                         }
                         if (pendingActorDiagLog) {
                             pendingActorDiagLog = false;
@@ -2860,7 +2996,11 @@ struct LiveGameApp {
                         } else {
                             lastActorDiagYaw = wf.flyPose.yaw;
                             lastActorDiagEye = wf.cameraPose.eye;
-                            ++actorDiagFollowupCount;
+                            if (actorDiagIsMove) {
+                                ++actorDiagMoveFollowupCount;
+                            } else {
+                                ++actorDiagTurnFollowupCount;
+                            }
                         }
                         appendActorDiagLog(
                             actorDiagStage,
@@ -3103,7 +3243,8 @@ struct LiveGameApp {
                 syncAudioHudWeaponDisplay();
             }
             pendingActorDiagLog = true;
-        actorDiagFollowupCount = 0u;
+        actorDiagTurnFollowupCount = 0u;
+        actorDiagMoveFollowupCount = 0u;
             appendUprezBindingLog("hunt_enter", false);
             appendActorDiagLog("hunt_enter", walkRuntime.currentFrame(), nullptr, S_OK, nullptr, S_OK);
             return;
@@ -3125,7 +3266,8 @@ struct LiveGameApp {
         hasLastDiagAmmo = false;
         lastDiagAmmo = 0u;
         pendingActorDiagLog = true;
-        actorDiagFollowupCount = 0u;
+        actorDiagTurnFollowupCount = 0u;
+        actorDiagMoveFollowupCount = 0u;
         activeWeaponId = targetWeaponLower;
         binocularsActive = false;
         nightVisionActive = false;
