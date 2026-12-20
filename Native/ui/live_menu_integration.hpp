@@ -175,6 +175,14 @@ public:
 
     bool isPauseMenuOpen() const noexcept { return pauseMenuOpen_; }
     bool isSettingsOpen() const noexcept { return settingsOpen_; }
+    enum class LoadoutTab : std::uint8_t { Weapons = 0, Equipment = 1 };
+    LoadoutTab loadoutTab() const noexcept { return loadoutTab_; }
+    void setLoadoutTab(LoadoutTab tab) {
+        if (loadoutTab_ != tab) {
+            loadoutTab_ = tab;
+            syncNavigation(false);
+        }
+    }
     bool isInLiveHunt() const noexcept {
         return !pauseMenuOpen_ && !settingsOpen_ &&
                (menu_.currentScreen() == ScreenId::InHunt ||
@@ -301,6 +309,8 @@ private:
     void emitDinopediaPrimitives(UiDrawList& dl) const;
     void emitSettingsPrimitives(UiDrawList& dl) const;
     void emitCreditsPrimitives(UiDrawList& dl) const;
+    bool isLoadoutRowOnActiveTab(std::string_view itemId) const noexcept;
+    std::vector<ScreenRow> filterLoadoutRows(const std::vector<ScreenRow>& rows) const;
 
     pp::profile::SandboxProfileStore store_;
     const CareerCatalog& catalog_;
@@ -312,6 +322,7 @@ private:
 
     bool pauseMenuOpen_ = false;
     bool settingsOpen_ = false;
+    LoadoutTab loadoutTab_ = LoadoutTab::Weapons;
     ScreenId settingsReturnScreen_ = ScreenId::MainMenu;
     bool settingsReturnToPause_ = false;
     int hoveredIndex_ = -1;

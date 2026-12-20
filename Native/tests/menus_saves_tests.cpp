@@ -21338,6 +21338,188 @@ void testNoOverlappingButtonHitRegions() {
     assertAllViewports("Credits");
 }
 
+void testBriefingLoadoutTabsAndContractSelection() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // Default synthetic fallback catalog must include real weapons & equipment so
+    // LoadoutStore never renders only HUNT/BACK.
+    const CareerCatalog synth = MenusSavesGameLoopHook::makeDefaultSyntheticCatalog();
+    pp::require(!synth.weapons.empty() && !synth.equipment.empty(),
+                "default synthetic catalog must include weapons and equipment");
+
+    ScopedTempDir tmp("menu_briefing_loadout_contract");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object RandomMission:Mission\n{\n"
+        "  set name \"Random Mission\"\n"
+        "  set map \"cretaceous11.zon\"\n"
+        "  set random 1\n"
+        "}\n"
+        "object ArtResearch:Mission\n{\n"
+        "  set name \"Art Research\"\n"
+        "  set map \"cretaceous12.zon\"\n"
+        "}\n";
+    const std::string projText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n"
+        "  set Name \"Tranquilizer Dart\"\n"
+        "  set Price 0\n"
+        "  set BaseEpisode 1\n"
+        "  set SubEpisode 1\n"
+        "}\n"
+        "object HeavyRifle:Projectile\n{\n"
+        "  set Name \"Heavy Rifle\"\n"
+        "  set Price 250\n"
+        "  set BaseEpisode 1\n"
+        "  set SubEpisode 1\n"
+        "}\n";
+    const std::string equipText =
+        "object CoverScent\n{\n"
+        "  set Name \"Cover Scent\"\n"
+        "  set Price 0\n"
+        "  set BaseEpisode 1\n"
+        "  set SubEpisode 1\n"
+        "}\n"
+        "object DinoCall\n{\n"
+        "  set Name \"Dino Call\"\n"
+        "  set Price 150\n"
+        "  set BaseEpisode 1\n"
+        "  set SubEpisode 1\n"
+        "}\n";
+    const CareerCatalog catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projText),
+        pp::parseEquipmentScript(equipText));
+
+    LiveMenuIntegration live(store, catalog, nullptr, nullptr, nullptr, false);
+    pp::require(live.createAndSelectProfile("Tester"), "createAndSelectProfile failed");
+
+    // 1. ContractSelect: clicking "Art Research" when "Random Mission" is selected
+    //    switches selection, focus, and preview title to "Art Research".
+    pp::require(live.openContractSelect(), "openContractSelect failed");
+    pp::require(live.selectContract("RandomMission"), "selectContract RandomMission failed");
+    {
+        const UiDrawList cDl = live.buildDrawList(1280.0f, 720.0f);
+        const UiHitRegion* artHit = cDl.findHitById("ArtResearch");
+        pp::require(artHit != nullptr && artHit->enabled,
+                    "ContractSelect must expose enabled hit region for ArtResearch");
+        pp::require(artHit->itemIndex == 1,
+                    "ArtResearch hit region itemIndex must match row index 1");
+        LiveMenuInputEvent click{};
+        click.hasMousePos = true;
+        click.mouseX = artHit->rect.x + artHit->rect.w * 0.5f;
+        click.mouseY = artHit->rect.y + artHit->rect.h * 0.5f;
+        click.mouseClick = true;
+        const auto res = live.handleInput(click, 1280.0f, 720.0f);
+        pp::require(res.handled, "clicking ArtResearch row must be handled");
+        pp::require(live.flow().selectedContract().has_value() &&
+                        live.flow().selectedContract()->objectName == "ArtResearch",
+                    "clicking ArtResearch must select ArtResearch (not leave RandomMission)");
+        pp::require(live.focusedIndex() == 1,
+                    "focusedIndex must stay on ArtResearch after click");
+        const UiDrawList afterDl = live.buildDrawList(1280.0f, 720.0f);
+        bool previewMatches = false;
+        for (const auto& p : afterDl.primitives) {
+            if (p.itemId == "mission_preview_title" && p.text == "Art Research") {
+                previewMatches = true;
+                break;
+            }
+        }
+        pp::require(previewMatches, "mission preview title must update to Art Research");
+    }
+
+    // 2. LoadoutStore: WEAPONS / EQUIPMENT tabs filter catalog rows cleanly and
+    //    clicking tabs switches between them.
+    pp::require(live.openLoadoutStore(), "openLoadoutStore failed");
+    {
+        const UiDrawList wDl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(wDl.findHitById("tab_weapons") != nullptr &&
+                        wDl.findHitById("tab_equipment") != nullptr,
+                    "LoadoutStore must expose clickable tab_weapons and tab_equipment hit regions");
+        pp::require(wDl.findHitById("TrankProj") != nullptr &&
+                        wDl.findHitById("HeavyRifle") != nullptr,
+                    "LoadoutStore Weapons tab must list real weapons");
+        pp::require(wDl.findHitById("CoverScent") == nullptr &&
+                        wDl.findHitById("DinoCall") == nullptr,
+                    "LoadoutStore Weapons tab must filter out equipment items");
+
+        const UiHitRegion* equipTab = wDl.findHitById("tab_equipment");
+        LiveMenuInputEvent tabClick{};
+        tabClick.hasMousePos = true;
+        tabClick.mouseX = equipTab->rect.x + equipTab->rect.w * 0.5f;
+        tabClick.mouseY = equipTab->rect.y + equipTab->rect.h * 0.5f;
+        tabClick.mouseClick = true;
+        const auto tabRes = live.handleInput(tabClick, 1280.0f, 720.0f);
+        pp::require(tabRes.handled && live.loadoutTab() == LiveMenuIntegration::LoadoutTab::Equipment,
+                    "clicking tab_equipment must switch to Equipment tab");
+
+        const UiDrawList eDl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(eDl.findHitById("CoverScent") != nullptr &&
+                        eDl.findHitById("DinoCall") != nullptr,
+                    "LoadoutStore Equipment tab must list real equipment");
+        pp::require(eDl.findHitById("TrankProj") == nullptr &&
+                        eDl.findHitById("HeavyRifle") == nullptr,
+                    "LoadoutStore Equipment tab must filter out weapons");
+    }
+
+    // 3. HuntBriefing: HUNT / Change Loadout / BACK are separate clickable items
+    //    with matching itemIndex, and both clicking and confirming "loadout"
+    //    open ScreenId::LoadoutStore.
+    pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
+    {
+        const UiDrawList bDl = live.buildDrawList(640.0f, 480.0f);
+        const UiHitRegion* launchHit = bDl.findHitById("launch");
+        const UiHitRegion* loadoutHit = bDl.findHitById("loadout");
+        const UiHitRegion* backHit = bDl.findHitById("back");
+        pp::require(launchHit != nullptr && loadoutHit != nullptr && backHit != nullptr,
+                    "HuntBriefing must expose launch, loadout, and back hit regions");
+        pp::require(loadoutHit->enabled && loadoutHit->rect.w >= 120.0f,
+                    "HuntBriefing Change Loadout hit region must be enabled and wide enough for label");
+        const auto& navItems = live.navigator().items();
+        pp::require(loadoutHit->itemIndex >= 0 &&
+                        static_cast<std::size_t>(loadoutHit->itemIndex) < navItems.size() &&
+                        navItems[static_cast<std::size_t>(loadoutHit->itemIndex)].id == "loadout",
+                    "HuntBriefing loadout hit region itemIndex must match navigator item");
+
+        // Mouse click on "Change Loadout" opens LoadoutStore.
+        LiveMenuInputEvent click{};
+        click.hasMousePos = true;
+        click.mouseX = loadoutHit->rect.x + loadoutHit->rect.w * 0.5f;
+        click.mouseY = loadoutHit->rect.y + loadoutHit->rect.h * 0.5f;
+        click.mouseClick = true;
+        const auto clickRes = live.handleInput(click, 640.0f, 480.0f);
+        pp::require(clickRes.handled && live.currentScreen() == ScreenId::LoadoutStore,
+                    "clicking Change Loadout on HuntBriefing must open LoadoutStore");
+
+        // Confirming focused "loadout" row via keyboard also opens LoadoutStore.
+        pp::require(live.openHuntBriefing(), "re-enter HuntBriefing failed");
+        const UiDrawList bDl2 = live.buildDrawList(640.0f, 480.0f);
+        const UiHitRegion* loadoutHit2 = bDl2.findHitById("loadout");
+        pp::require(loadoutHit2 != nullptr &&
+                        live.navigator().items()[static_cast<std::size_t>(loadoutHit2->itemIndex)].id ==
+                            "loadout",
+                    "loadout nav item missing on re-entry");
+        const int targetIdx = loadoutHit2->itemIndex;
+        int guard = 0;
+        while (live.focusedIndex() != targetIdx && guard++ < 16) {
+            LiveMenuInputEvent down{};
+            down.moveDown = true;
+            (void)live.handleInput(down, 640.0f, 480.0f);
+        }
+        pp::require(live.focusedIndex() == targetIdx,
+                    "keyboard navigation must focus Change Loadout");
+        LiveMenuInputEvent confirm{};
+        confirm.confirm = true;
+        const auto confirmRes = live.handleInput(confirm, 640.0f, 480.0f);
+        pp::require(confirmRes.handled && live.currentScreen() == ScreenId::LoadoutStore,
+                    "confirming focused Change Loadout must open LoadoutStore");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -21529,6 +21711,7 @@ int main(int argc, char** argv) {
         testMenusSavesHookDirectPlayAndSyncPhase();
         testMenusSavesHookOwningMode();
         testNoOverlappingButtonHitRegions();
+        testBriefingLoadoutTabsAndContractSelection();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
