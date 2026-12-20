@@ -54,7 +54,10 @@ inline HRESULT submitSkyPassWithVisualFrame(
     const pp::d3d11::OffscreenPassTarget& target,
     const D3D11VisualFrameBinding& binding,
     const pp::d3d11::BoundarySkyboxParams* skyboxParams = nullptr,
-    float fallbackHorizonY = 0.5f) noexcept {
+    float fallbackHorizonY = 0.5f,
+    bool useFallbackPitch = false,
+    float fallbackPitchRadians = 0.0f,
+    float fallbackVerticalFovRadians = 0.0f) noexcept {
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
     if (skyboxParams != nullptr) {
         bool anyFaceBound = false;
@@ -69,6 +72,16 @@ inline HRESULT submitSkyPassWithVisualFrame(
             params.fallbackZenith = binding.skyZenithColor;
             return submitter.drawBoundarySkybox(clampedTarget, params);
         }
+    }
+    if (useFallbackPitch &&
+        std::isfinite(fallbackPitchRadians) &&
+        std::isfinite(fallbackVerticalFovRadians) &&
+        fallbackVerticalFovRadians > 0.0f) {
+        return submitter.drawBoundarySky(
+            clampedTarget,
+            binding.skyZenithColor,
+            fallbackPitchRadians,
+            fallbackVerticalFovRadians);
     }
     return submitter.drawBoundarySky(clampedTarget, binding.skyZenithColor, fallbackHorizonY);
 }
@@ -85,6 +98,9 @@ inline HRESULT submitSceneBatchWithVisualFrame(
     const VisualMaterialCache& materials) noexcept {
     pp::DrawBatch submitted = batch;
     const bool materialFogEnabled = materials.isFogEnabled(item.materialStem);
+    if (materialFogEnabled) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
 
     const pp::d3d11::BlendMode blendMode = isAdditiveDrawItem(item, materials)
@@ -103,6 +119,7 @@ inline HRESULT submitWaterBatchWithVisualFrame(
     ID3D11ShaderResourceView* textureSrv,
     ID3D11ShaderResourceView* sceneDepthSrv) noexcept {
     pp::DrawBatch submitted = batch;
+    applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
     applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
 
@@ -127,6 +144,9 @@ inline HRESULT submitFloraBatchWithVisualFrame(
     float swayGain = 0.015f) noexcept {
     pp::DrawBatch submitted = batch;
     const bool materialFogEnabled = materials.isFogEnabled(item.materialStem);
+    if (materialFogEnabled) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
     applyFloraWindSwayToBatch(submitted, wind, timeSec, heightThresholdY, swayGain);
 
@@ -200,6 +220,9 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
     pp::DrawBatch submitted = batch;
     applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
+    if (applyFog) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, applyFog);
 
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
@@ -214,7 +237,9 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     const pp::TextureRef& texture,
     float ribbonHalfWidth,
     std::size_t maxParticles,
-    pp::DrawBatch& outBatch) {
+    pp::DrawBatch& outBatch,
+    const std::array<float, 3>* cameraRight = nullptr,
+    const std::array<float, 3>* cameraUp = nullptr) {
     outBatch = pp::DrawBatch{};
     if (particles.empty() || maxParticles == 0u) {
         return false;
@@ -236,6 +261,31 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     outBatch.vertices.reserve(count * 4u);
     outBatch.indices.reserve(count * 6u);
 
+    std::array<float, 3> rightDir{1.0f, 0.0f, 0.0f};
+    if (cameraRight != nullptr) {
+        const float rx = (*cameraRight)[0];
+        const float ry = (*cameraRight)[1];
+        const float rz = (*cameraRight)[2];
+        const float lenSq = rx * rx + ry * ry + rz * rz;
+        if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+            const float invLen = 1.0f / std::sqrt(lenSq);
+            rightDir = {rx * invLen, ry * invLen, rz * invLen};
+        }
+    }
+    std::array<float, 3> upDir{0.0f, 1.0f, 0.0f};
+    if (cameraUp != nullptr) {
+        const float ux = (*cameraUp)[0];
+        const float uy = (*cameraUp)[1];
+        const float uz = (*cameraUp)[2];
+        const float lenSq = ux * ux + uy * uy + uz * uz;
+        if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+            const float invLen = 1.0f / std::sqrt(lenSq);
+            upDir = {ux * invLen, uy * invLen, uz * invLen};
+        }
+    }
+    const std::array<float, 3> side{
+        rightDir[0] * halfW, rightDir[1] * halfW, rightDir[2] * halfW};
+
     for (std::size_t i = 0u; i < count; ++i) {
         const WeatherParticleInstance& p = particles[i];
         const std::uint32_t base = static_cast<std::uint32_t>(outBatch.vertices.size());
@@ -249,18 +299,20 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
             const float s = (std::isfinite(p.spriteScale) && p.spriteScale > 0.0f)
                                 ? std::max(halfW, p.spriteScale * 0.02f)
                                 : halfW;
+            const std::array<float, 3> sx{rightDir[0] * s, rightDir[1] * s, rightDir[2] * s};
+            const std::array<float, 3> sy{upDir[0] * s, upDir[1] * s, upDir[2] * s};
             const float cx = p.headPos[0];
             const float cy = p.headPos[1];
             const float cz = p.headPos[2];
-            outBatch.vertices.push_back(pp::SceneVertex{{cx - s, cy - s, cz}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{cx + s, cy - s, cz}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{cx + s, cy + s, cz}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{cx - s, cy + s, cz}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx - sx[0] - sy[0], cy - sx[1] - sy[1], cz - sx[2] - sy[2]}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx + sx[0] - sy[0], cy + sx[1] - sy[1], cz + sx[2] - sy[2]}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx + sx[0] + sy[0], cy + sx[1] + sy[1], cz + sx[2] + sy[2]}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx - sx[0] + sy[0], cy - sx[1] + sy[1], cz - sx[2] + sy[2]}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
         } else {
-            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] - halfW, p.tailPos[1], p.tailPos[2]}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] + halfW, p.tailPos[1], p.tailPos[2]}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] + halfW, p.headPos[1], p.headPos[2]}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] - halfW, p.headPos[1], p.headPos[2]}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] - side[0], p.tailPos[1] - side[1], p.tailPos[2] - side[2]}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] + side[0], p.tailPos[1] + side[1], p.tailPos[2] + side[2]}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] + side[0], p.headPos[1] + side[1], p.headPos[2] + side[2]}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] - side[0], p.headPos[1] - side[1], p.headPos[2] - side[2]}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
         }
 
         outBatch.indices.push_back(base + 0u);
@@ -285,12 +337,16 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
     ID3D11ShaderResourceView* textureSrv,
     float ribbonHalfWidth = 0.015f,
     std::size_t maxParticles = 256u,
-    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Additive) noexcept {
+    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Additive,
+    const std::array<float, 3>* cameraRight = nullptr,
+    const std::array<float, 3>* cameraUp = nullptr) noexcept {
     pp::DrawBatch batch{};
     if (!buildWeatherParticleBatch(
-            particles, viewProjection, texture, ribbonHalfWidth, maxParticles, batch)) {
+            particles, viewProjection, texture, ribbonHalfWidth, maxParticles, batch,
+            cameraRight, cameraUp)) {
         return S_OK;
     }
+    applyTodLightingToBatch(batch, binding.daylightFactor, binding.lightningFlash, 0.40f);
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
     return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
@@ -378,6 +434,8 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
             } else if (stemLow.find("dirt") != std::string::npos ||
                        stemLow.find("dust") != std::string::npos) {
                 rgb = {168u, 138u, 102u};
+            } else if (fx.kind == TransientFxKind::FootprintDecal) {
+                rgb = {64u, 52u, 40u};
             }
         }
         break;
@@ -389,9 +447,13 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
         fx.kind == TransientFxKind::GroundShadow ||
         fx.kind == TransientFxKind::ImpactDecal;
 
+    std::array<float, 3> c = fx.position;
     std::array<float, 3> axisU{};
     std::array<float, 3> axisV{};
     if (horizontal) {
+        // Lift horizontal ground decals/ripples slightly to avoid terrain z-fighting.
+        constexpr float kHorizontalDecalYOffsetMeters = 0.025f;
+        c[1] += kHorizontalDecalYOffsetMeters;
         const float cy = std::cos(fx.yawRad);
         const float sy = std::sin(fx.yawRad);
         axisU = {cy * halfSize, 0.0f, -sy * halfSize};
@@ -401,7 +463,6 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
         axisV = {cameraUp[0] * halfSize, cameraUp[1] * halfSize, cameraUp[2] * halfSize};
     }
 
-    const auto& c = fx.position;
     outBatch.source = pp::BatchSourceKind::Custom;
     outBatch.texture = texture;
     outBatch.world = pp::identityMatrix();
@@ -423,6 +484,8 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
 
 // Submits a single TransientVisualFx through ProductionD3D11Submitter with
 // kind-appropriate fog bypass (no_fog for flashes/beams/arcs/flares) and blending.
+// Set useSemanticTintFallback=true when binding a plain white fallback SRV so
+// blood/dirt/water impacts keep their semantic colors on live frames.
 inline HRESULT submitTransientFxWithVisualFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -432,14 +495,18 @@ inline HRESULT submitTransientFxWithVisualFrame(
     const std::array<float, 3>& cameraRight,
     const std::array<float, 3>& cameraUp,
     const pp::TextureRef& texture,
-    ID3D11ShaderResourceView* textureSrv) noexcept {
+    ID3D11ShaderResourceView* textureSrv,
+    bool useSemanticTintFallback = false) noexcept {
     pp::DrawBatch batch{};
     if (!buildTransientFxBatch(
             fx, viewProjection, cameraRight, cameraUp, texture, batch,
-            textureSrv != nullptr)) {
+            textureSrv != nullptr && !useSemanticTintFallback)) {
         return S_OK;
     }
     const bool fogEnabled = !isUnfoggedTransientFxKind(fx.kind);
+    if (fogEnabled) {
+        applyTodLightingToBatch(batch, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, fogEnabled);
     const pp::d3d11::BlendMode blendMode = isAdditiveTransientFxKind(fx.kind)
                                                ? pp::d3d11::BlendMode::Additive
@@ -612,10 +679,13 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
     const float cx = cameraPos[0];
     const float cz = cameraPos[2];
     const float daylight = std::clamp(binding.daylightFactor, 0.15f, 1.0f);
+    const float flash = (std::isfinite(binding.lightningFlash) && binding.lightningFlash > 0.0f)
+                            ? std::min(binding.lightningFlash, 1.0f)
+                            : 0.0f;
     const std::array<std::uint8_t, 3> rgb{
-        static_cast<std::uint8_t>(std::lround(235.0f * daylight)),
-        static_cast<std::uint8_t>(std::lround(240.0f * daylight)),
-        static_cast<std::uint8_t>(std::lround(248.0f * daylight)),
+        static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(235.0f * std::min(1.0f, daylight + flash * 0.55f))), 0, 255)),
+        static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(240.0f * std::min(1.0f, daylight + flash * 0.60f))), 0, 255)),
+        static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(248.0f * std::min(1.0f, daylight + flash * 0.72f))), 0, 255)),
     };
     const std::uint8_t alpha = 140u;
 
@@ -713,6 +783,9 @@ inline HRESULT submitDinoBatchWithVisualFrame(
         applyDinoAnimTransformToBatch(submitted, *animInstance);
     }
     const bool materialFogEnabled = materials.isFogEnabled(materialStem);
+    if (materialFogEnabled) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
     return submitter.submitBatch(clampedTarget, submitted, textureSrv, pp::d3d11::BlendMode::Standard);
@@ -746,6 +819,11 @@ struct LiveVisualsFramePassInput {
     const std::vector<TransientVisualFx>* transientFx = nullptr;
     const pp::d3d11::BoundarySkyboxParams* skyboxParams = nullptr;
     float skyFallbackHorizonY = 0.5f;
+    // When true and skyFallbackVerticalFovRadians > 0, the gradient sky fallback
+    // tracks camera pitch and FOV instead of pinning the horizon at skyFallbackHorizonY.
+    bool useSkyFallbackPitch = false;
+    float skyFallbackPitchRadians = 0.0f;
+    float skyFallbackVerticalFovRadians = 0.0f;
 
     pp::Matrix viewProjection = pp::identityMatrix();
     std::array<float, 3> cameraPos{0.0f, 0.0f, 0.0f};
@@ -756,6 +834,9 @@ struct LiveVisualsFramePassInput {
 
     const std::vector<LiveSceneBatchEntry>* sceneBatches = nullptr;
     const std::vector<LiveDinoBatchEntry>* dinoBatches = nullptr;
+    // Optional map from LiveVisualsPipeline::dinoAnims() used to auto-bind
+    // procedural animation poses when LiveDinoBatchEntry::animInstance is null.
+    const std::unordered_map<ActorId, LiveDinoAnimInstance>* dinoAnims = nullptr;
 
     pp::TextureRef cloudTexture{};
     ID3D11ShaderResourceView* cloudSrv = nullptr;
@@ -780,6 +861,13 @@ struct LiveVisualsFramePassInput {
 
     pp::TextureRef fxTexture{};
     ID3D11ShaderResourceView* fxSrv = nullptr;
+    // Set true when fxSrv is a plain white 1x1 fallback so blood/dirt/water FX
+    // receive semantic vertex tinting instead of rendering solid white.
+    bool fxSrvIsFallbackWhite = false;
+    // Optional per-FX SRV resolver (e.g. bind 0047-Blood.stx, 0252-flash_*.stx,
+    // 0046-ripple.stx by fx.assetStem). Falls back to fxSrv when it returns nullptr.
+    ID3D11ShaderResourceView* (*resolveFxSrv)(const TransientVisualFx&, void*) noexcept = nullptr;
+    void* resolveFxSrvContext = nullptr;
 
     const pp::DrawBatch* viewmodelBatch = nullptr;
     ID3D11ShaderResourceView* viewmodelSrv = nullptr;
@@ -836,7 +924,9 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
 
     // 1. Sky pass.
     HRESULT hr = submitSkyPassWithVisualFrame(
-        submitter, target, binding, input.skyboxParams, input.skyFallbackHorizonY);
+        submitter, target, binding, input.skyboxParams, input.skyFallbackHorizonY,
+        input.useSkyFallbackPitch, input.skyFallbackPitchRadians,
+        input.skyFallbackVerticalFovRadians);
     if (FAILED(hr)) {
         result.firstError = hr;
         return result;
@@ -844,23 +934,25 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     result.skySubmitted = true;
 
     // 2. Celestial sun/moon billboards (no_fog, additive).
-    for (const CelestialObjectDrawDesc& desc : frame.submission.celestialDraws) {
-        hr = submitCelestialWithVisualFrame(
-            submitter, target, binding, desc,
-            input.cameraPos, input.cameraRight, input.cameraUp,
-            input.viewProjection, input.celestialTexture, input.celestialSrv,
-            input.celestialDistanceMeters, input.celestialHalfSizeMeters);
-        if (FAILED(hr)) {
-            result.firstError = hr;
-            return result;
-        }
-        if (desc.opacity > 0.0f) {
-            ++result.celestialSubmitted;
+    if (input.celestialSrv != nullptr) {
+        for (const CelestialObjectDrawDesc& desc : frame.submission.celestialDraws) {
+            hr = submitCelestialWithVisualFrame(
+                submitter, target, binding, desc,
+                input.cameraPos, input.cameraRight, input.cameraUp,
+                input.viewProjection, input.celestialTexture, input.celestialSrv,
+                input.celestialDistanceMeters, input.celestialHalfSizeMeters);
+            if (FAILED(hr)) {
+                result.firstError = hr;
+                return result;
+            }
+            if (desc.opacity > 0.0f) {
+                ++result.celestialSubmitted;
+            }
         }
     }
 
     // 2b. Wind-scrolled cloud plane.
-    if (input.submitCloudPlane) {
+    if (input.submitCloudPlane && input.cloudSrv != nullptr) {
         hr = submitCloudPlaneWithVisualFrame(
             submitter, target, binding, input.cameraPos, input.viewProjection,
             input.cloudTexture, input.cloudSrv,
@@ -874,14 +966,18 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
 
     // 3. World & flora batches.
     if (input.sceneBatches != nullptr) {
+        const WindState effectiveWind =
+            (input.wind.speedMps > 0.0f) ? input.wind : binding.wind;
+        const float effectiveWindTimeSec =
+            (input.windTimeSec > 0.0f) ? input.windTimeSec : binding.windTimeSec;
         for (const LiveSceneBatchEntry& entry : *input.sceneBatches) {
-            if (entry.batch == nullptr) {
+            if (entry.batch == nullptr || entry.textureSrv == nullptr) {
                 continue;
             }
             if (entry.isFlora) {
                 hr = submitFloraBatchWithVisualFrame(
                     submitter, target, binding, *entry.batch, entry.textureSrv,
-                    input.wind, input.windTimeSec, entry.item, materials,
+                    effectiveWind, effectiveWindTimeSec, entry.item, materials,
                     entry.floraHeightThresholdY, entry.floraSwayGain);
                 if (FAILED(hr)) {
                     result.firstError = hr;
@@ -904,12 +1000,20 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     // 3b. Animated 3D dinosaur batches.
     if (input.dinoBatches != nullptr) {
         for (const LiveDinoBatchEntry& entry : *input.dinoBatches) {
-            if (entry.batch == nullptr) {
+            if (entry.batch == nullptr || entry.textureSrv == nullptr) {
                 continue;
+            }
+            const LiveDinoAnimInstance* anim = entry.animInstance;
+            if (anim == nullptr && input.dinoAnims != nullptr &&
+                entry.actorId != kInvalidActorId) {
+                const auto it = input.dinoAnims->find(entry.actorId);
+                if (it != input.dinoAnims->end()) {
+                    anim = &it->second;
+                }
             }
             hr = submitDinoBatchWithVisualFrame(
                 submitter, target, binding, *entry.batch, entry.textureSrv,
-                entry.animInstance, entry.materialStem, materials);
+                anim, entry.materialStem, materials);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;
@@ -918,10 +1022,24 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
         }
     }
 
-    // 4. Water surface pass (requires separate scene depth SRV).
-    if (input.waterBatch != nullptr && input.sceneDepthSrv != nullptr) {
-        hr = submitWaterBatchWithVisualFrame(
-            submitter, target, binding, *input.waterBatch, input.waterSrv, input.sceneDepthSrv);
+    // 4. Water surface pass. Uses depth-aware soft shoreline fade when sceneDepthSrv
+    //    is provided; falls back to standard fogged, UV-scrolled alpha blending when
+    //    a separate depth SRV copy is not bound on the live frame.
+    if (input.waterBatch != nullptr && input.waterSrv != nullptr) {
+        if (input.sceneDepthSrv != nullptr) {
+            hr = submitWaterBatchWithVisualFrame(
+                submitter, target, binding, *input.waterBatch, input.waterSrv,
+                input.sceneDepthSrv);
+        } else {
+            pp::DrawBatch submitted = *input.waterBatch;
+            applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+            binding.applyFogToBatch(
+                submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
+            applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
+            const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+            hr = submitter.submitBatch(
+                clampedTarget, submitted, input.waterSrv, pp::d3d11::BlendMode::Standard);
+        }
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;
@@ -930,12 +1048,19 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 5. Weather particle box (rain streaks / snow sprites).
-    if (!frame.weatherParticles.empty() && input.maxWeatherParticles > 0u) {
+    // Use Standard alpha blending for snow sprites so flakes stay visible against
+    // bright daytime skies; keep Additive blending for translucent rain streaks.
+    if (!frame.weatherParticles.empty() && input.maxWeatherParticles > 0u &&
+        input.weatherSrv != nullptr) {
+        const pp::d3d11::BlendMode weatherBlend =
+            frame.weatherParticles.front().isSprite
+                ? pp::d3d11::BlendMode::Standard
+                : pp::d3d11::BlendMode::Additive;
         hr = submitWeatherParticlesWithVisualFrame(
             submitter, target, binding, frame.weatherParticles, input.viewProjection,
             input.weatherTexture, input.weatherSrv,
             input.weatherRibbonHalfWidth, input.maxWeatherParticles,
-            pp::d3d11::BlendMode::Additive);
+            weatherBlend, &input.cameraRight, &input.cameraUp);
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;
@@ -944,14 +1069,25 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 6. Live transient FX (muzzle flashes, rail trails, impacts, decals, ripples).
-    if (input.transientFx != nullptr) {
+    if (input.transientFx != nullptr &&
+        (input.fxSrv != nullptr || input.resolveFxSrv != nullptr)) {
         for (const TransientVisualFx& fx : *input.transientFx) {
             if (!fx.isAlive()) {
                 continue;
             }
+            ID3D11ShaderResourceView* resolvedSrv =
+                (input.resolveFxSrv != nullptr)
+                    ? input.resolveFxSrv(fx, input.resolveFxSrvContext)
+                    : nullptr;
+            const bool usingFallback = (resolvedSrv == nullptr);
+            ID3D11ShaderResourceView* activeSrv = usingFallback ? input.fxSrv : resolvedSrv;
+            if (activeSrv == nullptr) {
+                continue;
+            }
             hr = submitTransientFxWithVisualFrame(
                 submitter, target, binding, fx, input.viewProjection,
-                input.cameraRight, input.cameraUp, input.fxTexture, input.fxSrv);
+                input.cameraRight, input.cameraUp, input.fxTexture, activeSrv,
+                usingFallback && input.fxSrvIsFallbackWhite);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;
@@ -961,7 +1097,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 7. First-person weapon/equipment viewmodel.
-    if (input.viewmodelBatch != nullptr) {
+    if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
         hr = submitViewmodelBatchWithVisualFrame(
             submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
             input.viewmodelApplyFog, input.viewmodelBlendMode);

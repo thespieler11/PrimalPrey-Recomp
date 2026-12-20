@@ -534,6 +534,8 @@ object WeatherElementRain:WeatherElement
               "buildTransientFxBatch emitted horizontal footprint quad");
         check(std::fabs(fxTestBatch.vertices[0].position.y - fxTestBatch.vertices[2].position.y) < 1e-5f,
               "footprint decal lies horizontally on XZ plane");
+        check(fxTestBatch.vertices[0].position.y > footprint.position[1] + 0.01f,
+              "footprint decal is lifted above ground surface to avoid z-fighting");
         check(!isUnfoggedTransientFxKind(footprint.kind) && !isAdditiveTransientFxKind(footprint.kind),
               "footprint decal is fogged and standard-blended");
 
@@ -694,6 +696,20 @@ object WeatherElementRain:WeatherElement
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame WARP render produced non-zero pixels");
 
+            // Auto-bind procedural dino animation pose from passIn.dinoAnims when
+            // LiveDinoBatchEntry::animInstance is null.
+            std::unordered_map<ActorId, LiveDinoAnimInstance> autoDinoAnims;
+            autoDinoAnims[42u] = dinoAnim;
+            LiveVisualsFramePassInput autoDinoIn = passIn;
+            std::vector<LiveDinoBatchEntry> autoDinoEntries = dinoEntries;
+            autoDinoEntries[0].animInstance = nullptr;
+            autoDinoIn.dinoBatches = &autoDinoEntries;
+            autoDinoIn.dinoAnims = &autoDinoAnims;
+            const LiveVisualsFramePassResult autoDinoRes =
+                submitLiveVisualsFrame(submitter, target, autoDinoIn);
+            check(autoDinoRes.succeeded() && autoDinoRes.dinoSubmitted == 1u,
+                  "submitLiveVisualsFrame auto-binds dinoAnims pose when entry animInstance is null");
+
             // Untextured Blood FX fallback tint check.
             TransientVisualFx bloodFx{};
             bloodFx.kind = TransientFxKind::ImpactParticle;
@@ -735,6 +751,248 @@ object WeatherElementRain:WeatherElement
                   "submitLiveVisualsFrame submits active optics overlay pass");
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame optics overlay WARP render produced non-zero pixels");
+
+            // Optional SRV resilience & depthless water fallback check.
+            LiveVisualsFramePassInput partialPassIn = passIn;
+            partialPassIn.celestialSrv = nullptr;
+            partialPassIn.cloudSrv = nullptr;
+            partialPassIn.weatherSrv = nullptr;
+            partialPassIn.fxSrv = nullptr;
+            partialPassIn.sceneDepthSrv = nullptr;
+            context->ClearRenderTargetView(rtv.get(), clearColor);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+            const LiveVisualsFramePassResult partialRes =
+                submitLiveVisualsFrame(submitter, target, partialPassIn);
+            check(partialRes.succeeded(),
+                  "submitLiveVisualsFrame succeeds when optional SRVs are null");
+            check(partialRes.skySubmitted && partialRes.waterSubmitted &&
+                      partialRes.viewmodelSubmitted && partialRes.dinoSubmitted == 1u &&
+                      partialRes.sceneSubmitted == 1u && partialRes.floraSubmitted == 1u,
+                  "submitLiveVisualsFrame still draws core world, dino, viewmodel, and water fallback");
+            check(!partialRes.cloudSubmitted && partialRes.celestialSubmitted == 0u &&
+                      !partialRes.weatherSubmitted && partialRes.fxSubmitted == 0u,
+                  "submitLiveVisualsFrame skips only sub-passes missing SRVs");
+            check(measureAverageLuma() > 10.0,
+                  "submitLiveVisualsFrame partial-SRV WARP render produced non-zero pixels");
+
+            // Per-FX SRV resolver & semantic fallback tinting on submitLiveVisualsFrame.
+            struct FxResolverState {
+                ID3D11ShaderResourceView* srv = nullptr;
+                std::size_t calls = 0u;
+                std::size_t hits = 0u;
+            } resolverState{whiteSrv.get(), 0u, 0u};
+            auto resolveOnlyBlood = [](const TransientVisualFx& fx, void* ctx) noexcept
+                -> ID3D11ShaderResourceView* {
+                auto* st = static_cast<FxResolverState*>(ctx);
+                ++st->calls;
+                if (fx.assetStem == "Blood" || fx.kind == TransientFxKind::MuzzleFlash) {
+                    ++st->hits;
+                    return st->srv;
+                }
+                return nullptr;
+            };
+            TransientVisualFx resolveBloodFx{};
+            resolveBloodFx.kind = TransientFxKind::ImpactParticle;
+            resolveBloodFx.assetStem = "Blood";
+            resolveBloodFx.position = {0.0f, 1.5f, 3.0f};
+            resolveBloodFx.scale = 0.6f;
+            resolveBloodFx.initialLifeSec = 1.0f;
+            resolveBloodFx.remainingLifeSec = 1.0f;
+            TransientVisualFx resolveDirtFx = resolveBloodFx;
+            resolveDirtFx.assetStem = "Dirt";
+            std::vector<TransientVisualFx> resolveFxList{resolveBloodFx, resolveDirtFx};
+            LiveVisualsFramePassInput fxResolveIn = partialPassIn;
+            fxResolveIn.transientFx = &resolveFxList;
+            fxResolveIn.fxSrv = nullptr;
+            fxResolveIn.resolveFxSrv = resolveOnlyBlood;
+            fxResolveIn.resolveFxSrvContext = &resolverState;
+            const LiveVisualsFramePassResult fxResolveRes =
+                submitLiveVisualsFrame(submitter, target, fxResolveIn);
+            check(fxResolveRes.succeeded() && resolverState.calls == 2u &&
+                      resolverState.hits == 1u && fxResolveRes.fxSubmitted == 1u,
+                  "submitLiveVisualsFrame resolveFxSrv selectively binds per-FX SRVs when fxSrv is null");
+            LiveVisualsFramePassInput fxFallbackIn = fxResolveIn;
+            fxFallbackIn.fxSrv = whiteSrv.get();
+            fxFallbackIn.fxSrvIsFallbackWhite = true;
+            const LiveVisualsFramePassResult fxFallbackRes =
+                submitLiveVisualsFrame(submitter, target, fxFallbackIn);
+            check(fxFallbackRes.succeeded() && fxFallbackRes.fxSubmitted == 2u,
+                  "submitLiveVisualsFrame falls back to fxSrv with semantic tinting when resolver returns null");
+
+            // Fallback-white / untextured footprint decals tint dark muddy brown instead of pure white.
+            TransientVisualFx fpFx{};
+            fpFx.kind = TransientFxKind::FootprintDecal;
+            fpFx.assetStem = "footprint_t_rex";
+            fpFx.position = {0.0f, 0.0f, 2.0f};
+            fpFx.scale = 0.8f;
+            fpFx.initialLifeSec = 4.0f;
+            fpFx.remainingLifeSec = 4.0f;
+            pp::DrawBatch fpBatch{};
+            check(buildTransientFxBatch(fpFx, pp::identityMatrix(), {1.0f, 0.0f, 0.0f},
+                                        {0.0f, 1.0f, 0.0f}, pp::TextureRef{}, fpBatch, false) &&
+                      fpBatch.vertices.size() == 4u &&
+                      fpBatch.vertices[0].color == std::array<std::uint8_t, 3>{64u, 52u, 40u},
+                  "buildTransientFxBatch tints untextured footprint decals dark brown");
+
+            // D3D11VisualFrameBinding carries pipeline wind & accumulated windTimeSec so
+            // submitLiveVisualsFrame animates flora wind sway even when input.wind is unset.
+            LiveVisualsPipeline windPipe;
+            LiveVisualsConfig windCfg{};
+            windCfg.wind.speedMps = 8.0f;
+            windCfg.wind.directionDeg = 45.0f;
+            windPipe.configure(windCfg);
+            LiveVisualsFrameInput windIn{};
+            windIn.dtSec = 0.25f;
+            const LiveVisualsFrameOutput wf1 = windPipe.stepFrame(windIn, nullptr, nullptr);
+            const LiveVisualsFrameOutput wf2 = windPipe.stepFrame(windIn, nullptr, nullptr);
+            const D3D11VisualFrameBinding wBind = buildD3D11VisualFrameBinding(wf2);
+            check(wBind.wind.speedMps > 7.9f && wBind.windTimeSec > wf1.windTimeSec &&
+                      wBind.windTimeSec >= 0.49f,
+                  "D3D11VisualFrameBinding propagates pipeline wind and accumulated windTimeSec");
+
+            // Rain streak ribbon orientation follows cameraRight so streaks stay visible along +/-X.
+            WeatherParticleInstance rainP{};
+            rainP.isSprite = false;
+            rainP.headPos = {0.0f, 1.0f, 0.0f};
+            rainP.tailPos = {0.0f, 2.0f, 0.0f};
+            pp::DrawBatch rainBatch{};
+            const std::array<float, 3> sideZ{0.0f, 0.0f, 1.0f};
+            check(buildWeatherParticleBatch({rainP}, pp::identityMatrix(), pp::TextureRef{}, 0.05f, 4u,
+                                            rainBatch, &sideZ) &&
+                      rainBatch.vertices.size() == 4u &&
+                      std::abs(rainBatch.vertices[0].position.z - (-0.05f)) < 1e-5f &&
+                      std::abs(rainBatch.vertices[1].position.z - 0.05f) < 1e-5f,
+                  "buildWeatherParticleBatch billboards rain streaks along cameraRight");
+
+            // Snow sprite quads billboard along cameraRight and cameraUp so flakes remain visible from any look angle.
+            WeatherParticleInstance snowP{};
+            snowP.isSprite = true;
+            snowP.spriteScale = 5.0f; // s = max(0.05, 0.10) = 0.10
+            snowP.headPos = {0.0f, 1.0f, 0.0f};
+            pp::DrawBatch snowBatch{};
+            const std::array<float, 3> upX{1.0f, 0.0f, 0.0f};
+            check(buildWeatherParticleBatch({snowP}, pp::identityMatrix(), pp::TextureRef{}, 0.05f, 4u,
+                                            snowBatch, &sideZ, &upX) &&
+                      snowBatch.vertices.size() == 4u &&
+                      std::abs(snowBatch.vertices[0].position.z - (-0.10f)) < 1e-5f &&
+                      std::abs(snowBatch.vertices[0].position.x - (-0.10f)) < 1e-5f &&
+                      std::abs(snowBatch.vertices[2].position.z - 0.10f) < 1e-5f &&
+                      std::abs(snowBatch.vertices[2].position.x - 0.10f) < 1e-5f,
+                  "buildWeatherParticleBatch billboards snow sprites along cameraRight and cameraUp");
+
+            // Snow sprites submit cleanly via submitLiveVisualsFrame using Standard alpha blend.
+            LiveVisualsFrameOutput snowFrame = wf2;
+            WeatherParticleInstance liveSnowP{};
+            liveSnowP.isSprite = true;
+            liveSnowP.spriteScale = 8.0f;
+            liveSnowP.headPos = {0.0f, 0.0f, 0.2f};
+            liveSnowP.headRgba = {245u, 248u, 255u, 230u};
+            liveSnowP.tailRgba = {245u, 248u, 255u, 230u};
+            snowFrame.weatherParticles = {liveSnowP};
+            LiveVisualsFramePassInput snowPassIn{};
+            snowPassIn.frame = &snowFrame;
+            snowPassIn.materials = &windPipe.session().rig.materials;
+            snowPassIn.weatherTexture = rainTex;
+            snowPassIn.weatherSrv = whiteSrv.get();
+            snowPassIn.maxWeatherParticles = 16u;
+            snowPassIn.viewProjection = pp::identityMatrix();
+            snowPassIn.cameraRight = {1.0f, 0.0f, 0.0f};
+            snowPassIn.cameraUp = {0.0f, 1.0f, 0.0f};
+            const LiveVisualsFramePassResult snowPassRes =
+                submitLiveVisualsFrame(submitter, target, snowPassIn);
+            check(snowPassRes.succeeded() && snowPassRes.weatherSubmitted,
+                  "submitLiveVisualsFrame submits snow sprites with Standard alpha blend");
+
+            // Pitch-aware gradient sky fallback tracks camera pitch and vertical FOV.
+            LiveVisualsFramePassInput pitchSkyIn{};
+            pitchSkyIn.frame = &snowFrame;
+            pitchSkyIn.materials = &windPipe.session().rig.materials;
+            pitchSkyIn.useSkyFallbackPitch = true;
+            pitchSkyIn.skyFallbackPitchRadians = 0.25f;
+            pitchSkyIn.skyFallbackVerticalFovRadians = 0.96f;
+            const LiveVisualsFramePassResult pitchSkyRes =
+                submitLiveVisualsFrame(submitter, target, pitchSkyIn);
+            check(pitchSkyRes.succeeded() && pitchSkyRes.skySubmitted,
+                  "submitLiveVisualsFrame supports pitch/FOV gradient sky fallback");
+
+            // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
+            // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
+            pp::DrawBatch todBatch =
+                makeQuadBatch(0.5f, -0.5f, 0.5f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            todBatch.state.vertexColor = VertexColorMode::Ignore;
+            applyTodLightingToBatch(todBatch, 1.0f, 0.0f);
+            check(todBatch.state.vertexColor == VertexColorMode::Ignore &&
+                      todBatch.vertices[0].color[0] == 255u,
+                  "applyTodLightingToBatch is a no-op at bright midday");
+            applyTodLightingToBatch(todBatch, 0.0f, 0.0f);
+            check(todBatch.state.vertexColor == VertexColorMode::ModulateRgb &&
+                      todBatch.vertices[0].color[0] >= 68u &&
+                      todBatch.vertices[0].color[0] <= 74u,
+                  "applyTodLightingToBatch darkens night vertices to moonlight floor");
+            pp::DrawBatch flashBatch =
+                makeQuadBatch(0.5f, -0.5f, 0.5f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+            flashBatch.state.vertexColor = VertexColorMode::AlphaOnly;
+            flashBatch.vertices[0].alpha = 180u;
+            applyTodLightingToBatch(flashBatch, 0.0f, 1.0f);
+            check(flashBatch.state.vertexColor == VertexColorMode::ModulateRgba &&
+                      flashBatch.vertices[0].alpha == 180u &&
+                      flashBatch.vertices[0].color[2] > flashBatch.vertices[0].color[0],
+                  "applyTodLightingToBatch promotes AlphaOnly and tints lightning cool blue-white");
+
+            // Storm clouds also respond to lightning flashes at night.
+            D3D11VisualFrameBinding nightCloudBinding{};
+            nightCloudBinding.daylightFactor = 0.0f;
+            nightCloudBinding.lightningFlash = 0.0f;
+            pp::DrawBatch nightCloudBatch{};
+            pp::DrawBatch flashCloudBatch{};
+            const std::array<float, 3> cloudCam{0.0f, 0.0f, 0.0f};
+            const bool nightCloudOk = buildCloudPlaneBatch(
+                nightCloudBinding, cloudCam, pp::identityMatrix(), pp::TextureRef{},
+                55.0f, 120.0f, 4.0f, nightCloudBatch);
+            nightCloudBinding.lightningFlash = 1.0f;
+            const bool flashCloudOk = buildCloudPlaneBatch(
+                nightCloudBinding, cloudCam, pp::identityMatrix(), pp::TextureRef{},
+                55.0f, 120.0f, 4.0f, flashCloudBatch);
+            check(nightCloudOk && flashCloudOk &&
+                      flashCloudBatch.vertices[0].color[2] > nightCloudBatch.vertices[0].color[2] &&
+                      flashCloudBatch.vertices[0].color[2] > flashCloudBatch.vertices[0].color[0],
+                  "buildCloudPlaneBatch boosts storm clouds cool blue-white on lightning flash");
+
+            // Weather particles darken softly to a 0.40 moonlight floor at night and preserve alpha.
+            pp::DrawBatch rainTodBatch{};
+            WeatherParticleInstance rainDrop{};
+            rainDrop.headPos = {0.0f, 1.0f, 2.0f};
+            rainDrop.tailPos = {0.0f, 0.2f, 2.0f};
+            rainDrop.headRgba = {255u, 255u, 255u, 200u};
+            rainDrop.tailRgba = {255u, 255u, 255u, 120u};
+            const bool rainTodOk = buildWeatherParticleBatch(
+                {rainDrop}, pp::identityMatrix(), pp::TextureRef{}, 0.02f, 8u, rainTodBatch);
+            applyTodLightingToBatch(rainTodBatch, 0.0f, 0.0f, 0.40f);
+            check(rainTodOk &&
+                      rainTodBatch.vertices[0].alpha == 120u &&
+                      rainTodBatch.vertices[0].color[0] == 102u,
+                  "weather particles darken to 0.40 moonlight floor at night preserving alpha");
+
+            // Fogged transient FX (e.g., blood impact) darken at night while keeping alpha intact.
+            TransientVisualFx bloodTodFx{};
+            bloodTodFx.kind = TransientFxKind::ImpactParticle;
+            bloodTodFx.assetStem = "blood";
+            bloodTodFx.position = {0.0f, 1.0f, 2.0f};
+            bloodTodFx.scale = 0.5f;
+            bloodTodFx.initialLifeSec = 0.5f;
+            bloodTodFx.remainingLifeSec = 0.5f;
+            pp::DrawBatch bloodTodBatch{};
+            const bool bloodTodOk = buildTransientFxBatch(
+                bloodTodFx, pp::identityMatrix(), {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                pp::TextureRef{}, bloodTodBatch, /*hasTextureSrv=*/false);
+            const std::uint8_t bloodDayRed = bloodTodOk ? bloodTodBatch.vertices[0].color[0] : 0u;
+            const std::uint8_t bloodDayAlpha = bloodTodOk ? bloodTodBatch.vertices[0].alpha : 0u;
+            applyTodLightingToBatch(bloodTodBatch, 0.0f, 0.0f);
+            check(bloodTodOk &&
+                      bloodTodBatch.vertices[0].color[0] < bloodDayRed &&
+                      bloodTodBatch.vertices[0].alpha == bloodDayAlpha &&
+                      !isUnfoggedTransientFxKind(bloodTodFx.kind),
+                  "fogged transient FX (blood) darkens at night while preserving alpha");
         }
     }
     } catch (const std::exception& e) {
@@ -13649,6 +13907,18 @@ object TRex:Carnivore
     const LiveVisualsFrameOutput out2 = pipeline.stepFromFieldRuntime(runtime, tick2, frameIn);
     check(out2.weaponFiredThisFrame, "LiveVisualsPipeline frame 2 detects real weapon fire");
     check(out2.fxSpawnedThisFrame > 0u, "LiveVisualsPipeline frame 2 spawns muzzle/impact FX");
+    bool foundForwardMuzzleFlash = false;
+    for (const TransientVisualFx& fx : pipeline.session().transientFx.active()) {
+        if (fx.kind == TransientFxKind::MuzzleFlash) {
+            const float dx = fx.position[0] - frameIn.cameraPos[0];
+            const float dy = fx.position[1] - frameIn.cameraPos[1];
+            const float dz = fx.position[2] - frameIn.cameraPos[2];
+            foundForwardMuzzleFlash = (dx * dx + dy * dy + dz * dz) > 0.25f;
+            break;
+        }
+    }
+    check(foundForwardMuzzleFlash,
+          "LiveVisualsPipeline spawns muzzle flash forward of camera eye (not clipped at origin)");
     check(out2.viewmodel.recoilPitchRad > 0.0f, "LiveVisualsPipeline frame 2 applies recoil pitch kick");
     check(out2.viewmodel.recoilOffsetZ < 0.0f, "LiveVisualsPipeline frame 2 applies recoil Z kick");
     check(validateVisualSubmission(out2.submission).ok(), "LiveVisualsPipeline frame 2 submission passes invariants");
@@ -13704,6 +13974,28 @@ object TRex:Carnivore
     }
     check(lastOut.activeFxCount < peakFx,
           "LiveVisualsPipeline decays transient FX lifetimes cleanly");
+
+    // Verify blood fallback FX spawns on actor.hitThisTick even when Projectiles.sss is unloaded.
+    {
+        ZoneVisualSession bareSess{};
+        bareSess.projectiles = nullptr;
+        LiveVisualsPipeline barePipe(&bareSess);
+        pp::FieldActorSyncState hitActor{};
+        hitActor.actorId = 77u;
+        hitActor.speciesName = "t_rex";
+        hitActor.position = {4.0f, 0.0f, 6.0f};
+        hitActor.hitThisTick = true;
+        std::vector<pp::FieldActorSyncState> oneActor{hitActor};
+        LiveVisualsFrameInput hitIn{};
+        hitIn.dtSec = 0.016f;
+        hitIn.cameraPos = {0.0f, 1.7f, 0.0f};
+        hitIn.weaponKey = "Shotgun";
+        const LiveVisualsFrameOutput hitOut = barePipe.stepFrame(hitIn, nullptr, &oneActor);
+        check(hitOut.activeFxCount > 0u,
+              "LiveVisualsPipeline spawns blood fallback FX on hitThisTick without Projectiles.sss");
+        check(hitOut.viewmodel.weaponKey == "Shotgun",
+              "LiveVisualsPipeline syncs switched weapon key on first frame");
+    }
 
     // Verify dino transition classification helper on defeated actor.
     pp::FieldActorSyncState deadRex{};
@@ -13840,6 +14132,18 @@ static void testLiveVisualsD3D11BindingAndOpticsSynthetic() {
         check(floraBatch.vertices[1].position.x != 0.0f ||
                   floraBatch.vertices[1].position.z != 0.0f,
               "applyFloraWindSwayToBatch sways elevated canopy vertex under wind");
+
+        // World-space flora placed on an elevated hill keeps its base pinned to terrain.
+        pp::DrawBatch hillFloraBatch{};
+        hillFloraBatch.vertices.push_back(pp::SceneVertex{{5.0f, 20.0f, -3.0f}, 0.0f, 0.0f});
+        hillFloraBatch.vertices.push_back(pp::SceneVertex{{5.0f, 23.0f, -3.0f}, 0.0f, 1.0f});
+        applyFloraWindSwayToBatch(hillFloraBatch, cfg.wind, 1.25f);
+        check(hillFloraBatch.vertices[0].position.x == 5.0f &&
+                  hillFloraBatch.vertices[0].position.z == -3.0f,
+              "applyFloraWindSwayToBatch pins base of elevated world-space flora to terrain");
+        check(hillFloraBatch.vertices[1].position.x != 5.0f ||
+                  hillFloraBatch.vertices[1].position.z != -3.0f,
+              "applyFloraWindSwayToBatch sways canopy of elevated world-space flora");
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION in testLiveVisualsD3D11BindingAndOpticsSynthetic: " << e.what() << "\n";
         check(false, "testLiveVisualsD3D11BindingAndOpticsSynthetic threw unexpected exception");
@@ -13926,14 +14230,16 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     stepper.runFrame(1.0 / 60.0, tickInput, true,
                      [](const pp::GameLoopFrameContext&) {},
                      [](const pp::GameLoopFrameContext&) {});
-    check(providerSawCtx && hook.hasFrame() && hook.framesStepped() == 1u,
+    check(providerSawCtx && hook.hasFrame() && hook.hasBinding() && hook.framesStepped() == 1u,
           "LiveVisualsHook steps LiveVisualsPipeline during GameLoopStepper::runFrame");
+    check(hook.lastOutput().frameIndex == hook.lastFrame().frameIndex,
+          "LiveVisualsHook lastOutput alias matches lastFrame");
     check(worldCalls == 1 && overlayCalls == 1 && hook.worldRenders() == 1u &&
-              hook.overlayRenders() == 1u,
+              hook.worldFrames() == 1u && hook.overlayRenders() == 1u,
           "LiveVisualsHook dispatches world and overlay render callbacks");
 
     stepper.shutdown();
-    check(!hook.isInitialized() && !hook.hasFrame(),
+    check(!hook.isInitialized() && !hook.hasFrame() && !hook.hasBinding(),
           "LiveVisualsHook clears state cleanly on shutdown");
 }
 

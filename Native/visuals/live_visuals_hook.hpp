@@ -55,6 +55,13 @@ namespace pp::visuals {
         in.cameraPos = {ws.currentEye.x, ws.currentEye.y, ws.currentEye.z};
         in.cameraYawRad = ws.currentYawRadians;
         in.cameraPitchRad = ws.currentPitchRadians;
+        const Point lookDir = ctx.walk->currentFrame().cameraPose.lookDirection;
+        const float lenSq = lookDir.x * lookDir.x + lookDir.y * lookDir.y + lookDir.z * lookDir.z;
+        if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+            const float invLen = 1.0f / std::sqrt(lenSq);
+            in.cameraForward = {lookDir.x * invLen, lookDir.y * invLen, lookDir.z * invLen};
+            in.hasCameraForward = true;
+        }
         in.boundaryCameraXZ = BoundaryPoint2D{ws.currentEye.x, ws.currentEye.z};
     }
 
@@ -181,13 +188,16 @@ public:
     [[nodiscard]] LiveVisualsPipeline& pipeline() noexcept { return pipeline_; }
     [[nodiscard]] const LiveVisualsPipeline& pipeline() const noexcept { return pipeline_; }
     [[nodiscard]] const LiveVisualsFrameOutput& lastFrame() const noexcept { return lastFrame_; }
+    [[nodiscard]] const LiveVisualsFrameOutput& lastOutput() const noexcept { return lastFrame_; }
     [[nodiscard]] const D3D11VisualFrameBinding& lastBinding() const noexcept { return lastBinding_; }
     [[nodiscard]] bool hasFrame() const noexcept { return hasFrame_; }
+    [[nodiscard]] bool hasBinding() const noexcept { return hasFrame_; }
     [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
     [[nodiscard]] std::uint32_t viewportWidth() const noexcept { return viewportWidth_; }
     [[nodiscard]] std::uint32_t viewportHeight() const noexcept { return viewportHeight_; }
     [[nodiscard]] std::uint64_t framesStepped() const noexcept { return framesStepped_; }
     [[nodiscard]] std::uint64_t worldRenders() const noexcept { return worldRenders_; }
+    [[nodiscard]] std::uint64_t worldFrames() const noexcept { return worldRenders_; }
     [[nodiscard]] std::uint64_t overlayRenders() const noexcept { return overlayRenders_; }
     [[nodiscard]] std::uint64_t lastPresentFrameIndex() const noexcept { return lastPresentFrameIndex_; }
 

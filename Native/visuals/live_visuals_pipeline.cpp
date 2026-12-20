@@ -265,13 +265,25 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         inst.lastYawRad = actor.yawRadians;
         inst.lastSpeedMps = speed;
 
-        // Bridge alive/defeated footsteps into transient FX decals when moving.
-        if (actor.hitThisTick && sess.projectiles != nullptr) {
+        // Bridge actor hit flags into blood impact FX (with fallback when Projectiles.sss is unloaded).
+        if (actor.hitThisTick) {
             const float camDist = vec3Dist(inst.lastWorldPos, cameraPos);
-            (void)emitProjectileImpactFx(
-                sess, config_.defaultDamageProjectileKey,
-                ImpactSurfaceKind::Animal, inst.lastWorldPos,
-                actor.yawRadians, false, camDist);
+            std::size_t spawned = 0u;
+            if (sess.projectiles != nullptr) {
+                spawned = emitProjectileImpactFx(
+                    sess, config_.defaultDamageProjectileKey,
+                    ImpactSurfaceKind::Animal, inst.lastWorldPos,
+                    actor.yawRadians, false, camDist);
+            }
+            if (spawned == 0u) {
+                ImpactFxSpawnDesc fallback{};
+                fallback.surface = ImpactSurfaceKind::Animal;
+                fallback.particleTexture = "Blood";
+                fallback.decalClassId = "Blood";
+                fallback.decalScale = config_.bloodImpactScale;
+                (void)sess.transientFx.spawnImpact(
+                    fallback, inst.lastWorldPos, actor.yawRadians, camDist);
+            }
         }
     }
 
@@ -299,8 +311,34 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
 
     if (outFired) {
         (void)fireSessionWeapon(sess);
+        // Place muzzle flash forward of the camera eye so it is not clipped by the near plane.
+        std::array<float, 3> fwd{0.0f, 0.0f, 1.0f};
+        if (input.hasCameraForward) {
+            const float lenSq = input.cameraForward[0] * input.cameraForward[0] +
+                                input.cameraForward[1] * input.cameraForward[1] +
+                                input.cameraForward[2] * input.cameraForward[2];
+            if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+                const float invLen = 1.0f / std::sqrt(lenSq);
+                fwd = {input.cameraForward[0] * invLen,
+                       input.cameraForward[1] * invLen,
+                       input.cameraForward[2] * invLen};
+            }
+        } else {
+            const float cp = std::cos(input.cameraPitchRad);
+            fwd = {std::sin(input.cameraYawRad) * cp,
+                   std::sin(input.cameraPitchRad),
+                   std::cos(input.cameraYawRad) * cp};
+        }
+        constexpr float kMuzzleForwardOffsetMeters = 0.85f;
+        constexpr float kMuzzleDownOffsetMeters = 0.08f;
+        const std::array<float, 3> muzzlePos{
+            input.cameraPos[0] + fwd[0] * kMuzzleForwardOffsetMeters,
+            input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters - kMuzzleDownOffsetMeters,
+            input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters,
+        };
         spawned += emitWeaponFireFx(
-            sess, weaponKey, input.cameraPos, input.cameraYawRad, 1.0f, true, 0.0f);
+            sess, weaponKey, muzzlePos, input.cameraYawRad, 1.0f, true,
+            kMuzzleForwardOffsetMeters);
 
         if (tick.sim.weapon.shotResolved) {
             const auto& trace = tick.sim.weapon.shot.trace;
@@ -509,7 +547,17 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
             out.reloadCompletedThisFrame);
     }
 
-    // 3. Build extra material stems including active viewmodel & dino models.
+    // 3. Ensure active viewmodel weapon stem matches input before building draw batch.
+    const std::string_view reqWeaponKey =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    if (viewmodel_.weaponKey != reqWeaponKey) {
+        viewmodel_.weaponKey = std::string(reqWeaponKey);
+        viewmodel_.modelStem = resolveViewmodelStem(reqWeaponKey);
+        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        (void)raiseSessionWeapon(sess);
+    }
+
+    // Build extra material stems including active viewmodel & dino models.
     std::vector<std::string_view> stems = input.extraMaterialStems;
     stems.push_back(viewmodel_.modelRoute.materialStem);
     for (const auto& kv : dinoAnims_) {
@@ -544,6 +592,9 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
     }
     out.waterReflection = evaluateSessionWaterReflection(out.submission, input.cameraPos[1]);
     out.shorelineFoam = evaluateSessionShorelineFoam(sess, input.cameraPos[1]);
+    windTimeSec_ += dt;
+    out.wind = config_.wind.sanitized();
+    out.windTimeSec = windTimeSec_;
     out.fog = resolveFogWall(out.submission, out.lighting, input);
 
     // 5. Generate camera-centered weather particle geometry if enabled.
@@ -580,6 +631,7 @@ void LiveVisualsPipeline::reset() {
     resetZoneVisualRuntime(sess);
     dinoAnims_.clear();
     frameIndex_ = 0u;
+    windTimeSec_ = 0.0f;
     swayPhaseRad_ = 0.0f;
     wasReloading_ = false;
     recoilImpulse_ = 0.0f;
@@ -732,6 +784,8 @@ D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
     out.waterRipplePhaseRad = output.submission.uniforms.water.ripplePhaseRad;
     out.waterFogRgb = output.fog.waterFogRgb;
     out.lightningFlash = output.submission.uniforms.weather.lightningFlash;
+    out.wind = output.wind.sanitized();
+    out.windTimeSec = output.windTimeSec;
     out.viewmodelTransform = computeViewmodelTransform(output.viewmodel);
     if (output.viewmodel.opticsOverlay.has_value() &&
         output.viewmodel.opticsOverlay->active) {
@@ -772,6 +826,26 @@ void applyFloraWindSwayToBatch(DrawBatch& batch,
     if (w.speedMps <= 0.0f) {
         return;
     }
+    float minY = 0.0f;
+    bool hasFiniteY = false;
+    for (const SceneVertex& v : batch.vertices) {
+        if (!std::isfinite(v.position.y)) {
+            continue;
+        }
+        if (!hasFiniteY || v.position.y < minY) {
+            minY = v.position.y;
+            hasFiniteY = true;
+        }
+    }
+    if (!hasFiniteY) {
+        return;
+    }
+    // Anchor local-space meshes at heightThresholdY (unchanged) and elevated
+    // world-space flora meshes at their own trunk base so trees on hills do
+    // not shear sideways off the terrain.
+    const float baseY = (minY > heightThresholdY)
+                            ? (minY + heightThresholdY)
+                            : heightThresholdY;
     constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
     const float rad = w.directionDeg * kDegToRad;
     const float dirX = std::sin(rad);
@@ -779,14 +853,45 @@ void applyFloraWindSwayToBatch(DrawBatch& batch,
     const float amp = w.speedMps * swayGain;
     const float phase = timeSec * (1.2f + w.speedMps * 0.15f);
     for (SceneVertex& v : batch.vertices) {
-        if (!std::isfinite(v.position.y) || v.position.y <= heightThresholdY) {
+        if (!std::isfinite(v.position.y) || v.position.y <= baseY) {
             continue;
         }
-        const float heightFactor = v.position.y - heightThresholdY;
+        const float heightFactor = v.position.y - baseY;
         const float spatial = v.position.x * 0.37f + v.position.z * 0.29f;
         const float wave = std::sin(phase + spatial) * amp * heightFactor;
         v.position.x += dirX * wave;
         v.position.z += dirZ * wave;
+    }
+}
+
+void applyTodLightingToBatch(DrawBatch& batch,
+                             float daylightFactor,
+                             float lightningFlash,
+                             float minNightAmbient) noexcept {
+    const float day = clamp01(daylightFactor);
+    const float flash = (std::isfinite(lightningFlash) && lightningFlash > 0.0f)
+                            ? std::min(lightningFlash, 1.0f)
+                            : 0.0f;
+    if (day >= 0.999f && flash <= 0.001f) {
+        return;
+    }
+    const float floorVal = clamp01(minNightAmbient);
+    const float baseScale = floorVal + (1.0f - floorVal) * day;
+    const float rScale = std::min(1.0f, baseScale + flash * 0.55f);
+    const float gScale = std::min(1.0f, baseScale + flash * 0.60f);
+    const float bScale = std::min(1.0f, baseScale + flash * 0.72f);
+    if (batch.state.vertexColor == VertexColorMode::Ignore) {
+        batch.state.vertexColor = VertexColorMode::ModulateRgb;
+    } else if (batch.state.vertexColor == VertexColorMode::AlphaOnly) {
+        batch.state.vertexColor = VertexColorMode::ModulateRgba;
+    }
+    for (SceneVertex& v : batch.vertices) {
+        v.color[0] = static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(v.color[0] * rScale)), 0, 255));
+        v.color[1] = static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(v.color[1] * gScale)), 0, 255));
+        v.color[2] = static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(v.color[2] * bScale)), 0, 255));
     }
 }
 
