@@ -916,8 +916,9 @@ inline HRESULT submitTransientFxWithVisualFrame(
     return true;
 }
 
-// Submits a celestial sun/moon billboard through ProductionD3D11Submitter with no_fog
-// and additive blending so it stays legible against the sky dome.
+// Submits a celestial sun/moon billboard through ProductionD3D11Submitter with no_fog,
+// boundary-fog bypass (sky-dome object), and additive blending so it stays legible
+// against the sky dome regardless of ground fog distance.
 inline HRESULT submitCelestialWithVisualFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -938,8 +939,11 @@ inline HRESULT submitCelestialWithVisualFrame(
         return S_OK;
     }
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, /*materialFogEnabled=*/false);
-    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-    return submitter.submitBatch(clampedTarget, batch, textureSrv, pp::d3d11::BlendMode::Additive);
+    pp::d3d11::OffscreenPassTarget skyTarget = target;
+    skyTarget.boundaryFog = nullptr;
+    skyTarget.boundaryFogRangePolicy =
+        pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+    return submitter.submitBatch(skyTarget, batch, textureSrv, pp::d3d11::BlendMode::Additive);
 }
 
 // Builds a full-screen NDC overlay DrawBatch for an active OpticsOverlayDrawDesc

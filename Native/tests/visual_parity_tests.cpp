@@ -2153,6 +2153,175 @@ object WeatherElementRain:WeatherElement
                     check(floraSwayOk,
                           "submitLiveVisualsFrame sways flora canopy pixels while keeping trunk base pinned");
                 }
+
+                // Celestial sun billboard pixel check via submitLiveVisualsFrame (additive, no_fog).
+                {
+                    auto renderSunCheck = [&](bool withSun, double& outR, double& outG, double& outB) {
+                        LiveVisualsFrameOutput cf = snowFrame;
+                        cf.submission.celestialDraws.clear();
+                        if (withSun) {
+                            CelestialObjectDrawDesc sun{};
+                            sun.type = CelestialObjectType::Sun;
+                            sun.direction = {0.0f, 0.0f, 1.0f};
+                            sun.elevationRad = 0.7f;
+                            sun.opacity = 1.0f;
+                            cf.submission.celestialDraws.push_back(sun);
+                        }
+                        cf.celestial.daylightFactor = 1.0f;
+                        cf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        cf.weatherParticles.clear();
+                        cf.viewmodel.opticsOverlay.reset();
+
+                        pp::CameraPose camPose{};
+                        camPose.eye = {0.0f, 0.0f, 0.0f};
+                        camPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        camPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams persp{};
+                        persp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        persp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        persp.nearPlane = 0.1f;
+                        persp.farPlane = 200.0f;
+                        const pp::CameraMatrices cam = pp::buildCameraMatrices(camPose, persp);
+
+                        LiveVisualsFramePassInput pi{};
+                        pi.frame = &cf;
+                        pi.materials = &windPipe.session().rig.materials;
+                        pi.viewProjection = cam.viewProjection;
+                        pi.cameraPos = {0.0f, 0.0f, 0.0f};
+                        pi.cameraRight = {1.0f, 0.0f, 0.0f};
+                        pi.cameraUp = {0.0f, 1.0f, 0.0f};
+                        pi.celestialSrv = withSun ? whiteSrv.get() : nullptr;
+                        pi.celestialDistanceMeters = 90.0f;
+                        pi.celestialHalfSizeMeters = 10.0f;
+
+                        const float clearSky[4]{0.05f, 0.08f, 0.16f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearSky);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, pi);
+                        check(pr.succeeded() &&
+                                  pr.celestialSubmitted == (withSun ? 1u : 0u),
+                              "submitLiveVisualsFrame celestial sun submission succeeded");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map celestial readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                        std::size_t n = 0u;
+                        for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                sumR += row[x * 4u + 0u];
+                                sumG += row[x * 4u + 1u];
+                                sumB += row[x * 4u + 2u];
+                                ++n;
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outR = sumR / static_cast<double>(n);
+                        outG = sumG / static_cast<double>(n);
+                        outB = sumB / static_cast<double>(n);
+                    };
+
+                    double baseR = 0.0, baseG = 0.0, baseB = 0.0;
+                    double sunR = 0.0, sunG = 0.0, sunB = 0.0;
+                    renderSunCheck(false, baseR, baseG, baseB);
+                    renderSunCheck(true, sunR, sunG, sunB);
+                    const bool sunOk = sunR > baseR + 120.0 && sunG > baseG + 90.0 && sunB > baseB + 40.0;
+                    if (!sunOk) {
+                        pp::CameraPose camPose{};
+                        camPose.eye = {0.0f, 0.0f, 0.0f};
+                        camPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        camPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams persp{};
+                        persp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        persp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        persp.nearPlane = 0.1f;
+                        persp.farPlane = 200.0f;
+                        const pp::CameraMatrices cam = pp::buildCameraMatrices(camPose, persp);
+                        const pp::ClipPoint cp = pp::transformToClip({0.0f, 0.0f, 90.0f}, cam.viewProjection);
+                        std::fprintf(stderr,
+                                     "  [diag] celestial base=(%.1f,%.1f,%.1f) sun=(%.1f,%.1f,%.1f) cp=(%.2f,%.2f,%.4f,%.2f) z/w=%.5f\n",
+                                     baseR, baseG, baseB, sunR, sunG, sunB,
+                                     cp.x, cp.y, cp.z, cp.w, (cp.w > 0.f ? cp.z / cp.w : -1.f));
+                    }
+                    check(sunOk,
+                          "submitLiveVisualsFrame renders warm celestial sun billboard pixels");
+                }
+
+                // Active NightVision optics overlay pixel check via submitLiveVisualsFrame.
+                {
+                    auto renderOpticsCheck = [&](bool withOptic, double& outR, double& outG, double& outB) {
+                        LiveVisualsFrameOutput of = snowFrame;
+                        of.submission.celestialDraws.clear();
+                        of.celestial.daylightFactor = 0.0f;
+                        of.submission.uniforms.weather.lightningFlash = 0.0f;
+                        of.weatherParticles.clear();
+                        if (withOptic) {
+                            OpticsOverlayDrawDesc nv{};
+                            nv.active = true;
+                            nv.kind = OpticsOverlayKind::NightVision;
+                            nv.opacity01 = 0.5f;
+                            nv.tintRgb = {40u, 220u, 60u};
+                            nv.disablesFog = true;
+                            of.viewmodel.opticsOverlay = nv;
+                        } else {
+                            of.viewmodel.opticsOverlay.reset();
+                        }
+
+                        LiveVisualsFramePassInput pi{};
+                        pi.frame = &of;
+                        pi.materials = &windPipe.session().rig.materials;
+                        pi.submitOpticsOverlay = withOptic;
+                        pi.opticsOverlaySrv = withOptic ? whiteSrv.get() : nullptr;
+
+                        const float clearDark[4]{0.08f, 0.08f, 0.08f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearDark);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, pi);
+                        check(pr.succeeded() &&
+                                  pr.opticsOverlaySubmitted == withOptic &&
+                                  pr.nightVisionActive == withOptic,
+                              "submitLiveVisualsFrame optics overlay submission state matched");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map optics overlay readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                        std::size_t n = 0u;
+                        for (UINT y = kH / 4u; y < (kH * 3u) / 4u; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = kW / 4u; x < (kW * 3u) / 4u; ++x) {
+                                sumR += row[x * 4u + 0u];
+                                sumG += row[x * 4u + 1u];
+                                sumB += row[x * 4u + 2u];
+                                ++n;
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outR = sumR / static_cast<double>(n);
+                        outG = sumG / static_cast<double>(n);
+                        outB = sumB / static_cast<double>(n);
+                    };
+
+                    double baseR = 0.0, baseG = 0.0, baseB = 0.0;
+                    double nvR = 0.0, nvG = 0.0, nvB = 0.0;
+                    renderOpticsCheck(false, baseR, baseG, baseB);
+                    renderOpticsCheck(true, nvR, nvG, nvB);
+                    const bool nvOk = nvG > baseG + 25.0 && nvG > nvR + 60.0 && nvG > nvB + 50.0;
+                    if (!nvOk) {
+                        std::fprintf(stderr,
+                                     "  [diag] optics base=(%.1f,%.1f,%.1f) nv=(%.1f,%.1f,%.1f)\n",
+                                     baseR, baseG, baseB, nvR, nvG, nvB);
+                    }
+                    check(nvOk,
+                          "submitLiveVisualsFrame renders NightVision green optics overlay pixels");
+                }
             }
 
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
