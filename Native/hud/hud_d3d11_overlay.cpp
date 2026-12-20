@@ -190,7 +190,10 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         nvg.width = out.viewportWidth;
         nvg.height = out.viewportHeight;
         nvg.layer = -100;
-        nvg.blendMode = CrosshairBlendMode::Additive;
+        // Use AlphaBlend (SRC_ALPHA / INV_SRC_ALPHA) instead of Additive (ONE / ONE)
+        // because D3D11Renderer's Additive state ignores source alpha, which blew out
+        // every pixel with full +0.90 green instead of applying nightVisionTintAlpha.
+        nvg.blendMode = CrosshairBlendMode::AlphaBlend;
         nvg.category = HudOverlayCategory::NightVision;
         nvg.color = {0.15f, 0.90f, 0.25f, clamp01(options.nightVisionTintAlpha)};
         nvg.spriteTint = nvg.color;
