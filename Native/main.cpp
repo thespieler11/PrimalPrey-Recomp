@@ -2288,9 +2288,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
                         "expected shotgunproj active before pause");
             }
+            const std::uint64_t hudDrawsBeforePause = app.audioHudHook.overlayDrawsSubmitted();
             app.stepper.setPaused(true);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(menu->isPauseMenuOpen(), "pause menu did not open");
+            require(app.audioHudHook.isOverlaySuppressed(),
+                    "HUD overlay was not suppressed during pause menu");
+            require(app.audioHudHook.overlayDrawsSubmitted() == hudDrawsBeforePause,
+                    "HUD overlay drew while pause menu was open");
             {
                 const float mw = static_cast<float>(app.stepper.width());
                 const float mh = static_cast<float>(app.stepper.height());
@@ -2308,6 +2313,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(!menu->isPauseMenuOpen(), "pause menu did not resume");
+            require(!app.audioHudHook.isOverlaySuppressed(),
+                    "HUD overlay remained suppressed after pause menu resume");
+            require(app.audioHudHook.overlayDrawsSubmitted() > hudDrawsBeforePause,
+                    "HUD overlay did not resume drawing after pause menu closed");
             require(app.audioHudHook.activeWeaponLabel() == "[2/2] Shotgun",
                     "HUD weapon label changed after pause menu resume");
             app.binocularsActive = true;
