@@ -1215,6 +1215,23 @@ public:
         const AuthenticBitmapFont& fSmall = font12_.isLoaded() ? font12_ : (font11_.isLoaded() ? font11_ : fBody);
         const AuthenticBitmapFont& fDlg = fontAliased12_.isLoaded() ? fontAliased12_ : fSmall;
 
+        // Uniform-scaled hover button id for authentic _over/_down bitmap button states.
+        std::string hoveredBtnId;
+        int hoveredBtnIdx = -1;
+        if (hasMousePos_) {
+            (void)hitTestButton(menu.currentScreen(),
+                                menu.isPauseMenuOpen(),
+                                menu.isSettingsOpen(),
+                                mouseX_,
+                                mouseY_,
+                                viewportW,
+                                viewportH,
+                                hoveredBtnId,
+                                hoveredBtnIdx,
+                                confirmDeleteHunterOpen_,
+                                quickExitDialogOpen_);
+        }
+
         // Draw authentic in-game pause dialog (screens.scr:quickquitdialog) over live 3D world.
         if (menu.isPauseMenuOpen() && !menu.isSettingsOpen()) {
             drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f,
@@ -1223,9 +1240,9 @@ public:
             drawText(fDlg, "Pause Menu", 320.0f, 240.0f - 52.0f, true);
             drawText(fDlg, "Resume or Exit Hunt?", 320.0f, 240.0f - 18.0f, true);
 
-            const bool focusResume = (menu.focusedIndex() == 0);
-            const bool focusExit = (menu.focusedIndex() == 1);
-            const bool focusOpts = (menu.focusedIndex() >= 2);
+            const bool focusResume = (menu.focusedIndex() == 0) || (hoveredBtnId == "resume");
+            const bool focusExit = (menu.focusedIndex() == 1) || (hoveredBtnId == "exit_hunt");
+            const bool focusOpts = (menu.focusedIndex() >= 2) || (hoveredBtnId == "pause_options");
             drawImg(focusResume ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 100.0f, 240.0f + 32.0f);
             drawText(fDlg, "Resume", 320.0f - 62.0f, 240.0f + 35.0f, true);
@@ -1262,23 +1279,6 @@ public:
         const auto screen = menu.currentScreen();
         const int focused = menu.focusedIndex();
         const int hovered = menu.hoveredIndex();
-
-        // Uniform-scaled hover button id for authentic _over/_down bitmap button states.
-        std::string hoveredBtnId;
-        int hoveredBtnIdx = -1;
-        if (hasMousePos_) {
-            (void)hitTestButton(screen,
-                                menu.isPauseMenuOpen(),
-                                menu.isSettingsOpen(),
-                                mouseX_,
-                                mouseY_,
-                                viewportW,
-                                viewportH,
-                                hoveredBtnId,
-                                hoveredBtnIdx,
-                                confirmDeleteHunterOpen_,
-                                quickExitDialogOpen_);
-        }
 
         // Common screens.scr chrome shared by main/choosemission/chooseequipment/createhunter/options.
         auto drawCommonChrome = [&](std::string_view centerKey, float centerY = 152.0f) {
@@ -1356,11 +1356,12 @@ public:
                     drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                     drawText(fDlg, "Quit Game Confirmation", 320.0f + 2.0f, 240.0f - 55.0f, true);
                     drawText(fDlg, "Quit Primal Prey?", 320.0f, 240.0f - 12.0f, true);
-                    const bool hiYes = (focused == 0);
+                    const bool hiYes = (focused == 0) || (hoveredBtnId == "confirm_exit_yes");
+                    const bool hiNo = (focused != 0 && hoveredBtnId != "confirm_exit_yes") || (hoveredBtnId == "confirm_exit_no");
                     drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
                             320.0f - 100.0f, 240.0f + 32.0f);
                     drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
-                    drawImg(!hiYes ? "in_game:button_down" : "in_game:button_up",
+                    drawImg(hiNo ? "in_game:button_down" : "in_game:button_up",
                             320.0f + 25.0f, 240.0f + 32.0f);
                     drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
                 }
@@ -1580,11 +1581,12 @@ public:
                     drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                     drawText(fDlg, "Delete hunter Confirmation", 320.0f + 2.0f, 240.0f - 55.0f, true);
                     drawText(fDlg, "Delete Current Hunter?", 320.0f, 240.0f - 12.0f, true);
-                    const bool hiYes = (focused == 0);
+                    const bool hiYes = (focused == 0) || (hoveredBtnId == "confirm_delete_yes");
+                    const bool hiNo = (focused != 0 && hoveredBtnId != "confirm_delete_yes") || (hoveredBtnId == "confirm_delete_no");
                     drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
                             320.0f - 100.0f, 240.0f + 32.0f);
                     drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
-                    drawImg(!hiYes ? "in_game:button_down" : "in_game:button_up",
+                    drawImg(hiNo ? "in_game:button_down" : "in_game:button_up",
                             320.0f + 25.0f, 240.0f + 32.0f);
                     drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
                 }
@@ -1758,7 +1760,7 @@ public:
                         }
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
                 break;
             }
             case pp::ui::ScreenId::Credits: {
@@ -1780,7 +1782,7 @@ public:
                     drawText(fBody, "Primal Prey Native Engine", 320.0f, 220.0f, true);
                     drawText(fSmall, "Clean-room C++ / Direct3D 11 Runtime", 320.0f, 248.0f, true);
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
                 break;
             }
             case pp::ui::ScreenId::TrophyRoom: {
@@ -1808,7 +1810,7 @@ public:
                 } else {
                     drawText(fBody, "No trophies recorded yet.", 320.0f, 250.0f, true);
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
                 break;
             }
             default: {
