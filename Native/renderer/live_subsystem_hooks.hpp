@@ -1058,6 +1058,28 @@ public:
         suppressOverlay_ = suppress;
     }
     bool isOverlaySuppressed() const noexcept { return suppressOverlay_; }
+    void setAudioPaused(bool paused) noexcept {
+        if (audioPaused_ == paused) {
+            return;
+        }
+        audioPaused_ = paused;
+        if (initialized_ && audioHud_) {
+            (void)audioHud_->backend().setAllVoicesPaused(paused);
+        }
+    }
+    bool isAudioPaused() const noexcept { return audioPaused_; }
+    void resetForHuntTransition() {
+        audioPaused_ = false;
+        muzzleFlashIntensity_ = 0.0f;
+        binocularsActive_ = false;
+        nightVisionActive_ = false;
+        hasResult_ = false;
+        lastResult_ = pp::audio::LiveAudioHudFrameResult{};
+        if (initialized_ && audioHud_) {
+            audioHud_->backend().stopAll();
+            audioHud_->reset();
+        }
+    }
     void setBinocularsActive(bool active) noexcept {
         binocularsActive_ = active;
     }
@@ -1176,6 +1198,7 @@ public:
         viewmodelDrawsSubmitted_ = 0u;
         muzzleFlashDrawsSubmitted_ = 0u;
         muzzleFlashIntensity_ = 0.0f;
+        audioPaused_ = false;
         return true;
     }
 
@@ -1381,6 +1404,7 @@ public:
         }
         initialized_ = false;
         hasResult_ = false;
+        audioPaused_ = false;
     }
 
     pp::audio::LiveAudioHudIntegration* audioHud() noexcept { return audioHud_.get(); }
@@ -1417,6 +1441,7 @@ private:
     bool skipUntexturedTextQuads_ = true;
     bool renderTextGlyphs_ = true;
     bool suppressOverlay_ = false;
+    bool audioPaused_ = false;
     std::filesystem::path audioDir_;
     std::filesystem::path scriptsDir_;
     std::filesystem::path stxDir_;

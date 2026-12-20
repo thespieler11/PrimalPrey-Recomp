@@ -3136,6 +3136,10 @@ struct LiveGameApp {
             activeMenu != nullptr &&
             (activeMenu->isPauseMenuOpen() || activeMenu->isSettingsOpen());
         audioHudHook.setSuppressOverlay(menuOverlayActive);
+        audioHudHook.setAudioPaused(
+            stepper.phase() != GameLoopPhase::Playing ||
+            stepper.isPaused() ||
+            menuOverlayActive);
         audioHudHook.setBinocularsActive(binocularsActive);
         audioHudHook.setNightVisionActive(nightVisionActive);
         audioHudHook.setMuzzleFlashActive(
@@ -3615,8 +3619,7 @@ struct LiveGameApp {
                 binocularsActive = false;
                 nightVisionActive = false;
                 muzzleFlashTimer = 0.0f;
-                audioHudHook.setMuzzleFlashActive(0.0f);
-                audioHudHook.clearOpticsState();
+                audioHudHook.resetForHuntTransition();
                 visualsHook.clearOpticsState();
                 if (auto* menu = menusSavesHook.menu()) {
                     (void)menu->completeHuntFromFieldRuntime(
@@ -5451,6 +5454,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             }
             require(app.audioHudHook.isOverlaySuppressed(),
                     "HUD overlay was not suppressed during pause menu");
+            require(app.audioHudHook.isAudioPaused(),
+                    "audio was not paused during pause menu");
             require(app.audioHudHook.overlayDrawsSubmitted() == hudDrawsBeforePause,
                     "HUD overlay drew while pause menu was open");
             {
@@ -5472,6 +5477,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(!menu->isPauseMenuOpen(), "pause menu did not resume");
             require(!app.audioHudHook.isOverlaySuppressed(),
                     "HUD overlay remained suppressed after pause menu resume");
+            require(!app.audioHudHook.isAudioPaused(),
+                    "audio remained paused after pause menu resume");
             require(app.audioHudHook.overlayDrawsSubmitted() > hudDrawsBeforePause,
                     "HUD overlay did not resume drawing after pause menu closed");
             require(app.audioHudHook.activeWeaponLabel() == "[2/2] Shotgun",
