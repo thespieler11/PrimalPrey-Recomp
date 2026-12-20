@@ -483,7 +483,11 @@ void testHudReticleCompassAndLayout() {
         if (sp.id == "radar_blip_player" && sp.textureStem == "tsu_blip_player") {
             sawRadarPlayer = true;
         }
-        if (sp.id == "hud_callbox_bg") sawCallboxBg = true;
+        if (sp.id == "hud_callbox_bg") {
+            sawCallboxBg = true;
+            check(sp.tint.r == 255 && sp.tint.g == 255 && sp.tint.b == 255,
+                  "hud_callbox_bg preserves authentic sprite RGB instead of dark pill tint");
+        }
     }
     check(vitalsClearOfAnchors,
           "bottom-left vitals stack clears screens.scr hudcallbox and hudtime rects");
@@ -625,7 +629,11 @@ void testHudReticleCompassAndLayout() {
         for (const auto& sp : binocLayout.sprites) {
             if (sp.id == "hud_ammo_icon") sawAmmoIcon = true;
             if (sp.id.rfind("hud_ammo_digit_", 0) == 0) sawAmmoDigit = true;
-            if (sp.id == "hud_binoc_bg") sawBinocBg = true;
+            if (sp.id == "hud_binoc_bg") {
+                sawBinocBg = true;
+                check(sp.tint.r == 255u && sp.tint.g == 255u && sp.tint.b == 255u,
+                      "hud_binoc_bg preserves authentic sprite RGB instead of dark pill tint");
+            }
             if (sp.id.rfind("hud_crosshair_bar_right_", 0) == 0) ++crosshairBarSprites;
         }
         bool sawAmmoText = false;
@@ -12358,6 +12366,331 @@ void testHudD3D11OverlayWarp() {
         context->ClearRenderTargetView(rtv.get(), clearBlack);
         check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, binocDraw)),
               "HudD3D11Overlay draws authentic binoculars overlay cleanly");
+
+        // Regression test: submit authentic HUD sprites + TGA text through
+        // ProductionD3D11Submitter onto a 640x480 WARP target cleared to a
+        // known background color and verify by PIXELS (not counters alone).
+        if (prodSubmitter.isInitialized()) {
+            const UINT kW = 640u;
+            const UINT kH = 480u;
+            D3D11_TEXTURE2D_DESC rt640Desc{};
+            rt640Desc.Width = kW;
+            rt640Desc.Height = kH;
+            rt640Desc.MipLevels = 1u;
+            rt640Desc.ArraySize = 1u;
+            rt640Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            rt640Desc.SampleDesc.Count = 1u;
+            rt640Desc.Usage = D3D11_USAGE_DEFAULT;
+            rt640Desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+            pp::d3d11::ComRef<ID3D11Texture2D> rt640;
+            pp::d3d11::ComRef<ID3D11RenderTargetView> rtv640;
+            check(SUCCEEDED(device->CreateTexture2D(&rt640Desc, nullptr, rt640.put())) &&
+                      SUCCEEDED(device->CreateRenderTargetView(rt640.get(), nullptr, rtv640.put())),
+                  "640x480 offscreen RGBA8 RTV created for authentic HUD pixel check");
+
+            D3D11_TEXTURE2D_DESC stage640Desc = rt640Desc;
+            stage640Desc.Usage = D3D11_USAGE_STAGING;
+            stage640Desc.BindFlags = 0u;
+            stage640Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            pp::d3d11::ComRef<ID3D11Texture2D> stage640;
+            check(SUCCEEDED(device->CreateTexture2D(&stage640Desc, nullptr, stage640.put())),
+                  "640x480 staging texture created for authentic HUD pixel check");
+
+            auto countChangedPixels = [&](const std::uint8_t bg[3]) -> std::size_t {
+                std::size_t changed = 0u;
+                context->CopyResource(stage640.get(), rt640.get());
+                D3D11_MAPPED_SUBRESOURCE m{};
+                if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &m))) {
+                    const auto* base = static_cast<const std::uint8_t*>(m.pData);
+                    for (UINT y = 0u; y < kH; ++y) {
+                        const auto* row = base + y * m.RowPitch;
+                        for (UINT x = 0u; x < kW; ++x) {
+                            const int dr = static_cast<int>(row[x * 4u + 0u]) - bg[0];
+                            const int dg = static_cast<int>(row[x * 4u + 1u]) - bg[1];
+                            const int db = static_cast<int>(row[x * 4u + 2u]) - bg[2];
+                            if (std::abs(dr) > 2 || std::abs(dg) > 2 || std::abs(db) > 2) {
+                                ++changed;
+                            }
+                        }
+                    }
+                    context->Unmap(stage640.get(), 0u);
+                }
+                return changed;
+            };
+
+            const float kBgFloat[4] = {32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f};
+            const std::uint8_t kBgU8[3] = {32u, 64u, 96u};
+
+            // Full in-hunt HUD frame at 640x480 with authentic textures + TGA font.
+            pp::audio::LiveAudioHudConfig cfg640{};
+            cfg640.useWasapiIfAvailable = false;
+            cfg640.viewportWidth = static_cast<float>(kW);
+            cfg640.viewportHeight = static_cast<float>(kH);
+            pp::audio::LiveAudioHudIntegration live640(cfg640);
+            pp::FieldTickResult tick640{};
+            tick640.walk.cameraPose.eye = {5.0f, 1.8f, 10.0f};
+            tick640.walk.footPosition = {5.0f, 0.0f, 10.0f};
+            tick640.walk.flyPose.yaw = 0.5f;
+            tick640.ammoInMagazine = 5u;
+            tick640.magazineCapacity = 6u;
+            tick640.reserveAmmo = 18u;
+            tick640.sim.playerHealth = 1800.0f;
+            pp::FieldActorSyncState actor640{};
+            actor640.actorId = 3u;
+            actor640.actorName = "Raptor";
+            actor640.position = {18.0f, 0.0f, 28.0f};
+            pp::audio::LiveAudioHudFrameInputs in640{};
+            in640.weaponName = "Rifle";
+            in640.callboxActive = true;
+            in640.callboxText = "Raptor";
+            const auto frame640 = live640.updateFromFieldTick(tick640, {actor640}, in640);
+
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            overlay.setSkipUntexturedTextQuads(true);
+            overlay.setRenderTextGlyphs(true);
+            const HRESULT hudHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), frame640.overlay);
+            check(SUCCEEDED(hudHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted full authentic HUD overlay without rejection");
+            const std::size_t hudChanged = countChangedPixels(kBgU8);
+            check(hudChanged > 500u,
+                  "Authentic HUD overlay actually changed pixels on 640x480 WARP background");
+
+            // Authentic crosshair sprite quad submitted directly via ProductionD3D11Submitter.
+            pp::hud::HudOverlayDrawList singleCrosshair{};
+            singleCrosshair.viewportWidth = static_cast<float>(kW);
+            singleCrosshair.viewportHeight = static_cast<float>(kH);
+            pp::hud::HudOverlayQuad xq{};
+            xq.x = 256.0f;
+            xq.y = 176.0f;
+            xq.width = 128.0f;
+            xq.height = 128.0f;
+            xq.ndcMinX = -0.2f;
+            xq.ndcMaxX = 0.2f;
+            xq.ndcMinY = -0.266667f;
+            xq.ndcMaxY = 0.266667f;
+            xq.layer = 10;
+            xq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+            xq.category = pp::hud::HudOverlayCategory::Reticle;
+            xq.stem = "crosshair_green";
+            xq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+            xq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+            singleCrosshair.quads.push_back(xq);
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT xHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), singleCrosshair);
+            check(SUCCEEDED(xHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTexturedQuadCount() == 1u,
+                  "ProductionD3D11Submitter accepted authentic crosshair_green sprite quad");
+            const std::size_t xChanged = countChangedPixels(kBgU8);
+            check(xChanged > 50u,
+                  "Authentic crosshair_green sprite changed pixels over 640x480 background");
+
+            // Authentic f_info_14.tga text pixel check over known background.
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT tHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), textOnly);
+            check(SUCCEEDED(tHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTextGlyphQuadCount() == 5u,
+                  "ProductionD3D11Submitter accepted authentic f_info_14.tga text glyphs");
+            const std::size_t tChanged = countChangedPixels(kBgU8);
+            check(tChanged > 20u,
+                  "Authentic f_info_14.tga text changed pixels over 640x480 background");
+
+            // Authentic scope and binoculars pixel checks on 640x480 target.
+            pp::hud::HudFrameOutput opt640{};
+            opt640.mergedSprites = pp::hud::computeReticleLayout(
+                static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::ReticleMode::Scope, pp::hud::ReticleColor::Neutral).sprites;
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT sHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::buildHudOverlayDrawList(opt640, static_cast<float>(kW), static_cast<float>(kH)));
+            check(SUCCEEDED(sHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted authentic scope overlay");
+            const std::size_t sChanged = countChangedPixels(kBgU8);
+
+            opt640.mergedSprites = pp::hud::computeReticleLayout(
+                static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::ReticleMode::Binoculars, pp::hud::ReticleColor::Neutral).sprites;
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT bHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::buildHudOverlayDrawList(opt640, static_cast<float>(kW), static_cast<float>(kH)));
+            check(SUCCEEDED(bHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted authentic binoculars overlay");
+            const std::size_t bChanged = countChangedPixels(kBgU8);
+
+            check(sChanged > 1000u && bChanged > 1000u,
+                  "Authentic scope and binoculars overlays changed pixels over 640x480 background");
+
+            // Authentic TSU radar disc pixel check on 640x480 target.
+            pp::hud::RadarDiscConfig discCfg{};
+            discCfg.centerX = 96.0f;
+            discCfg.centerY = 96.0f;
+            discCfg.diameter = 148.0f;
+            pp::hud::ProjectedBlip dinoBlip{};
+            dinoBlip.id = "raptor_1";
+            dinoBlip.kind = pp::hud::CompassBlipKind::Dino;
+            dinoBlip.radarX = 0.25f;
+            dinoBlip.radarY = -0.30f;
+            pp::hud::HudFrameOutput radar640{};
+            radar640.mergedSprites = pp::hud::computeRadarDiscLayout(discCfg, 0.0f, {dinoBlip});
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT rHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::buildHudOverlayDrawList(radar640, static_cast<float>(kW), static_cast<float>(kH)));
+            check(SUCCEEDED(rHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted authentic TSU radar disc");
+            const std::size_t rChanged = countChangedPixels(kBgU8);
+            check(rChanged > 500u,
+                  "Authentic TSU radar disc changed pixels over 640x480 background");
+
+            // Authentic compass strip pixel check on 640x480 target.
+            pp::hud::HudOverlayDrawList compassOnly{};
+            compassOnly.viewportWidth = static_cast<float>(kW);
+            compassOnly.viewportHeight = static_cast<float>(kH);
+            pp::hud::HudOverlayQuad cq{};
+            cq.x = 160.0f;
+            cq.y = 16.0f;
+            cq.width = 320.0f;
+            cq.height = 28.0f;
+            cq.ndcMinX = -0.5f;
+            cq.ndcMaxX = 0.5f;
+            cq.ndcMinY = 1.0f - (44.0f / static_cast<float>(kH)) * 2.0f;
+            cq.ndcMaxY = 1.0f - (16.0f / static_cast<float>(kH)) * 2.0f;
+            cq.layer = 2;
+            cq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+            cq.category = pp::hud::HudOverlayCategory::Compass;
+            cq.stem = "hud_compass";
+            cq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+            cq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+            compassOnly.quads.push_back(cq);
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT cHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), compassOnly);
+            check(SUCCEEDED(cHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTexturedQuadCount() == 1u,
+                  "ProductionD3D11Submitter accepted authentic hud_compass sprite quad");
+            const std::size_t cChanged = countChangedPixels(kBgU8);
+            check(cChanged > 100u,
+                  "Authentic hud_compass strip changed pixels over 640x480 background");
+
+            // Authentic Topaz bar sprite pixel check on 640x480 target.
+            pp::hud::HudOverlayDrawList barOnly{};
+            barOnly.viewportWidth = static_cast<float>(kW);
+            barOnly.viewportHeight = static_cast<float>(kH);
+            pp::hud::HudOverlayQuad bq{};
+            bq.x = 24.0f;
+            bq.y = 400.0f;
+            bq.width = 160.0f;
+            bq.height = 20.0f;
+            bq.ndcMinX = -1.0f + (24.0f / static_cast<float>(kW)) * 2.0f;
+            bq.ndcMaxX = -1.0f + (184.0f / static_cast<float>(kW)) * 2.0f;
+            bq.ndcMinY = 1.0f - (420.0f / static_cast<float>(kH)) * 2.0f;
+            bq.ndcMaxY = 1.0f - (400.0f / static_cast<float>(kH)) * 2.0f;
+            bq.layer = 2;
+            bq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+            bq.category = pp::hud::HudOverlayCategory::Other;
+            bq.stem = "hud_bar_solid_full";
+            bq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+            bq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+            barOnly.quads.push_back(bq);
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT barHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), barOnly);
+            check(SUCCEEDED(barHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTexturedQuadCount() == 1u,
+                  "ProductionD3D11Submitter accepted authentic hud_bar_solid_full sprite quad");
+            const std::size_t barChanged = countChangedPixels(kBgU8);
+            check(barChanged > 100u,
+                  "Authentic hud_bar_solid_full sprite changed pixels over 640x480 background");
+
+            // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
+            check(overlay.loadedTextureWidth("tsu") > 256u &&
+                      overlay.loadedTextureHeight("tsu") > 256u &&
+                      overlay.loadedTextureWidth("tsu_beam") > 256u &&
+                      overlay.loadedTextureHeight("tsu_beam") > 256u &&
+                      overlay.loadedTextureWidth("tsu_map") > 256u &&
+                      overlay.loadedTextureHeight("tsu_map") > 256u &&
+                      overlay.loadedTextureWidth("hud_compass") > 256u &&
+                      overlay.loadedTextureWidth("crosshair_green") > 256u &&
+                      overlay.loadedTextureWidth("crosshair_red") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_empty") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_full") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_unavailable") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_solid_full") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_solid_empty") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_solid_unavailable") > 256u,
+                  "All 12 authentic Topaz HUD/TSU/compass/crosshair/bar PNGs loaded at full resolution");
+
+            check(overlay.loadedTextureWidth("scope") > 4u &&
+                      overlay.loadedTextureHeight("scope") > 4u &&
+                      overlay.loadedTextureWidth("binoculars") > 4u &&
+                      overlay.loadedTextureHeight("binoculars") > 4u &&
+                      overlay.loadedTextureWidth("night_vision") > 4u &&
+                      overlay.loadedTextureHeight("night_vision") > 4u &&
+                      overlay.loadedTextureWidth("thermal_optics") > 4u &&
+                      overlay.loadedTextureHeight("thermal_optics") > 4u &&
+                      overlay.loadedTextureWidth("cover_scent") > 4u &&
+                      overlay.loadedTextureHeight("cover_scent") > 4u &&
+                      overlay.loadedTextureWidth("call_box") > 4u &&
+                      overlay.loadedTextureHeight("call_box") > 4u &&
+                      overlay.loadedTextureWidth("dino_bait") > 4u &&
+                      overlay.loadedTextureHeight("dino_bait") > 4u &&
+                      overlay.loadedTextureWidth("stasis_mine") > 4u &&
+                      overlay.loadedTextureHeight("stasis_mine") > 4u &&
+                      overlay.loadedTextureWidth("stasis_effect") > 4u &&
+                      overlay.loadedTextureHeight("stasis_effect") > 4u &&
+                      overlay.loadedTextureWidth("stasis_effect_ring") > 4u &&
+                      overlay.loadedTextureHeight("stasis_effect_ring") > 4u,
+                  "Authentic equipment JPEGs replace 4x4 placeholder STX stubs");
+
+            std::cout << "HUD_PIXEL_CHECK font=" << overlay.loadedFontName()
+                      << " hudChanged=" << hudChanged
+                      << " crosshairChanged=" << xChanged
+                      << " textChanged=" << tChanged
+                      << " radarChanged=" << rChanged
+                      << " compassChanged=" << cChanged
+                      << " barChanged=" << barChanged
+                      << " tsuDim=" << overlay.loadedTextureWidth("tsu")
+                      << "x" << overlay.loadedTextureHeight("tsu")
+                      << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
+                      << "x" << overlay.loadedTextureHeight("tsu_map")
+                      << " compassDim=" << overlay.loadedTextureWidth("hud_compass")
+                      << "x" << overlay.loadedTextureHeight("hud_compass")
+                      << " crosshairGreenDim=" << overlay.loadedTextureWidth("crosshair_green")
+                      << "x" << overlay.loadedTextureHeight("crosshair_green")
+                      << " barEmptyDim=" << overlay.loadedTextureWidth("hud_bar_empty")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_empty")
+                      << " barFullDim=" << overlay.loadedTextureWidth("hud_bar_full")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_full")
+                      << " barUnavailDim=" << overlay.loadedTextureWidth("hud_bar_unavailable")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_unavailable")
+                      << " barSolidFullDim=" << overlay.loadedTextureWidth("hud_bar_solid_full")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_solid_full")
+                      << " barSolidUnavailDim=" << overlay.loadedTextureWidth("hud_bar_solid_unavailable")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_solid_unavailable")
+                      << " scopeDim=" << overlay.loadedTextureWidth("scope")
+                      << "x" << overlay.loadedTextureHeight("scope")
+                      << " scopeChanged=" << sChanged
+                      << " binocDim=" << overlay.loadedTextureWidth("binoculars")
+                      << "x" << overlay.loadedTextureHeight("binoculars")
+                      << " binocChanged=" << bChanged
+                      << " nightVisionDim=" << overlay.loadedTextureWidth("night_vision")
+                      << "x" << overlay.loadedTextureHeight("night_vision")
+                      << " thermalOpticsDim=" << overlay.loadedTextureWidth("thermal_optics")
+                      << "x" << overlay.loadedTextureHeight("thermal_optics")
+                      << " coverScentDim=" << overlay.loadedTextureWidth("cover_scent")
+                      << "x" << overlay.loadedTextureHeight("cover_scent")
+                      << " callBoxDim=" << overlay.loadedTextureWidth("call_box")
+                      << "x" << overlay.loadedTextureHeight("call_box")
+                      << " stasisEffectDim=" << overlay.loadedTextureWidth("stasis_effect")
+                      << "x" << overlay.loadedTextureHeight("stasis_effect")
+                      << " stasisRingDim=" << overlay.loadedTextureWidth("stasis_effect_ring")
+                      << "x" << overlay.loadedTextureHeight("stasis_effect_ring") << "\n";
+        }
     } else {
         // Without authentic fonts on disk, labelled quads skip cleanly (no invented font).
         context->ClearRenderTargetView(rtv.get(), clearBlack);
