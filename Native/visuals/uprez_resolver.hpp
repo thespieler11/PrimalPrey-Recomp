@@ -628,11 +628,10 @@ public:
         if (!canonicalEquipStem.empty()) {
             cat = TextureVisualCategory::Equipment;
             const UprezTextureEntry* direct = resolve(weaponOrViewmodelStemOrPath, cat);
-            if (direct != nullptr && direct->isUprez()) {
-                return direct;
-            }
             const UprezTextureEntry* canon = resolve(canonicalEquipStem, cat);
-            if (canon != nullptr && (direct == nullptr || canon->isUprez())) {
+            if (canon != nullptr &&
+                (direct == nullptr ||
+                 detail::isBetterUprezCandidate(*canon, *direct, cat))) {
                 return canon;
             }
             return direct;

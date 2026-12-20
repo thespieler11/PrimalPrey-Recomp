@@ -18821,6 +18821,7 @@ static void testUprezTextureResolverSynthetic() {
         writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Weapons/tranquilizer_rifle.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Weapons/shock_rod.png", 512u, 512u);
+        writeFakeBmp(pipeHome / "Models/Equipment/CallBox.bmp", 256u, 256u);
         writeFakePng(pipeTopaz / "Models/Equipment/call_box.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Equipment/dino_bait.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Equipment/stasis_mine.png", 1024u, 1024u);
