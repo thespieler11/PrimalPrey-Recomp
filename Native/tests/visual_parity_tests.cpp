@@ -980,6 +980,39 @@ object WeatherElementRain:WeatherElement
             check(pitchSkyRes.succeeded() && pitchSkyRes.skySubmitted,
                   "submitLiveVisualsFrame supports pitch/FOV gradient sky fallback");
 
+            // First-person viewmodel orientation helper infers muzzle axis & sign and
+            // projects the tapered barrel tip forward toward the center crosshair.
+            pp::DrawBatch fakeRifle{};
+            // Wide buttstock at +X (+1.0), narrow muzzle tip at -X (-1.0).
+            fakeRifle.vertices = {
+                pp::SceneVertex{{ 1.0f, -0.20f, -0.08f}, 0.0f, 0.0f, {255u, 255u, 255u}, 255u},
+                pp::SceneVertex{{ 1.0f,  0.20f,  0.08f}, 1.0f, 1.0f, {255u, 255u, 255u}, 255u},
+                pp::SceneVertex{{-1.0f, -0.02f, -0.02f}, 0.0f, 1.0f, {255u, 255u, 255u}, 255u},
+                pp::SceneVertex{{-1.0f,  0.02f,  0.02f}, 1.0f, 0.0f, {255u, 255u, 255u}, 255u},
+            };
+            const ViewmodelBarrelOrientation rifleOrient =
+                inferViewmodelBarrelOrientation({&fakeRifle}, 0.58f);
+            check(rifleOrient.valid && rifleOrient.axis == 0 && rifleOrient.sign == -1,
+                  "inferViewmodelBarrelOrientation detects tapered -X muzzle tip");
+            ViewmodelCameraSpaceParams vmParams{};
+            vmParams.boundsCenter = rifleOrient.center;
+            vmParams.scale = rifleOrient.normScale;
+            vmParams.barrelAxis = rifleOrient.axis;
+            vmParams.barrelSign = rifleOrient.sign;
+            vmParams.aiming = false;
+            const pp::Matrix hipMvp = buildViewmodelCameraSpaceMvp(vmParams);
+            const pp::ClipPoint stockClip = pp::transformToClip(pp::Point{1.0f, 0.0f, 0.0f}, hipMvp);
+            const pp::ClipPoint tipClip = pp::transformToClip(pp::Point{-1.0f, 0.0f, 0.0f}, hipMvp);
+            const float stockNdcX = stockClip.x / stockClip.w;
+            const float tipNdcX = tipClip.x / tipClip.w;
+            check(tipClip.w > stockClip.w && std::fabs(tipNdcX) < std::fabs(stockNdcX),
+                  "buildViewmodelCameraSpaceMvp points rifle muzzle forward toward crosshair");
+            vmParams.aiming = true;
+            const pp::Matrix adsMvp = buildViewmodelCameraSpaceMvp(vmParams);
+            const pp::ClipPoint adsTipClip = pp::transformToClip(pp::Point{-1.0f, 0.0f, 0.0f}, adsMvp);
+            check(adsTipClip.w > 0.0f && std::fabs(adsTipClip.x / adsTipClip.w) < 0.02f,
+                  "buildViewmodelCameraSpaceMvp centers muzzle on crosshair in ADS");
+
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
             // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
             pp::DrawBatch todBatch =
