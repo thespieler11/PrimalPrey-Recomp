@@ -1075,6 +1075,9 @@ struct LiveGameApp {
             pushWithViewmodelPrefix("tranquilizer_rifle");
         } else if (idLower == "electroproj" || idLower == "electrongun" || idLower == "sdwelectro") {
             pushWithViewmodelPrefix("shock_rod");
+        } else if (idLower == "foamproj" || idLower == "foamgun" || idLower == "sdwfoam") {
+            pushWithViewmodelPrefix("foam_gun");
+            pushWithViewmodelPrefix("foamgun");
         }
 
         // Default fallback order (prefers authentic v_* first-person viewmodels).
