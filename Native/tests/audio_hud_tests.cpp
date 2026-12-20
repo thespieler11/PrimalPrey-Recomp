@@ -17891,6 +17891,97 @@ void testAudioHudGameLoopHook() {
                                                       cleanHook.overlay().lastTextGlyphQuadCount() == 5u &&
                                                       fontChg > 100u && fontPre > 1000u && marginChg == 0u,
                                                   "Authentic Interface/fonts TGA font renders 5 glyph quads with ink, preserved background, and zero dark-pill margin bleed at 1024x768");
+
+                                            // Verify authentic crosshair variants: green/red have alpha-masked
+                                            // transparent backgrounds; crosshair_black is an opaque RGB mask
+                                            // texture (used with Modulate2X/Multiply blend in crosshair.sss).
+                                            const char* kCrosshairStems[] = {
+                                                "crosshair_green", "crosshair_red", "crosshair_black"
+                                            };
+                                            bool crosshairsOk = true;
+                                            std::cout << "CROSSHAIR_VARIANTS_1024_PIXEL_CHECK";
+                                            for (const char* chStem : kCrosshairStems) {
+                                                std::uint32_t cChg = 0u, cPre = 0u;
+                                                const HRESULT hrC = checkSpriteUvPixels(
+                                                    chStem, 0.0f, 1.0f, pp::hud::CrosshairBlendMode::AlphaBlend, cChg, cPre);
+                                                std::cout << " " << chStem << "=(" << cChg << "," << cPre << ")";
+                                                const bool isOpaqueMask = (std::string_view(chStem) == "crosshair_black");
+                                                if (FAILED(hrC) || cChg < 100u || (!isOpaqueMask && cPre < 1000u)) {
+                                                    crosshairsOk = false;
+                                                }
+                                            }
+                                            std::cout << "\n";
+                                            check(crosshairsOk,
+                                                  "Authentic crosshair_green/red preserve transparent background and crosshair_black renders opaque RGB mask at 1024x768");
+
+                                            // Verify multi-line callbox text renders authentic Interface/fonts TGA
+                                            // glyphs on both top and bottom lines with zero dark-pill margin bleed.
+                                            pp::hud::HudOverlayDrawList cbFontDl{};
+                                            pp::hud::HudOverlayQuad cbTq{};
+                                            cbTq.category = pp::hud::HudOverlayCategory::HudText;
+                                            cbTq.label = "WOUND:\nUTAHRAPTOR";
+                                            cbTq.ndcMinX = -0.30f;
+                                            cbTq.ndcMaxX = 0.30f;
+                                            cbTq.ndcMinY = -0.10f;
+                                            cbTq.ndcMaxY = 0.10f;
+                                            cbTq.color = {1.0f, 0.9f, 0.5f, 1.0f};
+                                            cbTq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                            cbFontDl.quads.push_back(cbTq);
+                                            warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                            const HRESULT hrCbFont = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, cbFontDl);
+                                            std::uint32_t cbTopChg = 0u, cbBotChg = 0u, cbMarginChg = 0u;
+                                            if (SUCCEEDED(hrCbFont)) {
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapCb{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapCb))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapCb.pData);
+                                                    // Quad NDC [-0.30, 0.30] x [-0.10, 0.10] -> [358..665] x [345..422], midY=384
+                                                    for (std::uint32_t y = 345u; y < 384u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapCb.RowPitch;
+                                                        for (std::uint32_t x = 358u; x < 665u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++cbTopChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    for (std::uint32_t y = 384u; y < 422u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapCb.RowPitch;
+                                                        for (std::uint32_t x = 358u; x < 665u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++cbBotChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    // 4px margin above quad (y=340..343) must remain untouched (no dark pill).
+                                                    for (std::uint32_t y = 340u; y < 343u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapCb.RowPitch;
+                                                        for (std::uint32_t x = 358u; x < 665u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++cbMarginChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                            }
+                                            std::cout << "MULTILINE_CALLBOX_TGA_FONT_1024_PIXEL_CHECK"
+                                                      << " glyphQuads=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                                      << " topRowChanged=" << cbTopChg
+                                                      << " bottomRowChanged=" << cbBotChg
+                                                      << " marginChanged=" << cbMarginChg << "\n";
+                                            check(SUCCEEDED(hrCbFont) &&
+                                                      cleanHook.overlay().lastTextGlyphQuadCount() == 16u &&
+                                                      cbTopChg > 100u && cbBotChg > 100u && cbMarginChg == 0u,
+                                                  "Multi-line callbox text renders authentic TGA glyphs on both rows with zero dark-pill margin bleed at 1024x768");
                                         }
                                     }
                                 }
