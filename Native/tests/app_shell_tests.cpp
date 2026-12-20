@@ -41674,6 +41674,107 @@ void testMenuPostResizeDirectClickAnd32BitTopDownCursor() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+static void testMidHuntAltEnterKeepsCursorHiddenWithoutFlashing() {
+    auto packPos = [](int x, int y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+    const std::intptr_t kAltDownLParam = static_cast<std::intptr_t>(1) << 29;
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = true;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks appShell(cfg);
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.fixedDtSeconds = 1.0 / 60.0;
+    loopCfg.maxFrameDtSeconds = 0.1;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+
+    // Menu phase: Alt+Enter toggles BorderlessFullscreen without leaking Enter or hiding cursor.
+    CHECK(!appShell.isCursorHidden());
+    const auto menuAltEnter = appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+    CHECK(menuAltEnter.handled);
+    CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(appShell.consumeFullscreenToggle());
+    CHECK(!appShell.isCursorHidden());
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+
+    // Toggle back to Windowed and verify saved 1280x720 dimensions are preserved.
+    CHECK(appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam).handled);
+    CHECK(appShell.consumeFullscreenToggle());
+    CHECK(appShell.display().mode == DisplayMode::Windowed);
+    CHECK(appShell.display().width == 1280 && appShell.display().height == 720);
+
+    // Confirm Menu -> Play click hits ChooseEquipment:hunt at 1280x720.
+    const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
+    const CanvasPoint huntClient = vp720.virtualToClient(566.0f, 435.0f);
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u,
+                                packPos(static_cast<int>(huntClient.x), static_cast<int>(huntClient.y)));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    const ScreenButtonRect* equipHunt = appShell.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+    CHECK(equipHunt != nullptr && equipHunt->name == "hunt");
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u,
+                                packPos(static_cast<int>(huntClient.x), static_cast<int>(huntClient.y)));
+
+    // Enter active Playing hunt: cursor is hidden and clipped.
+    stepper.setPhase(GameLoopPhase::Playing);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    // Mid-hunt Alt+Enter: releases ClipCursor for the mode switch while keeping
+    // the cursor hidden so the OS/menu cursor never flashes mid-hunt.
+    CHECK(appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam).handled);
+    CHECK(appShell.consumeFullscreenToggle());
+    CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(!appShell.isCursorClipped());
+    CHECK(appShell.isCursorHidden());
+#ifdef _WIN32
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    // Next active Playing frame re-engages ClipCursor and stays hidden.
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    // Escape opens Pause and restores the cursor (unhidden, unclipped).
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.paused());
+    stepper.setPaused(appShell.paused());
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+    // Focus loss while paused releases everything and restores OS cursor.
+    appShell.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+#ifdef _WIN32
+    CHECK(!appShell.handleSetCursor());
+#endif
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -42032,6 +42133,7 @@ int main(int argc, char** argv) {
             testMenuScreensBoundaryScaleAndCursorMask17x29();
             testMenuNavAllKeysBoundariesOptionsAnd24BitCursorLifecycle();
             testMenuPostResizeDirectClickAnd32BitTopDownCursor();
+            testMidHuntAltEnterKeepsCursorHiddenWithoutFlashing();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

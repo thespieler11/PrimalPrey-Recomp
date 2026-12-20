@@ -275,7 +275,13 @@ public:
         }
         setDisplay(next);
         windowPump_.resetCursorAnchor();
-        updateCursorClip(false, false);
+        const bool keepHidden =
+            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
+        if (keepHidden) {
+            releaseCursorClipOnly();
+        } else {
+            updateCursorClip(false, false);
+        }
         fullscreenTogglePending_ = true;
     }
     bool quitRequested() const noexcept { return quitRequested_; }
