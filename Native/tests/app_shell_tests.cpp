@@ -35662,6 +35662,79 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(hooks.lastMenuInput().mouseLeftReleased);
     }
 
+    // 25. Host calling hooks.setPaused(true) before entering Paused while LMB is
+    //     held in Playing must still suppress menu edges on entry and the trailing
+    //     mouseLeftReleased edge on a later Paused frame; calling setPaused(false)
+    //     while LMB is held must suppress stray gunfire until release.
+    {
+        const CanvasPoint yesBtn = vp720.virtualToClient(258.0f, 282.0f);
+        const std::int32_t yx = static_cast<std::int32_t>(std::lround(yesBtn.x));
+        const std::int32_t yy = static_cast<std::int32_t>(std::lround(yesBtn.y));
+        FieldTickInput ti{};
+
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+
+        // Host calls setPaused(true) while Playing, then enters Paused with a key tap.
+        hooks.setPaused(true);
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28 /* VK_DOWN */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x28 /* VK_DOWN */, 0);
+
+        // Release held gameplay LMB on frame 2 of Paused: trailing release must be suppressed.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Fresh click while paused, then host calls setPaused(false) while LMB stays held
+        // and phase stays Playing (no external prevPhase != Playing edge): must suppress fire.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = true;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!ti.weapon.fireHeld);
+
+        hooks.setPaused(false);
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!ti.weapon.fireHeld);
+
+        // Release and click again: normal gunfire resumes.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!ti.weapon.fireHeld);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

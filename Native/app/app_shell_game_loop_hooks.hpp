@@ -216,7 +216,15 @@ public:
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
+                if (lastSeenPhase_ == GameLoopPhase::Playing && lastMenuInput_.mouseLeftDown) {
+                    suppressMenuMouseRelease_ = true;
+                }
                 updateCursorClip(false, false);
+            } else {
+                suppressMenuMouseRelease_ = false;
+                if (lastMenuInput_.mouseLeftDown) {
+                    suppressFireUntilRelease_ = true;
+                }
             }
         }
     }
@@ -467,7 +475,8 @@ public:
                     suppressMenuMouseRelease_ = true;
                 }
             } else if (suppressMenuMouseRelease_) {
-                if (sameFrameLeftPress && sameFrameLeftRelease) {
+                if (lastMenuInput_.mouseLeftPressed ||
+                    (sameFrameLeftPress && sameFrameLeftRelease)) {
                     suppressMenuMouseRelease_ = false;
                 } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     lastMenuInput_.mouseLeftReleased = false;
@@ -495,8 +504,12 @@ public:
             }
         } else if (ctx.phase == GameLoopPhase::Paused ||
                    (ctx.phase == GameLoopPhase::Playing && ctx.paused)) {
-            if (suppressMenuMouseRelease_) {
-                if (sameFrameLeftPress && sameFrameLeftRelease) {
+            if (prevPhase == GameLoopPhase::Playing) {
+                suppressMenuEdgesForFrame();
+                suppressMenuMouseRelease_ = lastMenuInput_.mouseLeftDown;
+            } else if (suppressMenuMouseRelease_) {
+                if (lastMenuInput_.mouseLeftPressed ||
+                    (sameFrameLeftPress && sameFrameLeftRelease)) {
                     suppressMenuMouseRelease_ = false;
                 } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     lastMenuInput_.mouseLeftReleased = false;
