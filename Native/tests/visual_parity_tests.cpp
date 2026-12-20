@@ -3978,6 +3978,122 @@ object WeatherElementRain:WeatherElement
                                       "computeViewmodelMuzzleTipCameraSpace aligns muzzle flash forward of barrel centroid");
                             }
                         }
+
+                        // 11) Verify +Z native rifle export orientation, ADS centering toward
+                        //     the crosshair, and recoil kick pitching the barrel upward in pixels.
+                        {
+                            LiveVisualsFrameOutput vfZ = snowFrame;
+                            vfZ.submission.celestialDraws.clear();
+                            vfZ.weatherParticles.clear();
+                            vfZ.viewmodel.opticsOverlay.reset();
+                            vfZ.lighting.clearColor = {0u, 0u, 0u};
+                            vfZ.celestial.daylightFactor = 1.0f;
+                            vfZ.submission.uniforms.weather.lightningFlash = 0.0f;
+                            const float clearBgZ[4]{0.0f, 0.0f, 0.0f, 1.0f};
+
+                            auto renderBarrelCentroid = [&](const ViewmodelCameraSpaceParams& params,
+                                                            const LiveViewmodelTransform& tx,
+                                                            double& outSX, double& outSY, double& outSN,
+                                                            double& outBX, double& outBY, double& outBN) {
+                                pp::DrawBatch stock = makeAxisBox(2, -0.60f, 0.0f, 0.14f, {230u, 30u, 30u});
+                                pp::DrawBatch barrel = makeAxisBox(2, 0.0f, 0.60f, 0.05f, {240u, 220u, 30u});
+                                const pp::Matrix mvp = buildViewmodelCameraSpaceMvp(params, tx);
+                                stock.viewProjection = mvp;
+                                barrel.viewProjection = mvp;
+                                std::vector<LiveViewmodelBatchEntry> batches{
+                                    LiveViewmodelBatchEntry{&stock, whiteSrv.get(), false, d3d11::BlendMode::Standard, false},
+                                    LiveViewmodelBatchEntry{&barrel, whiteSrv.get(), false, d3d11::BlendMode::Standard, false},
+                                };
+                                LiveVisualsFramePassInput in{};
+                                in.frame = &vfZ;
+                                in.materials = &windPipe.session().rig.materials;
+                                in.viewmodelBatches = &batches;
+                                in.viewmodelDepthClearContext = context.get();
+                                context->ClearRenderTargetView(rtv.get(), clearBgZ);
+                                context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                const LiveVisualsFramePassResult res =
+                                    submitLiveVisualsFrame(submitter, target, in);
+                                check(res.succeeded() && res.viewmodelBatchCount == 2u,
+                                      "submitLiveVisualsFrame rendered +Z rifle viewmodel pass");
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE m{};
+                                check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m)),
+                                      "map +Z rifle readback succeeded");
+                                const auto* bytes = static_cast<const std::uint8_t*>(m.pData);
+                                double sX = 0.0, sY = 0.0, sN = 0.0;
+                                double bX = 0.0, bY = 0.0, bN = 0.0;
+                                for (UINT y = 0u; y < kH; ++y) {
+                                    const auto* row = bytes + static_cast<std::size_t>(y) * m.RowPitch;
+                                    for (UINT x = 0u; x < kW; ++x) {
+                                        const int r = row[x * 4u + 0u];
+                                        const int g = row[x * 4u + 1u];
+                                        const int b = row[x * 4u + 2u];
+                                        if (r > 120 && g < 80 && b < 80) {
+                                            sX += static_cast<double>(x);
+                                            sY += static_cast<double>(y);
+                                            sN += 1.0;
+                                        } else if (r > 120 && g > 120 && b < 80) {
+                                            bX += static_cast<double>(x);
+                                            bY += static_cast<double>(y);
+                                            bN += 1.0;
+                                        }
+                                    }
+                                }
+                                context->Unmap(stagingTex.get(), 0u);
+                                outSN = sN;
+                                outBN = bN;
+                                outSX = sX / std::max(1.0, sN);
+                                outSY = sY / std::max(1.0, sN);
+                                outBX = bX / std::max(1.0, bN);
+                                outBY = bY / std::max(1.0, bN);
+                            };
+
+                            pp::DrawBatch stockRef = makeAxisBox(2, -0.60f, 0.0f, 0.14f, {230u, 30u, 30u});
+                            pp::DrawBatch barrelRef = makeAxisBox(2, 0.0f, 0.60f, 0.05f, {240u, 220u, 30u});
+                            const ViewmodelBarrelOrientation zOrient =
+                                inferViewmodelBarrelOrientation({&stockRef, &barrelRef}, 0.58f);
+                            check(zOrient.valid && zOrient.axis == 2 && zOrient.sign == 1,
+                                  "rifle export +Z infers exact axis and sign");
+
+                            ViewmodelCameraSpaceParams vpZ{};
+                            vpZ.boundsCenter = zOrient.center;
+                            vpZ.scale = zOrient.normScale;
+                            vpZ.barrelAxis = zOrient.axis;
+                            vpZ.barrelSign = zOrient.sign;
+                            vpZ.barrelHalfLength = zOrient.barrelHalfLength;
+                            vpZ.hipOffset = {0.22f, -0.28f, 0.70f};
+                            vpZ.adsOffset = {0.0f, -0.20f, 0.70f};
+                            vpZ.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+
+                            double hsX = 0.0, hsY = 0.0, hsN = 0.0;
+                            double hbX = 0.0, hbY = 0.0, hbN = 0.0;
+                            vpZ.aiming = false;
+                            renderBarrelCentroid(vpZ, idleTx, hsX, hsY, hsN, hbX, hbY, hbN);
+                            check(hsN >= 10.0 && hbN >= 4.0 &&
+                                      hbY < hsY &&
+                                      std::hypot(hbX - cx, hbY - cy) < std::hypot(hsX - cx, hsY - cy),
+                                  "submitLiveVisualsFrame +Z barrel projects upward/forward toward crosshair");
+
+                            double asX = 0.0, asY = 0.0, asN = 0.0;
+                            double abX = 0.0, abY = 0.0, abN = 0.0;
+                            vpZ.aiming = true;
+                            renderBarrelCentroid(vpZ, idleTx, asX, asY, asN, abX, abY, abN);
+                            check(abN >= 4.0 &&
+                                      std::abs(abX - cx) < std::abs(hbX - cx) &&
+                                      abY < hbY,
+                                  "submitLiveVisualsFrame ADS centers and raises +Z barrel toward crosshair");
+
+                            LiveViewmodelState recoilState{};
+                            recoilState.recoilPitchRad = 0.18f;
+                            recoilState.recoilOffsetZ = -0.05f;
+                            const LiveViewmodelTransform recoilTx = computeViewmodelTransform(recoilState);
+                            double rsX = 0.0, rsY = 0.0, rsN = 0.0;
+                            double rbX = 0.0, rbY = 0.0, rbN = 0.0;
+                            vpZ.aiming = false;
+                            renderBarrelCentroid(vpZ, recoilTx, rsX, rsY, rsN, rbX, rbY, rbN);
+                            check(rbN >= 4.0 && rbY < hbY,
+                                  "submitLiveVisualsFrame recoil kick pitches +Z barrel upward in pixels");
+                        }
                     }
                 }
             }
