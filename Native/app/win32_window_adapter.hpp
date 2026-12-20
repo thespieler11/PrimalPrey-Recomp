@@ -69,6 +69,23 @@ public:
     WindowPumpResult routeMessage(std::uint32_t msg,
                                   std::uintptr_t wParam,
                                   std::intptr_t lParam) noexcept {
+        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
+        // instead of leaking as AppKey::Enter / menu Confirm.
+        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du /* VK_RETURN */ &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            WindowPumpResult res{};
+            res.handled = true;
+            const bool isRepeat =
+                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+            if (!isRepeat) {
+                bool keepVisible = false;
+#ifdef _WIN32
+                keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
+#endif
+                toggleFullscreenBorderless(keepVisible);
+            }
+            return res;
+        }
         // Do not leak Alt+Tab / Alt+Space / Alt+Esc as gameplay ToggleRadar,
         // menu Confirm, or Pause before DefWindowProcW handles window switching
         // or the system menu. Return handled=false so WndProc forwards them.
@@ -375,20 +392,14 @@ private:
         auto* self = reinterpret_cast<Win32WindowAdapter*>(
             GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self != nullptr) {
-            // Alt+Enter toggles Windowed <-> BorderlessFullscreen without firing menu Confirm.
-            if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
-                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
-                const bool isRepeat =
-                    (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0;
-                if (!isRepeat) {
-                    self->toggleFullscreenBorderless(true);
-                }
-                return 0;
-            }
             const WindowPumpResult res = self->routeMessage(
                 static_cast<std::uint32_t>(msg),
                 static_cast<std::uintptr_t>(wParam),
                 static_cast<std::intptr_t>(lParam));
+            if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
+                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
+                return 0;
+            }
             if (msg == WM_MENUCHAR) {
                 // Suppress the system beep Windows plays after TranslateMessage emits
                 // WM_SYSCHAR for our handled Alt+Enter toggle.

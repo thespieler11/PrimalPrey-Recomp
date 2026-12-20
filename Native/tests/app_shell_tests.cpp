@@ -32411,13 +32411,26 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     CHECK(adapter.lastAppliedWidth() == 1600);
     CHECK(adapter.lastAppliedHeight() == 900);
 
+    // Alt+Enter in routeMessage toggles Windowed <-> BorderlessFullscreen without leaking Enter.
+    const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
+    const std::intptr_t altRepeat = static_cast<std::intptr_t>(
+        (std::uintptr_t{1} << 29) | (std::uintptr_t{1} << 30));
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altRepeat).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+
     // Alt+Tab / Alt+Space / Alt+Esc must return handled=false for DefWindowProcW
     // and must not leak Tab, Space, or Escape into LiveGameHost input state.
-    const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
     CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x09u, altDown).handled);
     CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x20u, altDown).handled);
     CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x1Bu, altDown).handled);
     const RawFrameInput leakedCheck = host.host().windowPump().consumeFrameInput();
+    CHECK(!leakedCheck.hasKey(AppKey::Enter));
     CHECK(!leakedCheck.hasKey(AppKey::Tab));
     CHECK(!leakedCheck.hasKey(AppKey::Space));
     CHECK(!leakedCheck.hasKey(AppKey::Escape));
