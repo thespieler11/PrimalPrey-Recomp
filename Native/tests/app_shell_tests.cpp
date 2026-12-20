@@ -34401,6 +34401,52 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(hit960 != nullptr && hit960->id == 500 && hit960->name == "hunt");
     }
 
+    // 9. Entering Playing directly from Menu must sync held-key latches so a
+    //    held Escape or Reload key (or same-frame Escape tap from Menu) cannot
+    //    spuriously pause or reload on frame 1 of the hunt.
+    {
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.consumePauseToggle();
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        // Hold Escape + R across a Menu frame, then enter Playing on the next frame.
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x52u /* R */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        ctx.phase = GameLoopPhase::Playing;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Playing && !hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+        CHECK(!hooks.lastSnapshot().pausePressed);
+        CHECK(!hooks.lastSnapshot().reloadPressed);
+        CHECK(!ti.weapon.reloadHeld);
+        CHECK(hooks.isCursorHidden());
+
+        // Release both, go back to Menu, and test a same-frame Escape tap
+        // arriving right on the Menu -> Playing transition.
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x52u /* R */, 0);
+        ctx.phase = GameLoopPhase::Menu;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.isCursorHidden());
+
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        ctx.phase = GameLoopPhase::Playing;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Playing && !hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

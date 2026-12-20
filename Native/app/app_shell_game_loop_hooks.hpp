@@ -356,6 +356,7 @@ public:
             frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         }
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
+        lastSeenPhase_ = ctx.phase;
         pauseTogglePending_ = false;
         fullscreenTogglePending_ = false;
         minimized_ = false;
@@ -416,7 +417,10 @@ public:
             !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyPressMask() : 0ULL;
         updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress, sameFrameKeyPressMask);
 
-        // If external caller changed phase directly, keep paused_ in sync.
+        // If external caller changed phase directly, keep paused_ and held-input
+        // latches in sync so entering Playing from Menu/Loading/Paused never
+        // leaks a held HUNT click or Escape press into frame-1 gunfire/pause.
+        const GameLoopPhase prevPhase = lastSeenPhase_;
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
@@ -426,9 +430,17 @@ public:
         } else if (ctx.phase == GameLoopPhase::Paused && !paused_) {
             paused_ = true;
             controls_.releaseAll();
-        } else if (ctx.phase == GameLoopPhase::Playing && paused_ && !pauseTogglePending_) {
+        } else if (ctx.phase == GameLoopPhase::Playing &&
+                   (paused_ || prevPhase != GameLoopPhase::Playing) &&
+                   !pauseTogglePending_) {
+            const bool wasPaused = paused_;
             paused_ = false;
-            controls_.syncHeldFromRaw(raw);
+            controls_.releaseAll();
+            RawFrameInput latchRaw = raw;
+            if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
+                latchRaw.keyMask &= ~sameFrameKeyPressMask;
+            }
+            controls_.syncHeldFromRaw(latchRaw);
         }
 
         const bool allowGameplay =
@@ -483,6 +495,7 @@ public:
                    (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
         };
         const bool sameFramePauseTap =
+            (prevPhase == GameLoopPhase::Playing || prevPhase == GameLoopPhase::Paused) &&
             (sameFrameKeyPressMask != 0ULL) &&
             !controls_.actionHeld(raw, AppAction::Pause) &&
             (keyTapped(AppKey::Escape) ||
@@ -516,6 +529,7 @@ public:
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
+            lastSeenPhase_ = ctx.phase;
             updateCursorClip(false, false);
             return;
         }
@@ -524,6 +538,7 @@ public:
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
+            lastSeenPhase_ = ctx.phase;
             updateCursorClip(false, false);
             return;
         }
@@ -558,6 +573,7 @@ public:
         input.weapon = toFieldWeaponInput(snap, true, carriedZoomDelta_);
         input.weapon.reloadHeld = carriedReloadPressed_;
         input.focused = true;
+        lastSeenPhase_ = ctx.phase;
         updateCursorClip(true, true);
     }
 
@@ -866,6 +882,7 @@ private:
     bool minimized_ = false;
     bool maximized_ = false;
     bool paused_ = false;
+    GameLoopPhase lastSeenPhase_ = GameLoopPhase::Menu;
     bool pauseTogglePending_ = false;
     bool fullscreenTogglePending_ = false;
     std::int32_t savedWindowedWidth_ = 1280;
