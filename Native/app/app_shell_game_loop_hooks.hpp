@@ -899,6 +899,7 @@ private:
             prevMenuConfirm_ = false;
             prevMenuCancel_ = false;
             prevMenuMouseLeft_ = false;
+            suppressMenuMouseRelease_ = false;
             lastMenuInput_ = out;
             return;
         }

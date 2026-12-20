@@ -35805,6 +35805,75 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(hooks.lastMenuInput().mouseLeftReleased);
     }
 
+    // 27. External focus loss (ctx.focused = false without WM_KILLFOCUS) clears
+    //     suppressMenuMouseRelease_, drops cursorHidden_ to restore the OS cursor,
+    //     and same-frame Escape tap in Menu delivers cancelPressed without pausing.
+    {
+        const CanvasPoint yesBtn = vp720.virtualToClient(258.0f, 282.0f);
+        const std::int32_t yx = static_cast<std::int32_t>(std::lround(yesBtn.x));
+        const std::int32_t yy = static_cast<std::int32_t>(std::lround(yesBtn.y));
+        FieldTickInput ti{};
+
+        // Playing with LMB held -> Paused (sets suppressMenuMouseRelease_).
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorHidden());
+
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.isCursorHidden());
+
+        // Drop focus externally (no WM_KILLFOCUS message) while LMB is released.
+        ctx.focused = false;
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().focused);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+        CHECK(!hooks.handleSetCursor());
+#endif
+
+        // Refocus on Menu: fresh click+release delivers both edges cleanly.
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+
+        // Same-frame Escape tap in Menu reports cancelPressed and never pauses.
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().cancelPressed);
+        CHECK(ctx.phase == GameLoopPhase::Menu);
+        CHECK(!hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
