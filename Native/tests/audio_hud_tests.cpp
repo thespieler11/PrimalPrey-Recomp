@@ -1001,6 +1001,40 @@ void runCorpusTests(int argc, char** argv) {
         check(missing == 0 && fontOk,
               "all required HUD/reticle/radar/digit STX metadata loaded with valid dimensions");
 
+        // Verify HudRuntime::loadCatalog preserves readable text metrics instead
+        // of overwriting config().font with 64x64 hud_icon_0..9 digit sprite sizes.
+        {
+            pp::hud::HudRuntime corpusHud;
+            check(corpusHud.loadCatalog(texRoot, nullptr),
+                  "HudRuntime::loadCatalog succeeds on corpus STX directory");
+            check(near(corpusHud.config().font.glyphWidth, 10.0f) &&
+                      near(corpusHud.config().font.glyphHeight, 16.0f) &&
+                      near(corpusHud.config().font.advanceX, 9.0f),
+                  "HudRuntime::loadCatalog preserves readable text metrics after loading 64x64 digits");
+            pp::hud::HudSnapshot posSnap{};
+            posSnap.vitals.health = 100.0f;
+            posSnap.vitals.maxHealth = 100.0f;
+            posSnap.weapon.name = "rifle";
+            posSnap.weapon.ammoInMag = 8;
+            posSnap.weapon.ammoReserve = 24;
+            posSnap.showHudTime = true;
+            posSnap.missionTimeSeconds = 125.0f;
+            posSnap.areaLimitations.valid = true;
+            posSnap.areaLimitations.visionPct = 100.0f;
+            posSnap.areaLimitations.scentPct = 100.0f;
+            posSnap.areaLimitations.soundPct = 100.0f;
+            const auto posFrame = corpusHud.update(posSnap, 1.0 / 60.0);
+            for (const auto& t : posFrame.mergedTexts) {
+                if (t.id == "hud_ammo_text") {
+                    check(t.x > 800.0f && t.x < 1024.0f,
+                          "corpus hud_ammo_text remains right-aligned on-screen");
+                } else if (t.id == "hud_area_limits") {
+                    check(t.x > 0.0f && t.x < 600.0f,
+                          "corpus hud_area_limits remains centered on-screen");
+                }
+            }
+        }
+
         pp::hud::BitmapFontAtlas digitAtlas("digits");
         const std::size_t digitCount = digitAtlas.populateDigitsFromCatalog(catalog, 0.5f);
         check(digitCount == 10, "digit atlas populates all 10 hud_icon_0..9 glyphs from corpus");
