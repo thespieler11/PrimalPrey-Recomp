@@ -12684,6 +12684,16 @@ void testHudD3D11OverlayWarp() {
                 "stasis_effect", 280.0f, 160.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
             const std::size_t stasisRingChanged = verifySpritePixels(
                 "stasis_effect_ring", 360.0f, 160.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
+            const std::size_t shellIconChanged = verifySpritePixels(
+                "hud_icon_shell", 550.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+            const std::size_t tranqIconChanged = verifySpritePixels(
+                "hud_icon_tranq", 510.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+            const std::size_t batteryIconChanged = verifySpritePixels(
+                "hud_icon_battery", 470.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+            const std::size_t healthIconChanged = verifySpritePixels(
+                "hud_icon_health", 430.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::Other, 40u);
+            const std::size_t digit0Changed = verifySpritePixels(
+                "hud_icon_0", 390.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
 
             // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
@@ -12751,6 +12761,11 @@ void testHudD3D11OverlayWarp() {
                       << " stasisMineChanged=" << stasisMineChanged
                       << " stasisEffectChanged=" << stasisEffectChanged
                       << " stasisRingChanged=" << stasisRingChanged
+                      << " shellIconChanged=" << shellIconChanged
+                      << " tranqIconChanged=" << tranqIconChanged
+                      << " batteryIconChanged=" << batteryIconChanged
+                      << " healthIconChanged=" << healthIconChanged
+                      << " digit0Changed=" << digit0Changed
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
