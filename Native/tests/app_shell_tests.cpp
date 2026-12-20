@@ -32820,6 +32820,118 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     stepper.shutdown();
 }
 
+static void testAppShellGameLoopHooksHighRefreshCarry() {
+    using namespace pp;
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = false;
+    cfg.sensitivity.mouseYawDegPerCount = 0.1f;
+    cfg.sensitivity.mousePitchDegPerCount = 0.1f;
+    AppShellGameLoopHooks hook(cfg);
+
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.fixedDtSeconds = 1.0 / 60.0;
+    loopCfg.startInPlaying = true;
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &hook;
+    CHECK(stepper.initialize(loopCfg));
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    // Frame 1 at 120 Hz (dt = 1/120 < 1/60): 0 sim steps -> mouse look, zoom, reload must carry.
+    RawFrameInput r1{};
+    r1.focused = true;
+    r1.mouseDeltaX = 10.0f;
+    r1.mouseDeltaY = 5.0f;
+    r1.setKey(AppKey::R, true);
+    hook.setRawInputOverride(r1);
+    hook.setPendingZoomDelta(0.25f);
+    GameLoopFrameContext ctx1{};
+    ctx1.phase = GameLoopPhase::Playing;
+    ctx1.focused = true;
+    ctx1.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in1{};
+    hook.onBeforeStep(ctx1, in1);
+    const float expectedYaw1 = static_cast<float>(10.0 * 0.1 * kDegToRad);
+    const float expectedPitch1 = static_cast<float>(5.0 * 0.1 * kDegToRad);
+    CHECK(std::fabs(in1.walk.lookYawDeltaRad - expectedYaw1) < 1e-6f);
+    CHECK(std::fabs(in1.walk.lookPitchDeltaRad - expectedPitch1) < 1e-6f);
+    CHECK(in1.weapon.reloadHeld);
+    CHECK(std::fabs(in1.weapon.zoomDelta - 0.25f) < 1e-6f);
+    ctx1.simStepsThisFrame = 0u;
+    hook.onAfterStep(ctx1);
+
+    // Frame 2 accumulates onto Frame 1's carried deltas, then simStepsThisFrame = 1 clears carry.
+    RawFrameInput r2{};
+    r2.focused = true;
+    r2.mouseDeltaX = 20.0f;
+    r2.mouseDeltaY = -5.0f;
+    hook.setRawInputOverride(r2);
+    hook.setPendingZoomDelta(0.5f);
+    GameLoopFrameContext ctx2{};
+    ctx2.phase = GameLoopPhase::Playing;
+    ctx2.focused = true;
+    ctx2.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in2{};
+    hook.onBeforeStep(ctx2, in2);
+    const float expectedYaw12 = static_cast<float>(30.0 * 0.1 * kDegToRad);
+    CHECK(std::fabs(in2.walk.lookYawDeltaRad - expectedYaw12) < 1e-6f);
+    CHECK(std::fabs(in2.walk.lookPitchDeltaRad) < 1e-6f);
+    CHECK(in2.weapon.reloadHeld);
+    CHECK(std::fabs(in2.weapon.zoomDelta - 0.75f) < 1e-6f);
+    ctx2.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx2);
+
+    // Frame 3 after sim step must start from a clean zero carry buffer.
+    RawFrameInput r3{};
+    r3.focused = true;
+    hook.setRawInputOverride(r3);
+    GameLoopFrameContext ctx3{};
+    ctx3.phase = GameLoopPhase::Playing;
+    ctx3.focused = true;
+    ctx3.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in3{};
+    hook.onBeforeStep(ctx3, in3);
+    CHECK(std::fabs(in3.walk.lookYawDeltaRad) < 1e-6f);
+    CHECK(std::fabs(in3.walk.lookPitchDeltaRad) < 1e-6f);
+    CHECK(!in3.weapon.reloadHeld);
+    CHECK(std::fabs(in3.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    // Carry must be dropped on Alt-Tab focus loss so stale deltas never leak after resume.
+    RawFrameInput r4{};
+    r4.focused = true;
+    r4.mouseDeltaX = 15.0f;
+    r4.setKey(AppKey::R, true);
+    hook.setRawInputOverride(r4);
+    hook.setPendingZoomDelta(0.5f);
+    GameLoopFrameContext ctx4{};
+    ctx4.phase = GameLoopPhase::Playing;
+    ctx4.focused = true;
+    ctx4.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in4{};
+    hook.onBeforeStep(ctx4, in4);
+    ctx4.simStepsThisFrame = 0u;
+    hook.onAfterStep(ctx4);
+    hook.routeWindowMessage(win32_window_msg::kActivate, win32_window_msg::kActivateInactive, 0);
+    hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
+    hook.setRawInputOverride(r3);
+    FieldTickInput in5{};
+    hook.onBeforeStep(ctx4, in5);
+    CHECK(std::fabs(in5.walk.lookYawDeltaRad) < 1e-6f);
+    CHECK(!in5.weapon.reloadHeld);
+    CHECK(std::fabs(in5.weapon.zoomDelta) < 1e-6f);
+
+    stepper.shutdown();
+    (void)noop;
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -33151,6 +33263,7 @@ int main(int argc, char** argv) {
             testAppShellGameLoopHooksGameplayAndPauseRelease();
             testAppShellGameLoopHooksWindowInputMenuAndHunt();
             testAppShellGameLoopHooksActivateAndAltEnter();
+            testAppShellGameLoopHooksHighRefreshCarry();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

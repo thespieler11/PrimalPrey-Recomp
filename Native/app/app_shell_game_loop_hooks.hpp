@@ -83,20 +83,24 @@ public:
             quitRequested_ = true;
             windowPump_.clearTransientState();
             controls_.releaseAll();
+            clearCarriedInput();
             updateCursorClip(false, false);
         }
         if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
             controls_.releaseAll();
+            clearCarriedInput();
             updateCursorClip(false, false);
         }
         if (res.modalLoopEntered) {
             controls_.releaseAll();
+            clearCarriedInput();
             updateCursorClip(false, false);
         }
         if (res.sizeChanged) {
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
                 controls_.releaseAll();
+                clearCarriedInput();
                 updateCursorClip(false, false);
             } else {
                 minimized_ = false;
@@ -140,6 +144,7 @@ public:
         if (paused != paused_) {
             paused_ = paused;
             controls_.releaseAll();
+            clearCarriedInput();
             if (paused_) {
                 updateCursorClip(false, false);
             }
@@ -248,6 +253,7 @@ public:
         minimized_ = false;
         cursorClipped_ = false;
         pendingZoomDelta_ = 0.0f;
+        clearCarriedInput();
         quitRequested_ = false;
         hasFrameStart_ = false;
         controls_.releaseAll();
@@ -333,6 +339,7 @@ public:
             }
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
+            clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
             updateCursorClip(false, false);
@@ -340,17 +347,30 @@ public:
         }
 
         if (!allowGameplay || snap.released || paused_ || ctx.paused) {
+            clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
             updateCursorClip(false, false);
             return;
         }
 
+        // Accumulate one-shot deltas so high-refresh frames where GameLoopStepper
+        // runs 0 fixed-timestep substeps do not drop mouse look, zoom, or reload.
+        const float frameYaw = std::isfinite(snap.lookYawDeltaRad) ? snap.lookYawDeltaRad : 0.0f;
+        const float framePitch = std::isfinite(snap.lookPitchDeltaRad) ? snap.lookPitchDeltaRad : 0.0f;
+        const float nextCarryYaw = carriedLookYawRad_ + frameYaw;
+        const float nextCarryPitch = carriedLookPitchRad_ + framePitch;
+        const float nextCarryZoom = carriedZoomDelta_ + zoomDelta;
+        carriedLookYawRad_ = std::isfinite(nextCarryYaw) ? nextCarryYaw : 0.0f;
+        carriedLookPitchRad_ = std::isfinite(nextCarryPitch) ? nextCarryPitch : 0.0f;
+        carriedZoomDelta_ = std::isfinite(nextCarryZoom) ? nextCarryZoom : 0.0f;
+        carriedReloadPressed_ = carriedReloadPressed_ || snap.reloadPressed;
+
         // Populate FieldTickInput::walk from normalized ControlsState snapshot.
         input.walk.forward = std::isfinite(snap.moveForward) ? snap.moveForward : 0.0f;
         input.walk.right = std::isfinite(snap.moveRight) ? snap.moveRight : 0.0f;
-        input.walk.lookYawDeltaRad = std::isfinite(snap.lookYawDeltaRad) ? snap.lookYawDeltaRad : 0.0f;
-        input.walk.lookPitchDeltaRad = std::isfinite(snap.lookPitchDeltaRad) ? snap.lookPitchDeltaRad : 0.0f;
+        input.walk.lookYawDeltaRad = carriedLookYawRad_;
+        input.walk.lookPitchDeltaRad = carriedLookPitchRad_;
         input.walk.crouch = snap.crouch;
         input.walk.sprint = snap.sprint && !snap.crouch;
         if (input.walk.crouch) {
@@ -361,12 +381,17 @@ public:
             input.walk.stance = pp::input::WalkStance::Normal;
         }
 
-        input.weapon = toFieldWeaponInput(snap, true, zoomDelta);
+        input.weapon = toFieldWeaponInput(snap, true, carriedZoomDelta_);
+        input.weapon.reloadHeld = carriedReloadPressed_;
         input.focused = true;
         updateCursorClip(true, true);
     }
 
     void onAfterStep(const GameLoopFrameContext& ctx) override {
+        if (ctx.simStepsThisFrame > 0u ||
+            ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
+            clearCarriedInput();
+        }
         if (ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
             updateCursorClip(false, false);
         }
@@ -393,6 +418,7 @@ public:
     void onShutdown() override {
         hasFrameStart_ = false;
         controls_.releaseAll();
+        clearCarriedInput();
         windowPump_.clearTransientState();
         updateCursorClip(false, false);
 #ifdef _WIN32
@@ -481,6 +507,13 @@ private:
 #endif
     }
 
+    void clearCarriedInput() noexcept {
+        carriedLookYawRad_ = 0.0f;
+        carriedLookPitchRad_ = 0.0f;
+        carriedZoomDelta_ = 0.0f;
+        carriedReloadPressed_ = false;
+    }
+
     AppShellGameLoopHooksConfig config_{};
     ControlsState controls_{};
     Win32WindowPump windowPump_{};
@@ -493,6 +526,10 @@ private:
     RawFrameInput rawInputOverride_{};
     bool hasRawInputOverride_ = false;
     float pendingZoomDelta_ = 0.0f;
+    float carriedLookYawRad_ = 0.0f;
+    float carriedLookPitchRad_ = 0.0f;
+    float carriedZoomDelta_ = 0.0f;
+    bool carriedReloadPressed_ = false;
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
     bool paused_ = false;
