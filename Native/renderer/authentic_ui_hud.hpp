@@ -1491,15 +1491,19 @@ public:
                 drawCommonChrome("choose_mission:mission_bg");
                 drawText(fTitle, "Choose Mission", 320.0f, 114.0f, true, 0.85f);
 
-                // Resolve active contract from the focused/selected primitive itemId (or first contract).
+                // Resolve active contract, preferring the selected row (so clicking a
+                // mission row immediately updates the preview/summary even when keyboard
+                // focus stays on row 0), then falling back to menu selectedContract / focused.
                 const pp::ui::ContractEntry* activeContract = nullptr;
                 int activeRowIdx = -1;
+                bool anyRowSelected = false;
                 int rowCheck = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty() &&
                         !isNavButtonItemId(p.itemId)) {
-                        if (p.focused || p.selected || p.hovered) {
+                        if (p.selected) {
+                            anyRowSelected = true;
                             activeRowIdx = rowCheck;
                             if (catalog && !p.itemId.empty()) {
                                 activeContract = catalog->findContract(p.itemId);
@@ -1514,6 +1518,26 @@ public:
                 }
                 if (!activeContract && menu.flow().selectedContract().has_value()) {
                     activeContract = &(*menu.flow().selectedContract());
+                }
+                if (!activeContract) {
+                    rowCheck = 0;
+                    for (const auto& p : uiFallback.primitives) {
+                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                            p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty() &&
+                            !isNavButtonItemId(p.itemId)) {
+                            if (p.focused || p.hovered) {
+                                activeRowIdx = rowCheck;
+                                if (catalog && !p.itemId.empty()) {
+                                    activeContract = catalog->findContract(p.itemId);
+                                }
+                                if (!activeContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
+                                    activeContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                                }
+                                break;
+                            }
+                            ++rowCheck;
+                        }
+                    }
                 }
                 if (!activeContract && catalog && !catalog->contracts.empty()) {
                     activeContract = &catalog->contracts.front();
@@ -1611,7 +1635,7 @@ public:
                         p.itemIndex >= 0 && row < 8 && !p.text.empty() &&
                         !isNavButtonItemId(p.itemId)) {
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
-                        if (p.focused || p.selected || p.hovered ||
+                        if (p.selected || (!anyRowSelected && p.focused) || p.hovered ||
                             (hoveredBtnId == "mission_row" && hoveredBtnIdx == row)) {
                             drawImg("choose_mission:mission_select", 39.0f, ry);
                         }

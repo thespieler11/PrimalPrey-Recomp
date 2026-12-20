@@ -2559,9 +2559,36 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             pp::ui::LiveMenuInputEvent cancel{};
                             cancel.cancel = true;
                             res = menu->handleInput(cancel, vw, vh);
-                        } else if (hitId == "hunt_now" && menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
+                        } else if (hitId == "next" && menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
+                            if (menu->openHuntBriefing()) {
+                                res.handled = true;
+                                res.stateChanged = true;
+                                res.activatedId = "next";
+                            }
+                        } else if (hitId == "hunt_now" &&
+                                   (menu->currentScreen() == pp::ui::ScreenId::HuntBriefing ||
+                                    menu->currentScreen() == pp::ui::ScreenId::LoadoutStore)) {
                             res.launchedHunt = menu->beginHuntLoad();
+                            res.handled = res.launchedHunt;
+                            res.stateChanged = res.launchedHunt;
                             res.activatedId = "hunt_now";
+                        } else if (hitId == "ok" && menu->currentScreen() == pp::ui::ScreenId::ProfileSelect) {
+                            if (menu->flow().activeProfile().has_value()) {
+                                res.returnedToMenu = menu->returnToMainMenu();
+                                res.handled = res.returnedToMenu;
+                                res.stateChanged = res.returnedToMenu;
+                                res.activatedId = "ok";
+                            }
+                        } else if (hitId == "ok" && menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary) {
+                            res.returnedToMenu = menu->returnToMainMenu();
+                            res.handled = res.returnedToMenu;
+                            res.stateChanged = res.returnedToMenu;
+                            res.activatedId = "ok";
+                        } else if (hitId == "apply" && menu->isSettingsOpen()) {
+                            res.settingsApplied = menu->closeSettings(true);
+                            res.handled = res.settingsApplied;
+                            res.stateChanged = res.settingsApplied;
+                            res.activatedId = "apply_settings";
                         } else if (hitId == "next" || hitId == "ok" || hitId == "hunt_now" || hitId == "apply") {
                             pp::ui::LiveMenuInputEvent confirm{};
                             confirm.confirm = true;
