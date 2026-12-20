@@ -1165,13 +1165,28 @@ std::optional<TrophyRecord> LiveMenuIntegration::buildTrophyRecordFromFieldRunti
         return static_cast<std::int32_t>(floored);
     };
 
-    // Prefer the heaviest recorded target take with a non-empty species tag.
+    // Prefer a valid (non-violated) credited take, then heaviest recorded target take
+    // with a non-empty species tag.
+    auto isBetterTake = [](const pp::RecordedTargetTake& candidate,
+                           const pp::RecordedTargetTake& current) noexcept -> bool {
+        const bool candValid = candidate.violatedObjectiveIndices.empty();
+        const bool currValid = current.violatedObjectiveIndices.empty();
+        if (candValid != currValid) {
+            return candValid;
+        }
+        const bool candCredited = !candidate.creditedObjectiveIndices.empty();
+        const bool currCredited = !current.creditedObjectiveIndices.empty();
+        if (candCredited != currCredited) {
+            return candCredited;
+        }
+        return candidate.weight > current.weight;
+    };
     const pp::RecordedTargetTake* bestTake = nullptr;
     for (const pp::RecordedTargetTake& take : sum.recordedTakes) {
         if (take.speciesTag.empty()) {
             continue;
         }
-        if (bestTake == nullptr || take.weight > bestTake->weight) {
+        if (bestTake == nullptr || isBetterTake(take, *bestTake)) {
             bestTake = &take;
         }
     }
