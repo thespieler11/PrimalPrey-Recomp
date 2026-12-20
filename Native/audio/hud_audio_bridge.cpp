@@ -238,7 +238,8 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
     if (hasPrevious_) {
         const bool wasAlive = (previous_.vitals.health > 0.0f);
         if (!isDead && wasAlive) {
-            const bool sameSlot = (current.weapon.slotIndex == previous_.weapon.slotIndex);
+            const bool sameSlot = (current.weapon.slotIndex == previous_.weapon.slotIndex) &&
+                                  (current.weapon.name == previous_.weapon.name);
             if (sameSlot && !previous_.weapon.reloading &&
                 current.weapon.ammoInMag < previous_.weapon.ammoInMag) {
                 const std::string_view fireCue = weaponFireCueForName(current.weapon.name);

@@ -1480,6 +1480,29 @@ void testHudAudioBridge() {
     auto ev2 = dispatcher.diff(snap);
     check(ev2.empty(), "HudAudioDispatcher slot switch does not emit WeaponFire");
 
+    // Regression: LiveAudioHudIntegration / FieldTickResult may leave slotIndex == 0
+    // when swapping between named weapons (e.g. "[1/2] Rifle" -> "[2/2] Shotgun").
+    // Must not emit a false WeaponFire or cock cue.
+    {
+        HudAudioDispatcher nameSwitchDisp;
+        pp::hud::HudSnapshot ws{};
+        ws.vitals.health = 100.0f;
+        ws.weapon.slotIndex = 0;
+        ws.weapon.name = "[1/2] Rifle";
+        ws.weapon.ammoInMag = 5;
+        ws.weapon.maxMag = 5;
+        ws.weapon.reloading = true;
+        check(nameSwitchDisp.diff(ws).empty(), "name-switch baseline empty");
+
+        ws.weapon.name = "[2/2] Shotgun";
+        ws.weapon.ammoInMag = 2;
+        ws.weapon.maxMag = 2;
+        ws.weapon.reloading = false;
+        const auto evSwitch = nameSwitchDisp.diff(ws);
+        check(evSwitch.empty(),
+              "HudAudioDispatcher named weapon switch with same slotIndex emits no false fire or cock cue");
+    }
+
     // Frame 3: start reload edge -> emits WeaponReload.
     snap.weapon.reloading = true;
     auto ev3 = dispatcher.diff(snap);
