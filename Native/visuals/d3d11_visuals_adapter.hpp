@@ -109,8 +109,14 @@ inline HRESULT submitSceneBatchWithVisualFrame(
     const pp::d3d11::BlendMode blendMode = isAdditiveDrawItem(item, materials)
                                                ? pp::d3d11::BlendMode::Additive
                                                : pp::d3d11::BlendMode::Standard;
-    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-    return submitter.submitBatch(clampedTarget, submitted, textureSrv, blendMode);
+    pp::d3d11::OffscreenPassTarget sceneTarget =
+        materialFogEnabled ? makeMandatoryFogTarget(target) : target;
+    if (!materialFogEnabled) {
+        sceneTarget.boundaryFog = nullptr;
+        sceneTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+    }
+    return submitter.submitBatch(sceneTarget, submitted, textureSrv, blendMode);
 }
 
 // Applies frame fog, wind/rain UV scrolling, and depth fade before submitting a water DrawBatch.
@@ -162,8 +168,14 @@ inline HRESULT submitFloraBatchWithVisualFrame(
     const pp::d3d11::BlendMode blendMode = isAdditiveDrawItem(item, materials)
                                                ? pp::d3d11::BlendMode::Additive
                                                : pp::d3d11::BlendMode::Standard;
-    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-    return submitter.submitBatch(clampedTarget, submitted, textureSrv, blendMode);
+    pp::d3d11::OffscreenPassTarget sceneTarget =
+        materialFogEnabled ? makeMandatoryFogTarget(target) : target;
+    if (!materialFogEnabled) {
+        sceneTarget.boundaryFog = nullptr;
+        sceneTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+    }
+    return submitter.submitBatch(sceneTarget, submitted, textureSrv, blendMode);
 }
 
 // Row-major matrix multiplication matching D3D11Renderer's row-vector convention (v * world * vp).
@@ -851,8 +863,14 @@ inline HRESULT submitTransientFxWithVisualFrame(
     const pp::d3d11::BlendMode blendMode = isAdditiveTransientFxKind(fx.kind)
                                                ? pp::d3d11::BlendMode::Additive
                                                : pp::d3d11::BlendMode::Standard;
-    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-    return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
+    pp::d3d11::OffscreenPassTarget fxTarget =
+        fogEnabled ? makeMandatoryFogTarget(target) : target;
+    if (!fogEnabled) {
+        fxTarget.boundaryFog = nullptr;
+        fxTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+    }
+    return submitter.submitBatch(fxTarget, batch, textureSrv, blendMode);
 }
 
 // Builds a camera-facing billboard DrawBatch for a visible CelestialObjectDrawDesc
@@ -1143,8 +1161,14 @@ inline HRESULT submitDinoBatchWithVisualFrame(
         applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
     }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
-    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-    return submitter.submitBatch(clampedTarget, submitted, textureSrv, pp::d3d11::BlendMode::Standard);
+    pp::d3d11::OffscreenPassTarget dinoTarget =
+        materialFogEnabled ? makeMandatoryFogTarget(target) : target;
+    if (!materialFogEnabled) {
+        dinoTarget.boundaryFog = nullptr;
+        dinoTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+    }
+    return submitter.submitBatch(dinoTarget, submitted, textureSrv, pp::d3d11::BlendMode::Standard);
 }
 
 // Per-actor batch entry for visible 3D dinosaurs submitted through submitLiveVisualsFrame.

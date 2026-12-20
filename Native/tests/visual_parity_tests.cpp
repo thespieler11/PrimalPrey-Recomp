@@ -2321,6 +2321,130 @@ object WeatherElementRain:WeatherElement
                     }
                     check(nvOk,
                           "submitLiveVisualsFrame renders NightVision green optics overlay pixels");
+
+                    // Verify unfogged FX (MuzzleFlash) and no_fog scene batches bypass target.boundaryFog
+                    // even when placed far beyond ground fog range (matching celestial & viewmodel).
+                    auto renderFogBypassCheck = [&](bool includeFx, bool includeNoFogScene,
+                                                    double& outR, double& outG, double& outB) {
+                        LiveVisualsFrameOutput ff = snowFrame;
+                        ff.submission.celestialDraws.clear();
+                        ff.celestial.daylightFactor = 1.0f;
+                        ff.submission.uniforms.weather.lightningFlash = 0.0f;
+                        ff.weatherParticles.clear();
+                        ff.viewmodel.opticsOverlay.reset();
+
+                        pp::CameraPose camPose{};
+                        camPose.eye = {0.0f, 0.0f, 0.0f};
+                        camPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        camPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams persp{};
+                        persp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        persp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        persp.nearPlane = 0.1f;
+                        persp.farPlane = 200.0f;
+                        const pp::CameraMatrices cam = pp::buildCameraMatrices(camPose, persp);
+
+                        std::vector<TransientVisualFx> fxList;
+                        if (includeFx) {
+                            TransientVisualFx flash{};
+                            flash.kind = TransientFxKind::MuzzleFlash;
+                            flash.position = {0.0f, 0.0f, 90.0f};
+                            flash.scale = 20.0f;
+                            flash.remainingLifeSec = 0.08f;
+                            flash.initialLifeSec = 0.08f;
+                            fxList.push_back(flash);
+                        }
+
+                        pp::DrawBatch noFogQuad =
+                            makeQuadBatch(0.90f, -12.0f, 12.0f, AlphaMode::Opaque, DepthMode::ReadWrite);
+                        noFogQuad.viewProjection = cam.viewProjection;
+                        noFogQuad.world = pp::identityMatrix();
+                        noFogQuad.vertices[0].position = {-12.0f, -12.0f, 90.0f};
+                        noFogQuad.vertices[1].position = {-12.0f, 12.0f, 90.0f};
+                        noFogQuad.vertices[2].position = {12.0f, 12.0f, 90.0f};
+                        noFogQuad.vertices[3].position = {12.0f, -12.0f, 90.0f};
+                        for (auto& v : noFogQuad.vertices) {
+                            v.color = {255u, 220u, 120u};
+                            v.alpha = 255u;
+                        }
+                        noFogQuad.state.vertexColor = VertexColorMode::ModulateRgb;
+                        noFogQuad.state.cull = CullMode::None;
+                        noFogQuad.texture.bound = true;
+
+                        std::vector<LiveSceneBatchEntry> sceneEntries;
+                        if (includeNoFogScene) {
+                            LiveSceneBatchEntry se{};
+                            se.batch = &noFogQuad;
+                            se.textureSrv = whiteSrv.get();
+                            se.item.materialStem = "no_fog";
+                            sceneEntries.push_back(se);
+                        }
+
+                        VisualMaterialCache fogTestMats = windPipe.session().rig.materials;
+                        VisualMaterialTags noFogTags{};
+                        noFogTags.fogEnabled = false;
+                        fogTestMats.setFromTags("no_fog", noFogTags);
+
+                        LiveVisualsFramePassInput pi{};
+                        pi.frame = &ff;
+                        pi.materials = &fogTestMats;
+                        pi.viewProjection = cam.viewProjection;
+                        pi.cameraPos = {0.0f, 0.0f, 0.0f};
+                        pi.cameraRight = {1.0f, 0.0f, 0.0f};
+                        pi.cameraUp = {0.0f, 1.0f, 0.0f};
+                        pi.sceneBatches = includeNoFogScene ? &sceneEntries : nullptr;
+                        pi.transientFx = includeFx ? &fxList : nullptr;
+                        pi.fxSrv = includeFx ? whiteSrv.get() : nullptr;
+
+                        const float clearSky[4]{0.05f, 0.08f, 0.16f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearSky);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, pi);
+                        check(pr.succeeded() &&
+                                  pr.fxSubmitted == (includeFx ? 1u : 0u) &&
+                                  pr.sceneSubmitted == (includeNoFogScene ? 1u : 0u),
+                              "submitLiveVisualsFrame fog-bypass check succeeded");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map fog-bypass readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                        std::size_t n = 0u;
+                        for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                sumR += row[x * 4u + 0u];
+                                sumG += row[x * 4u + 1u];
+                                sumB += row[x * 4u + 2u];
+                                ++n;
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outR = sumR / static_cast<double>(n);
+                        outG = sumG / static_cast<double>(n);
+                        outB = sumB / static_cast<double>(n);
+                    };
+
+                    double fbBaseR = 0.0, fbBaseG = 0.0, fbBaseB = 0.0;
+                    double fxR = 0.0, fxG = 0.0, fxB = 0.0;
+                    double nfR = 0.0, nfG = 0.0, nfB = 0.0;
+                    renderFogBypassCheck(false, false, fbBaseR, fbBaseG, fbBaseB);
+                    renderFogBypassCheck(true, false, fxR, fxG, fxB);
+                    renderFogBypassCheck(false, true, nfR, nfG, nfB);
+                    const bool fxBypassOk = fxR > fbBaseR + 80.0 && fxG > fbBaseG + 60.0;
+                    const bool nfBypassOk = nfR > fbBaseR + 80.0 && nfG > fbBaseG + 40.0 && nfB < 140.0;
+                    if (!fxBypassOk || !nfBypassOk) {
+                        std::fprintf(stderr,
+                                     "  [diag] fogBypass base=(%.1f,%.1f,%.1f) fx=(%.1f,%.1f,%.1f) noFog=(%.1f,%.1f,%.1f)\n",
+                                     fbBaseR, fbBaseG, fbBaseB, fxR, fxG, fxB, nfR, nfG, nfB);
+                    }
+                    check(fxBypassOk,
+                          "submitLiveVisualsFrame MuzzleFlash FX bypasses boundary fog at 90m");
+                    check(nfBypassOk,
+                          "submitLiveVisualsFrame no_fog scene batch bypasses boundary fog at 90m");
                 }
             }
 
