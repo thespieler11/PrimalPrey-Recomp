@@ -406,7 +406,66 @@ bool LiveAudioHudIntegration::loadCorpus(const std::filesystem::path& audioDir,
     return session_->loadCorpus(audioDir, scriptsDir, stxDir, errors);
 }
 
+void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
+    config_.useWasapiIfAvailable = enable;
+    const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
+    if (!isOwning) {
+        return;
+    }
+    if (!enable) {
+        if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+            activeBackend_->stop(ambientLoopVoice_);
+        }
+        ambientLoopVoice_ = kInvalidVoice;
+        ambientLoopGain_ = -1.0f;
+        stats_.ambientLoopActive = false;
+        if (ownedWasapi_) {
+            ownedWasapi_->shutdown();
+        }
+        if (!ownedSoftware_) {
+            ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+        }
+        activeBackend_ = ownedSoftware_.get();
+        if (backendProxy_) {
+            backendProxy_->setTarget(activeBackend_);
+        }
+        backendStatus_ = "software_mixer";
+        stats_.wasapiInitialized = false;
+        stats_.usingSoftwareFallback = false;
+    } else if (WasapiAudioBackend::isCompiledIn()) {
+        if (!ownedWasapi_) {
+            ownedWasapi_ = std::make_unique<WasapiAudioBackend>(config_.sampleRate);
+        }
+        if (!ownedWasapi_->isInitialized()) {
+            activeBackend_ = ownedWasapi_.get();
+            if (backendProxy_) {
+                backendProxy_->setTarget(activeBackend_);
+            }
+            backendStatus_ = "wasapi_pending_init";
+            stats_.wasapiInitialized = false;
+            stats_.usingSoftwareFallback = false;
+        }
+    }
+}
+
 bool LiveAudioHudIntegration::initializeOutput() {
+    const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
+    if (isOwning && !config_.useWasapiIfAvailable) {
+        if (ownedWasapi_) {
+            ownedWasapi_->shutdown();
+        }
+        if (!ownedSoftware_) {
+            ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+        }
+        activeBackend_ = ownedSoftware_.get();
+        if (backendProxy_) {
+            backendProxy_->setTarget(activeBackend_);
+        }
+        backendStatus_ = "software_mixer";
+        stats_.wasapiInitialized = false;
+        stats_.usingSoftwareFallback = false;
+        return false;
+    }
     if (!ownedWasapi_) {
         backendStatus_ = activeBackend_ ? backendStatus_ : "no_backend";
         stats_.wasapiInitialized = false;

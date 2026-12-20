@@ -12747,6 +12747,20 @@ void testAudioHudGameLoopHook() {
     }
     check(initialPausedHook.hasLastFrameResult() && ipAllPaused && ipPeak == 0.0f,
           "Initial paused frame seeds HUD snapshot and pauses newly started voices");
+
+    // Verify owning default-constructed hook honors setUseWasapiIfAvailable(false)
+    // before onInit() (main.cpp offscreen swap pattern) and never opens WASAPI.
+    AudioHudGameLoopHook owningHook{};
+    owningHook.setUseWasapiIfAvailable(false);
+    check(owningHook.integration().backendStatus() == "software_mixer" &&
+              !owningHook.integration().isWasapiActive(),
+          "Default-constructed AudioHudGameLoopHook switches to software_mixer when WASAPI disabled before onInit");
+    owningHook.onInit(initCtx);
+    check(owningHook.isInitialized() &&
+              !owningHook.integration().isWasapiActive() &&
+              owningHook.integration().backendStatus() == "software_mixer",
+          "AudioHudGameLoopHook::onInit does not open WASAPI after setUseWasapiIfAvailable(false)");
+    owningHook.onShutdown();
 }
 
 int main(int argc, char** argv) {
