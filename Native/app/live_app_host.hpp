@@ -241,7 +241,8 @@ public:
     // Builds the current pp::hud::HudSnapshot from live FieldRuntime/ZoneWalk/Controls state.
     pp::hud::HudSnapshot buildCurrentHudSnapshot() const;
 
-    // Portable helper computing whether cursor capture should be active right now.
+    // Portable helper computing whether cursor capture/hiding should be active right now.
+    bool shouldHideCursor(bool focused) const noexcept;
     bool shouldCaptureCursor(bool focused) const noexcept;
 
 #ifdef _WIN32
@@ -283,6 +284,7 @@ public:
 
     bool isInitialized() const noexcept { return initialized_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
+    bool isCursorHidden() const noexcept { return cursorHidden_; }
     bool shouldQuit() const noexcept { return !initialized_ || host_.shouldQuit(); }
     std::uint64_t framesExecuted() const noexcept { return framesExecuted_; }
     const LiveGameHostConfig& config() const noexcept { return config_; }
@@ -327,6 +329,7 @@ private:
     float carriedZoomDelta_ = 0.0f;
     bool carriedReloadPressed_ = false;
     bool cursorClipped_ = false;
+    bool cursorHidden_ = false;
     bool initialized_ = false;
     std::uint64_t framesExecuted_ = 0;
     std::string startupSummary_;

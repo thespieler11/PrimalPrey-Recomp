@@ -59,9 +59,6 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
-#ifdef _WIN32
-        attachedHost_->setAuthenticMenuCursor(authenticCursor_);
-#endif
         const DisplayConfig clean = sanitizeDisplayConfig(
             host.host().driver().controller().shell().display());
         lastDisplayMode_ = clean.mode;
@@ -73,6 +70,10 @@ public:
             savedWindowedWidth_ = clean.width;
             savedWindowedHeight_ = clean.height;
         }
+#ifdef _WIN32
+        attachedHost_->setAuthenticMenuCursor(authenticCursor_);
+#endif
+        refreshAuthenticCursorScale();
     }
 
     // Routes a portable or Win32 window message directly to the attached host,
