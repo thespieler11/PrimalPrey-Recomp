@@ -118,6 +118,7 @@ public:
             effectiveFocused_ = false;
             windowPump_.clearTransientState();
             controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
@@ -125,6 +126,7 @@ public:
         if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
             effectiveFocused_ = false;
             controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
@@ -133,6 +135,7 @@ public:
         }
         if (res.modalLoopEntered) {
             controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
@@ -142,12 +145,16 @@ public:
                 minimized_ = true;
                 effectiveFocused_ = false;
                 controls_.releaseAll();
+                suppressFireUntilRelease_ = false;
                 resetMenuInputState();
                 clearCarriedInput();
                 updateCursorClip(false, false);
             } else {
+                const bool wasMinimized = minimized_;
                 minimized_ = false;
-                effectiveFocused_ = windowPump_.accumulator().isFocused();
+                if (wasMinimized) {
+                    effectiveFocused_ = windowPump_.accumulator().isFocused();
+                }
                 const bool isMaximized =
                     (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
                 const bool isRestored =
@@ -313,6 +320,8 @@ public:
     void detachWindow() noexcept {
         updateCursorClip(false, false);
         destroyWin32Cursor(authenticCursor_);
+        authenticCursorScale_ = 1.0f;
+        authenticCursorHomeRoot_.clear();
         if (hwnd_ != nullptr) {
             windowPump_.detachRawMouse();
             hwnd_ = nullptr;
@@ -327,8 +336,9 @@ public:
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-        if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
-            !cursorHidden_ && effectiveFocused_) {
+        if (authenticCursor_ == nullptr) {
+            authenticCursorHomeRoot_.clear();
+        } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_ && !minimized_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -375,12 +385,12 @@ public:
         minimized_ = false;
         maximized_ = false;
         effectiveFocused_ = ctx.focused && windowPump_.accumulator().isFocused();
-        cursorClipped_ = false;
-        cursorHidden_ = false;
+        updateCursorClip(false, false);
         pendingZoomDelta_ = 0.0f;
         resetMenuInputState();
         clearCarriedInput();
         quitRequested_ = false;
+        suppressFireUntilRelease_ = false;
         hasFrameStart_ = false;
         controls_.releaseAll();
         return true;
@@ -446,6 +456,7 @@ public:
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
             }
+            suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
                 pauseTogglePending_ = false;
@@ -457,6 +468,7 @@ public:
             externalPhaseSync = true;
             paused_ = true;
             pauseTogglePending_ = false;
+            suppressFireUntilRelease_ = false;
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
             if (prevPhase == GameLoopPhase::Playing) {
@@ -472,6 +484,10 @@ public:
             RawFrameInput latchRaw = raw;
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
                 latchRaw.keyMask &= ~sameFrameKeyPressMask;
+            }
+            if (!wasPaused && !sameFrameLeftPress &&
+                controls_.actionHeld(raw, AppAction::PrimaryFire)) {
+                suppressFireUntilRelease_ = true;
             }
             controls_.syncHeldFromRaw(latchRaw);
         }
@@ -516,8 +532,15 @@ public:
             (std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
                 ? std::min(ctx.rawDtSeconds, 0.10)
                 : 0.0;
-        const FrameInputSnapshot snap = controls_.update(
+        FrameInputSnapshot snap = controls_.update(
             raw, lookDtSeconds, allowGameplay, externalZoomScale);
+        if (allowGameplay && suppressFireUntilRelease_) {
+            if (!controls_.actionHeld(raw, AppAction::PrimaryFire)) {
+                suppressFireUntilRelease_ = false;
+            } else {
+                snap.primaryFire = false;
+            }
+        }
         lastSnapshot_ = snap;
 
         // Escape / Start toggles pause on rising edge while focused, including
@@ -633,6 +656,8 @@ public:
 
     void onShutdown() override {
         hasFrameStart_ = false;
+        effectiveFocused_ = false;
+        suppressFireUntilRelease_ = false;
         controls_.releaseAll();
         resetMenuInputState();
         clearCarriedInput();
@@ -712,7 +737,7 @@ private:
         if (hwnd_ == nullptr) {
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && effectiveFocused_) {
+            } else if (!wantHide && wasHidden && effectiveFocused_ && !minimized_) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -736,7 +761,7 @@ private:
                 cursorClipped_ = false;
                 cursorHidden_ = false;
                 ClipCursor(nullptr);
-                if (wasHidden && effectiveFocused_) {
+                if (wasHidden && effectiveFocused_ && !minimized_) {
                     SetCursor(authenticCursor_ != nullptr
                                   ? authenticCursor_
                                   : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -746,7 +771,7 @@ private:
             ClipCursor(nullptr);
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && effectiveFocused_) {
+            } else if (!wantHide && wasHidden && effectiveFocused_ && !minimized_) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -763,8 +788,9 @@ private:
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-                if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
-                    !cursorHidden_ && effectiveFocused_) {
+                if (authenticCursor_ == nullptr) {
+                    authenticCursorHomeRoot_.clear();
+                } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_ && !minimized_) {
                     SetCursor(authenticCursor_);
                 }
             }
@@ -931,6 +957,7 @@ private:
     std::int32_t savedWindowedWidth_ = 1280;
     std::int32_t savedWindowedHeight_ = 720;
     bool quitRequested_ = false;
+    bool suppressFireUntilRelease_ = false;
     bool cursorClipped_ = false;
     bool cursorHidden_ = false;
 #ifdef _WIN32

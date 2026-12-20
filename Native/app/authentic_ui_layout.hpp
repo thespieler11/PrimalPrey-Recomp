@@ -517,6 +517,52 @@ inline RgbaBitmap scaleRgbaBitmapNearest(const RgbaBitmap& src, float scale) {
     return dst;
 }
 
+namespace authentic_cursor_detail {
+
+// Converts top-down RGBA8 into Windows premultiplied BGRA8 and a top-down 1bpp
+// AND mask (1 = transparent where alpha == 0, 0 = opaque). Zeroing RGB on
+// keyed-out pixels prevents magenta (255,0,255,0) halos/boxes under Windows
+// cursor compositors while the matching AND mask preserves GDI fallback paths.
+inline void toPremultipliedBgraAndMask(const RgbaBitmap& bmp,
+                                       std::uint8_t* dstBgra,
+                                       std::vector<std::uint8_t>& outMaskBits) {
+    const std::size_t w = static_cast<std::size_t>(bmp.width);
+    const std::size_t h = static_cast<std::size_t>(bmp.height);
+    const std::size_t maskStride = ((w + 15u) / 16u) * 2u;
+    outMaskBits.assign(maskStride * h, 0u);
+
+    for (std::size_t y = 0; y < h; ++y) {
+        std::uint8_t* maskRow = outMaskBits.data() + y * maskStride;
+        for (std::size_t x = 0; x < w; ++x) {
+            const std::size_t i = y * w + x;
+            const std::uint8_t r = bmp.rgba[i * 4u + 0u];
+            const std::uint8_t g = bmp.rgba[i * 4u + 1u];
+            const std::uint8_t b = bmp.rgba[i * 4u + 2u];
+            const std::uint8_t a = bmp.rgba[i * 4u + 3u];
+            if (a == 0u) {
+                dstBgra[i * 4u + 0u] = 0u;
+                dstBgra[i * 4u + 1u] = 0u;
+                dstBgra[i * 4u + 2u] = 0u;
+                dstBgra[i * 4u + 3u] = 0u;
+                maskRow[x >> 3] |= static_cast<std::uint8_t>(0x80u >> (x & 7u));
+            } else if (a == 255u) {
+                dstBgra[i * 4u + 0u] = b;
+                dstBgra[i * 4u + 1u] = g;
+                dstBgra[i * 4u + 2u] = r;
+                dstBgra[i * 4u + 3u] = 255u;
+            } else {
+                const std::uint32_t alpha = a;
+                dstBgra[i * 4u + 0u] = static_cast<std::uint8_t>((static_cast<std::uint32_t>(b) * alpha + 127u) / 255u);
+                dstBgra[i * 4u + 1u] = static_cast<std::uint8_t>((static_cast<std::uint32_t>(g) * alpha + 127u) / 255u);
+                dstBgra[i * 4u + 2u] = static_cast<std::uint8_t>((static_cast<std::uint32_t>(r) * alpha + 127u) / 255u);
+                dstBgra[i * 4u + 3u] = a;
+            }
+        }
+    }
+}
+
+} // namespace authentic_cursor_detail
+
 #ifdef _WIN32
 inline HCURSOR createWin32CursorFromRgba(const RgbaBitmap& bmp,
                                          std::uint32_t hotspotX = 0u,
@@ -549,17 +595,9 @@ inline HCURSOR createWin32CursorFromRgba(const RgbaBitmap& bmp,
     }
 
     auto* dst = static_cast<std::uint8_t*>(bits);
-    const std::size_t pixelCount = static_cast<std::size_t>(bmp.width) *
-                                   static_cast<std::size_t>(bmp.height);
-    for (std::size_t i = 0; i < pixelCount; ++i) {
-        dst[i * 4u + 0u] = bmp.rgba[i * 4u + 2u]; // B
-        dst[i * 4u + 1u] = bmp.rgba[i * 4u + 1u]; // G
-        dst[i * 4u + 2u] = bmp.rgba[i * 4u + 0u]; // R
-        dst[i * 4u + 3u] = bmp.rgba[i * 4u + 3u]; // A
-    }
+    std::vector<std::uint8_t> maskBits;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(bmp, dst, maskBits);
 
-    const std::size_t maskStride = ((static_cast<std::size_t>(bmp.width) + 15u) / 16u) * 2u;
-    const std::vector<std::uint8_t> maskBits(maskStride * static_cast<std::size_t>(bmp.height), 0u);
     HBITMAP maskBmp = CreateBitmap(bmp.width, bmp.height, 1, 1, maskBits.data());
     if (maskBmp == nullptr) {
         DeleteObject(colorBmp);
