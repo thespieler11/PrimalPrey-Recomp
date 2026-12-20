@@ -14002,11 +14002,12 @@ void testAudioHudGameLoopHook() {
                             warpContext->Unmap(stageTex.get(), 0u);
                             std::cout << "OPTICS_PIXEL_CHECK mode=" << oc.name
                                       << " changedPixels=" << oChangedPixels
+                                      << " unchangedBg=" << (65536u - oChangedPixels)
                                       << " texturedQuads=" << cleanHook.overlay().lastTexturedQuadCount()
                                       << " skippedQuads=" << cleanHook.overlay().lastSkippedQuadCount()
                                       << "\n";
-                            check(oChangedPixels > 1000u,
-                                  (std::string("Optics overlay changes visible pixels: ") + oc.name).c_str());
+                            check(oChangedPixels > 500u && oChangedPixels < 50000u,
+                                  (std::string("Optics overlay draws visible reticle without blinding viewport: ") + oc.name).c_str());
                         }
                     }
                 }

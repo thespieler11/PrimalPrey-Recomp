@@ -1368,6 +1368,35 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
     };
 
     for (const HudOverlayQuad& q : drawList.quads) {
+        // scope.jpg, binoculars.jpg, and thermal_optics.jpg are opaque 3D model
+        // UV atlases for handheld equipment meshes, NOT 2D screen overlays.
+        // Never plaster them full-screen over the viewport; substitute the
+        // authentic centered crosshair_green reticle (with crosshair_a.jpg alpha)
+        // so the player can see through optics at live targets.
+        if (q.category == HudOverlayCategory::Optics &&
+            (q.stem == "scope" || q.stem == "binoculars" || q.stem == "thermal_optics")) {
+            bool reticleTextured = false;
+            ID3D11ShaderResourceView* reticleSrv = resolveSrv("crosshair_green", reticleTextured);
+            if (!reticleTextured || reticleSrv == nullptr) {
+                ++lastSkippedQuadCount_;
+                continue;
+            }
+            const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
+            const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
+            const float sizePx = std::min(vw, vh) * 0.50f;
+            const float halfNdcX = (sizePx / vw);
+            const float halfNdcY = (sizePx / vh);
+            HudOverlayColor reticleTint = q.spriteTint;
+            reticleTint.a = 0.95f;
+            const HRESULT hr = pushQuad(reticleSrv, d3d11::BlendMode::Standard,
+                                        -halfNdcX, -halfNdcY, halfNdcX, halfNdcY,
+                                        0.0f, 0.0f, 1.0f, 1.0f, reticleTint, true);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            continue;
+        }
+
         bool isTextured = false;
         ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
         const d3d11::BlendMode mode = toBlendMode(q.blendMode);
