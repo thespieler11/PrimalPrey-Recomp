@@ -700,34 +700,41 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         }
     }
 
+    bool missionOutcomeTriggered = false;
     if (tick.mission.status != prevMissionStatus_) {
         if (tick.mission.status == pp::MissionStatus::Succeeded) {
             combatBannerText_ = "HUNT COMPLETE";
             combatBannerRemainingSec_ = 4.0;
+            missionOutcomeTriggered = true;
         } else if (tick.mission.status == pp::MissionStatus::Failed) {
             combatBannerText_ = tick.mission.failureDetail.empty()
                                     ? std::string("MISSION FAILED")
                                     : ("MISSION FAILED: " + tick.mission.failureDetail);
             combatBannerRemainingSec_ = 4.0;
+            missionOutcomeTriggered = true;
         }
         prevMissionStatus_ = tick.mission.status;
     }
 
     if (downedActor != nullptr) {
-        const std::string label = formatActorLabel(downedActor);
-        if (downedActor->defeated) {
-            combatBannerText_ = label.empty() ? std::string("TROPHY DOWN") : ("TROPHY DOWN: " + label);
-        } else if (downedActor->asleep) {
-            combatBannerText_ = label.empty() ? std::string("TARGET SEDATED") : ("TARGET SEDATED: " + label);
-        } else {
-            combatBannerText_ = label.empty() ? std::string("TARGET DOWN") : ("TARGET DOWN: " + label);
+        if (!missionOutcomeTriggered) {
+            const std::string label = formatActorLabel(downedActor);
+            if (downedActor->defeated) {
+                combatBannerText_ = label.empty() ? std::string("TROPHY DOWN") : ("TROPHY DOWN: " + label);
+            } else if (downedActor->asleep) {
+                combatBannerText_ = label.empty() ? std::string("TARGET SEDATED") : ("TARGET SEDATED: " + label);
+            } else {
+                combatBannerText_ = label.empty() ? std::string("TARGET DOWN") : ("TARGET DOWN: " + label);
+            }
+            combatBannerRemainingSec_ = 3.0;
         }
-        combatBannerRemainingSec_ = 3.0;
         reticleHitConfirmRemainingSec_ = 0.35;
     } else if (tick.sim.shotHitAnimal || hitActor != nullptr) {
-        const std::string label = formatActorLabel(hitActor);
-        combatBannerText_ = label.empty() ? std::string("HIT CONFIRMED") : ("WOUND: " + label);
-        combatBannerRemainingSec_ = 1.75;
+        if (!missionOutcomeTriggered) {
+            const std::string label = formatActorLabel(hitActor);
+            combatBannerText_ = label.empty() ? std::string("HIT CONFIRMED") : ("WOUND: " + label);
+            combatBannerRemainingSec_ = 1.75;
+        }
         reticleHitConfirmRemainingSec_ = 0.25;
     }
 
@@ -1007,6 +1014,7 @@ void LiveAudioHudIntegration::reset() {
     combatBannerText_.clear();
     combatBannerRemainingSec_ = 0.0;
     reticleHitConfirmRemainingSec_ = 0.0;
+    prevMissionStatus_ = pp::MissionStatus::Active;
 }
 
 } // namespace pp::audio

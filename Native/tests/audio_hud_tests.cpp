@@ -19636,6 +19636,20 @@ static void testCombatBannersAndOpticsToggle() {
         check(rFail.snapshot.callboxActive &&
                   rFail.snapshot.callboxText == "MISSION FAILED: TIME EXPIRED",
               "Mission Failed edge transition shows MISSION FAILED callbox banner with detail");
+
+        // 12f. reset() clears prevMissionStatus_ so a new hunt's Succeeded transition
+        // shows HUNT COMPLETE again, and 12g. a hunt-completing kill keeps HUNT COMPLETE
+        // instead of being overwritten by TROPHY DOWN while still flashing red reticle.
+        dinoBridge.reset();
+        dTick.mission.status = pp::MissionStatus::Succeeded;
+        dTick.mission.failureDetail.clear();
+        target.incapacitatedThisTick = true;
+        target.defeated = true;
+        auto rFinalKill = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rFinalKill.snapshot.callboxActive &&
+                  rFinalKill.snapshot.callboxText == "HUNT COMPLETE" &&
+                  rFinalKill.snapshot.reticleColor == pp::hud::ReticleColor::Red,
+              "Hunt-completing kill after reset keeps HUNT COMPLETE banner and red reticle");
     }
 }
 
