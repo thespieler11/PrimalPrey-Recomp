@@ -910,6 +910,18 @@ public:
             }
         }
 
+        // Preload authentic Dinopedia species portraits (Interface\dinopedia\dino_pics\*.jpg).
+        const std::filesystem::path dinoPicsDir = iface / "dinopedia" / "dino_pics";
+        if (std::filesystem::is_directory(dinoPicsDir)) {
+            static constexpr std::array<const char*, 10> kDinoPicStems = {
+                "gastonia", "iguanadon", "lambeosaurus", "quetzalcoatlus", "styrachosaurus",
+                "trex", "triceratops", "troodon", "utah", "utahraptor",
+            };
+            for (const char* stem : kDinoPicStems) {
+                loadKey(std::string("dino:") + stem, dinoPicsDir / (std::string(stem) + ".jpg"), false, factory);
+            }
+        }
+
         // Preload all choose_mission preview thumbnails (e1_m1..e4_m6, random, trophy).
         const std::filesystem::path previewDir = iface / "choose_mission" / "mission_previews";
         if (std::filesystem::is_directory(previewDir)) {
@@ -1050,6 +1062,11 @@ public:
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "ok", -1});
                 break;
             case pp::ui::ScreenId::Dinopedia:
+                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                for (int r = 0; r < 10; ++r) {
+                    out.push_back({48.0f, 178.0f + static_cast<float>(r) * 22.0f, 220.0f, 20.0f, "dino_row", r});
+                }
+                break;
             case pp::ui::ScreenId::Credits:
             case pp::ui::ScreenId::TrophyRoom:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
@@ -1630,14 +1647,104 @@ public:
                 break;
             }
             case pp::ui::ScreenId::Dinopedia: {
+                // Exact screens.scr:dinopedia background (33, 153) with original dino_pics portraits.
                 drawCommonChrome("dinopedia_screen:info_bg", 153.0f);
                 drawText(fTitle, "Dinopedia", 320.0f, 114.0f, true, 0.85f);
+
+                auto resolveDinoPicKey = [&](std::string_view speciesName) -> std::string {
+                    const std::string low = detail::toLowerAscii(speciesName);
+                    if (low.empty()) return {};
+                    auto tryStem = [&](std::string_view stem) -> std::string {
+                        const std::string key = std::string("dino:") + std::string(stem);
+                        return hasKey(key) ? key : std::string{};
+                    };
+                    if (low.find("gastonia") != std::string::npos) return tryStem("gastonia");
+                    if (low.find("iguan") != std::string::npos) return tryStem("iguanadon");
+                    if (low.find("lambe") != std::string::npos) return tryStem("lambeosaurus");
+                    if (low.find("quetz") != std::string::npos) return tryStem("quetzalcoatlus");
+                    if (low.find("styr") != std::string::npos) return tryStem("styrachosaurus");
+                    if (low.find("t-rex") != std::string::npos || low.find("trex") != std::string::npos ||
+                        low.find("tyrann") != std::string::npos) return tryStem("trex");
+                    if (low.find("tricer") != std::string::npos) return tryStem("triceratops");
+                    if (low.find("trood") != std::string::npos) return tryStem("troodon");
+                    if (low.find("utahraptor") != std::string::npos || low.find("raptor") != std::string::npos) {
+                        std::string k = tryStem("utahraptor");
+                        return k.empty() ? tryStem("utah") : k;
+                    }
+                    if (low.find("utah") != std::string::npos) return tryStem("utah");
+                    return {};
+                };
+
+                int row = 0;
+                std::string activeRowTitle;
+                for (const auto& p : uiFallback.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && row < 10 && !p.text.empty()) {
+                        // Skip subtitle lines sharing the same itemIndex (keep first title line per row).
+                        const float ry = 178.0f + static_cast<float>(row) * 22.0f;
+                        const bool isHi = (p.focused || p.hovered || p.selected || focused == row || hovered == row);
+                        if (isHi) {
+                            drawQuadNdc(whiteSrv_.get(),
+                                        vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
+                            if (activeRowTitle.empty()) {
+                                activeRowTitle = p.text;
+                            }
+                        }
+                        drawText(isHi ? fBody : fSmall,
+                                 p.text.substr(0u, 26u),
+                                 54.0f, ry + 2.0f, false, 1.0f,
+                                 isHi ? 1.0f : 0.90f,
+                                 isHi ? 0.94f : 0.88f,
+                                 isHi ? 0.55f : 0.82f,
+                                 1.0f);
+                        ++row;
+                    }
+                }
+                if (row == 0) {
+                    drawText(fBody, "No species catalog loaded.", 158.0f, 250.0f, true);
+                }
+
+                const auto& inspected = menu.inspectedSpecies();
+                const std::string detailName = inspected.has_value() ? inspected->speciesName : activeRowTitle;
+                if (!detailName.empty()) {
+                    const std::string picKey = resolveDinoPicKey(detailName);
+                    if (!picKey.empty()) {
+                        drawImg(picKey, 304.0f, 178.0f, 264.0f, 148.0f);
+                    }
+                    drawText(fBody, detailName.substr(0u, 32u), 304.0f, 334.0f, false);
+                    if (inspected.has_value()) {
+                        std::string statsLine = inspected->isCarnivore ? "Carnivore" : "Herbivore";
+                        statsLine += "  Legs: " + std::to_string(inspected->numLegs);
+                        statsLine += "  Run: " + std::to_string(inspected->runSpeed);
+                        drawText(fSmall, statsLine, 304.0f, 354.0f, false);
+                        if (!inspected->description.empty()) {
+                            drawText(fSmall, inspected->description.substr(0u, 42u), 304.0f, 374.0f, false);
+                        }
+                    }
+                }
                 drawBasicTextButton("BACK", 33.0f, 425.0f, true);
                 break;
             }
             case pp::ui::ScreenId::Credits: {
+                // Exact screens.scr:credits background (33, 152) with bitmap font credits lines.
                 drawCommonChrome("credits:credits_bg");
                 drawText(fTitle, "Credits", 320.0f, 114.0f, true, 0.85f);
+                float cy = 180.0f;
+                int shown = 0;
+                for (const auto& p : uiFallback.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex < 0 && !p.text.empty() && shown < 11 && cy < 406.0f) {
+                        drawText(fSmall, p.text.substr(0u, 60u), 320.0f, cy, true, 1.0f,
+                                 0.94f, 0.92f, 0.86f, 1.0f);
+                        cy += 20.0f;
+                        ++shown;
+                    }
+                }
+                if (shown == 0) {
+                    drawText(fBody, "Primal Prey Native Engine", 320.0f, 220.0f, true);
+                    drawText(fSmall, "Clean-room C++ / Direct3D 11 Runtime", 320.0f, 248.0f, true);
+                }
                 drawBasicTextButton("BACK", 33.0f, 425.0f, true);
                 break;
             }

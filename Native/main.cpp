@@ -2815,6 +2815,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             160.0f + 560.0f * 1.5f, 435.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "ok",
                         "screens.scr PostHuntSummary ok hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::Dinopedia, false, false,
+                            160.0f + 120.0f * 1.5f, 188.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "dino_row" && hitIdx == 0,
+                        "screens.scr Dinopedia dino_row hit-test mismatch");
             }
 
             // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt
