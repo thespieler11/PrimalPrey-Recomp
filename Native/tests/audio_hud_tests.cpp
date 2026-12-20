@@ -18790,6 +18790,117 @@ void testAudioHudGameLoopHook() {
                                                           << " diffPixels=" << callboxDiff << "\n";
                                                 check(callboxDiff > 50u,
                                                       "Active callbox, mission time, wind, and cover scent change AudioHudGameLoopHook pixels at 1024x768");
+
+                                                // Disabling cl_showwind must visibly remove the wind readout
+                                                // relative to the callbox+wind frame while keeping HUD chrome.
+                                                std::vector<std::uint8_t> callboxBaseline(1024u * 768u * 4u, 0u);
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; ++y) {
+                                                        std::memcpy(callboxBaseline.data() + static_cast<std::size_t>(y) * 1024u * 4u,
+                                                                    srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch,
+                                                                    1024u * 4u);
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                callboxHook.integration().session().hud().config().clShowWind = false;
+                                                callboxHook.onAfterStep(callboxCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                callboxHook.onRenderOverlay(callboxCtx);
+
+                                                std::uint32_t noWindDiff = 0u;
+                                                std::uint32_t noWindChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 2u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        const std::uint8_t* baseRow = callboxBaseline.data() + static_cast<std::size_t>(y) * 1024u * 4u;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 2u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - static_cast<int>(baseRow[idx + 0])) > 6 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - static_cast<int>(baseRow[idx + 1])) > 6 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - static_cast<int>(baseRow[idx + 2])) > 6) {
+                                                                ++noWindDiff;
+                                                            }
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++noWindChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "NO_WIND_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " diffPixels=" << noWindDiff
+                                                          << " changedPixels=" << noWindChg << "\n";
+                                                check(noWindDiff > 10u && noWindChg > 1000u,
+                                                      "cl_showwind=0 visibly hides wind readout while keeping authentic HUD pixels at 1024x768");
+
+                                                // onResize(1280, 720) must cleanly re-layout and render authentic HUD
+                                                // pixels onto a resized 1280x720 back buffer with clean corners.
+                                                D3D11_TEXTURE2D_DESC rt1280Desc{};
+                                                rt1280Desc.Width = 1280u;
+                                                rt1280Desc.Height = 720u;
+                                                rt1280Desc.MipLevels = 1u;
+                                                rt1280Desc.ArraySize = 1u;
+                                                rt1280Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                                                rt1280Desc.SampleDesc.Count = 1u;
+                                                rt1280Desc.Usage = D3D11_USAGE_DEFAULT;
+                                                rt1280Desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                                                pp::d3d11::ComRef<ID3D11Texture2D> rt1280;
+                                                pp::d3d11::ComRef<ID3D11RenderTargetView> rtv1280;
+                                                pp::d3d11::ComRef<ID3D11Texture2D> st1280;
+                                                D3D11_TEXTURE2D_DESC st1280Desc = rt1280Desc;
+                                                st1280Desc.Usage = D3D11_USAGE_STAGING;
+                                                st1280Desc.BindFlags = 0u;
+                                                st1280Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                                                if (SUCCEEDED(warpDevice->CreateTexture2D(&rt1280Desc, nullptr, rt1280.put())) &&
+                                                    SUCCEEDED(warpDevice->CreateRenderTargetView(rt1280.get(), nullptr, rtv1280.put())) &&
+                                                    SUCCEEDED(warpDevice->CreateTexture2D(&st1280Desc, nullptr, st1280.put()))) {
+                                                    callboxHook.onResize(1280u, 720u);
+                                                    callboxHook.integration().session().hud().config().clShowWind = true;
+                                                    pp::GameLoopFrameContext resizeCtx = callboxCtx;
+                                                    resizeCtx.viewportWidth = 1280u;
+                                                    resizeCtx.viewportHeight = 720u;
+                                                    resizeCtx.backBufferRtv = rtv1280.get();
+                                                    callboxHook.onAfterStep(resizeCtx);
+                                                    warpContext->ClearRenderTargetView(rtv1280.get(), cbBgColor);
+                                                    callboxHook.onRenderOverlay(resizeCtx);
+
+                                                    std::uint32_t resizeChg = 0u;
+                                                    int rCornerR = 0, rCornerG = 0, rCornerB = 0;
+                                                    warpContext->CopyResource(st1280.get(), rt1280.get());
+                                                    D3D11_MAPPED_SUBRESOURCE map1280{};
+                                                    if (SUCCEEDED(warpContext->Map(st1280.get(), 0u, D3D11_MAP_READ, 0u, &map1280))) {
+                                                        const auto* srcBytes = static_cast<const std::uint8_t*>(map1280.pData);
+                                                        const std::uint8_t* cRow = srcBytes + static_cast<std::size_t>(360u) * map1280.RowPitch;
+                                                        rCornerR = cRow[1200u * 4u + 0];
+                                                        rCornerG = cRow[1200u * 4u + 1];
+                                                        rCornerB = cRow[1200u * 4u + 2];
+                                                        for (std::uint32_t y = 0u; y < 720u; y += 4u) {
+                                                            const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * map1280.RowPitch;
+                                                            for (std::uint32_t x = 0u; x < 1280u; x += 4u) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++resizeChg;
+                                                                }
+                                                            }
+                                                        }
+                                                        warpContext->Unmap(st1280.get(), 0u);
+                                                    }
+                                                    std::cout << "RESIZE_1280x720_HOOK_FRAME_PIXEL_CHECK"
+                                                              << " changedPixels=" << resizeChg
+                                                              << " cornerRGB=(" << rCornerR << "," << rCornerG << "," << rCornerB << ")\n";
+                                                    check(resizeChg > 1000u &&
+                                                              std::abs(rCornerR - 32) <= 4 &&
+                                                              std::abs(rCornerG - 64) <= 4 &&
+                                                              std::abs(rCornerB - 96) <= 4,
+                                                          "onResize(1280, 720) renders authentic HUD pixels with clean right edge");
+                                                }
                                                 callboxHook.onShutdown();
                                             }
                                         }
