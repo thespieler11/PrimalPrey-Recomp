@@ -3419,6 +3419,25 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
                         "HuntBriefing Loadout click did not open LoadoutStore");
                 clickVirt(70.0f, 162.0f); // Weapons tab
+                // Assert Weapons tab actually has selectable rows from the catalog.
+                {
+                    const auto dl = menu->buildDrawList(
+                        static_cast<float>(cli.width), static_cast<float>(cli.height));
+                    int weaponRows = 0;
+                    for (const auto& p : dl.primitives) {
+                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                            p.itemIndex >= 0 && !p.text.empty() &&
+                            pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
+                                &app.menusSavesHook.catalog(), p.itemId, 0)) {
+                            ++weaponRows;
+                        }
+                    }
+                    require(weaponRows > 0, "LoadoutStore Weapons tab rendered zero rows");
+                    // Click first weapon row to exercise real equip_row routing.
+                    clickVirt(120.0f, 191.0f);
+                    require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                            "LoadoutStore equip_row 0 click unexpectedly left LoadoutStore");
+                }
             }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
@@ -3437,6 +3456,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
                     static_cast<float>(cli.width), static_cast<float>(cli.height));
                 (void)dispatchMenuClick(app, vt.offsetX + 135.0f * vt.scale, vt.offsetY + 162.0f * vt.scale);
+                const auto dl = menu->buildDrawList(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                int equipRows = 0;
+                for (const auto& p : dl.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && !p.text.empty() &&
+                        pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
+                            &app.menusSavesHook.catalog(), p.itemId, 1)) {
+                        ++equipRows;
+                    }
+                }
+                require(equipRows > 0, "LoadoutStore Equipment tab rendered zero rows");
             }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
@@ -3489,8 +3520,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "HuntBriefing confirm on 'loadout' did not open LoadoutStore");
                 require(menu->openHuntBriefing(), "re-openHuntBriefing failed");
             }
-            require(menu->beginHuntLoad(), "beginHuntLoad failed");
-            require(menu->finishHuntLoad(), "finishHuntLoad failed");
+            // Launch the live hunt by clicking the real HUNT footer button on HuntBriefing.
+            {
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                (void)dispatchMenuClick(app, vt.offsetX + 560.0f * vt.scale, vt.offsetY + 435.0f * vt.scale);
+                require(menu->isInLiveHunt(),
+                        "HuntBriefing HUNT button click did not launch live hunt");
+                require(app.stepper.phase() == GameLoopPhase::Playing,
+                        "HuntBriefing HUNT button click did not enter Playing phase");
+            }
 
             // Inject synthetic controller input to verify W5 input forwarding.
             pp::app::RawFrameInput pad{};
