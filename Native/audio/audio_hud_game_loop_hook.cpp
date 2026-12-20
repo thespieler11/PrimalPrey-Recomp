@@ -287,6 +287,9 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
         const float hurtAlpha = lastFrame_.hurtFlashActive
                                     ? lastFrame_.sessionStep.hurtFlashAlpha
                                     : 0.0f;
+        if (lastFrame_.sessionStep.hasHurtFlashOverlay) {
+            lastFrame_.sessionStep.hurtFlashOverlay.rect = {0.0f, 0.0f, w, h};
+        }
         lastFrame_.sessionStep.hudFrame = resizedFrame;
         lastFrame_.overlay = pp::hud::buildHudOverlayDrawList(
             resizedFrame,

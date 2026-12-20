@@ -19123,6 +19123,49 @@ void testAudioHudGameLoopHook() {
                                                     check(callboxHook.lastFrameResult().sessionStep.hudFrame.tsuKeyLegend.sprites.empty() &&
                                                               callboxHook.lastFrameResult().sessionStep.hudFrame.tsuKeyLegend.texts.empty(),
                                                           "onResize clears stale tsuKeyLegend when cl_hud=0");
+
+                                                    // Verify active hurtFlashOverlay expands to the resized viewport (no right-edge gap).
+                                                    callboxHook.integration().session().hud().config().clHud = true;
+                                                    callboxHook.mutableFrameInputs().hudInputs.showTsuKeyLegend = false;
+                                                    callboxHook.onResize(1024u, 768u);
+                                                    pp::FieldTickResult hurtTick = callboxTick;
+                                                    hurtTick.sim.hurtFlash.active = true;
+                                                    pp::GameLoopFrameContext hurtCtx = callboxCtx;
+                                                    hurtCtx.lastTick = &hurtTick;
+                                                    callboxHook.onAfterStep(hurtCtx);
+                                                    check(callboxHook.lastFrameResult().hurtFlashActive,
+                                                          "hurtFlashActive set after hurt tick at 1024x768");
+                                                    callboxHook.onResize(1280u, 720u);
+                                                    if (callboxHook.lastFrameResult().sessionStep.hasHurtFlashOverlay) {
+                                                        const auto& hfRect = callboxHook.lastFrameResult().sessionStep.hurtFlashOverlay.rect;
+                                                        check(hfRect.x == 0.0f && hfRect.y == 0.0f &&
+                                                                  std::fabs(hfRect.w - 1280.0f) < 0.5f &&
+                                                                  std::fabs(hfRect.h - 720.0f) < 0.5f,
+                                                              "hurtFlashOverlay.rect resized to 1280x720");
+                                                    }
+                                                    warpContext->ClearRenderTargetView(rtv1280.get(), cbBgColor);
+                                                    callboxHook.onRenderOverlay(implicitResizeCtx);
+                                                    bool hurtRightEdgeChanged = false;
+                                                    std::uint8_t hurtPxR = 0u, hurtPxG = 0u, hurtPxB = 0u;
+                                                    warpContext->CopyResource(st1280.get(), rt1280.get());
+                                                    D3D11_MAPPED_SUBRESOURCE mapHurt{};
+                                                    if (SUCCEEDED(warpContext->Map(st1280.get(), 0u, D3D11_MAP_READ, 0u, &mapHurt))) {
+                                                        const auto* srcHurt = static_cast<const std::uint8_t*>(mapHurt.pData);
+                                                        const std::uint8_t* row = srcHurt + static_cast<std::size_t>(360u) * mapHurt.RowPitch;
+                                                        const std::size_t idx = static_cast<std::size_t>(1200u) * 4u;
+                                                        hurtPxR = row[idx + 0];
+                                                        hurtPxG = row[idx + 1];
+                                                        hurtPxB = row[idx + 2];
+                                                        hurtRightEdgeChanged = (hurtPxR > 40u && hurtPxR > hurtPxB);
+                                                        warpContext->Unmap(st1280.get(), 0u);
+                                                    }
+                                                    std::cout << "HURT_FLASH_RESIZE_1280x720_PIXEL_CHECK"
+                                                              << " rightEdgeRGB=" << static_cast<int>(hurtPxR) << ","
+                                                              << static_cast<int>(hurtPxG) << ","
+                                                              << static_cast<int>(hurtPxB)
+                                                              << " changed=" << (hurtRightEdgeChanged ? 1 : 0) << "\n";
+                                                    check(hurtRightEdgeChanged,
+                                                          "hurtFlashOverlay covers resized 1280x720 right edge (x=1200, y=360)");
                                                     callboxHook.integration().session().hud().config().clHud = true;
                                                     callboxHook.mutableFrameInputs().hudInputs.showTsuKeyLegend = false;
                                                 }
