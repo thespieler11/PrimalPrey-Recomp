@@ -1127,6 +1127,7 @@ struct LiveGameApp {
                         modelOpts,
                         dinoCatalog.get(),
                         nullptr);
+                    applyUprezEmbeddedOverrides(placedModelScene);
 
                     if (!pendingActors.empty() && !placedModelScene.batches.empty()) {
                         std::vector<AnimatedActorSpec> actorSpecs;
@@ -1281,6 +1282,7 @@ struct LiveGameApp {
                 one, modelCorpus, modelStxCorpus, vmOpts, dinoCatalog.get(), nullptr);
             if (!scene.batches.empty()) {
                 weaponViewmodelScene = std::move(scene);
+                applyUprezEmbeddedOverrides(weaponViewmodelScene);
                 weaponModelName = cand;
                 break;
             }
@@ -1913,13 +1915,68 @@ struct LiveGameApp {
         return initOk;
     }
 
+    void applyUprezEmbeddedOverrides(PlacedModelScene& scene) const {
+        if (uprezEmbeddedIndex.empty()) {
+            return;
+        }
+        for (ModelTextureRequest& req : scene.textureRequests) {
+            std::filesystem::path uprezHit;
+            if (!req.externalRgbRelativePath.empty()) {
+                uprezHit = uprezEmbeddedIndex.findByRelStem(req.externalRgbRelativePath);
+            }
+            if (uprezHit.empty() && !req.stxPath.empty()) {
+                uprezHit = uprezEmbeddedIndex.findByLeafOrRel(req.stxPath.filename().string());
+            }
+            if (uprezHit.empty() && !req.label.empty()) {
+                uprezHit = uprezEmbeddedIndex.findByLeafOrRel(req.label);
+            }
+            if (uprezHit.empty() && !req.externalRgbPath.empty()) {
+                uprezHit = uprezEmbeddedIndex.findByLeafOrRel(req.externalRgbPath.filename().string());
+            }
+            if (!uprezHit.empty()) {
+                req.hasExternalImage = true;
+                req.externalRgbPath = uprezHit;
+                req.externalRgbRelativePath = uprezHit.filename().string();
+                if (!req.hasExternalAlpha) {
+                    req.externalMatchStatus = ExternalImageMatchStatus::BoundRgbOnly;
+                }
+            }
+        }
+    }
+
+    static std::vector<std::string> collectExternalTextureEntries(
+        const PlacedModelScene& scene,
+        const d3d11::PlacedModelGpuCache& cache) {
+        std::vector<std::string> entries;
+        for (const ModelTextureRequest& req : scene.textureRequests) {
+            const d3d11::UploadedModelTexture* uploaded = cache.find(req.textureId);
+            if (!uploaded || !uploaded->ok || !uploaded->usedExternalImage ||
+                req.externalRgbPath.empty()) {
+                continue;
+            }
+            const std::string item = req.externalRgbPath.string() + "(" +
+                std::to_string(uploaded->width) + "x" +
+                std::to_string(uploaded->height) + ")";
+            if (std::find(entries.begin(), entries.end(), item) == entries.end()) {
+                entries.push_back(item);
+            }
+        }
+        return entries;
+    }
+
     void appendUprezBindingLog(const char* stage, bool truncate) const {
+        const std::vector<std::string> weaponExternal =
+            collectExternalTextureEntries(weaponViewmodelScene, weaponViewmodelGpuCache);
+        const std::vector<std::string> modelExternal =
+            collectExternalTextureEntries(placedModelScene, placedModelGpuCache);
         std::string line = "[uprez] stage=" + std::string(stage ? stage : "unknown") +
             " uprezEmbedded=" + std::to_string(uprezEmbeddedIndex.byRelStem.size()) +
             " root=" + (uprezEmbeddedDir.empty() ? std::string("none") : uprezEmbeddedDir.string()) +
             " bound=" + std::to_string(boundUprezPaths.size()) +
             " weaponTextures=" + std::to_string(loadedWeaponTextures) +
+            " weaponExternalBound=" + std::to_string(weaponExternal.size()) +
             " modelTextures=" + std::to_string(loadedModelTextures) +
+            " modelExternalBound=" + std::to_string(modelExternal.size()) +
             " skyFaces=" + std::to_string(loadedSkyboxFaces) +
             " terrainSrvs=" + std::to_string(terrainTextureSrvs.size()) +
             " hudTextures=" + std::to_string(audioHudHook.loadedHudTextures()) +
@@ -1940,6 +1997,16 @@ struct LiveGameApp {
         for (std::size_t i = 0u; i < hudUprez.size(); ++i) {
             if (i > 0u) line.push_back(';');
             line += hudUprez[i];
+        }
+        line += " weaponExternal=";
+        for (std::size_t i = 0u; i < weaponExternal.size(); ++i) {
+            if (i > 0u) line.push_back(';');
+            line += weaponExternal[i];
+        }
+        line += " modelExternal=";
+        for (std::size_t i = 0u; i < modelExternal.size(); ++i) {
+            if (i > 0u) line.push_back(';');
+            line += modelExternal[i];
         }
         line.push_back('\n');
         std::cerr << line;
