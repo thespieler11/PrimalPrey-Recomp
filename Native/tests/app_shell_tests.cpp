@@ -37714,6 +37714,195 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         flowHooks.onShutdown();
     }
 
+    // 45. AppShellGameLoopHooks full keyboard Menu routing (Up/Down/Left/Right/Enter/Escape),
+    //     direct-click lParam hit-testing (no prior WM_MOUSEMOVE), and authentic c_menu.bmp
+    //     WM_SETCURSOR lifecycle across 1280x960 <-> 1280x720, Playing, Paused, focus loss, and minimize.
+    {
+        auto packClientPos = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+            const std::uint32_t ux = static_cast<std::uint16_t>(x);
+            const std::uint32_t uy = static_cast<std::uint16_t>(y);
+            return static_cast<std::intptr_t>(ux | (uy << 16));
+        };
+
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.display.width = 1280;
+        cfg.display.height = 960;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+        AppShellGameLoopHooks navHooks(cfg);
+
+        GameLoopFrameContext navCtx{};
+        navCtx.phase = GameLoopPhase::Menu;
+        navCtx.focused = true;
+        navCtx.viewportWidth = 1280u;
+        navCtx.viewportHeight = 960u;
+        navCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(navHooks.onInit(navCtx));
+
+        auto stepNav = [&]() -> FieldTickInput {
+            FieldTickInput in{};
+            navHooks.onBeforeStep(navCtx, in);
+            navHooks.onAfterStep(navCtx);
+            return in;
+        };
+
+        // Held-key edge check: pressing Down fires once, holding on next frame does not re-fire.
+        navHooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+        (void)stepNav();
+        CHECK(navHooks.lastMenuInput().downPressed);
+        (void)stepNav();
+        CHECK(!navHooks.lastMenuInput().downPressed);
+        navHooks.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+        (void)stepNav();
+
+        // Same-frame taps for Up, Left, Right, Enter, Escape in Menu phase.
+        const struct KeyCase {
+            std::uintptr_t vk;
+            bool MenuInputSnapshot::* field;
+        } keyCases[] = {
+            {0x26u /* VK_UP */,     &MenuInputSnapshot::upPressed},
+            {0x25u /* VK_LEFT */,   &MenuInputSnapshot::leftPressed},
+            {0x27u /* VK_RIGHT */,  &MenuInputSnapshot::rightPressed},
+            {0x0Du /* VK_RETURN */, &MenuInputSnapshot::confirmPressed},
+            {0x1Bu /* VK_ESCAPE */, &MenuInputSnapshot::cancelPressed},
+        };
+        for (const auto& kc : keyCases) {
+            navHooks.routeWindowMessage(win32_msg::kKeyDown, kc.vk, 0);
+            navHooks.routeWindowMessage(win32_msg::kKeyUp, kc.vk, 0);
+            (void)stepNav();
+            CHECK(navHooks.lastMenuInput().*(kc.field));
+            CHECK(navCtx.phase == GameLoopPhase::Menu);
+            (void)stepNav();
+            CHECK(!(navHooks.lastMenuInput().*(kc.field)));
+        }
+
+        // Direct same-frame click (no preceding WM_MOUSEMOVE) at 1280x960 (2.0x) on MainMenu "hunt" (id 500).
+        const CanvasViewport640x480 vp960Nav = navHooks.canvasViewport();
+        const CanvasPoint hunt960 = vp960Nav.virtualToClient(320.0f, 206.0f);
+        const std::intptr_t hunt960Lp = packClientPos(
+            static_cast<std::int32_t>(hunt960.x), static_cast<std::int32_t>(hunt960.y));
+        navHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, hunt960Lp);
+        navHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, hunt960Lp);
+        (void)stepNav();
+        CHECK(navHooks.lastMenuInput().hasCursorPos);
+        CHECK(navHooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(navHooks.lastMenuInput().mouseLeftPressed);
+        CHECK(navHooks.lastMenuInput().mouseLeftReleased);
+        CHECK(approxEq(navHooks.lastMenuInput().virtualCursorX, 320.0f, 1.0f));
+        CHECK(approxEq(navHooks.lastMenuInput().virtualCursorY, 206.0f, 1.0f));
+        const auto* huntBtn = navHooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(huntBtn != nullptr && huntBtn->id == 500 && huntBtn->name == "hunt");
+
+        // Resize to 1280x720 (1.5x, 160px pillarbox): direct click in left margin misses.
+        navHooks.onResize(1280u, 720u);
+        navCtx.viewportWidth = 1280u;
+        navCtx.viewportHeight = 720u;
+        const std::intptr_t margin720Lp = packClientPos(50, 360);
+        navHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, margin720Lp);
+        navHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, margin720Lp);
+        (void)stepNav();
+        CHECK(!navHooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(navHooks.lastMenuInput().mouseLeftPressed);
+        CHECK(navHooks.lastMenuInput().mouseLeftReleased);
+        CHECK(navHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment) == nullptr);
+
+        // Direct click on ChooseEquipment "hunt" (id 175) at 1280x720.
+        const CanvasViewport640x480 vp720Nav = navHooks.canvasViewport();
+        const CanvasPoint equipHunt720 = vp720Nav.virtualToClient(566.0f, 435.0f);
+        const std::intptr_t equipHunt720Lp = packClientPos(
+            static_cast<std::int32_t>(equipHunt720.x), static_cast<std::int32_t>(equipHunt720.y));
+        navHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, equipHunt720Lp);
+        navHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, equipHunt720Lp);
+        (void)stepNav();
+        CHECK(navHooks.lastMenuInput().cursorInsideCanvas);
+        const auto* equipHuntBtn = navHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+        CHECK(equipHuntBtn != nullptr && equipHuntBtn->id == 175 && equipHuntBtn->name == "hunt");
+
+#ifdef _WIN32
+        // Authentic c_menu.bmp handleSetCursor() lifecycle on AppShellGameLoopHooks.
+        const std::filesystem::path navCursorRoot =
+            std::filesystem::temp_directory_path() / "pp_hooks_cursor_lifecycle_test";
+        const std::filesystem::path navCursorDir = navCursorRoot / "Interface" / "cursors";
+        std::filesystem::create_directories(navCursorDir);
+        const std::filesystem::path navCursorFile = navCursorDir / "c_menu.bmp";
+        {
+            const std::uint32_t w = 11u;
+            const std::uint32_t h = 19u;
+            const std::uint32_t rowStride = ((w * 3u) + 3u) & ~3u;
+            const std::uint32_t pixelBytes = rowStride * h;
+            const std::uint32_t fileSize = 54u + pixelBytes;
+            std::vector<std::uint8_t> bmp(fileSize, 0u);
+            bmp[0] = 'B'; bmp[1] = 'M';
+            bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+            bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+            bmp[10] = 54u; bmp[14] = 40u;
+            bmp[18] = static_cast<std::uint8_t>(w);
+            bmp[22] = static_cast<std::uint8_t>(h);
+            bmp[26] = 1u; bmp[28] = 24u;
+            for (std::uint32_t y = 0; y < h; ++y) {
+                for (std::uint32_t x = 0; x < w; ++x) {
+                    const std::size_t off = 54u + static_cast<std::size_t>(y) * rowStride +
+                                            static_cast<std::size_t>(x) * 3u;
+                    const bool keyBg = (x == w - 1u && y == 0u);
+                    bmp[off + 0u] = keyBg ? 255u : 255u;
+                    bmp[off + 1u] = keyBg ? 0u   : 255u;
+                    bmp[off + 2u] = keyBg ? 255u : 255u;
+                }
+            }
+            std::ofstream out(navCursorFile, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+        }
+
+        CHECK(navHooks.loadAuthenticCursor(navCursorRoot));
+        CHECK(navHooks.hasAuthenticCursor());
+        CHECK(approxEq(navHooks.authenticCursorScale(), 1.5f, 1e-4));
+        CHECK(!navHooks.isCursorHidden());
+        CHECK(navHooks.handleSetCursor());
+
+        // Resize 1280x720 -> 1280x960 rescales cursor cleanly to 2.0x.
+        navHooks.onResize(1280u, 960u);
+        CHECK(approxEq(navHooks.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(navHooks.handleSetCursor());
+
+        // Enter Playing -> hides OS cursor.
+        navCtx.phase = GameLoopPhase::Playing;
+        (void)stepNav();
+        CHECK(navHooks.isCursorHidden());
+        CHECK(navHooks.handleSetCursor());
+
+        // Escape tap in Playing -> opens Paused and restores c_menu.bmp.
+        navHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        navHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        (void)stepNav();
+        CHECK(navCtx.phase == GameLoopPhase::Paused);
+        CHECK(!navHooks.isCursorHidden());
+        CHECK(navHooks.handleSetCursor());
+
+        // Focus loss in Paused -> handleSetCursor returns false (OS cursor restored).
+        navHooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+        CHECK(!navHooks.handleSetCursor());
+        navHooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+        CHECK(navHooks.handleSetCursor());
+
+        // Minimize in Paused -> handleSetCursor returns false; restore -> true.
+        navHooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(!navHooks.handleSetCursor());
+        navHooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                    packClientPos(1280, 960));
+        CHECK(navHooks.handleSetCursor());
+
+        navHooks.onShutdown();
+        CHECK(!navHooks.hasAuthenticCursor());
+        std::error_code ecClean;
+        std::filesystem::remove_all(navCursorRoot, ecClean);
+#else
+        navHooks.onShutdown();
+#endif
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
