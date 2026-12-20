@@ -666,7 +666,10 @@ public:
             baseCat == TextureVisualCategory::TsuOverlay ||
             baseCat == TextureVisualCategory::CrosshairOverlay ||
             baseCat == TextureVisualCategory::OpticsOverlay ||
-            baseCat == TextureVisualCategory::HudOverlay) {
+            baseCat == TextureVisualCategory::HudOverlay ||
+            baseCat == TextureVisualCategory::ProjectileFx ||
+            baseCat == TextureVisualCategory::MuzzleFlash ||
+            baseCat == TextureVisualCategory::RailTrail) {
             cat = baseCat;
         } else if (baseCat == TextureVisualCategory::Unknown &&
                    baseStem.rfind("crosshair", 0u) == 0u) {

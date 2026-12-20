@@ -22027,6 +22027,9 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Weapons/Crosshair/reticle_red.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/tsu_map.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/tsu_beam.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Weapons/0252-flash_railgun.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Weapons/0261-rail_trail0000.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Weapons/shock_arc.png", 512u, 512u);
         touch(pipeHome / "2D Art/Overlays/0140-thermal.stx");
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
         writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
@@ -22388,6 +22391,30 @@ static void testUprezTextureResolverSynthetic() {
                   tsuBeamKey->dimensions.width == 512u &&
                   tsuBeamKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves tsu_beam to 512x512 EquipmentFx Topaz PNG");
+        const UprezTextureEntry* flashRailKey =
+            pipeline.resolveWeaponOrViewmodel("0252-flash_railgun.stx");
+        check(flashRailKey != nullptr &&
+                  flashRailKey->category == TextureVisualCategory::MuzzleFlash &&
+                  flashRailKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  flashRailKey->dimensions.width == 512u &&
+                  flashRailKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves flash_railgun to 512x512 MuzzleFlash Topaz PNG");
+        const UprezTextureEntry* railTrailKey =
+            pipeline.resolveWeaponOrViewmodel("rail_trail0000");
+        check(railTrailKey != nullptr &&
+                  railTrailKey->category == TextureVisualCategory::RailTrail &&
+                  railTrailKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  railTrailKey->dimensions.width == 512u &&
+                  railTrailKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves rail_trail0000 to 512x512 RailTrail Topaz PNG");
+        const UprezTextureEntry* shockArcKey =
+            pipeline.resolveWeaponOrViewmodel("shock_arc");
+        check(shockArcKey != nullptr &&
+                  shockArcKey->category == TextureVisualCategory::ProjectileFx &&
+                  shockArcKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  shockArcKey->dimensions.width == 512u &&
+                  shockArcKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves shock_arc to 512x512 ProjectileFx Topaz PNG");
 
         {
             LiveVisualsFrameInput binocIn{};
