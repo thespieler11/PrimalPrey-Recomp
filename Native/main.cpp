@@ -1937,7 +1937,14 @@ struct LiveGameApp {
                 req.hasExternalImage = true;
                 req.externalRgbPath = uprezHit;
                 req.externalRgbRelativePath = uprezHit.filename().string();
-                if (!req.hasExternalAlpha) {
+                const std::string alphaStem = uprezHit.stem().string() + "_a";
+                std::filesystem::path uprezAlpha = uprezEmbeddedIndex.findByLeafOrRel(alphaStem);
+                if (!uprezAlpha.empty()) {
+                    req.hasExternalAlpha = true;
+                    req.externalAlphaPath = uprezAlpha;
+                    req.externalAlphaRelativePath = uprezAlpha.filename().string();
+                    req.externalMatchStatus = ExternalImageMatchStatus::BoundRgbAndAlpha;
+                } else if (!req.hasExternalAlpha) {
                     req.externalMatchStatus = ExternalImageMatchStatus::BoundRgbOnly;
                 }
             }

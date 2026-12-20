@@ -2061,6 +2061,45 @@ inline bool decodeExternalAlphaJpegWic(const fs::path& path,
     return true;
 }
 
+inline std::vector<std::uint8_t> resampleAlphaBilinear(
+    const std::vector<std::uint8_t>& src,
+    std::uint32_t srcW,
+    std::uint32_t srcH,
+    std::uint32_t dstW,
+    std::uint32_t dstH) {
+    std::vector<std::uint8_t> dst(static_cast<std::size_t>(dstW) * static_cast<std::size_t>(dstH), 255u);
+    if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u || src.empty()) {
+        return dst;
+    }
+    const double scaleX = static_cast<double>(srcW) / static_cast<double>(dstW);
+    const double scaleY = static_cast<double>(srcH) / static_cast<double>(dstH);
+    for (std::uint32_t y = 0u; y < dstH; ++y) {
+        const double sy = (static_cast<double>(y) + 0.5) * scaleY - 0.5;
+        const double syClamped = std::max(0.0, std::min(static_cast<double>(srcH - 1u), sy));
+        const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(syClamped));
+        const std::uint32_t y1 = std::min(y0 + 1u, srcH - 1u);
+        const double fy = syClamped - static_cast<double>(y0);
+        for (std::uint32_t x = 0u; x < dstW; ++x) {
+            const double sx = (static_cast<double>(x) + 0.5) * scaleX - 0.5;
+            const double sxClamped = std::max(0.0, std::min(static_cast<double>(srcW - 1u), sx));
+            const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(sxClamped));
+            const std::uint32_t x1 = std::min(x0 + 1u, srcW - 1u);
+            const double fx = sxClamped - static_cast<double>(x0);
+            const double a00 = static_cast<double>(src[static_cast<std::size_t>(y0) * srcW + x0]);
+            const double a10 = static_cast<double>(src[static_cast<std::size_t>(y0) * srcW + x1]);
+            const double a01 = static_cast<double>(src[static_cast<std::size_t>(y1) * srcW + x0]);
+            const double a11 = static_cast<double>(src[static_cast<std::size_t>(y1) * srcW + x1]);
+            const double top = a00 + (a10 - a00) * fx;
+            const double bot = a01 + (a11 - a01) * fx;
+            const double val = top + (bot - top) * fy;
+            const int rounded = static_cast<int>(std::lround(val));
+            dst[static_cast<std::size_t>(y) * dstW + x] =
+                static_cast<std::uint8_t>(std::clamp(rounded, 0, 255));
+        }
+    }
+    return dst;
+}
+
 inline bool tryBuildExternalImageUploadPlanWic(const fs::path& rgbPath,
                                                const fs::path* alphaPath,
                                                const ExternalMipGenOptions& opts,
@@ -2094,13 +2133,8 @@ inline bool tryBuildExternalImageUploadPlanWic(const fs::path& rgbPath,
                 return false;
             }
             if (aw != w || ah != h) {
-                if (outError) {
-                    std::ostringstream oss;
-                    oss << "alpha JPEG dimensions (" << aw << "x" << ah
-                        << ") do not match RGB JPEG dimensions (" << w << "x" << h << ")";
-                    *outError = oss.str();
-                }
-                return false;
+                // Keep full-resolution uprez RGB intact when a companion alpha mask is lower-res.
+                alphaBytes = resampleAlphaBilinear(alphaBytes, aw, ah, w, h);
             }
             const std::size_t pixelCount =
                 static_cast<std::size_t>(w) * static_cast<std::size_t>(h);

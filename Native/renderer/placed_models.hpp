@@ -3656,12 +3656,10 @@ inline bool buildPlacedModelTextureUploadPlanImpl(const ModelTextureRequest& req
                             extErr = "alpha JPEG decode failed: " + decErr;
                             alphaOk = false;
                         } else if (aw != w || ah != h) {
-                            std::ostringstream oss;
-                            oss << "alpha JPEG dimensions (" << aw << "x" << ah
-                                << ") do not match RGB JPEG dimensions (" << w << "x" << h << ")";
-                            extErr = oss.str();
-                            alphaOk = false;
-                        } else {
+                            // Keep full-resolution uprez RGB intact when a companion alpha mask is lower-res.
+                            alphaBytes = resampleAlphaBilinear(alphaBytes, aw, ah, w, h);
+                        }
+                        if (alphaOk) {
                             const std::size_t pixelCount =
                                 static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
                             for (std::size_t i = 0u; i < pixelCount; ++i) {
