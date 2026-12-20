@@ -598,9 +598,16 @@ private:
                 ClientToScreen(hwnd_, &br);
                 RECT clip{tl.x, tl.y, br.x, br.y};
                 ClipCursor(&clip);
+                if (!wasClipped) {
+                    SetCursor(nullptr);
+                }
             } else {
                 cursorClipped_ = false;
                 ClipCursor(nullptr);
+                if (wasClipped && authenticCursor_ != nullptr &&
+                    windowPump_.accumulator().isFocused()) {
+                    SetCursor(authenticCursor_);
+                }
             }
         } else {
             ClipCursor(nullptr);
