@@ -54,6 +54,7 @@ struct HudOverlayQuad {
     float uvMinY = 0.0f;
     float uvMaxX = 1.0f;
     float uvMaxY = 1.0f;
+    float rotationRad = 0.0f; // Clockwise rotation in radians around quad center.
     std::int32_t layer = 0;
     CrosshairBlendMode blendMode = CrosshairBlendMode::AlphaBlend;
     HudOverlayCategory category = HudOverlayCategory::Other;

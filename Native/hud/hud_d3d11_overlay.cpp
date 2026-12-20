@@ -208,6 +208,25 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             sp.rect.w <= 0.0f || sp.rect.h <= 0.0f) {
             continue;
         }
+        if (sp.id == "hud_cover_scent" && sp.textureStem == "cover_scent") {
+            // cover_scent.jpg is an unwrapped 3D spray-can UV atlas, not a 2D HUD icon.
+            // Render a readable authentic-font text badge instead of plastering the UV atlas.
+            HudOverlayQuad q{};
+            q.x = sp.rect.x;
+            q.y = sp.rect.y;
+            q.width = std::max(sp.rect.w, 60.0f);
+            q.height = std::max(sp.rect.h, 16.0f);
+            q.layer = sp.layer;
+            q.blendMode = CrosshairBlendMode::AlphaBlend;
+            q.category = HudOverlayCategory::HudText;
+            q.label = "SCENT";
+            q.color = HudOverlayColor{0.55f, 0.92f, 0.55f, 1.0f};
+            q.stem = "hud_cover_scent_text";
+            fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
+            incrementCategoryCount(out, q.category);
+            out.quads.push_back(std::move(q));
+            continue;
+        }
         HudOverlayQuad q{};
         q.x = sp.rect.x;
         q.y = sp.rect.y;
@@ -234,6 +253,7 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             q.uvMinX = sp.uvOffsetU;
             q.uvMaxX = sp.uvOffsetU + sp.uvWidth;
         }
+        q.rotationRad = std::isfinite(sp.rotationRad) ? sp.rotationRad : 0.0f;
         q.stem = sp.textureStem;
         fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, q.category);
@@ -1298,7 +1318,8 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
                         float minX, float minY, float maxX, float maxY,
                         float u0, float v0, float u1, float v1,
                         const HudOverlayColor& color,
-                        bool isTextured) -> HRESULT {
+                        bool isTextured,
+                        float rotationRad = 0.0f) -> HRESULT {
         const pp::AddressMode addrU = chooseAddressU(u0, u1);
         if (!hasActiveGroup) {
             activeSrv = srv;
@@ -1321,29 +1342,55 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
         const std::uint8_t b = toU8(color.b);
         const std::uint8_t a = toU8(color.a);
 
+        float p0x = minX, p0y = minY;
+        float p1x = maxX, p1y = minY;
+        float p2x = maxX, p2y = maxY;
+        float p3x = minX, p3y = maxY;
+        if (std::isfinite(rotationRad) && std::fabs(rotationRad) > 1e-5f) {
+            const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
+            const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
+            const float halfW = vw * 0.5f;
+            const float halfH = vh * 0.5f;
+            const float cx = (minX + maxX) * 0.5f;
+            const float cy = (minY + maxY) * 0.5f;
+            // Positive rotationRad = clockwise on screen (+Y down -> -Y in NDC).
+            const float s = std::sin(-rotationRad);
+            const float c = std::cos(-rotationRad);
+            auto rotCorner = [&](float& px, float& py) noexcept {
+                const float dx = (px - cx) * halfW;
+                const float dy = (py - cy) * halfH;
+                px = cx + (dx * c - dy * s) / halfW;
+                py = cy + (dx * s + dy * c) / halfH;
+            };
+            rotCorner(p0x, p0y);
+            rotCorner(p1x, p1y);
+            rotCorner(p2x, p2y);
+            rotCorner(p3x, p3y);
+        }
+
         pp::SceneVertex v0tx{};
-        v0tx.position = {minX, minY, 0.0f};
+        v0tx.position = {p0x, p0y, 0.0f};
         v0tx.u = u0;
         v0tx.v = v1;
         v0tx.color = {r, g, b};
         v0tx.alpha = a;
 
         pp::SceneVertex v1tx{};
-        v1tx.position = {maxX, minY, 0.0f};
+        v1tx.position = {p1x, p1y, 0.0f};
         v1tx.u = u1;
         v1tx.v = v1;
         v1tx.color = {r, g, b};
         v1tx.alpha = a;
 
         pp::SceneVertex v2tx{};
-        v2tx.position = {maxX, maxY, 0.0f};
+        v2tx.position = {p2x, p2y, 0.0f};
         v2tx.u = u1;
         v2tx.v = v0;
         v2tx.color = {r, g, b};
         v2tx.alpha = a;
 
         pp::SceneVertex v3tx{};
-        v3tx.position = {minX, maxY, 0.0f};
+        v3tx.position = {p3x, p3y, 0.0f};
         v3tx.u = u0;
         v3tx.v = v0;
         v3tx.color = {r, g, b};
@@ -1368,6 +1415,35 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
     };
 
     for (const HudOverlayQuad& q : drawList.quads) {
+        // scope.jpg, binoculars.jpg, and thermal_optics.jpg are opaque 3D model
+        // UV atlases for handheld equipment meshes, NOT 2D screen overlays.
+        // Never plaster them full-screen over the viewport; substitute the
+        // authentic centered crosshair_green reticle (with crosshair_a.jpg alpha)
+        // so the player can see through optics at live targets.
+        if (q.category == HudOverlayCategory::Optics &&
+            (q.stem == "scope" || q.stem == "binoculars" || q.stem == "thermal_optics")) {
+            bool reticleTextured = false;
+            ID3D11ShaderResourceView* reticleSrv = resolveSrv("crosshair_green", reticleTextured);
+            if (!reticleTextured || reticleSrv == nullptr) {
+                ++lastSkippedQuadCount_;
+                continue;
+            }
+            const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
+            const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
+            const float sizePx = std::min(vw, vh) * 0.50f;
+            const float halfNdcX = (sizePx / vw);
+            const float halfNdcY = (sizePx / vh);
+            HudOverlayColor reticleTint = q.spriteTint;
+            reticleTint.a = 0.95f;
+            const HRESULT hr = pushQuad(reticleSrv, d3d11::BlendMode::Standard,
+                                        -halfNdcX, -halfNdcY, halfNdcX, halfNdcY,
+                                        0.0f, 0.0f, 1.0f, 1.0f, reticleTint, true);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            continue;
+        }
+
         bool isTextured = false;
         ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
         const d3d11::BlendMode mode = toBlendMode(q.blendMode);
@@ -1489,7 +1565,8 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
 
         const HudOverlayColor drawColor = isTextured ? q.spriteTint : q.color;
         const HRESULT hr = pushQuad(srv, mode, q.ndcMinX, q.ndcMinY, q.ndcMaxX, q.ndcMaxY,
-                                    q.uvMinX, q.uvMinY, q.uvMaxX, q.uvMaxY, drawColor, isTextured);
+                                    q.uvMinX, q.uvMinY, q.uvMaxX, q.uvMaxY, drawColor, isTextured,
+                                    q.rotationRad);
         if (FAILED(hr)) {
             return hr;
         }

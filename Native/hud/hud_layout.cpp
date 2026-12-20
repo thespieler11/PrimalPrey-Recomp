@@ -422,7 +422,7 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
     compass.id = "radar_disc_compass";
     compass.textureStem = "tsu_compass";
     compass.rect = {left, top, d, d};
-    compass.uvOffsetU = normalizeAngleDeg(viewerYawDeg) / 360.0f;
+    compass.rotationRad = -normalizeAngleDeg(viewerYawDeg) * kDegToRad;
     compass.layer = 2;
     out.push_back(std::move(compass));
 
@@ -431,7 +431,7 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
         beam.id = "radar_disc_beam";
         beam.textureStem = "tsu_beam";
         beam.rect = {left, top, d, d};
-        beam.uvOffsetU = normalizeAngleDeg(disc.beamAngleDeg) / 360.0f;
+        beam.rotationRad = normalizeAngleDeg(disc.beamAngleDeg) * kDegToRad;
         beam.blend = CrosshairBlendMode::Additive;
         beam.layer = 2;
         out.push_back(std::move(beam));
@@ -671,6 +671,11 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         disc.diameter = clampToFloat(discDia);
         disc.centerX = clampToFloat(static_cast<double>(margin) + discDia * 0.5);
         disc.centerY = clampToFloat(static_cast<double>(margin) + discDia * 0.5 + 22.0);
+        // Animate the circular TSU sweep beam deterministically from missionTimeSeconds
+        // (one full 360-degree clockwise sweep every 4 seconds).
+        if (std::isfinite(snapshot.missionTimeSeconds) && snapshot.missionTimeSeconds > 0.0f) {
+            disc.beamAngleDeg = normalizeAngleDeg(snapshot.missionTimeSeconds * 90.0f);
+        }
         auto discSprites = computeRadarDiscLayout(disc, snapshot.viewerYawDeg, layout.projectedBlips);
         for (auto& s : discSprites) {
             layout.sprites.push_back(std::move(s));
@@ -725,8 +730,10 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
 
     HudSpriteCommand staminaFill;
     staminaFill.id = "hud_stamina_bar_fill";
+    // Stamina is active whenever stamina > 0; do not show hud_bar_unavailable
+    // merely because cover scent is inactive.
     staminaFill.textureStem = hudBarSpriteStem(
-        snapshot.vitals.coverScentActive ? HudBarState::Full : HudBarState::Unavailable, false);
+        staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
     staminaFill.rect = {margin + barH + 6.0f, staminaY, barW * staminaFrac, barH};
     staminaFill.fillFraction = staminaFrac;
     staminaFill.tint = {96, 200, 255, 255};
@@ -792,13 +799,23 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             layout.sprites.push_back(std::move(ammoIcon));
         }
 
+        // Right-align ammo digits cleanly to the left of the ammo icon so
+        // 3+ digit counts never overlap hud_ammo_icon and 1-digit counts stay anchored.
+        const int clampedAmmo = std::max(0, snapshot.weapon.ammoInMag);
+        const std::size_t digitCount = std::to_string(clampedAmmo).size();
+        const float digitW = 14.0f;
+        const float digitSpacing = 1.0f;
+        const float digitsTotalW =
+            static_cast<float>(digitCount) * digitW +
+            static_cast<float>(digitCount > 0u ? digitCount - 1u : 0u) * digitSpacing;
+        const float digitsStartX = ammoRight - ammoIconSize - 6.0f - digitsTotalW;
         auto digits = layoutNumericDigits(
-            snapshot.weapon.ammoInMag,
-            ammoRight - ammoIconSize - 40.0f,
+            clampedAmmo,
+            digitsStartX,
             ammoY + 2.0f,
-            14.0f,
+            digitW,
             20.0f,
-            1.0f,
+            digitSpacing,
             "hud_ammo_digit");
         for (auto& d : digits) {
             layout.sprites.push_back(std::move(d));

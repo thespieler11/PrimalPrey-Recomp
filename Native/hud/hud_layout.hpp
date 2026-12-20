@@ -112,6 +112,7 @@ struct HudSpriteCommand {
     float uvWidth = 1.0f;
     float fillFraction = 1.0f; // [0..1] for bars
     int layer = 0;
+    float rotationRad = 0.0f; // Clockwise rotation in radians around quad center (circular radar/beam).
 };
 
 struct HudTextCommand {

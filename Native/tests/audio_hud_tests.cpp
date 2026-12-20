@@ -470,6 +470,10 @@ void testHudReticleCompassAndLayout() {
         if (sp.id == "hud_health_bar_fill") {
             sawHealth = near(sp.fillFraction, 0.75f);
         }
+        if (sp.id == "hud_stamina_bar_fill") {
+            check(sp.textureStem == "hud_bar_full",
+                  "hud_stamina_bar_fill uses hud_bar_full when stamina > 0");
+        }
         if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
             sp.id == "hud_cover_scent") {
             if (overlaps(sp.rect, layout.anchors.hudCallbox) ||
@@ -491,6 +495,49 @@ void testHudReticleCompassAndLayout() {
     }
     check(vitalsClearOfAnchors,
           "bottom-left vitals stack clears screens.scr hudcallbox and hudtime rects");
+    {
+        HudSnapshot noScentSnap = snap;
+        noScentSnap.vitals.coverScentActive = false;
+        noScentSnap.vitals.stamina = 60.0f;
+        noScentSnap.vitals.maxStamina = 100.0f;
+        std::string staminaStemActive;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") staminaStemActive = sp.textureStem;
+        }
+        check(staminaStemActive == "hud_bar_full",
+              "hud_stamina_bar_fill stays hud_bar_full when coverScentActive is false and stamina > 0");
+        noScentSnap.vitals.stamina = 0.0f;
+        std::string staminaStemEmpty;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") staminaStemEmpty = sp.textureStem;
+        }
+        check(staminaStemEmpty == "hud_bar_empty",
+              "hud_stamina_bar_fill uses hud_bar_empty when stamina == 0");
+    }
+    {
+        for (const int ammoVal : {5, 120}) {
+            HudSnapshot ammoSnap = snap;
+            ammoSnap.weapon.ammoInMag = ammoVal;
+            const HudLayout ammoLayout = computeHudLayout(cfg, ammoSnap);
+            bool foundIcon = false;
+            HudRect iconRect{};
+            float maxDigitRight = -1.0f;
+            std::size_t digitCount = 0u;
+            for (const auto& sp : ammoLayout.sprites) {
+                if (sp.id == "hud_ammo_icon") {
+                    foundIcon = true;
+                    iconRect = sp.rect;
+                } else if (sp.id.rfind("hud_ammo_digit_", 0) == 0) {
+                    maxDigitRight = std::max(maxDigitRight, sp.rect.x + sp.rect.w);
+                    ++digitCount;
+                }
+            }
+            check(foundIcon && digitCount == std::to_string(ammoVal).size(),
+                  "hud_ammo_digit count matches ammoInMag digits");
+            check(std::fabs((iconRect.x - maxDigitRight) - 6.0f) <= 0.5f,
+                  "hud_ammo_digit stays right-aligned 6px left of hud_ammo_icon without overlap");
+        }
+    }
     for (const auto vp : {std::pair<float, float>{640.0f, 480.0f},
                           std::pair<float, float>{1024.0f, 768.0f}}) {
         HudConfig vpCfg = cfg;
@@ -13939,6 +13986,226 @@ void testAudioHudGameLoopHook() {
                                       << "\n";
                             check(cbChangedPixels > 500u,
                                   "Callbox authentic bars change visible pixels in screens.scr:hudcallbox region");
+                        }
+                    }
+                }
+                {
+                    // Verify authentic optics overlays (Scope, Binoculars, Thermal) render
+                    // through HudD3D11Overlay + ProductionD3D11Submitter with zero skipped quads
+                    // and visibly change pixels over the cleared (32, 64, 96, 255) background.
+                    struct OpticsCase {
+                        const char* name;
+                        const char* stem;
+                        pp::hud::OpticsMode mode;
+                    };
+                    const OpticsCase kOpticsCases[] = {
+                        {"scope", pp::hud::kScopeOverlayStem, pp::hud::OpticsMode::Scope},
+                        {"binoculars", pp::hud::kBinocularsOverlayStem, pp::hud::OpticsMode::Binoculars},
+                        {"thermal_optics", pp::hud::kThermalOverlayStem, pp::hud::OpticsMode::ThermalOptics},
+                    };
+                    for (const OpticsCase& oc : kOpticsCases) {
+                        pp::hud::OpticsState optics;
+                        if (oc.mode == pp::hud::OpticsMode::Scope) {
+                            optics.setScope(true);
+                        } else if (oc.mode == pp::hud::OpticsMode::Binoculars) {
+                            optics.setBinoc(true, false);
+                        } else {
+                            optics.setThermal(true);
+                        }
+                        const pp::hud::OpticsOverlayLayout oLayout =
+                            optics.buildOverlayLayout(256.0f, 256.0f);
+                        if (!cleanHook.overlay().hasTexture(oc.stem)) {
+                            continue;
+                        }
+                        pp::hud::HudFrameOutput oFrame{};
+                        oFrame.mergedSprites = oLayout.sprites;
+                        oFrame.mergedTexts = oLayout.texts;
+                        const pp::hud::HudOverlayDrawList oDrawList =
+                            pp::hud::buildHudOverlayDrawList(oFrame, 256.0f, 256.0f);
+                        warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                        const HRESULT oHr =
+                            cleanHook.overlay().draw(submitter, rtv.get(), 256.0f, 256.0f, oDrawList);
+                        check(SUCCEEDED(oHr) && cleanHook.overlay().lastTexturedQuadCount() >= 1u,
+                              (std::string("Optics overlay renders authentic texture: ") + oc.name).c_str());
+                        check(cleanHook.overlay().lastSkippedQuadCount() == 0u,
+                              (std::string("Optics overlay skips zero quads: ") + oc.name).c_str());
+
+                        warpContext->CopyResource(stageTex.get(), rtTex.get());
+                        D3D11_MAPPED_SUBRESOURCE oMapped{};
+                        if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &oMapped))) {
+                            std::size_t oChangedPixels = 0u;
+                            const auto* base = static_cast<const std::uint8_t*>(oMapped.pData);
+                            for (std::uint32_t y = 0u; y < 256u; ++y) {
+                                const auto* row = base + y * oMapped.RowPitch;
+                                for (std::uint32_t x = 0u; x < 256u; ++x) {
+                                    const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                    const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                    const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                    if (dr > 1 || dg > 1 || db > 1) {
+                                        ++oChangedPixels;
+                                    }
+                                }
+                            }
+                            warpContext->Unmap(stageTex.get(), 0u);
+                            std::cout << "OPTICS_PIXEL_CHECK mode=" << oc.name
+                                      << " changedPixels=" << oChangedPixels
+                                      << " unchangedBg=" << (65536u - oChangedPixels)
+                                      << " texturedQuads=" << cleanHook.overlay().lastTexturedQuadCount()
+                                      << " skippedQuads=" << cleanHook.overlay().lastSkippedQuadCount()
+                                      << "\n";
+                            check(oChangedPixels > 500u && oChangedPixels < 50000u,
+                                  (std::string("Optics overlay draws visible reticle without blinding viewport: ") + oc.name).c_str());
+                        }
+                    }
+
+                    // Cover scent regression: cover_scent.jpg is a 3D spray-can UV atlas,
+                    // not a 2D HUD icon. Verify buildHudOverlayDrawList converts
+                    // hud_cover_scent into a readable authentic-font "SCENT" text quad
+                    // and that WARP pixels change cleanly over the known background.
+                    {
+                        pp::hud::HudFrameOutput scentFrame{};
+                        pp::hud::HudSpriteCommand scentCmd{};
+                        scentCmd.id = "hud_cover_scent";
+                        scentCmd.textureStem = "cover_scent";
+                        scentCmd.rect = {24.0f, 120.0f, 24.0f, 24.0f};
+                        scentCmd.layer = 3;
+                        scentFrame.mergedSprites.push_back(scentCmd);
+                        const pp::hud::HudOverlayDrawList scentDraw =
+                            pp::hud::buildHudOverlayDrawList(scentFrame, 256.0f, 256.0f);
+                        bool sawScentText = false;
+                        bool sawRawCoverScent = false;
+                        for (const pp::hud::HudOverlayQuad& q : scentDraw.quads) {
+                            if (q.stem == "hud_cover_scent_text" && q.label == "SCENT" &&
+                                q.category == pp::hud::HudOverlayCategory::HudText) {
+                                sawScentText = true;
+                            }
+                            if (q.stem == "cover_scent") {
+                                sawRawCoverScent = true;
+                            }
+                        }
+                        check(sawScentText && !sawRawCoverScent,
+                              "hud_cover_scent maps to readable SCENT text badge, not 3D cover_scent UV atlas");
+
+                        warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                        const HRESULT sHr = cleanHook.overlay().draw(
+                            submitter, rtv.get(), 256.0f, 256.0f, scentDraw);
+                        check(SUCCEEDED(sHr), "Cover scent overlay WARP draw succeeds");
+                        warpContext->CopyResource(stageTex.get(), rtTex.get());
+                        D3D11_MAPPED_SUBRESOURCE mapped{};
+                        if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                            std::size_t sChangedPixels = 0u;
+                            for (std::uint32_t y = 0u; y < 256u; ++y) {
+                                const auto* row = static_cast<const std::uint8_t*>(mapped.pData) +
+                                                  static_cast<std::size_t>(y) * mapped.RowPitch;
+                                for (std::uint32_t x = 0u; x < 256u; ++x) {
+                                    const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                    const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                    const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                    if (dr > 1 || dg > 1 || db > 1) {
+                                        ++sChangedPixels;
+                                    }
+                                }
+                            }
+                            warpContext->Unmap(stageTex.get(), 0u);
+                            std::cout << "COVER_SCENT_PIXEL_CHECK changedPixels=" << sChangedPixels
+                                      << " glyphQuads=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                      << " skippedQuads=" << cleanHook.overlay().lastSkippedQuadCount()
+                                      << "\n";
+                            check(sChangedPixels > 50u && cleanHook.overlay().lastTextGlyphQuadCount() >= 4u,
+                                  "Cover scent SCENT text badge renders visible authentic font glyphs");
+                        }
+                    }
+
+                    // Radar disc rotation regression: circular tsu_compass / tsu_beam
+                    // must rotate via rotationRad around the disc center rather than
+                    // slicing the circle with horizontal UV scrolling (uvOffsetU).
+                    {
+                        pp::hud::RadarDiscConfig rCfg{};
+                        rCfg.centerX = 128.0f;
+                        rCfg.centerY = 128.0f;
+                        rCfg.diameter = 160.0f;
+                        rCfg.beamAngleDeg = 90.0f;
+                        rCfg.showBeamLayer = true;
+                        const auto rSprites = pp::hud::computeRadarDiscLayout(rCfg, 45.0f, {});
+                        bool sawCompassRot = false;
+                        bool sawBeamRot = false;
+                        for (const auto& sp : rSprites) {
+                            if (sp.id == "radar_disc_compass") {
+                                sawCompassRot = (sp.uvOffsetU == 0.0f && sp.uvWidth == 1.0f &&
+                                                 std::fabs(sp.rotationRad) > 0.5f);
+                            }
+                            if (sp.id == "radar_disc_beam") {
+                                sawBeamRot = (sp.uvOffsetU == 0.0f && sp.uvWidth == 1.0f &&
+                                              std::fabs(sp.rotationRad) > 1.0f);
+                            }
+                        }
+                        check(sawCompassRot && sawBeamRot,
+                              "computeRadarDiscLayout rotates circular tsu_compass/tsu_beam via rotationRad without UV slicing");
+
+                        // Verify computeHudLayout animates radar_disc_beam from missionTimeSeconds.
+                        pp::hud::HudConfig beamCfg{};
+                        beamCfg.viewportWidth = 1024.0f;
+                        beamCfg.viewportHeight = 768.0f;
+                        beamCfg.showRadarDisc = true;
+                        pp::hud::HudSnapshot beamSnap0{};
+                        beamSnap0.missionTimeSeconds = 0.0f;
+                        pp::hud::HudSnapshot beamSnap1{};
+                        beamSnap1.missionTimeSeconds = 1.0f;
+                        float beamRot0 = -999.0f;
+                        float beamRot1 = -999.0f;
+                        for (const auto& sp : pp::hud::computeHudLayout(beamCfg, beamSnap0).sprites) {
+                            if (sp.id == "radar_disc_beam") beamRot0 = sp.rotationRad;
+                        }
+                        for (const auto& sp : pp::hud::computeHudLayout(beamCfg, beamSnap1).sprites) {
+                            if (sp.id == "radar_disc_beam") beamRot1 = sp.rotationRad;
+                        }
+                        check(std::fabs(beamRot0) < 1e-4f && std::fabs(beamRot1 - 1.5707963f) < 1e-3f,
+                              "computeHudLayout animates radar_disc_beam rotationRad from missionTimeSeconds");
+
+                        if (cleanHook.overlay().hasTexture("tsu_beam")) {
+                            auto renderBeam = [&](float angleDeg, std::vector<std::uint8_t>& outRgba) -> bool {
+                                pp::hud::HudFrameOutput bFrame{};
+                                pp::hud::HudSpriteCommand bSp{};
+                                bSp.id = "radar_disc_beam";
+                                bSp.textureStem = "tsu_beam";
+                                bSp.rect = {48.0f, 48.0f, 160.0f, 160.0f};
+                                bSp.blend = pp::hud::CrosshairBlendMode::Additive;
+                                bSp.rotationRad = angleDeg * 0.01745329251994329577f;
+                                bFrame.mergedSprites.push_back(bSp);
+                                const pp::hud::HudOverlayDrawList bDraw =
+                                    pp::hud::buildHudOverlayDrawList(bFrame, 256.0f, 256.0f);
+                                warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                                if (FAILED(cleanHook.overlay().draw(submitter, rtv.get(), 256.0f, 256.0f, bDraw))) {
+                                    return false;
+                                }
+                                warpContext->CopyResource(stageTex.get(), rtTex.get());
+                                D3D11_MAPPED_SUBRESOURCE mapped{};
+                                if (FAILED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                                    return false;
+                                }
+                                outRgba.resize(256u * 256u * 4u);
+                                for (std::uint32_t y = 0u; y < 256u; ++y) {
+                                    const auto* srcRow = static_cast<const std::uint8_t*>(mapped.pData) +
+                                                         static_cast<std::size_t>(y) * mapped.RowPitch;
+                                    std::memcpy(&outRgba[static_cast<std::size_t>(y) * 256u * 4u], srcRow, 256u * 4u);
+                                }
+                                warpContext->Unmap(stageTex.get(), 0u);
+                                return true;
+                            };
+                            std::vector<std::uint8_t> img0, img90;
+                            if (renderBeam(0.0f, img0) && renderBeam(90.0f, img90)) {
+                                std::size_t rotDiffPixels = 0u;
+                                for (std::size_t i = 0u; i < img0.size(); i += 4u) {
+                                    if (std::abs(static_cast<int>(img0[i + 0u]) - static_cast<int>(img90[i + 0u])) > 2 ||
+                                        std::abs(static_cast<int>(img0[i + 1u]) - static_cast<int>(img90[i + 1u])) > 2 ||
+                                        std::abs(static_cast<int>(img0[i + 2u]) - static_cast<int>(img90[i + 2u])) > 2) {
+                                        ++rotDiffPixels;
+                                    }
+                                }
+                                std::cout << "RADAR_ROTATION_PIXEL_CHECK diffPixels=" << rotDiffPixels << "\n";
+                                check(rotDiffPixels > 500u,
+                                      "tsu_beam rotates cleanly in WARP pixels between 0 deg and 90 deg");
+                            }
                         }
                     }
                 }
