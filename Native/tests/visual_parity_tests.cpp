@@ -5428,6 +5428,232 @@ object WeatherElementRain:WeatherElement
                       wRes.fxSubmitted == 1u && worldPixels >= 200u,
                   "multi-layer world (water + weather rain + blood FX) renders visible WARP pixels");
         }
+
+        // Real corpus 4 equipment viewmodels (v_call_box, v_dino_bait, v_stasis_mine, v_tsu)
+        // uprez resolution + offscreen D3D11 WARP pixel rendering test.
+        {
+            const std::array<const char*, 4> equipModels{
+                "v_call_box.SSM", "v_dino_bait.SSM", "v_stasis_mine.SSM", "v_tsu.SSM"};
+
+            auto writeMinimalPngHeader = [](const std::filesystem::path& path,
+                                            std::uint32_t w,
+                                            std::uint32_t h) {
+                std::error_code ec;
+                std::filesystem::create_directories(path.parent_path(), ec);
+                unsigned char hdr[24]{
+                    0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                    0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+                hdr[16] = static_cast<unsigned char>((w >> 24u) & 0xFFu);
+                hdr[17] = static_cast<unsigned char>((w >> 16u) & 0xFFu);
+                hdr[18] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+                hdr[19] = static_cast<unsigned char>(w & 0xFFu);
+                hdr[20] = static_cast<unsigned char>((h >> 24u) & 0xFFu);
+                hdr[21] = static_cast<unsigned char>((h >> 16u) & 0xFFu);
+                hdr[22] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+                hdr[23] = static_cast<unsigned char>(h & 0xFFu);
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            };
+
+            std::error_code tmpEc;
+            const std::filesystem::path tmpBase =
+                std::filesystem::temp_directory_path(tmpEc) / "pp_equip_vm_uprez_warp_test";
+            std::filesystem::remove_all(tmpBase, tmpEc);
+            const std::filesystem::path homeDir = tmpBase / "home";
+            const std::filesystem::path topazDir = tmpBase / "topaz";
+
+            struct LoadedEquip {
+                std::string name;
+                pp::Model model;
+            };
+            std::vector<LoadedEquip> loadedEquip;
+            loadedEquip.reserve(equipModels.size());
+
+            for (const char* eName : equipModels) {
+                std::filesystem::path ePath;
+                for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+                    if (!entry.is_regular_file()) continue;
+                    if (pp::visuals::detail::toLowerAscii(entry.path().filename().string()) ==
+                        pp::visuals::detail::toLowerAscii(eName)) {
+                        ePath = entry.path();
+                        break;
+                    }
+                }
+                check(!ePath.empty(), "found corpus equipment viewmodel SSM for WARP pixel test");
+                if (ePath.empty()) continue;
+
+                pp::Reader r(ePath);
+                LoadedEquip le{eName, pp::Model(r)};
+                check(!le.model.frames.empty() && !le.model.frames[0].empty() && !le.model.faces.empty(),
+                      "corpus equipment viewmodel SSM has vertices and faces");
+                if (le.model.frames.empty() || le.model.frames[0].empty() || le.model.faces.empty()) {
+                    continue;
+                }
+                for (const std::string& tex : le.model.textures) {
+                    const TextureVisualRoute tr = resolveTextureVisualRoute(tex);
+                    const bool validCat =
+                        tr.category == TextureVisualCategory::Equipment ||
+                        tr.category == TextureVisualCategory::TsuOverlay ||
+                        tr.category == TextureVisualCategory::EquipmentFx;
+                    if (!validCat) {
+                        std::fprintf(stderr, "  [diag] equip=%s tex=%s routed to %.*s\n",
+                                     eName, tex.c_str(),
+                                     static_cast<int>(textureVisualCategoryKey(tr.category).size()),
+                                     textureVisualCategoryKey(tr.category).data());
+                    }
+                    check(validCat,
+                          "corpus equipment viewmodel embedded texture routes to Equipment/TsuOverlay/EquipmentFx");
+                    std::string clean = tex;
+                    if (clean.size() >= 5u &&
+                        pp::visuals::detail::toLowerAscii(clean.substr(0u, 5u)) == "file;") {
+                        clean = clean.substr(5u);
+                    }
+                    const std::string stem =
+                        pp::visuals::detail::stripExtensionLower(clean);
+                    const std::filesystem::path stxPath =
+                        homeDir / "Models" / "Equipment" / (stem + ".stx");
+                    std::filesystem::create_directories(stxPath.parent_path(), tmpEc);
+                    {
+                        std::ofstream stxOut(stxPath, std::ios::binary | std::ios::trunc);
+                        const char dummy[8]{'S', 'T', 'X', 0, 0, 0, 0, 0};
+                        stxOut.write(dummy, sizeof(dummy));
+                    }
+                    writeMinimalPngHeader(topazDir / (stem + ".png"), 1024u, 1024u);
+                }
+                loadedEquip.push_back(std::move(le));
+            }
+
+            UprezTextureIndex equipUprez{};
+            equipUprez.buildFromDirectories(homeDir, topazDir);
+            for (const LoadedEquip& le : loadedEquip) {
+                for (const std::string& tex : le.model.textures) {
+                    const TextureVisualRoute tr = resolveTextureVisualRoute(tex);
+                    const UprezTextureEntry* resolved =
+                        (tr.category == TextureVisualCategory::Equipment)
+                            ? equipUprez.resolveWeaponOrViewmodel(tex)
+                            : equipUprez.resolveWorldTexture(tex, tr.category);
+                    const bool ok =
+                        resolved != nullptr &&
+                        resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                        resolved->isUprez() &&
+                        resolved->dimensions.valid &&
+                        resolved->dimensions.width == 1024u &&
+                        resolved->dimensions.height == 1024u;
+                    if (!ok) {
+                        std::fprintf(stderr,
+                                     "  [diag] equip uprez failed model=%s tex=%s tier=%d valid=%d (%ux%u)\n",
+                                     le.name.c_str(), tex.c_str(),
+                                     resolved ? static_cast<int>(resolved->tier) : -1,
+                                     resolved ? static_cast<int>(resolved->dimensions.valid) : 0,
+                                     resolved ? resolved->dimensions.width : 0u,
+                                     resolved ? resolved->dimensions.height : 0u);
+                    }
+                    check(ok,
+                          "corpus equipment viewmodel texture resolves to full-res 1024x1024 Topaz PNG");
+                }
+            }
+            std::filesystem::remove_all(tmpBase, tmpEc);
+
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache eMaterials{};
+            LiveVisualsFrameOutput eFrame{};
+            eFrame.celestial.daylightFactor = 1.0f;
+            eFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+            eFrame.fog.fogStart = 50.0f;
+            eFrame.fog.fogEnd = 100.0f;
+            eFrame.fog.farClip = 200.0f;
+
+            for (const LoadedEquip& le : loadedEquip) {
+                pp::DrawBatch vmBatch{};
+                vmBatch.source = pp::BatchSourceKind::Custom;
+                vmBatch.world = pp::identityMatrix();
+                vmBatch.state.cull = pp::CullMode::None;
+                vmBatch.state.depth = pp::DepthMode::ReadWrite;
+                vmBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                vmBatch.fog.enabled = false;
+                vmBatch.texture.id = 1u;
+                vmBatch.texture.bound = true;
+                vmBatch.texture.name = le.name;
+
+                const auto& frame0 = le.model.frames[0];
+                vmBatch.vertices.reserve(le.model.faces.size() * 3u);
+                vmBatch.indices.reserve(le.model.faces.size() * 3u);
+                for (const auto& f : le.model.faces) {
+                    for (int c = 0; c < 3; ++c) {
+                        const std::size_t vi = static_cast<std::size_t>(f.idx[c]);
+                        if (vi >= frame0.size()) continue;
+                        const auto& pt = frame0[vi];
+                        vmBatch.indices.push_back(static_cast<std::uint32_t>(vmBatch.vertices.size()));
+                        vmBatch.vertices.push_back(pp::SceneVertex{
+                            {pt.x, pt.y, pt.z},
+                            f.uv[c * 2],
+                            f.uv[c * 2 + 1],
+                            {190u, 220u, 200u},
+                            255u});
+                    }
+                }
+                const ViewmodelBarrelOrientation bo =
+                    inferViewmodelBarrelOrientation({&vmBatch}, 0.58f);
+                check(bo.valid, "corpus equipment viewmodel barrel orientation valid");
+
+                ViewmodelCameraSpaceParams vmParams{};
+                vmParams.boundsCenter = bo.center;
+                vmParams.scale = bo.normScale;
+                vmParams.barrelAxis = bo.axis;
+                vmParams.barrelSign = bo.sign;
+                vmParams.barrelHalfLength = bo.barrelHalfLength;
+                vmParams.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                vmBatch.viewProjection = buildViewmodelCameraSpaceMvp(vmParams, {});
+
+                std::vector<LiveViewmodelBatchEntry> vmEntries(1u);
+                vmEntries[0].batch = &vmBatch;
+                vmEntries[0].textureSrv = whiteSrv.get();
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &eFrame;
+                pass.materials = &eMaterials;
+                pass.viewProjection = pp::identityMatrix();
+                pass.submitCloudPlane = false;
+                pass.viewmodelBatches = &vmEntries;
+                pass.viewmodelApplyTransform = false;
+                pass.viewmodelApplyFog = false;
+                pass.viewmodelDepthClearContext = context.get();
+
+                const LiveVisualsFramePassResult pr =
+                    submitLiveVisualsFrame(submitter, cTarget, pass);
+
+                std::size_t litPixels = 0u;
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) &&
+                    mapped.pData != nullptr) {
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (UINT y = 0u; y < kCH; ++y) {
+                        const auto* row = base + y * mapped.RowPitch;
+                        for (UINT x = 0u; x < kCW; ++x) {
+                            if (row[x * 4u + 0u] > 10u ||
+                                row[x * 4u + 1u] > 10u ||
+                                row[x * 4u + 2u] > 10u) {
+                                ++litPixels;
+                            }
+                        }
+                    }
+                    context->Unmap(sTex.get(), 0u);
+                }
+                if (!pr.succeeded() || pr.viewmodelBatchCount != 1u || litPixels < 100u) {
+                    std::fprintf(stderr,
+                                 "  [diag] equip WARP fail model=%s ok=%d vmCount=%zu pixels=%zu\n",
+                                 le.name.c_str(), static_cast<int>(pr.succeeded()),
+                                 pr.viewmodelBatchCount, litPixels);
+                }
+                check(pr.succeeded() && pr.viewmodelBatchCount == 1u && litPixels >= 100u,
+                      "corpus equipment viewmodel renders visible WARP pixels");
+            }
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
