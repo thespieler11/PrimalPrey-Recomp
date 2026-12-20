@@ -724,6 +724,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthFill.id = "hud_health_bar_fill";
     healthFill.textureStem = hudBarSpriteStem(HudBarState::Full, true);
     healthFill.rect = {margin + barH + 6.0f, healthY, barW * healthFrac, barH};
+    healthFill.uvOffsetU = 0.0f;
+    healthFill.uvWidth = healthFrac;
     healthFill.fillFraction = healthFrac;
     healthFill.tint = {220, 64, 64, 255};
     healthFill.layer = 3;
@@ -743,6 +745,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     staminaFill.textureStem = hudBarSpriteStem(
         staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
     staminaFill.rect = {margin + barH + 6.0f, staminaY, barW * staminaFrac, barH};
+    staminaFill.uvOffsetU = 0.0f;
+    staminaFill.uvWidth = staminaFrac;
     staminaFill.fillFraction = staminaFrac;
     staminaFill.tint = {96, 200, 255, 255};
     staminaFill.layer = 3;

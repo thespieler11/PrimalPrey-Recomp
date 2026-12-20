@@ -469,10 +469,14 @@ void testHudReticleCompassAndLayout() {
     for (const auto& sp : layout.sprites) {
         if (sp.id == "hud_health_bar_fill") {
             sawHealth = near(sp.fillFraction, 0.75f);
+            check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, sp.fillFraction),
+                  "hud_health_bar_fill crops uvWidth proportionally to fillFraction");
         }
         if (sp.id == "hud_stamina_bar_fill") {
             check(sp.textureStem == "hud_bar_full",
                   "hud_stamina_bar_fill uses hud_bar_full when stamina > 0");
+            check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, sp.fillFraction),
+                  "hud_stamina_bar_fill crops uvWidth proportionally to fillFraction");
         }
         if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
             sp.id == "hud_cover_scent") {
