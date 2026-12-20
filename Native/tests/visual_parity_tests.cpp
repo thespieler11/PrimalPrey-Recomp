@@ -3196,6 +3196,229 @@ object WeatherElementRain:WeatherElement
                         check(dayDirtLuma > nightDirtLuma + 50.0,
                               "submitLiveVisualsFrame fogged dirt ImpactParticle darkens at night");
                     }
+
+                    // 4) Horizontal blood ImpactDecal lifts +0.025m above an opaque y = 0
+                    //    ground plane so bullet/blood decals render red without z-fighting.
+                    {
+                        pp::CameraPose decPose{};
+                        decPose.eye = pp::Point{0.0f, 1.5f, -1.5f};
+                        decPose.lookDirection = pp::Point{0.0f, -1.0f, 1.0f};
+                        decPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams decPersp{};
+                        decPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        decPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        decPersp.nearPlane = 0.1f;
+                        decPersp.farPlane = 50.0f;
+                        const pp::CameraMatrices decCam = pp::buildCameraMatrices(decPose, decPersp);
+
+                        pp::DrawBatch groundBatch{};
+                        groundBatch.source = pp::BatchSourceKind::Custom;
+                        groundBatch.texture.bound = true;
+                        groundBatch.world = pp::identityMatrix();
+                        groundBatch.viewProjection = decCam.viewProjection;
+                        groundBatch.state.alpha = AlphaMode::Opaque;
+                        groundBatch.state.depth = DepthMode::ReadWrite;
+                        groundBatch.state.cull = CullMode::None;
+                        groundBatch.state.vertexColor = VertexColorMode::ModulateRgb;
+                        const std::array<std::uint8_t, 3> gr{40u, 50u, 40u};
+                        groundBatch.vertices = {
+                            pp::SceneVertex{{-4.0f, 0.0f, -4.0f}, 0.0f, 1.0f, gr, 255u},
+                            pp::SceneVertex{{ 4.0f, 0.0f, -4.0f}, 1.0f, 1.0f, gr, 255u},
+                            pp::SceneVertex{{ 4.0f, 0.0f,  4.0f}, 1.0f, 0.0f, gr, 255u},
+                            pp::SceneVertex{{-4.0f, 0.0f,  4.0f}, 0.0f, 0.0f, gr, 255u},
+                        };
+                        groundBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                        DrawQueueItem gItem{};
+                        gItem.materialStem = "bark";
+                        const std::vector<LiveSceneBatchEntry> gScene{
+                            LiveSceneBatchEntry{&groundBatch, whiteSrv.get(), gItem, false}};
+
+                        TransientVisualFx dec{};
+                        dec.kind = TransientFxKind::ImpactDecal;
+                        dec.assetStem = "blood";
+                        dec.position = {0.0f, 0.0f, 0.0f};
+                        dec.scale = 1.6f;
+                        dec.remainingLifeSec = 1.0f;
+                        dec.initialLifeSec = 1.0f;
+                        std::vector<TransientVisualFx> decList{dec};
+
+                        LiveVisualsFrameOutput df = snowFrame;
+                        df.submission.celestialDraws.clear();
+                        df.celestial.daylightFactor = 1.0f;
+                        df.submission.uniforms.weather.lightningFlash = 0.0f;
+                        df.weatherParticles.clear();
+                        df.viewmodel.opticsOverlay.reset();
+
+                        LiveVisualsFramePassInput di{};
+                        di.frame = &df;
+                        di.materials = &windPipe.session().rig.materials;
+                        di.viewProjection = decCam.viewProjection;
+                        di.cameraRight = {1.0f, 0.0f, 0.0f};
+                        di.cameraUp = {0.0f, 1.0f, 0.0f};
+                        di.sceneBatches = &gScene;
+                        di.transientFx = &decList;
+                        di.fxSrv = whiteSrv.get();
+                        di.fxSrvIsFallbackWhite = true;
+
+                        const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBg);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, di);
+                        check(pr.succeeded() && pr.sceneSubmitted == 1u && pr.fxSubmitted == 1u,
+                              "submitLiveVisualsFrame lifted blood ImpactDecal succeeded");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map blood ImpactDecal readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        double rSum = 0.0, gSum = 0.0, bSum = 0.0;
+                        std::size_t n = 0u;
+                        for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                rSum += static_cast<double>(row[x * 4u + 0u]);
+                                gSum += static_cast<double>(row[x * 4u + 1u]);
+                                bSum += static_cast<double>(row[x * 4u + 2u]);
+                                ++n;
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        const double rMean = rSum / static_cast<double>(n);
+                        const double gMean = gSum / static_cast<double>(n);
+                        const double bMean = bSum / static_cast<double>(n);
+                        check(rMean > gMean + 60.0 && rMean > bMean + 60.0,
+                              "submitLiveVisualsFrame lifted blood ImpactDecal renders red above opaque ground");
+                    }
+
+                    // 5) WaterSplash renders aqua fallback tint at midday and darkens at night.
+                    {
+                        pp::CameraPose spPose{};
+                        spPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                        spPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                        spPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams spPersp{};
+                        spPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        spPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        spPersp.nearPlane = 0.1f;
+                        spPersp.farPlane = 50.0f;
+                        const pp::CameraMatrices spCam = pp::buildCameraMatrices(spPose, spPersp);
+
+                        TransientVisualFx splash{};
+                        splash.kind = TransientFxKind::WaterSplash;
+                        splash.assetStem = "water";
+                        splash.position = {0.0f, 0.0f, 2.0f};
+                        splash.scale = 3.0f;
+                        splash.remainingLifeSec = 1.0f;
+                        splash.initialLifeSec = 1.0f;
+                        std::vector<TransientVisualFx> splashList{splash};
+
+                        auto measureSplash = [&](float daylight, double& outR, double& outB) {
+                            LiveVisualsFrameOutput sf = snowFrame;
+                            sf.submission.celestialDraws.clear();
+                            sf.celestial.daylightFactor = daylight;
+                            sf.submission.uniforms.weather.lightningFlash = 0.0f;
+                            sf.weatherParticles.clear();
+                            sf.viewmodel.opticsOverlay.reset();
+
+                            LiveVisualsFramePassInput si{};
+                            si.frame = &sf;
+                            si.materials = &windPipe.session().rig.materials;
+                            si.viewProjection = spCam.viewProjection;
+                            si.cameraRight = {1.0f, 0.0f, 0.0f};
+                            si.cameraUp = {0.0f, 1.0f, 0.0f};
+                            si.transientFx = &splashList;
+                            si.fxSrv = whiteSrv.get();
+                            si.fxSrvIsFallbackWhite = true;
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, si);
+                            check(pr.succeeded() && pr.fxSubmitted == 1u,
+                                  "submitLiveVisualsFrame WaterSplash TOD check succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map WaterSplash readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double rSum = 0.0, gSum = 0.0, bSum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    rSum += static_cast<double>(row[x * 4u + 0u]);
+                                    gSum += static_cast<double>(row[x * 4u + 1u]);
+                                    bSum += static_cast<double>(row[x * 4u + 2u]);
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outR = rSum / static_cast<double>(n);
+                            outB = bSum / static_cast<double>(n);
+                            return (rSum + gSum + bSum) / (3.0 * static_cast<double>(n));
+                        };
+                        double dayR = 0.0, dayB = 0.0, nightR = 0.0, nightB = 0.0;
+                        const double daySplashLuma = measureSplash(1.0f, dayR, dayB);
+                        const double nightSplashLuma = measureSplash(0.0f, nightR, nightB);
+                        check(dayB > dayR + 15.0 && daySplashLuma > nightSplashLuma + 50.0,
+                              "submitLiveVisualsFrame WaterSplash renders aqua fallback tint and darkens at night");
+                    }
+
+                    // 6) Binoculars and WeaponScope optics overlays submit and tint cleanly.
+                    {
+                        auto measureOpticCenter = [&](OpticsOverlayKind kind) {
+                            LiveVisualsFrameOutput of = snowFrame;
+                            of.submission.celestialDraws.clear();
+                            of.weatherParticles.clear();
+                            OpticsOverlayDrawDesc opt{};
+                            opt.active = true;
+                            opt.kind = kind;
+                            opt.opacity01 = 0.75f;
+                            of.viewmodel.opticsOverlay = opt;
+
+                            LiveVisualsFramePassInput oi{};
+                            oi.frame = &of;
+                            oi.materials = &windPipe.session().rig.materials;
+                            oi.viewProjection = pp::identityMatrix();
+                            oi.submitOpticsOverlay = true;
+                            oi.opticsOverlaySrv = whiteSrv.get();
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, oi);
+                            check(pr.succeeded() && pr.opticsOverlaySubmitted,
+                                  "submitLiveVisualsFrame submitted optics overlay pass");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map optics overlay readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double lumaSum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    lumaSum += (static_cast<double>(row[x * 4u + 0u]) +
+                                                static_cast<double>(row[x * 4u + 1u]) +
+                                                static_cast<double>(row[x * 4u + 2u])) / 3.0;
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            return lumaSum / static_cast<double>(n);
+                        };
+                        const double binocLuma = measureOpticCenter(OpticsOverlayKind::Binoculars);
+                        const double scopeLuma = measureOpticCenter(OpticsOverlayKind::WeaponScope);
+                        check(binocLuma > 100.0 && scopeLuma > 100.0,
+                              "submitLiveVisualsFrame Binoculars and WeaponScope overlays render bright pixels");
+                    }
                 }
             }
 
