@@ -21558,6 +21558,50 @@ void testLiveVisualsHookAndMotionsSynthetic() {
         }
         check(sawFlash, "Muzzle flash emitted when weapon fires upward");
         check(sawFootprintWithDist, "Footprint transient FX preserves actor yaw without distance rotation");
+
+        // Verify species-specific dinosaur footprints and scale propagation.
+        pp::FieldActorSyncState triActor{};
+        triActor.actorId = 700u;
+        triActor.speciesName = "Triceratops";
+        triActor.position = pp::Point{2.0f, 10.0f, 14.0f};
+        std::vector<pp::FieldActorSyncState> fpActors{triActor};
+        pp::FieldTickResult dinoFpTick{};
+        {
+            pp::FieldFootprintEvent utahFp{};
+            utahFp.position = pp::Point{1.0f, 10.0f, 12.0f};
+            utahFp.species = pp::DinosaurSpecies::Utahraptor;
+            utahFp.scale = 1.5f;
+            dinoFpTick.sim.footprints.push_back(utahFp);
+
+            pp::FieldFootprintEvent actorFallbackFp{};
+            actorFallbackFp.actorId = 700u;
+            actorFallbackFp.position = pp::Point{2.0f, 10.0f, 14.0f};
+            actorFallbackFp.species = pp::DinosaurSpecies::Unknown;
+            dinoFpTick.sim.footprints.push_back(actorFallbackFp);
+
+            pp::FieldFootprintEvent quetzFp{};
+            quetzFp.position = pp::Point{3.0f, 10.0f, 16.0f};
+            quetzFp.species = pp::DinosaurSpecies::Quetzalcoatlus;
+            dinoFpTick.sim.footprints.push_back(quetzFp);
+        }
+        (void)fxPipe.stepFrame(upIn, &dinoFpTick, &fpActors);
+        bool sawUtahFp = false;
+        bool sawTriFallbackFp = false;
+        bool sawQuetzFp = false;
+        for (const TransientVisualFx& fx : fxPipe.session().transientFx.active()) {
+            if (fx.kind == TransientFxKind::FootprintDecal) {
+                if (fx.assetStem == "footprint_utahraptor") {
+                    sawUtahFp = std::abs(fx.scale - 1.5f) < 1e-4f;
+                } else if (fx.assetStem == "footprint_triceratops") {
+                    sawTriFallbackFp = true;
+                } else if (fx.assetStem.find("quetz") != std::string::npos) {
+                    sawQuetzFp = true;
+                }
+            }
+        }
+        check(sawUtahFp, "Footprint FX routes Utahraptor species and preserves fp.scale");
+        check(sawTriFallbackFp, "Footprint FX falls back to tracked actorId species (Triceratops) when enum is Unknown");
+        check(!sawQuetzFp, "Footprint FX does not stamp a dry ground decal for flying Quetzalcoatlus");
     }
 
     stepper.shutdown();

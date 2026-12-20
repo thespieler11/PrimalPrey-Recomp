@@ -118,6 +118,22 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     return "v_rifle";
 }
 
+inline std::string_view footprintSpeciesName(DinosaurSpecies species) noexcept {
+    switch (species) {
+    case DinosaurSpecies::Gastonia:       return "gastonia";
+    case DinosaurSpecies::Utahraptor:     return "utahraptor";
+    case DinosaurSpecies::Styracosaurus:  return "styracosaurus";
+    case DinosaurSpecies::Iguanodon:      return "iguanodon";
+    case DinosaurSpecies::Troodon:        return "troodon";
+    case DinosaurSpecies::Triceratops:    return "triceratops";
+    case DinosaurSpecies::Quetzalcoatlus: return "quetzalcoatlus";
+    case DinosaurSpecies::Lambeosaurus:   return "lambeosaurus";
+    case DinosaurSpecies::TRex:           return "t_rex";
+    case DinosaurSpecies::Unknown:        break;
+    }
+    return {};
+}
+
 inline std::string resolveDinoModelStem(std::string_view speciesName) {
     const std::string low = detail::toLowerAscii(speciesName);
     const std::string key = stripSeparatorsLower(low);
@@ -538,10 +554,23 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
         DinoTriggeredEvent stepEv{};
         stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
-        stepEv.scalePct = 100.0f * config_.dustImpactScale;
+        const float rawScale =
+            (std::isfinite(fp.scale) && fp.scale > 0.0f) ? fp.scale : 1.0f;
+        stepEv.scalePct = rawScale * 100.0f * config_.dustImpactScale;
+        std::string_view speciesKey = "t_rex";
+        if (fp.isHunter) {
+            speciesKey = "hunter";
+        } else if (const std::string_view fromEnum = footprintSpeciesName(fp.species);
+                   !fromEnum.empty()) {
+            speciesKey = fromEnum;
+        } else if (fp.actorId != kInvalidActorId) {
+            if (const auto it = dinoAnims_.find(fp.actorId);
+                it != dinoAnims_.end() && !it->second.speciesKey.empty()) {
+                speciesKey = it->second.speciesKey;
+            }
+        }
         if (sess.transientFx.spawnFootprint(
-                stepEv, fp.isHunter ? "hunter" : "t_rex", pos,
-                fp.yawRad, inWater, 0.0f)) {
+                stepEv, speciesKey, pos, fp.yawRad, inWater, 0.0f)) {
             ++spawned;
         }
     }
