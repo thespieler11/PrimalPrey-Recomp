@@ -284,7 +284,8 @@ public:
             }
         }
 
-        // Also catch direct LiveMenuIntegration::beginHuntLoad() / cancel calls from outside the queue.
+        // Also catch direct LiveMenuIntegration::beginHuntLoad() / cancel / startFieldRuntimeHunt()
+        // calls from outside the input queue.
         if (!huntLaunchRequested_ &&
             prevScreen != ScreenId::Loading &&
             integration_.currentScreen() == ScreenId::Loading) {
@@ -294,6 +295,10 @@ public:
                    integration_.currentScreen() != ScreenId::Loading &&
                    integration_.currentScreen() != ScreenId::InHunt) {
             clearPendingLaunchRequest();
+        }
+        if (prevScreen != ScreenId::InHunt &&
+            integration_.currentScreen() == ScreenId::InHunt) {
+            activeHuntCompleted_ = false;
         }
 
         // Honor host-driven pause/resume transitions (e.g. stepper.setPaused(true/false))
