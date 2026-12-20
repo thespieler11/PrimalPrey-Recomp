@@ -12607,6 +12607,52 @@ void testHudD3D11OverlayWarp() {
             check(barChanged > 100u,
                   "Authentic hud_bar_solid_full sprite changed pixels over 640x480 background");
 
+            // Authentic hud_bar_solid_empty (callbox/vitals backing frame), crosshair_red,
+            // and hud_icon_bullet pixel checks via ProductionD3D11Submitter.
+            auto verifySpritePixels = [&](std::string_view stem,
+                                          float x, float y, float w, float h,
+                                          pp::hud::HudOverlayCategory cat,
+                                          std::size_t minChanged) -> std::size_t {
+                pp::hud::HudOverlayDrawList dl{};
+                dl.viewportWidth = static_cast<float>(kW);
+                dl.viewportHeight = static_cast<float>(kH);
+                pp::hud::HudOverlayQuad q{};
+                q.x = x;
+                q.y = y;
+                q.width = w;
+                q.height = h;
+                q.ndcMinX = -1.0f + (x / static_cast<float>(kW)) * 2.0f;
+                q.ndcMaxX = -1.0f + ((x + w) / static_cast<float>(kW)) * 2.0f;
+                q.ndcMinY = 1.0f - ((y + h) / static_cast<float>(kH)) * 2.0f;
+                q.ndcMaxY = 1.0f - (y / static_cast<float>(kH)) * 2.0f;
+                q.layer = 3;
+                q.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                q.category = cat;
+                q.stem = std::string(stem);
+                q.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                q.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                dl.quads.push_back(q);
+                context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+                const HRESULT hr = overlay.draw(
+                    prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), dl);
+                const std::string acceptMsg =
+                    "ProductionD3D11Submitter accepted authentic " + std::string(stem) + " sprite quad";
+                check(SUCCEEDED(hr) && prodSubmitter.lastError().empty() &&
+                          overlay.lastTexturedQuadCount() == 1u,
+                      acceptMsg.c_str());
+                const std::size_t changed = countChangedPixels(kBgU8);
+                const std::string pixelMsg =
+                    "Authentic " + std::string(stem) + " sprite changed pixels over 640x480 background";
+                check(changed > minChanged, pixelMsg.c_str());
+                return changed;
+            };
+            const std::size_t barEmptyChanged = verifySpritePixels(
+                "hud_bar_solid_empty", 0.0f, 400.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::CallBox, 100u);
+            const std::size_t crosshairRedChanged = verifySpritePixels(
+                "crosshair_red", 256.0f, 176.0f, 128.0f, 128.0f, pp::hud::HudOverlayCategory::Reticle, 50u);
+            const std::size_t ammoIconChanged = verifySpritePixels(
+                "hud_icon_bullet", 590.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+
             // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
                       overlay.loadedTextureHeight("tsu") > 256u &&
@@ -12654,6 +12700,9 @@ void testHudD3D11OverlayWarp() {
                       << " radarChanged=" << rChanged
                       << " compassChanged=" << cChanged
                       << " barChanged=" << barChanged
+                      << " barEmptyChanged=" << barEmptyChanged
+                      << " crosshairRedChanged=" << crosshairRedChanged
+                      << " ammoIconChanged=" << ammoIconChanged
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
