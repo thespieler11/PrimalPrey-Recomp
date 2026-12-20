@@ -374,6 +374,11 @@ private:
                 // WM_SYSCHAR for our handled Alt+Enter toggle.
                 return MAKELRESULT(0, MNC_CLOSE);
             }
+            if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0u) == SC_KEYMENU && lParam == 0) {
+                // Prevent bare Alt / F10 from entering Windows' modal menu bar loop
+                // and stalling input/rendering; Alt+Space passes lParam != 0 through.
+                return 0;
+            }
             if (msg == WM_CLOSE) {
                 return 0;
             }
