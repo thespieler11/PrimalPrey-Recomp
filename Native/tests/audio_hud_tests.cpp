@@ -15065,6 +15065,99 @@ void testAudioHudGameLoopHook() {
                                               eqAmGapY1 > eqAmGapY0 && eqAmGapChanged == 0u,
                                           "Wide callbox keeps hud_ammo_text and hud_equip_0 readable with clean vertical pixel gaps");
                                 }
+
+                                // Verify lowresbinoc telemetry and hud_area_limits pixels at 640x480
+                                // clear hud_compass_strip above and hud_time below with zero overlap.
+                                {
+                                    pp::hud::HudSnapshot baSnap{};
+                                    baSnap.reticleMode = pp::hud::ReticleMode::Binoculars;
+                                    baSnap.binocTarget.active = true;
+                                    baSnap.binocTarget.targetName = "UTAHRAPTOR";
+                                    baSnap.binocTarget.distanceMeters = 42.0f;
+                                    baSnap.binocTarget.bearingDeg = 123.0f;
+                                    baSnap.binocTarget.zoomFactor = 4.0f;
+                                    baSnap.showHudTime = true;
+                                    baSnap.missionTimeSeconds = 125.0f;
+                                    baSnap.areaLimitations = {true, 80.0f, 50.0f, 90.0f};
+                                    const pp::hud::HudLayout baLay = pp::hud::computeHudLayout(cbCfg, baSnap);
+                                    pp::hud::HudFrameOutput baFrame{};
+                                    baFrame.baseLayout = baLay;
+                                    baFrame.mergedSprites = baLay.sprites;
+                                    baFrame.mergedTexts = baLay.texts;
+                                    const pp::hud::HudOverlayDrawList baDl =
+                                        pp::hud::buildHudOverlayDrawList(baFrame, 640.0f, 480.0f);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT baHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, baDl);
+                                    check(SUCCEEDED(baHr) && cleanHook.overlay().lastTextGlyphQuadCount() > 0u,
+                                          "lowresbinoc and hud_area_limits draw via ProductionD3D11Submitter at 640x480");
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    D3D11_MAPPED_SUBRESOURCE baMap{};
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &baMap))) {
+                                        const auto* base = static_cast<const std::uint8_t*>(baMap.pData);
+                                        auto countBox = [&](UINT x0, UINT y0, UINT x1, UINT y1) {
+                                            std::size_t n = 0u;
+                                            x0 = std::min<UINT>(x0, 640u);
+                                            x1 = std::min<UINT>(x1, 640u);
+                                            y0 = std::min<UINT>(y0, 480u);
+                                            y1 = std::min<UINT>(y1, 480u);
+                                            for (UINT y = y0; y < y1; ++y) {
+                                                const auto* row = base + static_cast<std::size_t>(y) * baMap.RowPitch;
+                                                for (UINT x = x0; x < x1; ++x) {
+                                                    const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                                    const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                                    const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                                    if (dr > 1 || dg > 1 || db > 1) {
+                                                        ++n;
+                                                    }
+                                                }
+                                            }
+                                            return n;
+                                        };
+                                        const pp::hud::HudRect bi = baLay.anchors.binocInfo;
+                                        pp::hud::HudRect compRect{};
+                                        for (const auto& sp : baLay.sprites) {
+                                            if (sp.id == "hud_compass_strip") compRect = sp.rect;
+                                        }
+                                        float areaX = 0.0f, areaY = 0.0f, areaW = 0.0f;
+                                        for (const auto& tx : baLay.texts) {
+                                            if (tx.id == "hud_area_limits") {
+                                                areaX = tx.x;
+                                                areaY = tx.y;
+                                                areaW = cbCfg.font.measureTextWidth(tx.text);
+                                            }
+                                        }
+                                        const UINT biX0 = static_cast<UINT>(std::max(0.0f, std::floor(bi.x)));
+                                        const UINT biX1 = static_cast<UINT>(std::min(640.0f, std::ceil(bi.right())));
+                                        const UINT biY0 = static_cast<UINT>(std::max(0.0f, std::floor(bi.y)));
+                                        const UINT biY1 = static_cast<UINT>(std::min(480.0f, std::ceil(bi.bottom())));
+                                        const std::size_t binocChanged = countBox(biX0, biY0, biX1, biY1);
+                                        const UINT compGapY0 = static_cast<UINT>(std::ceil(compRect.bottom())) + 1u;
+                                        const UINT compGapY1 = biY0;
+                                        const std::size_t compGapChanged = countBox(biX0, compGapY0, biX1, compGapY1);
+                                        const UINT aX0 = static_cast<UINT>(std::max(0.0f, std::floor(areaX)));
+                                        const UINT aX1 = static_cast<UINT>(std::min(640.0f, std::ceil(areaX + areaW)));
+                                        const UINT aY0 = static_cast<UINT>(std::max(0.0f, std::floor(areaY)));
+                                        const UINT aY1 = static_cast<UINT>(std::min(480.0f, std::ceil(areaY + cbCfg.font.glyphHeight)));
+                                        const std::size_t areaChanged = countBox(aX0, aY0, aX1, aY1);
+                                        const UINT timeGapY0 = static_cast<UINT>(std::ceil(baLay.anchors.hudTime.bottom())) + 1u;
+                                        const UINT timeGapY1 = aY0;
+                                        const std::size_t timeGapChanged = countBox(aX0, timeGapY0, aX1, timeGapY1);
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        std::cout << "BINOC_AREA_640_PIXEL_CHECK binocChanged=" << binocChanged
+                                                  << " compGapChanged=" << compGapChanged
+                                                  << " areaChanged=" << areaChanged
+                                                  << " timeGapChanged=" << timeGapChanged
+                                                  << " compGapY=" << compGapY0 << ".." << compGapY1
+                                                  << " timeGapY=" << timeGapY0 << ".." << timeGapY1 << "\n";
+                                        check(!baLay.anchors.binocHighRes &&
+                                                  binocChanged > 500u &&
+                                                  compGapY1 > compGapY0 && compGapChanged == 0u &&
+                                                  areaChanged > 200u &&
+                                                  timeGapY1 > timeGapY0 && timeGapChanged == 0u,
+                                              "lowresbinoc and hud_area_limits render cleanly with zero overlap at 640x480");
+                                    }
+                                }
                             }
                         }
                     }
