@@ -12636,6 +12636,42 @@ void testAudioHudGameLoopHook() {
     check(!resumedSnaps.empty() && !anyPausedAfterResume,
           "Resuming from pause unpauses active audio voices");
 
+    pp::GameLoopFrameContext summaryCtx = resumeCtx;
+    summaryCtx.phase = pp::GameLoopPhase::Summary;
+    summaryCtx.paused = false;
+    summaryCtx.simStepsThisFrame = 0u;
+    summaryCtx.simDtSeconds = 0.0;
+    const std::uint64_t framesBeforeSummary = hook.integration().stats().framesProcessed;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(summaryCtx); });
+    const auto summarySnaps = mixer.activeVoiceSnapshots();
+    bool summaryAllPaused = !summarySnaps.empty();
+    for (const auto& vs : summarySnaps) {
+        if (!vs.paused) {
+            summaryAllPaused = false;
+        }
+    }
+    std::vector<float> summaryMix(128u * 2u, 0.0f);
+    mixer.mixFloat(128u, summaryMix);
+    float summaryPeak = 0.0f;
+    for (float s : summaryMix) {
+        const float a = std::fabs(s);
+        if (a > summaryPeak) summaryPeak = a;
+    }
+    check(summaryAllPaused && summaryPeak == 0.0f &&
+              hook.integration().stats().framesProcessed == framesBeforeSummary,
+          "Summary phase pauses active audio voices and outputs silence without replaying cues");
+
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(resumeCtx); });
+    const auto postSummarySnaps = mixer.activeVoiceSnapshots();
+    bool anyPausedAfterSummaryResume = false;
+    for (const auto& vs : postSummarySnaps) {
+        if (vs.paused) {
+            anyPausedAfterSummaryResume = true;
+        }
+    }
+    check(!postSummarySnaps.empty() && !anyPausedAfterSummaryResume,
+          "Returning to Playing from Summary unpauses active audio voices");
+
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;
     pp::d3d11::ComRef<ID3D11Device> warpDevice;

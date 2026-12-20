@@ -137,10 +137,13 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         return;
     }
 
-    // Pause active audio voices while the game loop is paused, and resume them
-    // cleanly when unpaused so ambient/weather/SFX loops do not keep playing
-    // behind the pause menu.
-    if (ctx.paused) {
+    // Pause active audio voices while the game loop is paused or outside
+    // active play (Menu, Summary, Loading, Exiting), and resume them cleanly
+    // when returning to Playing so ambient/weather/SFX loops do not keep
+    // playing behind menus or post-hunt summary screens.
+    const bool nonPlayingPhase =
+        ctx.paused || (ctx.phase != pp::GameLoopPhase::Playing);
+    if (nonPlayingPhase) {
         if (!voicesPaused_) {
             integration_.backend().setAllVoicesPaused(true);
             voicesPaused_ = true;
@@ -182,9 +185,9 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     lastFrame_ = integration_.updateFromFieldTick(*ctx.lastTick, actors, inputs);
     hasLastFrame_ = true;
 
-    // If the very first frame ran while paused to seed the HUD snapshot, pause
-    // any ambient/weather/field voices that updateFromFieldTick just started.
-    if (ctx.paused) {
+    // If the very first frame ran while paused or outside active play to seed
+    // the HUD snapshot, pause any ambient/weather/field voices just started.
+    if (nonPlayingPhase) {
         integration_.backend().setAllVoicesPaused(true);
         voicesPaused_ = true;
     }
