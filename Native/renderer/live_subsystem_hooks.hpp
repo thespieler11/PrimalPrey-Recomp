@@ -501,6 +501,7 @@ public:
                 if (SUCCEEDED(menuOverlay_.initialize(dev))) {
                     menuOverlay_.setSkipUntexturedTextQuads(false);
                     menuOverlay_.setRenderTextGlyphs(true);
+                    menuOverlay_.setTextBackdrop(false);
                     menuOverlayInitialized_ = true;
                 }
             }

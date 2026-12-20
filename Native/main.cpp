@@ -36,6 +36,7 @@
 #include "renderer/texture_upload.hpp"
 #include "renderer/walk_device.hpp"
 #include "renderer/walk_runtime.hpp"
+#include "visuals/d3d11_visuals_adapter.hpp"
 #include <unordered_map>
 #endif
 
@@ -683,6 +684,7 @@ struct LiveGameApp {
     Point weaponBoundsSize{};
     float weaponNormScale = 1.0f;
     int weaponBarrelAxis = 2; // 0=X, 1=Y, 2=Z
+    int weaponBarrelSign = 1;
     std::string weaponModelName;
     std::string activeWeaponId;
     std::vector<std::string> equippedWeaponIds;
@@ -1222,6 +1224,7 @@ struct LiveGameApp {
         weaponBoundsCenter = Point{};
         weaponNormScale = 1.0f;
         weaponBarrelAxis = 2;
+        weaponBarrelSign = 1;
         weaponModelName.clear();
         activeWeaponId = toLowerAscii(std::string(weaponId));
         if (modelCorpus.entries.empty()) {
@@ -1293,24 +1296,39 @@ struct LiveGameApp {
             weaponViewmodelScene = PlacedModelScene{};
             return;
         }
-        weaponBoundsCenter = Point{
-            (minP.x + maxP.x) * 0.5f,
-            (minP.y + maxP.y) * 0.5f,
-            (minP.z + maxP.z) * 0.5f,
-        };
         const float sx = maxP.x - minP.x;
         const float sy = maxP.y - minP.y;
         const float sz = maxP.z - minP.z;
-        weaponBoundsSize = Point{sx, sy, sz};
-        const float maxDim = std::max({sx, sy, sz});
-        weaponNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.62f / maxDim) : 1.0f;
-        if (sx >= sz && sx >= sy) {
-            weaponBarrelAxis = 0;
-        } else if (sy >= sz && sy >= sx) {
-            weaponBarrelAxis = 1;
-        } else {
-            weaponBarrelAxis = 2;
+        std::vector<const DrawBatch*> vmBatchPtrs;
+        vmBatchPtrs.reserve(weaponViewmodelScene.batches.size());
+        for (const PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
+            vmBatchPtrs.push_back(&pmb.batch);
         }
+        const pp::visuals::d3d11_adapter::ViewmodelBarrelOrientation barrel =
+            pp::visuals::d3d11_adapter::inferViewmodelBarrelOrientation(vmBatchPtrs, 0.58f);
+        if (barrel.valid) {
+            weaponBoundsCenter = barrel.center;
+            weaponNormScale = barrel.normScale;
+            weaponBarrelAxis = barrel.axis;
+            weaponBarrelSign = barrel.sign;
+        } else {
+            weaponBoundsCenter = Point{
+                (minP.x + maxP.x) * 0.5f,
+                (minP.y + maxP.y) * 0.5f,
+                (minP.z + maxP.z) * 0.5f,
+            };
+            const float maxDim = std::max({sx, sy, sz});
+            weaponNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.58f / maxDim) : 1.0f;
+            if (sx >= sz && sx >= sy) {
+                weaponBarrelAxis = 0;
+            } else if (sy >= sz && sy >= sx) {
+                weaponBarrelAxis = 1;
+            } else {
+                weaponBarrelAxis = 2;
+            }
+            weaponBarrelSign = 1;
+        }
+        weaponBoundsSize = Point{sx, sy, sz};
     }
 
     void uploadWeaponViewmodelTextures() {
@@ -2043,87 +2061,35 @@ struct LiveGameApp {
                 }
 
                 // First-person 3D weapon viewmodel pass (depth cleared, fog disabled).
+                // Uses W4's buildViewmodelCameraSpaceMvp so barrel axis+sign map cleanly
+                // to +Z forward with buttstock anchored at the bottom-right shoulder/hip
+                // and live recoil/reload/sway animation applied.
                 if (has3dWeapon && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
                     context->ClearDepthStencilView(swapChain.dsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
                     const bool aiming =
                         visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
-                    float swayX = 0.0f;
-                    float swayY = 0.0f;
-                    float recoilZ = 0.0f;
-                    if (visualsHook.hasBinding()) {
-                        const auto& vm = visualsHook.lastBinding().viewmodelTransform;
-                        swayX = std::clamp(vm.offsetLocal[0] * 0.15f, -0.04f, 0.04f);
-                        swayY = std::clamp(vm.offsetLocal[1] * 0.15f, -0.04f, 0.04f);
-                        recoilZ = std::clamp(vm.offsetLocal[2] * 0.15f, -0.06f, 0.06f);
-                    }
-                    const float tx = (aiming ? 0.0f : 0.24f) + swayX;
-                    const float ty = (aiming ? -0.09f : -0.17f) + swayY;
-                    const float tz = (aiming ? 0.62f : 0.72f) + recoilZ;
-                    const float s = weaponNormScale;
-                    const Point c = weaponBoundsCenter;
-
-                    // Orient longest weapon axis forward along +Z in camera space.
-                    // In Primal Prey SSMs remapped via ZUpToYUpRemap120NegYZX, stock is at
-                    // -X and muzzle is at +X (weaponBarrelAxis == 0).
-                    Matrix orient = identityMatrix();
-                    if (weaponBarrelAxis == 0) {
-                        // Local +X -> +Z, local +Z -> -X
-                        orient[0][0] = 0.0f;  orient[0][2] = s;
-                        orient[1][1] = s;
-                        orient[2][0] = -s;    orient[2][2] = 0.0f;
-                    } else if (weaponBarrelAxis == 1) {
-                        // Local +Y -> +Z, local +Z -> -Y
-                        orient[0][0] = s;
-                        orient[1][1] = 0.0f;  orient[1][2] = s;
-                        orient[2][1] = -s;    orient[2][2] = 0.0f;
-                    } else {
-                        orient[0][0] = s;
-                        orient[1][1] = s;
-                        orient[2][2] = s;
-                    }
-
-                    // Slight inward yaw and upward pitch during hipfire so the weapon
-                    // presents a natural FPS profile pointing downrange toward the crosshair.
-                    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-                    const float pitchRad = (aiming ? 0.0f : 2.0f) * kDegToRad;
-                    const float yawRad = (aiming ? 0.0f : -10.0f) * kDegToRad;
-                    const float cp = std::cos(pitchRad);
-                    const float sp = std::sin(pitchRad);
-                    const float cy = std::cos(yawRad);
-                    const float sy = std::sin(yawRad);
-                    Matrix rotPitch = identityMatrix();
-                    rotPitch[1][1] = cp;   rotPitch[1][2] = sp;
-                    rotPitch[2][1] = -sp;  rotPitch[2][2] = cp;
-                    Matrix rotYaw = identityMatrix();
-                    rotYaw[0][0] = cy;     rotYaw[0][2] = -sy;
-                    rotYaw[2][0] = sy;     rotYaw[2][2] = cy;
-
-                    Matrix shift = identityMatrix();
-                    shift[3][0] = -c.x;
-                    shift[3][1] = -c.y;
-                    shift[3][2] = -c.z;
-                    Matrix place = identityMatrix();
-                    place[3][0] = tx;
-                    place[3][1] = ty;
-                    place[3][2] = tz;
-                    const Matrix oriented = multiplyMatrices(
-                        multiplyMatrices(orient, rotPitch), rotYaw);
-                    const Matrix modelMat = multiplyMatrices(
-                        multiplyMatrices(shift, oriented), place);
-
-                    CameraPose vmPose{};
-                    vmPose.eye = Point{0.0f, 0.0f, 0.0f};
-                    vmPose.lookDirection = Point{0.0f, 0.0f, 1.0f};
-                    vmPose.up = Point{0.0f, 1.0f, 0.0f};
-                    PerspectiveParams vmPersp{};
-                    vmPersp.verticalFovRadians = 50.0f * (3.14159265f / 180.0f);
-                    vmPersp.aspectRatio =
+                    const pp::visuals::LiveViewmodelTransform vmTransform =
+                        visualsHook.hasBinding()
+                            ? visualsHook.lastBinding().viewmodelTransform
+                            : pp::visuals::LiveViewmodelTransform{};
+                    pp::visuals::d3d11_adapter::ViewmodelCameraSpaceParams vmParams{};
+                    vmParams.boundsCenter = weaponBoundsCenter;
+                    vmParams.scale = weaponNormScale;
+                    vmParams.barrelAxis = weaponBarrelAxis;
+                    vmParams.barrelSign = weaponBarrelSign;
+                    vmParams.aiming = aiming;
+                    vmParams.hipOffset = {0.19f, -0.17f, 0.52f};
+                    vmParams.adsOffset = {0.0f, -0.11f, 0.42f};
+                    vmParams.hipYawToeInRad = -0.045f;
+                    vmParams.animOffsetScale = 0.20f;
+                    vmParams.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
+                    vmParams.aspectRatio =
                         static_cast<float>(swapChain.width()) /
                         static_cast<float>(swapChain.height());
-                    vmPersp.nearPlane = 0.05f;
-                    vmPersp.farPlane = 10.0f;
-                    const CameraMatrices vmCam = buildCameraMatrices(vmPose, vmPersp);
-                    const Matrix vmMvp = multiplyMatrices(modelMat, vmCam.viewProjection);
+                    vmParams.nearPlane = 0.05f;
+                    vmParams.farPlane = 10.0f;
+                    const Matrix vmMvp =
+                        pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceMvp(vmParams, vmTransform);
 
                     d3d11::OffscreenPassTarget vmTarget = passTarget;
                     vmTarget.boundaryFog = nullptr;
@@ -2907,6 +2873,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                       << " weaponBatches=" << app.weaponViewmodelScene.batches.size()
                       << " weaponSrvs=" << app.loadedWeaponTextures
                       << " weaponBarrelAxis=" << app.weaponBarrelAxis
+                      << " weaponBarrelSign=" << app.weaponBarrelSign
                       << " weaponExtents=(" << app.weaponBoundsSize.x << ","
                       << app.weaponBoundsSize.y << "," << app.weaponBoundsSize.z << ")"
                       << " weaponNormScale=" << app.weaponNormScale
