@@ -1790,7 +1790,7 @@ public:
                 const bool hiBack = (hoveredBtnId == "back") || focusBack;
                 const bool hiLoadout = (hoveredBtnId == "loadout") || focusLoadout;
                 const bool hiHunt = (hoveredBtnId == "hunt_now") || focusHunt ||
-                                    (!hiBack && !hiLoadout && focused == -1);
+                                    (!hiBack && !hiLoadout);
                 drawBasicTextButton("BACK", 33.0f, 425.0f, hiBack);
                 drawBasicTextButton("LOADOUT", 119.0f, 425.0f, hiLoadout);
                 drawBasicTextButton("HUNT", 527.0f, 425.0f, hiHunt);

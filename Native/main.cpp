@@ -2756,10 +2756,39 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         else if (wParam == VK_ESCAPE) mev.cancel = true;
                         if (mev.moveUp || mev.moveDown || mev.moveLeft || mev.moveRight ||
                             mev.confirm || mev.cancel) {
-                            const auto res = menu->handleInput(
-                                mev,
-                                static_cast<float>(app->stepper.width()),
-                                static_cast<float>(app->stepper.height()));
+                            const float vw = static_cast<float>(app->stepper.width());
+                            const float vh = static_cast<float>(app->stepper.height());
+                            if (mev.confirm && menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
+                                const auto dl = menu->buildDrawList(vw, vh);
+                                std::string focusedBtn;
+                                for (const auto& p : dl.primitives) {
+                                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                                        p.focused && p.itemIndex >= 0 &&
+                                        pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
+                                        focusedBtn = p.itemId;
+                                        break;
+                                    }
+                                }
+                                pp::ui::LiveMenuStepResult res{};
+                                if (focusedBtn == "loadout") {
+                                    (void)menu->openLoadoutStore();
+                                    res.handled = true;
+                                    res.stateChanged = true;
+                                    res.activatedId = "loadout";
+                                } else if (focusedBtn == "back" || focusedBtn == "contracts") {
+                                    pp::ui::LiveMenuInputEvent cancel{};
+                                    cancel.cancel = true;
+                                    res = menu->handleInput(cancel, vw, vh);
+                                } else {
+                                    res.launchedHunt = menu->beginHuntLoad();
+                                    res.handled = res.launchedHunt;
+                                    res.stateChanged = res.launchedHunt;
+                                    res.activatedId = "hunt_now";
+                                }
+                                applyMenuStepResult(*app, *menu, res);
+                                return 0;
+                            }
+                            const auto res = menu->handleInput(mev, vw, vh);
                             applyMenuStepResult(*app, *menu, res);
                             return 0;
                         }
@@ -3137,6 +3166,36 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             }
             app.menusSavesHook.setLoadoutTab(0);
             require(menu->openHuntBriefing(), "openHuntBriefing failed");
+            // Verify HuntBriefing keyboard navigation reaches the 'loadout' action and opens LoadoutStore.
+            {
+                bool foundLoadoutAction = false;
+                for (int step = 0; step < 16; ++step) {
+                    const auto dl = menu->buildDrawList(
+                        static_cast<float>(cli.width), static_cast<float>(cli.height));
+                    for (const auto& p : dl.primitives) {
+                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                            p.focused && p.itemIndex >= 0 && p.itemId == "loadout") {
+                            foundLoadoutAction = true;
+                            break;
+                        }
+                    }
+                    if (foundLoadoutAction) {
+                        break;
+                    }
+                    pp::ui::LiveMenuInputEvent down{};
+                    down.moveDown = true;
+                    (void)menu->handleInput(
+                        down, static_cast<float>(cli.width), static_cast<float>(cli.height));
+                }
+                require(foundLoadoutAction, "HuntBriefing keyboard nav did not focus 'loadout'");
+                pp::ui::LiveMenuInputEvent confirm{};
+                confirm.confirm = true;
+                (void)menu->handleInput(
+                    confirm, static_cast<float>(cli.width), static_cast<float>(cli.height));
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "HuntBriefing confirm on 'loadout' did not open LoadoutStore");
+                require(menu->openHuntBriefing(), "re-openHuntBriefing failed");
+            }
             require(menu->beginHuntLoad(), "beginHuntLoad failed");
             require(menu->finishHuntLoad(), "finishHuntLoad failed");
 
