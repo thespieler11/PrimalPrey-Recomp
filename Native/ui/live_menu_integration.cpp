@@ -1894,6 +1894,15 @@ void pushAuthTextButton(UiDrawList& dl,
     pushHitRegion(dl, rect640(t, x, y, w, h), itemId, itemIndex, enabled);
 }
 
+std::string_view compactBottomRailLabel(std::string_view actionId,
+                                        std::string_view fullLabel) noexcept {
+    if (actionId == "sort_slot") return "Slot";
+    if (actionId == "sort_weight") return "Weight";
+    if (actionId == "sort_species") return "Species";
+    if (actionId == "clear_filter") return "Clear";
+    return fullLabel;
+}
+
 void emitAuthBottomRail(UiDrawList& dl,
                         const ScreenTransform640& t,
                         const std::vector<ScreenAction>& actions,
@@ -1910,22 +1919,39 @@ void emitAuthBottomRail(UiDrawList& dl,
     const std::size_t n = actions.size();
     const float gap = (n > 6u) ? 4.0f : 8.0f;
     const float totalGap = gap * static_cast<float>(n > 1u ? n - 1u : 0u);
-    const float maxBtnW = (railWidth - totalGap) / static_cast<float>(n);
-    const float btnW = std::min(78.0f, std::max(44.0f, maxBtnW));
-    const float stepX = (n > 1u && btnW * static_cast<float>(n) + totalGap > railWidth)
-        ? (railWidth - btnW) / static_cast<float>(n - 1u)
-        : (btnW + gap);
+    const float availWidth = std::max(1.0f, railWidth - totalGap);
 
+    std::vector<std::string_view> labels;
+    std::vector<float> widths;
+    labels.reserve(n);
+    widths.reserve(n);
+    float totalDesired = 0.0f;
+    for (const auto& a : actions) {
+        const std::string_view label = compactBottomRailLabel(a.id, a.label);
+        labels.push_back(label);
+        const float desired =
+            std::max(54.0f, std::min(148.0f, static_cast<float>(label.size()) * 7.2f + 16.0f));
+        widths.push_back(desired);
+        totalDesired += desired;
+    }
+    if (totalDesired > availWidth && totalDesired > 0.0f) {
+        const float scale = availWidth / totalDesired;
+        for (float& w : widths) {
+            w = std::max(40.0f, w * scale);
+        }
+    }
+
+    float bx = railLeft;
     for (std::size_t i = 0; i < n; ++i) {
         const auto& a = actions[i];
         const int navIdx = startNavIdx + static_cast<int>(i);
         const bool focused = (selectedIndex == navIdx);
         const bool hovered = (hoveredIndex == navIdx);
-        const float bx = railLeft + static_cast<float>(i) * stepX;
-        pushAuthTextButton(dl, t, bx, y, btnW, h, a.label, a.id, navIdx, focused, hovered, a.enabled);
+        pushAuthTextButton(dl, t, bx, y, widths[i], h, labels[i], a.id, navIdx, focused, hovered, a.enabled);
         if (focused && !a.tooltip.empty()) {
             dl.activeTooltip = a.tooltip;
         }
+        bx += widths[i] + gap;
     }
 }
 
@@ -2438,7 +2464,8 @@ void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
         if (a.id == "cancel" || a.id == "back") {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, idx, focused, hovered, a.enabled);
         } else {
-            pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
+            const float btnW = std::max(78.0f, std::min(148.0f, static_cast<float>(a.label.size()) * 7.2f + 16.0f));
+            pushAuthTextButton(dl, t, 605.0f - btnW, 425.0f, btnW, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
         }
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
     }
