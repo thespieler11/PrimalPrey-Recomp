@@ -1123,7 +1123,7 @@ public:
             out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
             out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
             for (int r = 0; r < 9; ++r) {
-                out.push_back({48.0f, 178.0f + static_cast<float>(r) * 24.0f, 540.0f, 22.0f, "settings_row", r});
+                out.push_back({48.0f, 178.0f + static_cast<float>(r) * 24.0f, 540.0f, 24.0f, "settings_row", r});
             }
             return out;
         }
@@ -1155,7 +1155,7 @@ public:
                 out.push_back({151.0f, 154.0f, 20.0f, 20.0f, "episode", 2});
                 out.push_back({172.0f, 154.0f, 19.0f, 20.0f, "episode", 3});
                 for (int r = 0; r < 8; ++r) {
-                    out.push_back({39.0f, 180.0f + static_cast<float>(r) * 30.0f, 220.0f, 26.0f, "mission_row", r});
+                    out.push_back({39.0f, 180.0f + static_cast<float>(r) * 30.0f, 220.0f, 30.0f, "mission_row", r});
                 }
                 break;
             case pp::ui::ScreenId::LoadoutStore:
@@ -1164,14 +1164,14 @@ public:
                 out.push_back({38.0f, 154.0f, 66.0f, 20.0f, "tab_weapons", 0});
                 out.push_back({105.0f, 154.0f, 66.0f, 20.0f, "tab_equip", 1});
                 for (int r = 0; r < 10; ++r) {
-                    out.push_back({33.0f, 180.0f + static_cast<float>(r) * 24.0f, 210.0f, 22.0f, "equip_row", r});
+                    out.push_back({33.0f, 180.0f + static_cast<float>(r) * 24.0f, 210.0f, 24.0f, "equip_row", r});
                 }
                 break;
             case pp::ui::ScreenId::ProfileSelect:
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "ok", -1});
                 out.push_back({453.0f, 396.0f, 100.0f, 24.0f, "delete_hunter", -1});
                 for (int r = 0; r < 8; ++r) {
-                    out.push_back({33.0f, 180.0f + static_cast<float>(r) * 30.0f, 400.0f, 26.0f, "hunter_row", r});
+                    out.push_back({33.0f, 180.0f + static_cast<float>(r) * 30.0f, 400.0f, 30.0f, "hunter_row", r});
                 }
                 break;
             case pp::ui::ScreenId::HuntBriefing:
@@ -1186,7 +1186,7 @@ public:
             case pp::ui::ScreenId::Dinopedia:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
                 for (int r = 0; r < 10; ++r) {
-                    out.push_back({48.0f, 178.0f + static_cast<float>(r) * 22.0f, 220.0f, 20.0f, "dino_row", r});
+                    out.push_back({48.0f, 178.0f + static_cast<float>(r) * 22.0f, 220.0f, 22.0f, "dino_row", r});
                 }
                 break;
             case pp::ui::ScreenId::Credits:
@@ -1220,7 +1220,7 @@ public:
         const auto rects = buttonRectsForScreen(
             screen, pauseOpen, settingsOpen, confirmDeleteHunterOpen, quickExitDialogOpen);
         for (const auto& br : rects) {
-            if (vx >= br.x && vx <= br.x + br.w && vy >= br.y && vy <= br.y + br.h) {
+            if (vx >= br.x && vx <= br.x + br.w && vy >= br.y && vy < br.y + br.h) {
                 outId = br.itemId;
                 outIndex = br.itemIndex;
                 return true;

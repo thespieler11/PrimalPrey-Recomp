@@ -2852,6 +2852,9 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
             applyMenuStepResult(app, *menu, res);
             return true;
         }
+        if (app.menusSavesHook.isAuthenticUiReady()) {
+            return false;
+        }
         pp::ui::LiveMenuInputEvent mev{};
         mev.hasMousePos = true;
         mev.mouseClick = true;
@@ -3472,6 +3475,26 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             120.0f * 2.0f, 223.0f * 2.0f, 1280.0f, 960.0f, hitId, hitIdx) &&
                             hitId == "mission_row" && hitIdx == 1,
                         "screens.scr ContractSelect mission_row 1 1280x960 hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ContractSelect, false, false,
+                            120.0f * 2.0f, 208.0f * 2.0f, 1280.0f, 960.0f, hitId, hitIdx) &&
+                            hitId == "mission_row" && hitIdx == 0,
+                        "screens.scr ContractSelect mission_row gap must resolve to row 0");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ContractSelect, false, false,
+                            120.0f * 2.0f, 210.0f * 2.0f, 1280.0f, 960.0f, hitId, hitIdx) &&
+                            hitId == "mission_row" && hitIdx == 1,
+                        "screens.scr ContractSelect mission_row boundary y=210 must resolve to row 1");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::LoadoutStore, false, false,
+                            120.0f * 2.0f, 203.0f * 2.0f, 1280.0f, 960.0f, hitId, hitIdx) &&
+                            hitId == "equip_row" && hitIdx == 0,
+                        "screens.scr LoadoutStore equip_row gap must resolve to row 0");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::LoadoutStore, false, false,
+                            120.0f * 2.0f, 204.0f * 2.0f, 1280.0f, 960.0f, hitId, hitIdx) &&
+                            hitId == "equip_row" && hitIdx == 1,
+                        "screens.scr LoadoutStore equip_row boundary y=204 must resolve to row 1");
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::PostHuntSummary, false, false,
                             160.0f + 560.0f * 1.5f, 435.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
