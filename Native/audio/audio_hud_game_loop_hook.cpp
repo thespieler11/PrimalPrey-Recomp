@@ -22,6 +22,29 @@ AudioHudGameLoopHook::~AudioHudGameLoopHook() {
     onShutdown();
 }
 
+void AudioHudGameLoopHook::setUseWasapiIfAvailable(bool enable) noexcept {
+    config_.live.useWasapiIfAvailable = enable;
+    integration_.setUseWasapiIfAvailable(enable);
+}
+
+void AudioHudGameLoopHook::setSkipUntexturedTextQuads(bool skip) noexcept {
+    config_.skipUntexturedTextQuads = skip;
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    if (overlay_.isInitialized()) {
+        overlay_.setSkipUntexturedTextQuads(skip);
+    }
+#endif
+}
+
+void AudioHudGameLoopHook::setRenderTextGlyphs(bool enable) noexcept {
+    config_.renderTextGlyphs = enable;
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    if (overlay_.isInitialized()) {
+        overlay_.setRenderTextGlyphs(enable);
+    }
+#endif
+}
+
 void AudioHudGameLoopHook::setCorpusPaths(const std::filesystem::path& audioDir,
                                           const std::filesystem::path& scriptsDir,
                                           const std::filesystem::path& stxDir) {
@@ -97,6 +120,7 @@ bool AudioHudGameLoopHook::onInit(const pp::GameLoopFrameContext& ctx) {
         ensureOverlayInitialized(ctx.d3dDevice);
     }
 
+    initialized_ = true;
     // Never abort game-loop boot due to an absent audio endpoint or optional corpus dir.
     return true;
 }
@@ -110,6 +134,33 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
 
 void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     if (ctx.lastTick == nullptr) {
+        return;
+    }
+
+    // Pause active audio voices while the game loop is paused or outside
+    // active play (Menu, Summary, Loading, Exiting), and resume them cleanly
+    // when returning to Playing so ambient/weather/SFX loops do not keep
+    // playing behind menus or post-hunt summary screens.
+    const bool nonPlayingPhase =
+        ctx.paused || (ctx.phase != pp::GameLoopPhase::Playing);
+    if (nonPlayingPhase) {
+        if (!voicesPaused_) {
+            integration_.backend().setAllVoicesPaused(true);
+            voicesPaused_ = true;
+        }
+        if (hasLastFrame_) {
+            return;
+        }
+    } else if (voicesPaused_) {
+        integration_.backend().setAllVoicesPaused(false);
+        voicesPaused_ = false;
+    }
+
+    // Do not replay a stale FieldTickResult's one-shot audio cues, damage hits,
+    // dry-fire clicks, or thunder triggers on sub-step frames where
+    // GameLoopStepper did not advance simulation (e.g. >60 FPS displays).
+    if (hasLastFrame_ &&
+        (ctx.simStepsThisFrame == 0u && !(ctx.simDtSeconds > 0.0))) {
         return;
     }
 
@@ -133,6 +184,13 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
 
     lastFrame_ = integration_.updateFromFieldTick(*ctx.lastTick, actors, inputs);
     hasLastFrame_ = true;
+
+    // If the very first frame ran while paused or outside active play to seed
+    // the HUD snapshot, pause any ambient/weather/field voices just started.
+    if (nonPlayingPhase) {
+        integration_.backend().setAllVoicesPaused(true);
+        voicesPaused_ = true;
+    }
 }
 
 void AudioHudGameLoopHook::onRenderOverlay(const pp::GameLoopFrameContext& ctx) {
@@ -181,7 +239,9 @@ void AudioHudGameLoopHook::onShutdown() {
     overlay_.shutdown();
 #endif
     integration_.shutdownOutput();
+    initialized_ = false;
     hasLastFrame_ = false;
+    voicesPaused_ = false;
 }
 
 } // namespace pp::audio

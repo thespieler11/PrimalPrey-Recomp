@@ -284,7 +284,8 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 });
             }
         }
-        if (wasAlive && current.vitals.health < previous_.vitals.health) {
+        if (!triggers.suppressHealthDropCues && wasAlive &&
+            current.vitals.health < previous_.vitals.health) {
             const bool lethal = !(current.vitals.health > 0.0f);
             events.push_back(HudAudioEvent{
                 AudioCueCategory::Unknown,

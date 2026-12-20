@@ -55,14 +55,23 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         return std::string(kWeaponCueRifleFire);
     }
     if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
-        outCategory = (group.find("Splash") != std::string_view::npos)
+        const bool isSplash = (group.find("Splash") != std::string_view::npos);
+        outCategory = isSplash
                           ? AudioCueCategory::FootstepWater
                           : AudioCueCategory::FootstepDirt;
-        return name.empty() ? std::string(kPlayerCueFootDirt) : std::string(name);
+        return name.empty()
+                   ? std::string(isSplash ? kPlayerCueFootWater : kPlayerCueFootDirt)
+                   : std::string(name);
     }
     if (!name.empty()) {
         outCategory = AudioCueCategory::DinoVocal;
         return std::string(name);
+    }
+    if (group.empty() && name.empty()) {
+        // Real FieldSession::step() emits wildlife calls with null soundGroup/soundName
+        // (Native/core/field_session.hpp:1500-1507, matching AudioCueRouter::submitCue).
+        outCategory = AudioCueCategory::DinoVocal;
+        return {};
     }
     outCategory = AudioCueCategory::Unknown;
     return {};
@@ -397,7 +406,66 @@ bool LiveAudioHudIntegration::loadCorpus(const std::filesystem::path& audioDir,
     return session_->loadCorpus(audioDir, scriptsDir, stxDir, errors);
 }
 
+void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
+    config_.useWasapiIfAvailable = enable;
+    const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
+    if (!isOwning) {
+        return;
+    }
+    if (!enable) {
+        if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+            activeBackend_->stop(ambientLoopVoice_);
+        }
+        ambientLoopVoice_ = kInvalidVoice;
+        ambientLoopGain_ = -1.0f;
+        stats_.ambientLoopActive = false;
+        if (ownedWasapi_) {
+            ownedWasapi_->shutdown();
+        }
+        if (!ownedSoftware_) {
+            ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+        }
+        activeBackend_ = ownedSoftware_.get();
+        if (backendProxy_) {
+            backendProxy_->setTarget(activeBackend_);
+        }
+        backendStatus_ = "software_mixer";
+        stats_.wasapiInitialized = false;
+        stats_.usingSoftwareFallback = false;
+    } else if (WasapiAudioBackend::isCompiledIn()) {
+        if (!ownedWasapi_) {
+            ownedWasapi_ = std::make_unique<WasapiAudioBackend>(config_.sampleRate);
+        }
+        if (!ownedWasapi_->isInitialized()) {
+            activeBackend_ = ownedWasapi_.get();
+            if (backendProxy_) {
+                backendProxy_->setTarget(activeBackend_);
+            }
+            backendStatus_ = "wasapi_pending_init";
+            stats_.wasapiInitialized = false;
+            stats_.usingSoftwareFallback = false;
+        }
+    }
+}
+
 bool LiveAudioHudIntegration::initializeOutput() {
+    const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
+    if (isOwning && !config_.useWasapiIfAvailable) {
+        if (ownedWasapi_) {
+            ownedWasapi_->shutdown();
+        }
+        if (!ownedSoftware_) {
+            ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+        }
+        activeBackend_ = ownedSoftware_.get();
+        if (backendProxy_) {
+            backendProxy_->setTarget(activeBackend_);
+        }
+        backendStatus_ = "software_mixer";
+        stats_.wasapiInitialized = false;
+        stats_.usingSoftwareFallback = false;
+        return false;
+    }
     if (!ownedWasapi_) {
         backendStatus_ = activeBackend_ ? backendStatus_ : "no_backend";
         stats_.wasapiInitialized = false;
@@ -438,6 +506,12 @@ bool LiveAudioHudIntegration::initializeOutput() {
 }
 
 void LiveAudioHudIntegration::shutdownOutput() noexcept {
+    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+        activeBackend_->stop(ambientLoopVoice_);
+    }
+    ambientLoopVoice_ = kInvalidVoice;
+    ambientLoopGain_ = -1.0f;
+    stats_.ambientLoopActive = false;
     if (ownedWasapi_) {
         ownedWasapi_->shutdown();
         stats_.wasapiInitialized = false;
@@ -448,7 +522,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     const std::vector<pp::FieldAudioCueEvent>& cues,
     const pp::FieldTickResult& tick,
     const ListenerState& listener,
-    std::size_t& outStoppedCount) {
+    std::size_t& outStoppedCount,
+    bool skipPlayerHurtCue,
+    bool skipPlayerDeathCue) {
     std::vector<CuePlayResult> results;
     outStoppedCount = 0u;
     if (cues.empty() || !activeBackend_) {
@@ -459,6 +535,12 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     results.reserve(cues.size());
 
     for (const pp::FieldAudioCueEvent& cue : cues) {
+        if (skipPlayerHurtCue && pp::isPlayerHurtSoundSlot(cue.soundGroup, cue.soundSlot)) {
+            continue;
+        }
+        if (skipPlayerDeathCue && pp::isPlayerDeathSoundSlot(cue.soundGroup, cue.soundSlot)) {
+            continue;
+        }
         AudioCueCategory category = AudioCueCategory::Unknown;
         const std::string cueId = mapFieldCueToCueId(cue, category);
 
@@ -467,6 +549,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                 outStoppedCount += activeBackend_->stopStem(cueId);
             }
             ++stats_.fieldAudioCuesStopped;
+            continue;
+        }
+        if (!sr.soundEnabled()) {
             continue;
         }
 
@@ -485,13 +570,29 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                               : Vec3{tick.walk.cameraPose.eye.x,
                                      tick.walk.cameraPose.eye.y,
                                      tick.walk.cameraPose.eye.z};
+        params = sr.buses().applyBusGain(AudioBus::Sfx, params);
 
         CuePlayResult played{};
         if (!cueId.empty()) {
             played = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, params);
+            if (played.handle == kInvalidVoice) {
+                // Direct WAV stem lookup for raw stems emitted by FieldSession::step()
+                // (e.g. "ws-railgun-loop", "ws-shrinkray-hum-loop", dino footstep/call stems)
+                // so looping/named cues play their exact stem and match stopStem(cueId).
+                if (const AudioClip* clip = sr.bank().findClip(cueId)) {
+                    played.stem = clip->stem;
+                    played.gains = computeSpatialGains(listener, params);
+                    activeBackend_->setListener(listener);
+                    played.handle = activeBackend_->play(*clip, params);
+                }
+            }
         }
         if (played.handle == kInvalidVoice && category != AudioCueCategory::Unknown) {
-            played = playCategoryAt(*activeBackend_, sr.bank(), category, 0u, listener, params);
+            const std::size_t variant =
+                (category == AudioCueCategory::DinoVocal)
+                    ? static_cast<std::size_t>(cue.animalIndex)
+                    : 0u;
+            played = playCategoryAt(*activeBackend_, sr.bank(), category, variant, listener, params);
         }
         if (played.handle != kInvalidVoice) {
             results.push_back(played);
@@ -521,17 +622,34 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     // Trigger SPlayer::vtable[37] hurt flash inside AudioHudSession when a new
-    // hurt event arrives from FieldRuntime.
-    const bool fieldHurtNow = tick.sim.hurtFlash.active || (tick.sim.playerDamageTaken > 0.0f);
-    if (fieldHurtNow && !prevHurtFlashActive_) {
-        session_->applyPlayerProjectileHit(
-            tick.sim.playerHealth,
+    // hurt event arrives from FieldRuntime (including consecutive hits while a
+    // previous hurt flash is still fading out).
+    const bool newDamageTaken = (tick.sim.playerDamageTaken > 0.0f);
+    const bool fieldHurtNow = tick.sim.hurtFlash.active || newDamageTaken;
+    bool skipHurtCueThisFrame = false;
+    bool skipDeathCueThisFrame = false;
+    if (newDamageTaken || (tick.sim.hurtFlash.active && !prevHurtFlashActive_)) {
+        const float postHealth =
+            std::isfinite(tick.sim.playerHealth) ? std::max(0.0f, tick.sim.playerHealth) : 0.0f;
+        const float hitDamage = newDamageTaken ? tick.sim.playerDamageTaken : 10.0f;
+        // FieldSession reports post-damage playerHealth. Reconstruct pre-hit health so
+        // non-lethal hits where remaining health < damage (e.g. 15 HP -> 5 HP from 10 dmg)
+        // trigger hurt flash + pain rather than a false death state.
+        const float preHitHealth =
+            (newDamageTaken || postHealth > 0.0f) ? (postHealth + hitDamage) : 0.0f;
+        const auto hitRes = session_->applyPlayerProjectileHit(
+            preHitHealth,
             false,
-            tick.sim.playerDamageTaken > 0.0f ? tick.sim.playerDamageTaken : 10.0f,
+            hitDamage,
             0,
             true,
             0,
             0);
+        if (!hitRes.soundEvents.empty()) {
+            skipHurtCueThisFrame = !hitRes.damage.triggeredDeath;
+            skipDeathCueThisFrame = hitRes.damage.triggeredDeath;
+            triggers.suppressHealthDropCues = true;
+        }
     }
     prevHurtFlashActive_ = fieldHurtNow;
 
@@ -548,46 +666,100 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         activeBackend_);
 
     out.fieldSoundEvents = dispatchFieldAudioCues(
-        tick.sim.audioCues, tick, out.listener, out.stoppedLoopCount);
+        tick.sim.audioCues,
+        tick,
+        out.listener,
+        out.stoppedLoopCount,
+        skipHurtCueThisFrame,
+        skipDeathCueThisFrame);
 
-    // Sync ambient loop toggle and drive weather loop / thunder from frame inputs.
+    // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();
     if (sr.ambientSoundsEnabled() != config_.enableAmbientLoop) {
         sr.setAmbientSoundsEnabled(config_.enableAmbientLoop);
     }
     if (activeBackend_) {
+        const float rawBus = sr.buses().effectiveGain(AudioBus::Ambient);
+        const float safeBus = (std::isfinite(rawBus) && rawBus > 0.0f) ? rawBus : 0.0f;
+        const float areaScale = sr.areaLimitations().valid
+            ? (std::isfinite(sr.areaLimitations().soundPct)
+                   ? std::clamp(sr.areaLimitations().soundPct / 100.0f, 0.0f, 1.0f)
+                   : 0.0f)
+            : 1.0f;
+        const float ambientGain = 0.35f * std::clamp(areaScale * safeBus, 0.0f, 1.0f);
+        const bool wantAmbientBed = config_.enableAmbientLoop &&
+                                    sr.soundEnabled() &&
+                                    sr.emitters().empty() &&
+                                    ambientGain > 0.0f;
+        if (!wantAmbientBed) {
+            if (ambientLoopVoice_ != kInvalidVoice) {
+                activeBackend_->stop(ambientLoopVoice_);
+                ambientLoopVoice_ = kInvalidVoice;
+                ambientLoopGain_ = -1.0f;
+            }
+        } else if (ambientLoopVoice_ == kInvalidVoice ||
+                   !activeBackend_->isPlaying(ambientLoopVoice_)) {
+            SpatialSoundParams ambParams{};
+            ambParams.positional = false;
+            ambParams.loop = true;
+            ambParams.baseGain = ambientGain;
+            ambParams.position = out.listener.position;
+            CuePlayResult ambRes = playCueAt(
+                *activeBackend_, sr.bank(), sr.cues(), kAmbientCueWildlifeLoop,
+                out.listener, ambParams);
+            if (ambRes.handle != kInvalidVoice) {
+                ambientLoopVoice_ = ambRes.handle;
+                ambientLoopGain_ = ambientGain;
+            } else {
+                ambientLoopVoice_ = kInvalidVoice;
+                ambientLoopGain_ = -1.0f;
+            }
+        } else if (std::fabs(ambientGain - ambientLoopGain_) > 0.001f) {
+            activeBackend_->setVoiceGain(ambientLoopVoice_, ambientGain);
+            ambientLoopGain_ = ambientGain;
+        }
+        out.ambientLoopActive =
+            (ambientLoopVoice_ != kInvalidVoice && activeBackend_->isPlaying(ambientLoopVoice_));
+        stats_.ambientLoopActive = out.ambientLoopActive;
+
         WeatherAudioController& weather = sr.weather();
-        if (!config_.enableWeatherAudio || !config_.enableAmbientLoop) {
+        if (!config_.enableWeatherAudio || !config_.enableAmbientLoop || !sr.soundEnabled()) {
             if (weather.loopVoice() != kInvalidVoice) {
-                weather.stopLoop(*activeBackend_);
+                sr.stopWeather();
             }
         } else {
             const float intensity = std::isfinite(inputs.weatherIntensity)
                                         ? std::max(0.0f, inputs.weatherIntensity)
                                         : 0.0f;
+            const WeatherElementAudio* weatherElem =
+                !inputs.weatherElement.empty()
+                    ? weather.config().findElement(inputs.weatherElement)
+                    : nullptr;
+            // LiveAudioHudFrameInputs::weatherIntensity accepts either normalized [0, 1]
+            // or a raw element count (> 1). Scale normalized values against maxElements so
+            // e.g. weatherIntensity = 0.6f produces 60% intensity instead of 0.6 drops.
+            const float elementCount =
+                (weatherElem != nullptr && weatherElem->maxElements > 1 &&
+                 intensity > 0.0f && intensity <= 1.0f)
+                    ? intensity * static_cast<float>(weatherElem->maxElements)
+                    : intensity;
             if (!inputs.weatherElement.empty()) {
                 if (weather.activeElementName() != inputs.weatherElement ||
                     weather.loopVoice() == kInvalidVoice) {
-                    weather.setActiveElement(
-                        *activeBackend_,
-                        sr.bank(),
-                        inputs.weatherElement,
-                        intensity,
-                        1.0f);
+                    sr.setWeather(inputs.weatherElement, elementCount);
                 } else {
-                    weather.updateElementCount(intensity, activeBackend_, 1.0f);
+                    sr.updateWeatherIntensity(elementCount, activeBackend_);
                 }
             } else if (weather.loopVoice() != kInvalidVoice) {
-                weather.stopLoop(*activeBackend_);
+                sr.stopWeather();
             }
 
             if (inputs.thunderTrigger) {
-                const float precip = std::clamp(intensity, 0.0f, 1.0f);
-                const CuePlayResult thunder = weather.triggerThunder(
-                    *activeBackend_,
-                    sr.bank(),
-                    precip,
-                    out.listener);
+                const float precip =
+                    (intensity > 1.0f && weatherElem != nullptr && weatherElem->maxElements > 0)
+                        ? std::clamp(intensity / static_cast<float>(weatherElem->maxElements), 0.0f, 1.0f)
+                        : std::clamp(intensity, 0.0f, 1.0f);
+                const CuePlayResult thunder = sr.triggerThunder(precip);
                 if (thunder.handle != kInvalidVoice) {
                     out.thunderPlayed = true;
                     ++stats_.thunderEventsDispatched;
@@ -639,6 +811,11 @@ void LiveAudioHudIntegration::setViewportSize(float width, float height) noexcep
 }
 
 void LiveAudioHudIntegration::reset() {
+    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+        activeBackend_->stop(ambientLoopVoice_);
+    }
+    ambientLoopVoice_ = kInvalidVoice;
+    ambientLoopGain_ = -1.0f;
     if (session_) {
         session_->reset();
     }

@@ -1001,6 +1001,40 @@ void runCorpusTests(int argc, char** argv) {
         check(missing == 0 && fontOk,
               "all required HUD/reticle/radar/digit STX metadata loaded with valid dimensions");
 
+        // Verify HudRuntime::loadCatalog preserves readable text metrics instead
+        // of overwriting config().font with 64x64 hud_icon_0..9 digit sprite sizes.
+        {
+            pp::hud::HudRuntime corpusHud;
+            check(corpusHud.loadCatalog(texRoot, nullptr),
+                  "HudRuntime::loadCatalog succeeds on corpus STX directory");
+            check(near(corpusHud.config().font.glyphWidth, 10.0f) &&
+                      near(corpusHud.config().font.glyphHeight, 16.0f) &&
+                      near(corpusHud.config().font.advanceX, 9.0f),
+                  "HudRuntime::loadCatalog preserves readable text metrics after loading 64x64 digits");
+            pp::hud::HudSnapshot posSnap{};
+            posSnap.vitals.health = 100.0f;
+            posSnap.vitals.maxHealth = 100.0f;
+            posSnap.weapon.name = "rifle";
+            posSnap.weapon.ammoInMag = 8;
+            posSnap.weapon.ammoReserve = 24;
+            posSnap.showHudTime = true;
+            posSnap.missionTimeSeconds = 125.0f;
+            posSnap.areaLimitations.valid = true;
+            posSnap.areaLimitations.visionPct = 100.0f;
+            posSnap.areaLimitations.scentPct = 100.0f;
+            posSnap.areaLimitations.soundPct = 100.0f;
+            const auto posFrame = corpusHud.update(posSnap, 1.0 / 60.0);
+            for (const auto& t : posFrame.mergedTexts) {
+                if (t.id == "hud_ammo_text") {
+                    check(t.x > 800.0f && t.x < 1024.0f,
+                          "corpus hud_ammo_text remains right-aligned on-screen");
+                } else if (t.id == "hud_area_limits") {
+                    check(t.x > 0.0f && t.x < 600.0f,
+                          "corpus hud_area_limits remains centered on-screen");
+                }
+            }
+        }
+
         pp::hud::BitmapFontAtlas digitAtlas("digits");
         const std::size_t digitCount = digitAtlas.populateDigitsFromCatalog(catalog, 0.5f);
         check(digitCount == 10, "digit atlas populates all 10 hud_icon_0..9 glyphs from corpus");
@@ -11715,6 +11749,123 @@ void testLiveAudioHudIntegration() {
               "live bridge reset preserves software fallback state while clearing voices and frame stats");
     }
 
+    // Non-lethal damage edge:
+    //  1. Must not duplicate player_pain via HudAudioDispatcher::diff on the same tick.
+    //  2. When post-damage playerHealth < playerDamageTaken (e.g. 15 -> 5 from 10 dmg),
+    //     must stay alive and play pain + hurt flash instead of falsely triggering death.
+    {
+        pp::audio::SoftwareAudioMixer hurtMixer(44100u);
+        pp::audio::LiveAudioHudConfig hurtCfg{};
+        hurtCfg.useWasapiIfAvailable = false;
+        hurtCfg.enableAmbientLoop = false;
+        hurtCfg.enableWeatherAudio = false;
+        pp::audio::LiveAudioHudIntegration hurtBridge(hurtMixer, hurtCfg);
+        hurtBridge.session().sound().bank().addClip(
+            makeToneClip("player-pain01", 260.0f, pp::audio::AudioCueCategory::Unknown));
+        hurtBridge.session().sound().bank().addClip(
+            makeToneClip("player-death", 110.0f, pp::audio::AudioCueCategory::Unknown));
+        hurtBridge.session().sound().cues().bind(pp::audio::kPlayerCuePain, "player-pain01");
+        hurtBridge.session().sound().cues().bind(pp::audio::kPlayerCueDeath, "player-death");
+
+        pp::FieldTickResult tBase{};
+        tBase.walk.cameraPose.eye = {0.0f, 1.8f, 0.0f};
+        tBase.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        tBase.sim.playerHealth = 100.0f;
+        pp::audio::LiveAudioHudFrameInputs hIn{};
+        hIn.dtSec = 1.0 / 60.0;
+        (void)hurtBridge.updateFromFieldTick(tBase, {}, hIn);
+        hurtMixer.stopAll();
+
+        pp::FieldTickResult tHit1 = tBase;
+        tHit1.sim.playerHealth = 90.0f;
+        tHit1.sim.playerDamageTaken = 10.0f;
+        const auto rHit1 = hurtBridge.updateFromFieldTick(tHit1, {}, hIn);
+        check(rHit1.sessionStep.playerAlive &&
+                  rHit1.hurtFlashActive &&
+                  hurtMixer.activeStemCount("player-pain01") == 1u &&
+                  hurtMixer.activeStemCount("player-death") == 0u &&
+                  rHit1.sessionStep.soundEvents.empty(),
+              "non-lethal damage plays exactly one pain cue without HudAudioDispatcher duplication");
+
+        hurtMixer.stopAll();
+        pp::FieldTickResult tLow = tBase;
+        tLow.sim.playerHealth = 15.0f;
+        (void)hurtBridge.updateFromFieldTick(tLow, {}, hIn);
+        hurtMixer.stopAll();
+
+        pp::FieldTickResult tHit2 = tBase;
+        tHit2.sim.playerHealth = 5.0f;
+        tHit2.sim.playerDamageTaken = 10.0f;
+        const auto rHit2 = hurtBridge.updateFromFieldTick(tHit2, {}, hIn);
+        check(rHit2.sessionStep.playerAlive &&
+                  !hurtBridge.session().isPlayerDead() &&
+                  rHit2.hurtFlashActive &&
+                  hurtMixer.activeStemCount("player-pain01") == 1u &&
+                  hurtMixer.activeStemCount("player-death") == 0u,
+              "non-lethal hit with post-damage health < damage stays alive with pain and hurt flash");
+    }
+
+    // Default ambient wildlife bed: starts when enableAmbientLoop=true and no emitters
+    // are registered, honors Ambient bus gain and mute, and yields when emitters exist.
+    {
+        pp::audio::SoftwareAudioMixer ambMixer(44100u);
+        pp::audio::LiveAudioHudConfig ambCfg{};
+        ambCfg.useWasapiIfAvailable = false;
+        ambCfg.enableAmbientLoop = true;
+        ambCfg.enableWeatherAudio = false;
+        pp::audio::LiveAudioHudIntegration ambBridge(ambMixer, ambCfg);
+        ambBridge.session().sound().bank().addClip(
+            makeToneClip("wildlifeloop", 180.0f, pp::audio::AudioCueCategory::AmbientLoop));
+        ambBridge.session().sound().cues().bind(pp::audio::kAmbientCueWildlifeLoop, "wildlifeloop");
+
+        pp::FieldTickResult tAmb{};
+        tAmb.walk.cameraPose.eye = {0.0f, 1.8f, 0.0f};
+        tAmb.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        tAmb.sim.playerHealth = 100.0f;
+        pp::audio::LiveAudioHudFrameInputs ambIn{};
+        ambIn.dtSec = 1.0 / 60.0;
+
+        const auto rAmb1 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(rAmb1.ambientLoopActive &&
+                  ambBridge.stats().ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 1u,
+              "live bridge starts default wildlifeloop ambient bed when no emitters exist");
+
+        // Scale Ambient bus down and verify voice gain updates without duplicating voice.
+        ambBridge.session().sound().buses().setBusGain(pp::audio::AudioBus::Ambient, 0.5f);
+        const auto rAmb2 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(rAmb2.ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 1u,
+              "live bridge keeps single ambient bed voice when updating Ambient bus gain");
+
+        // Mute sound -> ambient bed stops immediately.
+        ambBridge.session().sound().setSoundEnabled(false);
+        const auto rAmb3 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(!rAmb3.ambientLoopActive &&
+                  !ambBridge.stats().ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 0u,
+              "live bridge stops default ambient bed when SoundRuntime sound is muted");
+
+        // Unmute -> restarts; adding a zone emitter yields the fallback ambient bed.
+        ambBridge.session().sound().setSoundEnabled(true);
+        const auto rAmb4 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(rAmb4.ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 1u,
+              "live bridge restarts default ambient bed when unmuted");
+
+        pp::audio::AmbientEmitter zoneEmitter{};
+        zoneEmitter.id = "zone_water";
+        zoneEmitter.cueOrStem = pp::audio::kAmbientCueWaterLoop;
+        zoneEmitter.params.positional = true;
+        zoneEmitter.params.loop = true;
+        zoneEmitter.params.maxDistance = 100.0f;
+        ambBridge.session().sound().addEmitter(zoneEmitter);
+        const auto rAmb5 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(!rAmb5.ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 0u,
+              "live bridge stops fallback ambient bed once zone emitters are registered");
+    }
+
     // Degenerate viewport fallback in buildHudOverlayDrawList.
     const auto safeList = pp::hud::buildHudOverlayDrawList(
         r1.sessionStep, 0.0f, -50.0f, true);
@@ -12220,12 +12371,16 @@ void testAudioHudGameLoopHook() {
     auto& sr = hook.integration().session().sound();
     sr.bank().addClip(makeConstClip("ws-rifle-fire", 22050, 256, 12000));
     sr.bank().addClip(makeConstClip("ws-rifle-load", 22050, 256, 8000));
+    sr.bank().addClip(makeConstClip("ws-railgun-loop", 22050, 256, 6000));
     sr.bank().addClip(makeConstClip("footstep_dirt_01", 22050, 256, 9000));
+    sr.bank().addClip(makeConstClip("footstep-water01", 22050, 256, 9500));
+    sr.bank().addClip(makeConstClip("player-pain01", 22050, 256, 10000));
     sr.bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 11000));
     sr.bank().addClip(makeConstClip("rain_loop", 22050, 256, 7000));
     sr.bank().addClip(makeConstClip("thunder_01", 22050, 256, 14000));
     sr.populateDefaultCues();
     bindWeaponSoundCues(sr.cues(), sr.bank());
+    bindPlayerSoundCues(sr.cues(), sr.bank());
 
     WeatherAudioConfig wcfg{};
     WeatherElementAudio rain{};
@@ -12255,8 +12410,20 @@ void testAudioHudGameLoopHook() {
     initCtx.viewportHeight = 768u;
     initCtx.phase = pp::GameLoopPhase::Playing;
 
+    check(!hook.isInitialized() && hook.framesStepped() == 0u,
+          "AudioHudGameLoopHook starts uninitialized with zero frames stepped");
+    hook.setUseWasapiIfAvailable(false);
+    hook.setSkipUntexturedTextQuads(true);
+    hook.setRenderTextGlyphs(true);
+    check(!hook.integration().config().useWasapiIfAvailable &&
+              hook.hookConfig().skipUntexturedTextQuads &&
+              hook.hookConfig().renderTextGlyphs,
+          "AudioHudGameLoopHook drop-in compatibility setters update hook and live config");
+
     check(registry.forEachWhileTrue([&](pp::IGameLoopHooks& h) { return h.onInit(initCtx); }),
           "AudioHudGameLoopHook::onInit succeeds through GameLoopHookRegistry");
+    check(hook.isInitialized(),
+          "AudioHudGameLoopHook::isInitialized is true after onInit");
     check(near(hook.integration().config().viewportWidth, 1024.0f) &&
               near(hook.integration().config().viewportHeight, 768.0f),
           "AudioHudGameLoopHook::onInit syncs viewport dimensions");
@@ -12308,6 +12475,35 @@ void testAudioHudGameLoopHook() {
     dinoCue.position = {12.0f, 1.7f, 25.0f};
     tick.sim.audioCues.push_back(dinoCue);
 
+    // Real FieldSession::step() emits wildlife calls with null soundGroup/soundName.
+    pp::FieldAudioCueEvent unnamedDinoCall{};
+    unnamedDinoCall.actorId = 42u;
+    unnamedDinoCall.animalIndex = 1u;
+    unnamedDinoCall.position = {-8.0f, 1.5f, 18.0f};
+    unnamedDinoCall.pitchScale = 1.05f;
+    tick.sim.audioCues.push_back(unnamedDinoCall);
+
+    // Real FieldSession::step() emits raw WAV stem names for weapon loops.
+    pp::FieldAudioCueEvent railLoopStart{};
+    railLoopStart.soundGroup = "WeaponSounds";
+    railLoopStart.soundName = "ws-railgun-loop";
+    railLoopStart.looping = true;
+    tick.sim.audioCues.push_back(railLoopStart);
+
+    // Unnamed dinosaur splash footstep should route to water, not dirt.
+    pp::FieldAudioCueEvent dinoSplash{};
+    dinoSplash.soundGroup = "DinoSplashSounds";
+    dinoSplash.position = {6.0f, 0.0f, 14.0f};
+    tick.sim.audioCues.push_back(dinoSplash);
+
+    // Player hurt cue emitted on the same tick as hurtFlash/playerDamageTaken
+    // must not double-play pain audio (applyPlayerProjectileHit already played it).
+    pp::FieldAudioCueEvent playerHurt{};
+    playerHurt.soundGroup = "PlayerSounds";
+    playerHurt.soundSlot = 11u; // PlayerSoundSlot::Pain1
+    tick.sim.playerDamageTaken = 100.0f;
+    tick.sim.audioCues.push_back(playerHurt);
+
     pp::GameLoopFrameContext stepCtx = initCtx;
     stepCtx.viewportWidth = 1280u;
     stepCtx.viewportHeight = 720u;
@@ -12315,13 +12511,22 @@ void testAudioHudGameLoopHook() {
     stepCtx.lastTick = &tick;
 
     registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(stepCtx); });
-    check(hook.hasLastFrameResult(),
-          "AudioHudGameLoopHook::onAfterStep produces a frame result");
+    check(hook.hasLastFrameResult() && hook.framesStepped() == 1u,
+          "AudioHudGameLoopHook::onAfterStep produces a frame result and increments framesStepped");
     const auto& frame = hook.lastFrameResult();
-    check(frame.fieldSoundEvents.size() == 4u,
-          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, and dino vocal cues");
+    check(frame.fieldSoundEvents.size() == 7u,
+          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, unnamed FieldSession dino call, raw weapon loop stem, and dino splash cues");
+    check(mixer.activeStemCount("player-pain01") == 1u,
+          "Player hurt cue emitted with hurtFlash/playerDamageTaken is not double-dispatched");
+    check(frame.fieldSoundEvents[5].stem == "ws-railgun-loop" &&
+              mixer.activeStemCount("ws-railgun-loop") == 1u,
+          "Raw weapon loop WAV stem plays directly instead of falling back to WeaponFire");
+    check(frame.fieldSoundEvents[6].stem == "footstep-water01",
+          "Unnamed DinoSplashSounds cue routes to water footstep stem instead of dirt");
     check(frame.weatherLoopActive,
           "AudioHudGameLoopHook starts default weather loop when frame weatherElement is empty");
+    check(near(sr.weather().effectiveLoopGain(), computeWeatherLoopGain(rain, 60.0f), 1e-3f),
+          "Normalized weatherIntensity (0.6) scales against maxElements (100) for audible weather loop gain");
     check(frame.thunderPlayed,
           "AudioHudGameLoopHook triggers thunder audio event");
 
@@ -12350,6 +12555,157 @@ void testAudioHudGameLoopHook() {
     check(frame.overlay.textQuadCount > 0u,
           "AudioHudGameLoopHook overlay includes HUD text quads");
 
+    // Verify matching stopLoop terminates the exact raw WAV stem voice,
+    // a consecutive hit while hurtFlash is still active triggers pain audio
+    // (still deduplicating the same-tick PlayerSounds slot 11 cue), and
+    // ambient bus volume scales live weather loop gain.
+    pp::FieldTickResult stopTick = tick;
+    stopTick.sim.audioCues.clear();
+    pp::FieldAudioCueEvent railLoopStop{};
+    railLoopStop.soundGroup = "WeaponSounds";
+    railLoopStop.soundName = "ws-railgun-loop";
+    railLoopStop.stopLoop = true;
+    stopTick.sim.audioCues.push_back(railLoopStop);
+    pp::FieldAudioCueEvent hurtCue2{};
+    hurtCue2.soundGroup = "PlayerSounds";
+    hurtCue2.soundSlot = 11u;
+    stopTick.sim.audioCues.push_back(hurtCue2);
+    stopTick.sim.hurtFlash.active = true;
+    stopTick.sim.playerDamageTaken = 20.0f;
+    stopTick.sim.playerHealth = 80.0f;
+    sr.buses().setBusGain(AudioBus::Ambient, 0.5f);
+    pp::GameLoopFrameContext stopCtx = stepCtx;
+    stopCtx.lastTick = &stopTick;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(stopCtx); });
+    check(hook.lastFrameResult().stoppedLoopCount == 1u &&
+              mixer.activeStemCount("ws-railgun-loop") == 0u,
+          "Raw weapon loop stopLoop stops the matching active stem voice");
+    check(mixer.activeStemCount("player-pain01") == 2u,
+          "Consecutive hit while hurtFlash is active triggers pain audio without duplicating same-tick PlayerSounds cue");
+    check(near(sr.weather().effectiveLoopGain(), computeWeatherLoopGain(rain, 60.0f) * 0.5f, 1e-3f),
+          "Live weather loop respects SoundRuntime ambient bus volume scale");
+
+    // Live FieldRuntime cues must respect AudioBus::Sfx scaling and soundEnabled=false.
+    sr.buses().setBusGain(AudioBus::Sfx, 0.5f);
+    pp::FieldTickResult sfxTick = tick;
+    sfxTick.sim.audioCues.clear();
+    pp::FieldAudioCueEvent scaledShot{};
+    scaledShot.soundGroup = "WeaponSounds";
+    scaledShot.soundName = "ws-rifle";
+    sfxTick.sim.audioCues.push_back(scaledShot);
+    pp::GameLoopFrameContext sfxCtx = stepCtx;
+    sfxCtx.lastTick = &sfxTick;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(sfxCtx); });
+    check(!hook.lastFrameResult().fieldSoundEvents.empty() &&
+              near(mixer.voiceGain(hook.lastFrameResult().fieldSoundEvents[0].handle), 0.5f, 1e-3f),
+          "Live FieldRuntime weapon cue respects SoundRuntime SFX bus gain scale");
+
+    sr.setSoundEnabled(false);
+    const std::size_t voicesBeforeMute = hook.lastFrameResult().fieldSoundEvents.size();
+    const bool weatherActiveBeforeMute = hook.lastFrameResult().weatherLoopActive;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(sfxCtx); });
+    check(voicesBeforeMute == 1u && hook.lastFrameResult().fieldSoundEvents.empty(),
+          "Live FieldRuntime cues are suppressed when SoundRuntime soundEnabled is false");
+    check(weatherActiveBeforeMute && !hook.lastFrameResult().weatherLoopActive,
+          "Live weather loop stops when SoundRuntime soundEnabled becomes false");
+    sr.setSoundEnabled(true);
+    sr.buses().setBusGain(AudioBus::Sfx, 1.0f);
+
+    // Step one active Playing frame after unmuting so looping weather + SFX voices
+    // are active before testing zero-step, pause, and resume behavior.
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(sfxCtx); });
+
+    // Sub-step (0 sim steps at >60 FPS) and paused frames must NOT replay the
+    // previous tick's one-shot weapon/footstep/hurt/thunder cues.
+    const std::uint64_t cuesBeforeIdle = hook.integration().stats().fieldAudioCuesDispatched;
+    const std::uint64_t framesBeforeIdle = hook.integration().stats().framesProcessed;
+    pp::GameLoopFrameContext substepIdleCtx = sfxCtx;
+    substepIdleCtx.simStepsThisFrame = 0u;
+    substepIdleCtx.simDtSeconds = 0.0;
+    substepIdleCtx.rawDtSeconds = 1.0 / 120.0;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(substepIdleCtx); });
+    check(hook.integration().stats().fieldAudioCuesDispatched == cuesBeforeIdle &&
+              hook.integration().stats().framesProcessed == framesBeforeIdle,
+          "Sub-step frame with zero sim steps does not replay stale FieldTick audio cues");
+
+    pp::GameLoopFrameContext pausedCtx = substepIdleCtx;
+    pausedCtx.phase = pp::GameLoopPhase::Paused;
+    pausedCtx.paused = true;
+    const std::size_t activeVoicesBeforePause = mixer.activeVoiceCount();
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(pausedCtx); });
+    const auto pausedSnaps = mixer.activeVoiceSnapshots();
+    bool allPaused = !pausedSnaps.empty();
+    for (const auto& vs : pausedSnaps) {
+        if (!vs.paused) {
+            allPaused = false;
+        }
+    }
+    std::vector<float> pausedMix(256u * 2u, 0.0f);
+    mixer.mixFloat(256u, pausedMix);
+    float pausedPeak = 0.0f;
+    for (float s : pausedMix) {
+        const float a = std::fabs(s);
+        if (a > pausedPeak) pausedPeak = a;
+    }
+    check(hook.integration().stats().fieldAudioCuesDispatched == cuesBeforeIdle &&
+              hook.integration().stats().framesProcessed == framesBeforeIdle &&
+              hook.hasLastFrameResult(),
+          "Paused frame does not replay stale FieldTick audio cues while keeping HUD frame state");
+    check(activeVoicesBeforePause > 0u && allPaused && pausedPeak == 0.0f,
+          "Paused frame pauses active audio voices and outputs silence");
+
+    pp::GameLoopFrameContext resumeCtx = sfxCtx;
+    resumeCtx.phase = pp::GameLoopPhase::Playing;
+    resumeCtx.paused = false;
+    resumeCtx.simStepsThisFrame = 1u;
+    resumeCtx.simDtSeconds = 1.0 / 60.0;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(resumeCtx); });
+    const auto resumedSnaps = mixer.activeVoiceSnapshots();
+    bool anyPausedAfterResume = false;
+    for (const auto& vs : resumedSnaps) {
+        if (vs.paused) {
+            anyPausedAfterResume = true;
+        }
+    }
+    check(!resumedSnaps.empty() && !anyPausedAfterResume,
+          "Resuming from pause unpauses active audio voices");
+
+    pp::GameLoopFrameContext summaryCtx = resumeCtx;
+    summaryCtx.phase = pp::GameLoopPhase::Summary;
+    summaryCtx.paused = false;
+    summaryCtx.simStepsThisFrame = 0u;
+    summaryCtx.simDtSeconds = 0.0;
+    const std::uint64_t framesBeforeSummary = hook.integration().stats().framesProcessed;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(summaryCtx); });
+    const auto summarySnaps = mixer.activeVoiceSnapshots();
+    bool summaryAllPaused = !summarySnaps.empty();
+    for (const auto& vs : summarySnaps) {
+        if (!vs.paused) {
+            summaryAllPaused = false;
+        }
+    }
+    std::vector<float> summaryMix(128u * 2u, 0.0f);
+    mixer.mixFloat(128u, summaryMix);
+    float summaryPeak = 0.0f;
+    for (float s : summaryMix) {
+        const float a = std::fabs(s);
+        if (a > summaryPeak) summaryPeak = a;
+    }
+    check(summaryAllPaused && summaryPeak == 0.0f &&
+              hook.integration().stats().framesProcessed == framesBeforeSummary,
+          "Summary phase pauses active audio voices and outputs silence without replaying cues");
+
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(resumeCtx); });
+    const auto postSummarySnaps = mixer.activeVoiceSnapshots();
+    bool anyPausedAfterSummaryResume = false;
+    for (const auto& vs : postSummarySnaps) {
+        if (vs.paused) {
+            anyPausedAfterSummaryResume = true;
+        }
+    }
+    check(!postSummarySnaps.empty() && !anyPausedAfterSummaryResume,
+          "Returning to Playing from Summary unpauses active audio voices");
+
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;
     pp::d3d11::ComRef<ID3D11Device> warpDevice;
@@ -12376,6 +12732,9 @@ void testAudioHudGameLoopHook() {
         if (device &&
             SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
             SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put()))) {
+            const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            warpContext->ClearRenderTargetView(rtv.get(), clearBlack);
+
             pp::GameLoopFrameContext renderCtx = stepCtx;
             renderCtx.viewportWidth = 256u;
             renderCtx.viewportHeight = 256u;
@@ -12393,13 +12752,85 @@ void testAudioHudGameLoopHook() {
                   "AudioHudGameLoopHook::onRenderOverlay draws HUD onto live back-buffer RTV");
             check(hook.lastOverlayGlyphQuads() > 0u,
                   "AudioHudGameLoopHook::onRenderOverlay submits readable text glyph quads");
+
+            // Read back the RTV to confirm HUD quads and glyphs actually produce visible pixels.
+            D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
+            stageDesc.Usage = D3D11_USAGE_STAGING;
+            stageDesc.BindFlags = 0u;
+            stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            pp::d3d11::ComRef<ID3D11Texture2D> stageTex;
+            if (SUCCEEDED(device->CreateTexture2D(&stageDesc, nullptr, stageTex.put()))) {
+                warpContext->CopyResource(stageTex.get(), rtTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                    std::size_t litPixels = 0u;
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (std::uint32_t y = 0u; y < 256u; ++y) {
+                        const auto* row = base + y * mapped.RowPitch;
+                        for (std::uint32_t x = 0u; x < 256u; ++x) {
+                            if (row[x * 4u + 0u] > 0u || row[x * 4u + 1u] > 0u || row[x * 4u + 2u] > 0u) {
+                                ++litPixels;
+                            }
+                        }
+                    }
+                    warpContext->Unmap(stageTex.get(), 0u);
+                    check(litPixels > 100u,
+                          "AudioHudGameLoopHook::onRenderOverlay renders visible non-zero pixels on back buffer");
+                }
+            }
         }
     }
 #endif
 
     registry.forEachReverse([](pp::IGameLoopHooks& h) { h.onShutdown(); });
-    check(!hook.hasLastFrameResult() && !hook.isOverlayInitialized(),
+    check(!hook.isInitialized() && !hook.hasLastFrameResult() && !hook.isOverlayInitialized(),
           "AudioHudGameLoopHook::onShutdown releases overlay and clears frame state");
+
+    // Starting on a paused first frame seeds the HUD snapshot but must still
+    // pause any weather/ambient/field voices it just created.
+    SoftwareAudioMixer initialPausedMixer(44100u);
+    AudioHudGameLoopHook initialPausedHook(initialPausedMixer, cfg);
+    auto& ipSr = initialPausedHook.integration().session().sound();
+    ipSr.bank().addClip(makeConstClip("rain_loop", 22050, 256, 7000));
+    ipSr.populateDefaultCues();
+    ipSr.weather().setConfig(wcfg);
+    pp::GameLoopFrameContext firstPausedCtx = initCtx;
+    firstPausedCtx.phase = pp::GameLoopPhase::Paused;
+    firstPausedCtx.paused = true;
+    firstPausedCtx.simDtSeconds = 1.0 / 60.0;
+    firstPausedCtx.lastTick = &tick;
+    initialPausedHook.onInit(firstPausedCtx);
+    initialPausedHook.onAfterStep(firstPausedCtx);
+    const auto ipSnaps = initialPausedMixer.activeVoiceSnapshots();
+    bool ipAllPaused = !ipSnaps.empty();
+    for (const auto& vs : ipSnaps) {
+        if (!vs.paused) {
+            ipAllPaused = false;
+        }
+    }
+    std::vector<float> ipMix(128u * 2u, 0.0f);
+    initialPausedMixer.mixFloat(128u, ipMix);
+    float ipPeak = 0.0f;
+    for (float s : ipMix) {
+        const float a = std::fabs(s);
+        if (a > ipPeak) ipPeak = a;
+    }
+    check(initialPausedHook.hasLastFrameResult() && ipAllPaused && ipPeak == 0.0f,
+          "Initial paused frame seeds HUD snapshot and pauses newly started voices");
+
+    // Verify owning default-constructed hook honors setUseWasapiIfAvailable(false)
+    // before onInit() (main.cpp offscreen swap pattern) and never opens WASAPI.
+    AudioHudGameLoopHook owningHook{};
+    owningHook.setUseWasapiIfAvailable(false);
+    check(owningHook.integration().backendStatus() == "software_mixer" &&
+              !owningHook.integration().isWasapiActive(),
+          "Default-constructed AudioHudGameLoopHook switches to software_mixer when WASAPI disabled before onInit");
+    owningHook.onInit(initCtx);
+    check(owningHook.isInitialized() &&
+              !owningHook.integration().isWasapiActive() &&
+              owningHook.integration().backendStatus() == "software_mixer",
+          "AudioHudGameLoopHook::onInit does not open WASAPI after setUseWasapiIfAvailable(false)");
+    owningHook.onShutdown();
 }
 
 int main(int argc, char** argv) {

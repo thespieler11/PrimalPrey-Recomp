@@ -612,10 +612,12 @@ std::size_t HudD3D11Overlay::loadStexDirectory(const std::filesystem::path& stxD
     }
 
     std::vector<std::filesystem::path> files;
-    for (const auto& entry : std::filesystem::directory_iterator(stxDir, ec)) {
-        if (!entry.is_regular_file(ec)) {
-            continue;
-        }
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(
+             stxDir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+        if (ec) break;
+        std::error_code entryEc;
+        if (!entry.is_regular_file(entryEc) || entryEc) continue;
+        if (entry.is_symlink(entryEc) || entryEc) continue;
         const std::filesystem::path& p = entry.path();
         std::string ext = p.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(),

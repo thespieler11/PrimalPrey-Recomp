@@ -57,6 +57,7 @@ struct LiveAudioHudStats {
     std::uint64_t hurtFlashFrames = 0u;
     std::uint64_t nightVisionFrames = 0u;
     std::uint64_t thunderEventsDispatched = 0u;
+    bool ambientLoopActive = false;
     bool weatherLoopActive = false;
     bool wasapiInitialized = false;
     bool usingSoftwareFallback = false;
@@ -69,6 +70,7 @@ struct LiveAudioHudFrameResult {
     ListenerState listener{};
     std::vector<CuePlayResult> fieldSoundEvents;
     std::size_t stoppedLoopCount = 0u;
+    bool ambientLoopActive = false;
     bool weatherLoopActive = false;
     bool thunderPlayed = false;
     bool nightVisionActive = false;
@@ -125,6 +127,11 @@ public:
     // Non-positive or non-finite values are ignored.
     void setViewportSize(float width, float height) noexcept;
 
+    // Enable or disable WASAPI output attempt before initializeOutput().
+    // When disabled after default construction, switches activeBackend_ to SoftwareAudioMixer
+    // so initializeOutput() never opens an audio endpoint on offscreen runs.
+    void setUseWasapiIfAvailable(bool enable) noexcept;
+
     // Reset runtime state and stats (keeps loaded corpus and output backend intact).
     void reset();
 
@@ -149,7 +156,9 @@ private:
         const std::vector<pp::FieldAudioCueEvent>& cues,
         const pp::FieldTickResult& tick,
         const ListenerState& listener,
-        std::size_t& outStoppedCount);
+        std::size_t& outStoppedCount,
+        bool skipPlayerHurtCue = false,
+        bool skipPlayerDeathCue = false);
 
     LiveAudioHudConfig config_{};
     std::unique_ptr<WasapiAudioBackend> ownedWasapi_;
@@ -159,6 +168,8 @@ private:
     std::unique_ptr<AudioHudSession> session_;
     LiveAudioHudStats stats_{};
     std::string backendStatus_;
+    VoiceHandle ambientLoopVoice_ = kInvalidVoice;
+    float ambientLoopGain_ = -1.0f;
     bool prevHurtFlashActive_ = false;
 };
 
