@@ -604,16 +604,18 @@ private:
             } else {
                 cursorClipped_ = false;
                 ClipCursor(nullptr);
-                if (wasClipped && authenticCursor_ != nullptr &&
-                    windowPump_.accumulator().isFocused()) {
-                    SetCursor(authenticCursor_);
+                if (wasClipped && windowPump_.accumulator().isFocused()) {
+                    SetCursor(authenticCursor_ != nullptr
+                                  ? authenticCursor_
+                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
                 }
             }
         } else {
             ClipCursor(nullptr);
-            if (wasClipped && authenticCursor_ != nullptr &&
-                windowPump_.accumulator().isFocused()) {
-                SetCursor(authenticCursor_);
+            if (wasClipped && windowPump_.accumulator().isFocused()) {
+                SetCursor(authenticCursor_ != nullptr
+                              ? authenticCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
         }
 #endif

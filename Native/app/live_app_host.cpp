@@ -214,6 +214,7 @@ bool LiveGameHost::bindWin32Window(HWND hwnd) noexcept {
 void LiveGameHost::unbindWin32Window() noexcept {
     if (cursorClipped_) {
         ClipCursor(nullptr);
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         cursorClipped_ = false;
     }
     if (hwnd_ != nullptr) {
@@ -528,12 +529,21 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             ClientToScreen(hwnd_, &br);
             RECT clip{tl.x, tl.y, br.x, br.y};
             ClipCursor(&clip);
+            if (!wasClipped) {
+                SetCursor(nullptr);
+            }
         } else {
             cursorClipped_ = false;
             ClipCursor(nullptr);
+            if (wasClipped && host_.windowPump().accumulator().isFocused()) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
         }
     } else {
         ClipCursor(nullptr);
+        if (wasClipped && host_.windowPump().accumulator().isFocused()) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
     }
 #endif
 }

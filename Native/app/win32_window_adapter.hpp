@@ -411,6 +411,12 @@ private:
                 static_cast<std::uint32_t>(msg),
                 static_cast<std::uintptr_t>(wParam),
                 static_cast<std::intptr_t>(lParam));
+            if (msg == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT &&
+                self->attachedHost_ != nullptr &&
+                self->attachedHost_->isCursorClipped()) {
+                SetCursor(nullptr);
+                return TRUE;
+            }
             if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
                 (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
                 return 0;
