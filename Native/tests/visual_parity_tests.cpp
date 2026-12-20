@@ -4205,6 +4205,208 @@ object WeatherElementRain:WeatherElement
                                 check(fN >= 4.0 && fY < hbY && std::fabs(fY - rbY) < 12.0,
                                       "recoiling +Z muzzle flash aligns at lifted barrel tip in pixels");
                             }
+
+                            // 13) Shotgun-shaped +Z multi-material viewmodel orientation, ADS
+                            //     centering, and Standard-blend night/lightning TOD lighting pixels
+                            //     with viewmodelApplyFog = false.
+                            {
+                                pp::DrawBatch sgStock =
+                                    makeAxisBox(2, -0.60f, -0.05f, 0.14f, {220u, 80u, 80u});
+                                pp::DrawBatch sgBarrel =
+                                    makeAxisBox(2, -0.05f, 0.72f, 0.055f, {200u, 200u, 210u});
+                                const ViewmodelBarrelOrientation sgOri =
+                                    inferViewmodelBarrelOrientation({&sgStock, &sgBarrel}, 0.62f);
+                                check(sgOri.valid && sgOri.axis == 2 && sgOri.sign == 1,
+                                      "shotgun viewmodel orientation infers +Z barrel axis and sign");
+
+                                ViewmodelCameraSpaceParams vpSg{};
+                                vpSg.boundsCenter = sgOri.center;
+                                vpSg.scale = sgOri.normScale;
+                                vpSg.barrelAxis = sgOri.axis;
+                                vpSg.barrelSign = sgOri.sign;
+                                vpSg.barrelHalfLength = sgOri.barrelHalfLength;
+                                vpSg.hipOffset = {0.22f, -0.16f, 0.56f};
+                                vpSg.adsOffset = {0.0f, -0.16f, 0.68f};
+                                vpSg.aspectRatio = 1.0f;
+
+                                // Capture sky-only baseline so TOD pixel averages include only
+                                // actual shotgun geometry pixels, never sky gradient background.
+                                std::vector<std::array<UINT, 3>> skyBg(
+                                    static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH));
+                                {
+                                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                    context->ClearDepthStencilView(
+                                        dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                    LiveVisualsFramePassInput bgIn{};
+                                    bgIn.frame = &vfZ;
+                                    bgIn.materials = &windPipe.session().rig.materials;
+                                    bgIn.viewProjection = pp::identityMatrix();
+                                    bgIn.submitCloudPlane = false;
+                                    const LiveVisualsFramePassResult bgRes =
+                                        submitLiveVisualsFrame(submitter, target, bgIn);
+                                    check(bgRes.succeeded(),
+                                          "submitLiveVisualsFrame sky-only baseline for shotgun test");
+                                    context->CopyResource(stagingTex.get(), colorTex.get());
+                                    D3D11_MAPPED_SUBRESOURCE bgMap{};
+                                    check(SUCCEEDED(context->Map(
+                                              stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &bgMap)),
+                                          "map shotgun sky baseline readback succeeded");
+                                    const auto* bgBase =
+                                        static_cast<const std::uint8_t*>(bgMap.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = bgBase + y * bgMap.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            skyBg[static_cast<std::size_t>(y) * kW + x] = {
+                                                row[x * 4u + 0u],
+                                                row[x * 4u + 1u],
+                                                row[x * 4u + 2u],
+                                            };
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                }
+
+                                double sgHSX = 0.0, sgHSY = 0.0, sgHSN = 0.0;
+                                double sgHBX = 0.0, sgHBY = 0.0, sgHBN = 0.0;
+                                auto renderShotgun = [&](bool aiming,
+                                                         float daylight,
+                                                         float lightning,
+                                                         double& outMeanR,
+                                                         double& outMeanG,
+                                                         double& outMeanB,
+                                                         double& outCount,
+                                                         double& outBX,
+                                                         double& outBY,
+                                                         double& outBN) {
+                                    ViewmodelCameraSpaceParams vp = vpSg;
+                                    vp.aiming = aiming;
+                                    const pp::Matrix mvp =
+                                        buildViewmodelCameraSpaceMvp(vp, idleTx);
+                                    pp::DrawBatch st = sgStock;
+                                    pp::DrawBatch br = sgBarrel;
+                                    st.viewProjection = mvp;
+                                    br.viewProjection = mvp;
+                                    st.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    br.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    for (auto& v : st.vertices) {
+                                        v.color = {220u, 80u, 80u};
+                                    }
+                                    for (auto& v : br.vertices) {
+                                        v.color = {200u, 200u, 210u};
+                                    }
+
+                                    LiveVisualsFrameOutput vf = vfZ;
+                                    vf.celestial.daylightFactor = daylight;
+                                    vf.submission.uniforms.weather.lightningFlash = lightning;
+
+                                    const std::vector<LiveViewmodelBatchEntry> vmList{
+                                        LiveViewmodelBatchEntry{
+                                            &st, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                        LiveViewmodelBatchEntry{
+                                            &br, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                    };
+
+                                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                    context->ClearDepthStencilView(
+                                        dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+
+                                    LiveVisualsFramePassInput passIn{};
+                                    passIn.frame = &vf;
+                                    passIn.materials = &windPipe.session().rig.materials;
+                                    passIn.viewProjection = pp::identityMatrix();
+                                    passIn.viewmodelBatches = &vmList;
+                                    passIn.submitCloudPlane = false;
+
+                                    const LiveVisualsFramePassResult res =
+                                        submitLiveVisualsFrame(submitter, target, passIn);
+                                    check(res.succeeded() && res.viewmodelBatchCount == 2u,
+                                          "submitLiveVisualsFrame submitted multi-material shotgun");
+
+                                    context->CopyResource(stagingTex.get(), colorTex.get());
+                                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                                    check(SUCCEEDED(context->Map(
+                                              stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                                          "map shotgun readback succeeded");
+                                    double sumR = 0.0, sumG = 0.0, sumB = 0.0, cnt = 0.0;
+                                    double bSumR = 0.0, bSumB = 0.0;
+                                    double bx = 0.0, by = 0.0, bn = 0.0;
+                                    double sx = 0.0, sy = 0.0, sn = 0.0;
+                                    const auto* base =
+                                        static_cast<const std::uint8_t*>(mapped.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = base + y * mapped.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            const UINT r = row[x * 4u + 0u];
+                                            const UINT g = row[x * 4u + 1u];
+                                            const UINT b = row[x * 4u + 2u];
+                                            const auto& bg =
+                                                skyBg[static_cast<std::size_t>(y) * kW + x];
+                                            if (r != bg[0] || g != bg[1] || b != bg[2]) {
+                                                sumR += static_cast<double>(r);
+                                                sumG += static_cast<double>(g);
+                                                sumB += static_cast<double>(b);
+                                                cnt += 1.0;
+                                                if (r > g + 15u) {
+                                                    sx += static_cast<double>(x);
+                                                    sy += static_cast<double>(y);
+                                                    sn += 1.0;
+                                                } else if (b + 4u >= r) {
+                                                    bSumR += static_cast<double>(r);
+                                                    bSumB += static_cast<double>(b);
+                                                    bx += static_cast<double>(x);
+                                                    by += static_cast<double>(y);
+                                                    bn += 1.0;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                    outMeanR = (bn > 0.0) ? (bSumR / bn) : (sumR / std::max(1.0, cnt));
+                                    outMeanG = sumG / std::max(1.0, cnt);
+                                    outMeanB = (bn > 0.0) ? (bSumB / bn) : (sumB / std::max(1.0, cnt));
+                                    outCount = cnt;
+                                    outBX = bx / std::max(1.0, bn);
+                                    outBY = by / std::max(1.0, bn);
+                                    outBN = bn;
+                                    if (!aiming && daylight == 1.0f && lightning == 0.0f) {
+                                        sgHSX = sx / std::max(1.0, sn);
+                                        sgHSY = sy / std::max(1.0, sn);
+                                        sgHSN = sn;
+                                        sgHBX = outBX;
+                                        sgHBY = outBY;
+                                        sgHBN = outBN;
+                                    }
+                                };
+
+                                double dR = 0.0, dG = 0.0, dB = 0.0, dN = 0.0;
+                                double dbX = 0.0, dbY = 0.0, dbN = 0.0;
+                                renderShotgun(false, 1.0f, 0.0f, dR, dG, dB, dN, dbX, dbY, dbN);
+                                check(sgHSN >= 6.0 && sgHBN >= 4.0 && sgHBY < sgHSY,
+                                      "shotgun hip-fire barrel points upward/forward in pixels");
+
+                                double aR = 0.0, aG = 0.0, aB = 0.0, aN = 0.0;
+                                double abX = 0.0, abY = 0.0, abN = 0.0;
+                                renderShotgun(true, 1.0f, 0.0f, aR, aG, aB, aN, abX, abY, abN);
+                                check(abN >= 4.0 &&
+                                          std::abs(abX - cx) < std::abs(sgHBX - cx),
+                                      "shotgun ADS centers barrel toward crosshair in pixels");
+
+                                double nR = 0.0, nG = 0.0, nB = 0.0, nN = 0.0;
+                                double nbX = 0.0, nbY = 0.0, nbN = 0.0;
+                                renderShotgun(false, 0.0f, 0.0f, nR, nG, nB, nN, nbX, nbY, nbN);
+                                check(nbN >= 4.0 && nR < dR * 0.65 && nR > 25.0,
+                                      "shotgun viewmodel darkens at night to readable ambient floor");
+
+                                double lR = 0.0, lG = 0.0, lB = 0.0, lN = 0.0;
+                                double lbX = 0.0, lbY = 0.0, lbN = 0.0;
+                                renderShotgun(false, 0.0f, 1.0f, lR, lG, lB, lN, lbX, lbY, lbN);
+                                check(lbN >= 4.0 && lB > nB && lB > lR,
+                                      "shotgun viewmodel flashes cool blue-white on night lightning");
+                            }
                         }
                     }
                 }
