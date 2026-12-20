@@ -1532,6 +1532,104 @@ object WeatherElementRain:WeatherElement
                             }
                             check(motionOk,
                                   "viewmodel fire recoil kicks muzzle UP and reload dip lowers muzzle and stock in offscreen pixels");
+
+                            // Verify ADS rifle aligns with crosshair center and computeViewmodelMuzzleTipCameraSpace
+                            // matches the rendered muzzle tip centroid in offscreen D3D11 pixels.
+                            ViewmodelCameraSpaceParams adsParams = liveParams;
+                            adsParams.aiming = true;
+                            const std::array<float, 3> muzzleCam =
+                                computeViewmodelMuzzleTipCameraSpace(adsParams);
+                            pp::CameraPose vmPose{};
+                            vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                            vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                            vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                            pp::PerspectiveParams vmPersp{};
+                            vmPersp.verticalFovRadians = adsParams.verticalFovRadians;
+                            vmPersp.aspectRatio = adsParams.aspectRatio;
+                            vmPersp.nearPlane = adsParams.nearPlane;
+                            vmPersp.farPlane = adsParams.farPlane;
+                            const pp::CameraMatrices vmCam = pp::buildCameraMatrices(vmPose, vmPersp);
+                            const pp::Matrix& vp = vmCam.viewProjection;
+                            const float clipX = muzzleCam[0] * vp[0][0] + muzzleCam[1] * vp[1][0] + muzzleCam[2] * vp[2][0] + vp[3][0];
+                            const float clipY = muzzleCam[0] * vp[0][1] + muzzleCam[1] * vp[1][1] + muzzleCam[2] * vp[2][1] + vp[3][1];
+                            const float clipW = muzzleCam[0] * vp[0][3] + muzzleCam[1] * vp[1][3] + muzzleCam[2] * vp[2][3] + vp[3][3];
+                            const double projTipX = (clipW > 1e-4f)
+                                ? ((static_cast<double>(clipX / clipW) * 0.5 + 0.5) * static_cast<double>(kW))
+                                : -1.0;
+                            const double projTipY = (clipW > 1e-4f)
+                                ? ((0.5 - static_cast<double>(clipY / clipW) * 0.5) * static_cast<double>(kH))
+                                : -1.0;
+
+                            pp::DrawBatch adsRifle = baseRifle;
+                            adsRifle.viewProjection = buildViewmodelCameraSpaceMvp(adsParams);
+                            LiveViewmodelBatchEntry adsEntry{};
+                            adsEntry.batch = &adsRifle;
+                            adsEntry.textureSrv = whiteSrv.get();
+                            adsEntry.applyFog = false;
+                            adsEntry.blendMode = d3d11::BlendMode::Standard;
+                            adsEntry.applyTransform = false;
+                            const std::vector<LiveViewmodelBatchEntry> adsEntries{adsEntry};
+
+                            LiveVisualsFramePassInput adsIn{};
+                            adsIn.frame = &snowFrame;
+                            adsIn.materials = &windPipe.session().rig.materials;
+                            adsIn.viewProjection = pp::identityMatrix();
+                            adsIn.viewmodelBatches = &adsEntries;
+                            adsIn.viewmodelDepthClearContext = context.get();
+
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult adsRes =
+                                submitLiveVisualsFrame(submitter, target, adsIn);
+                            check(adsRes.succeeded() && adsRes.viewmodelSubmitted,
+                                  "ADS rifle submits cleanly through submitLiveVisualsFrame");
+                            if (adsRes.succeeded() && adsRes.viewmodelSubmitted) {
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE am{};
+                                if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &am)) &&
+                                    am.pData != nullptr) {
+                                    double aSX = 0.0, aSY = 0.0, aMX = 0.0, aMY = 0.0;
+                                    std::size_t aSN = 0u, aMN = 0u;
+                                    const auto* bytes = static_cast<const std::uint8_t*>(am.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = bytes + static_cast<std::size_t>(y) * am.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            const std::uint8_t r = row[x * 4u + 0u];
+                                            const std::uint8_t g = row[x * 4u + 1u];
+                                            const std::uint8_t b = row[x * 4u + 2u];
+                                            if (b > 120u && r < 80u && g < 120u) {
+                                                aSX += static_cast<double>(x);
+                                                aSY += static_cast<double>(y);
+                                                ++aSN;
+                                            } else if (r > 120u && b < 80u && g < 120u) {
+                                                aMX += static_cast<double>(x);
+                                                aMY += static_cast<double>(y);
+                                                ++aMN;
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                    const double aStockY = (aSN > 0u) ? (aSY / static_cast<double>(aSN)) : 0.0;
+                                    const double aMuzzleX = (aMN > 0u) ? (aMX / static_cast<double>(aMN)) : -100.0;
+                                    const double aMuzzleY = (aMN > 0u) ? (aMY / static_cast<double>(aMN)) : -100.0;
+                                    const double tipErrX = std::fabs(aMuzzleX - projTipX);
+                                    const double tipErrY = std::fabs(aMuzzleY - projTipY);
+                                    const bool adsOk = aSN > 0u && aMN > 0u &&
+                                                       clipW > 1e-4f &&
+                                                       std::fabs(aMuzzleX - centerX) <= 2.0 &&
+                                                       aMuzzleY < aStockY &&
+                                                       tipErrX <= 3.0 &&
+                                                       tipErrY <= 6.0;
+                                    if (!adsOk) {
+                                        std::fprintf(stderr,
+                                                     "  [diag] ads=(sN=%zu sY=%.2f mN=%zu mX=%.2f mY=%.2f) projTip=(%.2f,%.2f) err=(%.2f,%.2f) centerX=%.2f\n",
+                                                     aSN, aStockY, aMN, aMuzzleX, aMuzzleY,
+                                                     projTipX, projTipY, tipErrX, tipErrY, centerX);
+                                    }
+                                    check(adsOk,
+                                          "ADS rifle centers on crosshair and computeViewmodelMuzzleTipCameraSpace matches muzzle pixels");
+                                }
+                            }
                         }
                     }
                 }
