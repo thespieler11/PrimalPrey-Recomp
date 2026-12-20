@@ -487,6 +487,37 @@ void testHudReticleCompassAndLayout() {
     }
     check(vitalsClearOfAnchors,
           "bottom-left vitals stack clears screens.scr hudcallbox and hudtime rects");
+    for (const auto vp : {std::pair<float, float>{640.0f, 480.0f},
+                          std::pair<float, float>{1024.0f, 768.0f}}) {
+        HudConfig vpCfg = cfg;
+        vpCfg.viewportWidth = vp.first;
+        vpCfg.viewportHeight = vp.second;
+        HudSnapshot areaSnap = snap;
+        areaSnap.areaLimitations = {true, 80.0f, 50.0f, 90.0f};
+        const HudLayout areaLayout = computeHudLayout(vpCfg, areaSnap);
+        bool sawArea = false;
+        bool areaClear = true;
+        for (const auto& tx : areaLayout.texts) {
+            if (tx.id != "hud_area_limits") continue;
+            sawArea = true;
+            const HudRect areaRect{tx.x, tx.y,
+                                   vpCfg.font.measureTextWidth(tx.text, tx.scale),
+                                   vpCfg.font.glyphHeight * tx.scale};
+            if (areaRect.y < 0.0f || areaRect.bottom() > vp.second) areaClear = false;
+            if (overlaps(areaRect, areaLayout.anchors.hudCallbox) ||
+                overlaps(areaRect, areaLayout.anchors.hudTime)) {
+                areaClear = false;
+            }
+            for (const auto& sp : areaLayout.sprites) {
+                if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
+                    sp.id == "hud_cover_scent") {
+                    if (overlaps(areaRect, sp.rect)) areaClear = false;
+                }
+            }
+        }
+        check(sawArea && areaClear,
+              "hud_area_limits stays on-screen and clears vitals, hudcallbox, and hudtime");
+    }
     bool sawCallboxText = false;
     bool sawHudTime = false;
     for (const auto& tx : layout.texts) {

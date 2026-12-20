@@ -940,7 +940,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         areaText.text = abuf;
         const float aw = config.font.measureTextWidth(areaText.text);
         areaText.x = clampToFloat((static_cast<double>(w) - static_cast<double>(aw)) * 0.5);
-        areaText.y = clampToFloat(static_cast<double>(layout.anchors.hudTime.y) - static_cast<double>(safeLineSpacing) - 6.0);
+        // Keep area limits in the bottom margin strictly below screens.scr hudtime
+        // (yb-50..yb-25) so it never collides with hudcallbox (0..200, yb-80..yb-60)
+        // or the bottom-left vitals stack on 640x480 / 1024x768 viewports.
+        const double belowTimeY = std::max(
+            static_cast<double>(layout.anchors.hudTime.bottom()) + 4.0,
+            static_cast<double>(h) - static_cast<double>(safeLineSpacing) - 4.0);
+        const double maxVisibleY = std::max(
+            0.0,
+            static_cast<double>(h) - static_cast<double>(safeGlyphHeight) - 2.0);
+        areaText.y = clampToFloat(std::min(belowTimeY, maxVisibleY));
         areaText.color = {240, 220, 140, 255};
         layout.texts.push_back(std::move(areaText));
     }
