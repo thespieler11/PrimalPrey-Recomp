@@ -12448,6 +12448,28 @@ void testAudioHudGameLoopHook() {
     sr.setSoundEnabled(true);
     sr.buses().setBusGain(AudioBus::Sfx, 1.0f);
 
+    // Sub-step (0 sim steps at >60 FPS) and paused frames must NOT replay the
+    // previous tick's one-shot weapon/footstep/hurt/thunder cues.
+    const std::uint64_t cuesBeforeIdle = hook.integration().stats().fieldAudioCuesDispatched;
+    const std::uint64_t framesBeforeIdle = hook.integration().stats().framesProcessed;
+    pp::GameLoopFrameContext substepIdleCtx = sfxCtx;
+    substepIdleCtx.simStepsThisFrame = 0u;
+    substepIdleCtx.simDtSeconds = 0.0;
+    substepIdleCtx.rawDtSeconds = 1.0 / 120.0;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(substepIdleCtx); });
+    check(hook.integration().stats().fieldAudioCuesDispatched == cuesBeforeIdle &&
+              hook.integration().stats().framesProcessed == framesBeforeIdle,
+          "Sub-step frame with zero sim steps does not replay stale FieldTick audio cues");
+
+    pp::GameLoopFrameContext pausedCtx = substepIdleCtx;
+    pausedCtx.phase = pp::GameLoopPhase::Paused;
+    pausedCtx.paused = true;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(pausedCtx); });
+    check(hook.integration().stats().fieldAudioCuesDispatched == cuesBeforeIdle &&
+              hook.integration().stats().framesProcessed == framesBeforeIdle &&
+              hook.hasLastFrameResult(),
+          "Paused frame does not replay stale FieldTick audio cues while keeping HUD frame state");
+
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;
     pp::d3d11::ComRef<ID3D11Device> warpDevice;

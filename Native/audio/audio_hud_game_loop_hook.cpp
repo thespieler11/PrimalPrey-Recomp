@@ -113,6 +113,14 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         return;
     }
 
+    // Do not replay a stale FieldTickResult's one-shot audio cues, damage hits,
+    // dry-fire clicks, or thunder triggers while paused or on sub-step frames
+    // where GameLoopStepper did not advance simulation (e.g. >60 FPS displays).
+    if (hasLastFrame_ &&
+        (ctx.paused || (ctx.simStepsThisFrame == 0u && !(ctx.simDtSeconds > 0.0)))) {
+        return;
+    }
+
     LiveAudioHudFrameInputs inputs = frameInputs_;
     if (ctx.simDtSeconds > 0.0 && std::isfinite(ctx.simDtSeconds)) {
         inputs.dtSec = ctx.simDtSeconds;
