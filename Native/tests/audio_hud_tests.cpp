@@ -12343,6 +12343,108 @@ void testHudD3D11OverlayWarp() {
     overlay.clearTextureCache();
     check(overlay.loadedTextureCount() == 0u,
           "HudD3D11Overlay clearTextureCache empties cached SRVs");
+
+    // Verify alpha-masked procedural fallback sprites avoid opaque white/mint/beige squares
+    // when STX textures are absent from textureCache_.
+    if (stageTex) {
+        // 1. Reticle fallback: transparent corners, visible crosshair arms.
+        {
+            pp::hud::HudFrameOutput retFrame{};
+            pp::hud::HudSpriteCommand retSp{};
+            retSp.textureStem = "crosshair_reticle_cross";
+            retSp.rect = {0.0f, 0.0f, 64.0f, 64.0f};
+            retSp.tint = {255u, 255u, 255u, 255u};
+            retFrame.mergedSprites.push_back(retSp);
+            const auto retList = pp::hud::buildHudOverlayDrawList(retFrame, 128.0f, 128.0f);
+
+            context->ClearRenderTargetView(rtv.get(), clearBlack);
+            check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, retList)) &&
+                      overlay.lastSubmittedQuadCount() == 1u,
+                  "HudD3D11Overlay draws untextured crosshair fallback");
+            context->CopyResource(stageTex.get(), rtTex.get());
+            D3D11_MAPPED_SUBRESOURCE rm{};
+            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &rm))) {
+                const auto* base = static_cast<const std::uint8_t*>(rm.pData);
+                const auto* corner = base + 2u * rm.RowPitch + 2u * 4u;
+                const auto* arm = base + 16u * rm.RowPitch + 32u * 4u;
+                const bool cornerClear = (corner[0] < 10u && corner[1] < 10u && corner[2] < 10u);
+                const bool armVisible = (arm[0] > 100u && arm[1] > 100u && arm[2] > 100u);
+                context->Unmap(stageTex.get(), 0u);
+                check(cornerClear && armVisible,
+                      "untextured crosshair fallback has transparent corners and visible arms");
+            }
+        }
+
+        // 2. Radar fallback: transparent outer corners, subtle translucent disc (no mint square).
+        {
+            pp::hud::HudFrameOutput radFrame{};
+            for (const char* stem : {"tsu", "tsu_map", "tsu_compass", "tsu_beam"}) {
+                pp::hud::HudSpriteCommand sp{};
+                sp.textureStem = stem;
+                sp.rect = {0.0f, 0.0f, 128.0f, 128.0f};
+                sp.tint = {255u, 255u, 255u, 255u};
+                if (std::string(stem) == "tsu_beam") {
+                    sp.blend = pp::hud::CrosshairBlendMode::Additive;
+                }
+                radFrame.mergedSprites.push_back(sp);
+            }
+            const auto radList = pp::hud::buildHudOverlayDrawList(radFrame, 128.0f, 128.0f);
+
+            context->ClearRenderTargetView(rtv.get(), clearBlack);
+            check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, radList)) &&
+                      overlay.lastSubmittedQuadCount() == 4u,
+                  "HudD3D11Overlay draws untextured radar disc fallback stack");
+            context->CopyResource(stageTex.get(), rtTex.get());
+            D3D11_MAPPED_SUBRESOURCE rm{};
+            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &rm))) {
+                const auto* base = static_cast<const std::uint8_t*>(rm.pData);
+                const auto* corner = base + 2u * rm.RowPitch + 2u * 4u;
+                const auto* interior = base + 80u * rm.RowPitch + 40u * 4u;
+                const bool cornerClear = (corner[0] < 10u && corner[1] < 10u && corner[2] < 10u);
+                const bool notNeonMint = (interior[1] > interior[0] && interior[1] < 80u);
+                context->Unmap(stageTex.get(), 0u);
+                check(cornerClear && notNeonMint,
+                      "untextured radar fallback has transparent corners and translucent disc");
+            }
+        }
+
+        // 3. Health & ammo icon fallbacks: transparent corners, visible icon centers (no beige squares).
+        {
+            pp::hud::HudFrameOutput icoFrame{};
+            pp::hud::HudSpriteCommand hp{};
+            hp.textureStem = "hud_icon_health";
+            hp.rect = {0.0f, 0.0f, 32.0f, 32.0f};
+            hp.tint = {255u, 255u, 255u, 255u};
+            pp::hud::HudSpriteCommand ammo{};
+            ammo.textureStem = "hud_icon_bullet";
+            ammo.rect = {40.0f, 0.0f, 32.0f, 32.0f};
+            ammo.tint = {255u, 255u, 255u, 255u};
+            icoFrame.mergedSprites.push_back(hp);
+            icoFrame.mergedSprites.push_back(ammo);
+            const auto icoList = pp::hud::buildHudOverlayDrawList(icoFrame, 128.0f, 128.0f);
+
+            context->ClearRenderTargetView(rtv.get(), clearBlack);
+            check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, icoList)) &&
+                      overlay.lastSubmittedQuadCount() == 2u,
+                  "HudD3D11Overlay draws untextured health and ammo icon fallbacks");
+            context->CopyResource(stageTex.get(), rtTex.get());
+            D3D11_MAPPED_SUBRESOURCE rm{};
+            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &rm))) {
+                const auto* base = static_cast<const std::uint8_t*>(rm.pData);
+                const auto* hpCorner = base + 2u * rm.RowPitch + 2u * 4u;
+                const auto* hpCenter = base + 16u * rm.RowPitch + 16u * 4u;
+                const auto* ammoCorner = base + 2u * rm.RowPitch + 42u * 4u;
+                const auto* ammoCenter = base + 20u * rm.RowPitch + 56u * 4u;
+                const bool hpOk = (hpCorner[0] < 10u && hpCorner[1] < 10u && hpCorner[2] < 10u &&
+                                   hpCenter[1] > 120u);
+                const bool ammoOk = (ammoCorner[0] < 10u && ammoCorner[1] < 10u && ammoCorner[2] < 10u &&
+                                     ammoCenter[0] > 120u && ammoCenter[1] > 120u);
+                context->Unmap(stageTex.get(), 0u);
+                check(hpOk && ammoOk,
+                      "untextured health and ammo icon fallbacks have transparent corners and visible glyphs");
+            }
+        }
+    }
 }
 #endif
 
