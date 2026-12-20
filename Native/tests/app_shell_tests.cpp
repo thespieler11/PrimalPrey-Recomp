@@ -37360,6 +37360,124 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hk.hasAuthenticCursor());
         std::filesystem::remove_all(tmpRoot, ec);
     }
+
+    // 42. Win32WindowAdapter maximize -> Alt+Enter -> Alt+Enter restores
+    //     pre-maximize windowed dimensions and rescales c_menu.bmp, and
+    //     minimize/restore during LiveHunt toggles UseOsDefault <-> HideCursor.
+    {
+        std::error_code ec;
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path(ec) / "pp_menu_adapter_max_cursor_test";
+        std::filesystem::create_directories(tmpRoot / "2d art" / "Interface" / "cursors", ec);
+        const std::filesystem::path bmpPath =
+            tmpRoot / "2d art" / "Interface" / "cursors" / "c_menu.bmp";
+        // Write 11x19 24-bit solid magenta background with one black tip pixel.
+        std::vector<std::uint8_t> bmpBytes(54u + 36u * 19u, 0u);
+        bmpBytes[0] = 'B';
+        bmpBytes[1] = 'M';
+        const std::uint32_t fullSize = static_cast<std::uint32_t>(bmpBytes.size());
+        bmpBytes[2] = static_cast<std::uint8_t>(fullSize & 0xFFu);
+        bmpBytes[3] = static_cast<std::uint8_t>((fullSize >> 8) & 0xFFu);
+        bmpBytes[10] = 54u;
+        bmpBytes[14] = 40u;
+        bmpBytes[18] = 11u;
+        bmpBytes[22] = 19u;
+        bmpBytes[26] = 1u;
+        bmpBytes[28] = 24u;
+        for (int y = 0; y < 19; ++y) {
+            for (int x = 0; x < 11; ++x) {
+                const std::size_t off = 54u + static_cast<std::size_t>(y) * 36u + static_cast<std::size_t>(x) * 3u;
+                bmpBytes[off + 0u] = 255u;
+                bmpBytes[off + 1u] = 0u;
+                bmpBytes[off + 2u] = 255u;
+            }
+        }
+        bmpBytes[54u + 18u * 36u + 0u] = 0u;
+        bmpBytes[54u + 18u * 36u + 1u] = 0u;
+        bmpBytes[54u + 18u * 36u + 2u] = 0u;
+        {
+            std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmpBytes.data()),
+                      static_cast<std::streamsize>(bmpBytes.size()));
+        }
+
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.enableCursorClip = false;
+        cfg.cliArgs = {
+            "app_shell", "--headless", "--width=1280", "--height=960",
+            "--mode=windowed", "--no-vsync"
+        };
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        CHECK(adapter.loadAuthenticCursor(tmpRoot));
+        CHECK(adapter.hasAuthenticCursor());
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        CHECK(adapter.handleSetCursor());
+
+        // Maximize to 1920x1080 updates applied size and rescales cursor to 2.25x,
+        // without overwriting saved windowed 1280x960 dimensions.
+        adapter.routeMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packClientPos(1920, 1080));
+        CHECK(adapter.lastAppliedWidth() == 1920);
+        CHECK(adapter.lastAppliedHeight() == 1080);
+        CHECK(adapter.savedWindowedWidth() == 1280);
+        CHECK(adapter.savedWindowedHeight() == 960);
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.25f, 1e-4));
+
+        // Alt+Enter -> BorderlessFullscreen keeps 1920x1080 / 2.25x.
+        const std::intptr_t kAltDownLParam = static_cast<std::intptr_t>(1) << 29;
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.25f, 1e-4));
+
+        // Alt+Enter -> Windowed restores pre-maximize 1280x960 / 2.0x.
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+        CHECK(adapter.lastAppliedWidth() == 1280);
+        CHECK(adapter.lastAppliedHeight() == 960);
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.0f, 1e-4));
+
+        // Enter LiveHunt -> HideCursor even with enableCursorClip == false.
+        auto& driver = host.host().driver();
+        auto& controller = driver.controller();
+        ContractCatalogEntry c{};
+        c.selection.contractId = "AdapterMaxCursorTest";
+        c.selection.title = "Adapter Max Cursor Test";
+        c.selection.zoneFile = "flat.zon";
+        controller.setCatalog({c});
+        CHECK(controller.selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.loader().complete(controller));
+        CHECK(controller.shell().router().state() == AppState::LiveHunt);
+        CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+        CHECK(adapter.handleSetCursor());
+
+        // Minimize during LiveHunt -> UseOsDefault (handleSetCursor() == false).
+        adapter.routeMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packClientPos(0, 0));
+        CHECK(host.host().isMinimized());
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+        CHECK(!adapter.handleSetCursor());
+
+        // Restore during LiveHunt -> HideCursor resumes cleanly.
+        adapter.routeMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packClientPos(1280, 960));
+        CHECK(!host.host().isMinimized());
+        CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+        CHECK(adapter.handleSetCursor());
+
+        adapter.destroy();
+        host.shutdown(false);
+        std::filesystem::remove_all(tmpRoot, ec);
+    }
 #endif
 
     hooks.onShutdown();
