@@ -18900,6 +18900,43 @@ void testAudioHudGameLoopHook() {
                                                               std::abs(rCornerG - 64) <= 4 &&
                                                               std::abs(rCornerB - 96) <= 4,
                                                           "onResize(1280, 720) renders authentic HUD pixels with clean right edge");
+
+                                                    // Paused resize WITHOUT calling onAfterStep must immediately
+                                                    // rebuild overlay viewport dimensions and render HUD pixels at 1024x768.
+                                                    callboxHook.onResize(1024u, 768u);
+                                                    check(std::fabs(callboxHook.lastFrameResult().overlay.viewportWidth - 1024.0f) <= 0.5f &&
+                                                              std::fabs(callboxHook.lastFrameResult().overlay.viewportHeight - 768.0f) <= 0.5f,
+                                                          "onResize(1024, 768) immediately rebuilds cached overlay viewport without onAfterStep");
+                                                    pp::GameLoopFrameContext pausedResizeCtx = callboxCtx;
+                                                    pausedResizeCtx.paused = true;
+                                                    pausedResizeCtx.phase = pp::GameLoopPhase::Paused;
+                                                    pausedResizeCtx.viewportWidth = 1024u;
+                                                    pausedResizeCtx.viewportHeight = 768u;
+                                                    pausedResizeCtx.backBufferRtv = rtvS.get();
+                                                    warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                    callboxHook.onRenderOverlay(pausedResizeCtx);
+                                                    std::uint32_t pausedResizeChg = 0u;
+                                                    warpContext->CopyResource(stS.get(), rtS.get());
+                                                    D3D11_MAPPED_SUBRESOURCE mapPR{};
+                                                    if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapPR))) {
+                                                        const auto* srcPR = static_cast<const std::uint8_t*>(mapPR.pData);
+                                                        for (std::uint32_t y = 0u; y < 768u; y += 4u) {
+                                                            const std::uint8_t* row = srcPR + static_cast<std::size_t>(y) * mapPR.RowPitch;
+                                                            for (std::uint32_t x = 0u; x < 1024u; x += 4u) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++pausedResizeChg;
+                                                                }
+                                                            }
+                                                        }
+                                                        warpContext->Unmap(stS.get(), 0u);
+                                                    }
+                                                    std::cout << "PAUSED_RESIZE_NO_STEP_1024_PIXEL_CHECK"
+                                                              << " changedPixels=" << pausedResizeChg << "\n";
+                                                    check(pausedResizeChg > 1000u,
+                                                          "Paused onResize without onAfterStep immediately renders authentic HUD pixels");
                                                 }
                                                 callboxHook.onShutdown();
                                             }

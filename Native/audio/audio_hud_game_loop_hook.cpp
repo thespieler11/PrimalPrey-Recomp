@@ -206,7 +206,35 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
     if (width == 0u || height == 0u) {
         return;
     }
-    integration_.setViewportSize(static_cast<float>(width), static_cast<float>(height));
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    integration_.setViewportSize(w, h);
+
+    // Rebuild the cached HUD overlay immediately so paused or sub-step frames
+    // do not stretch the previous viewport's layout onto the resized back
+    // buffer, without replaying one-shot audio cues or stepping timers.
+    if (hasLastFrame_ && integration_.config().emitOverlayDrawList &&
+        (std::fabs(lastFrame_.overlay.viewportWidth - w) > 0.5f ||
+         std::fabs(lastFrame_.overlay.viewportHeight - h) > 0.5f)) {
+        pp::hud::HudFrameOutput resizedFrame = lastFrame_.sessionStep.hudFrame;
+        resizedFrame.baseLayout = pp::hud::computeHudLayout(
+            integration_.session().hud().config(), lastFrame_.snapshot);
+        resizedFrame.mergedSprites = resizedFrame.baseLayout.sprites;
+        resizedFrame.mergedTexts = resizedFrame.baseLayout.texts;
+        const float hurtAlpha = lastFrame_.hurtFlashActive
+                                    ? lastFrame_.sessionStep.hurtFlashAlpha
+                                    : 0.0f;
+        lastFrame_.overlay = pp::hud::buildHudOverlayDrawList(
+            resizedFrame,
+            w,
+            h,
+            lastFrame_.nightVisionActive,
+            hurtAlpha,
+            lastFrame_.sessionStep.hasHurtFlashOverlay
+                ? &lastFrame_.sessionStep.hurtFlashOverlay
+                : nullptr,
+            integration_.config().overlayOptions);
+    }
 }
 
 void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
