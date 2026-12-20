@@ -34308,7 +34308,8 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.consumePauseToggle());
 
         // Releasing gameplay LMB on the same frame as Escape opening Pause must
-        // NOT leak mouseLeftReleased into PauseMenu.
+        // NOT leak mouseLeftReleased into PauseMenu, and gameplay WASD/arrow
+        // keys pressed on the same frame must NOT shift PauseMenu selection.
         ctx.phase = GameLoopPhase::Playing;
         ctx.paused = false;
         hooks.setPaused(false);
@@ -34318,14 +34319,27 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.onAfterStep(ctx);
         CHECK(hooks.lastMenuInput().mouseLeftDown);
         hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(640, 360));
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x57u /* W */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x41u /* A */, 0);
         sendTap(0x1Bu /* VK_ESCAPE */);
         hooks.onBeforeStep(ctx, ti);
         hooks.onAfterStep(ctx);
         CHECK(ctx.phase == GameLoopPhase::Paused);
         CHECK(hooks.consumePauseToggle());
+        CHECK(!hooks.lastMenuInput().upPressed);
+        CHECK(!hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.lastMenuInput().leftPressed);
+        CHECK(!hooks.lastMenuInput().rightPressed);
         CHECK(!hooks.lastMenuInput().cancelPressed);
         CHECK(!hooks.lastMenuInput().mouseLeftPressed);
         CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        // Holding W/A on the next frame in Paused must also stay suppressed (latched).
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed);
+        CHECK(!hooks.lastMenuInput().leftPressed);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x57u /* W */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x41u /* A */, 0);
     }
 
     // 8. Click arriving immediately after WM_SETFOCUS / WM_SIZE with no preceding

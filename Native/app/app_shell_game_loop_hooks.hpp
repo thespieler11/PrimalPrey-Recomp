@@ -500,10 +500,15 @@ public:
             }
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
-            // Suppress menu cancel/confirm/mouse-click edges on the exact pause-toggle
-            // frame so PauseMenu does not immediately consume the same Escape press or
-            // a gameplay LMB release that coincided with opening it.
-            // Keep prevMenuCancel_ latched so holding Escape does not re-fire next frame.
+            // Suppress menu navigation/cancel/confirm/mouse-click edges on the exact
+            // pause-toggle frame so PauseMenu does not immediately consume the same
+            // Escape press, a gameplay WASD/arrow movement key, or a gameplay LMB
+            // release that coincided with opening it.
+            // Keep prevMenu* latched so held keys do not re-fire next frame.
+            lastMenuInput_.upPressed = false;
+            lastMenuInput_.downPressed = false;
+            lastMenuInput_.leftPressed = false;
+            lastMenuInput_.rightPressed = false;
             lastMenuInput_.cancelPressed = false;
             lastMenuInput_.confirmPressed = false;
             lastMenuInput_.mouseLeftPressed = false;
