@@ -184,7 +184,15 @@ public:
             }
         }
         if (res.displayChanged) {
-            updateCursorClip(false, false);
+            const bool keepHidden =
+                (display_.mode == DisplayMode::Windowed) &&
+                (lastSeenPhase_ == GameLoopPhase::Playing) &&
+                !paused_ && effectiveFocused_ && !minimized_;
+            if (keepHidden) {
+                releaseCursorClipOnly();
+            } else {
+                updateCursorClip(false, false);
+            }
             if (res.width > 0 && res.height > 0 &&
                 display_.mode != DisplayMode::Windowed) {
                 DisplayConfig next = display_;

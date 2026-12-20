@@ -39528,6 +39528,108 @@ void testMenuCaptureChangedSuppressesPhantomClickAndPadNav() {
     stepper.shutdown();
 }
 
+static void testMenuDisplayChangeGameplayCursorAndRebindNav() {
+    auto noop = [](const GameLoopFrameContext&) {};
+    auto packLp = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = true;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks appShell(cfg);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = true;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    // 1. WM_DISPLAYCHANGE during active Windowed gameplay keeps the OS cursor
+    //    hidden while releasing the stale ClipCursor rectangle.
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    const auto dispRes = appShell.routeWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, packLp(1920, 1080));
+    CHECK(dispRes.displayChanged);
+    CHECK(appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+
+    // Next active frame re-clips the cursor cleanly.
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    // 2. Escape from Playing opens Paused and restores the cursor; WM_DISPLAYCHANGE
+    //    while Paused keeps the cursor visible.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.paused());
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+
+    const auto dispPaused = appShell.routeWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, packLp(1920, 1080));
+    CHECK(dispPaused.displayChanged);
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+
+    // 3. Rebound Confirm/Cancel keys reach MenuInputSnapshot on rising edge only.
+    appShell.setPaused(false);
+    stepper.setPhase(GameLoopPhase::Menu);
+    auto bindings = appShell.controls().bindings().all();
+    bindings[static_cast<std::size_t>(AppAction::Confirm)].primaryKey = AppKey::Space;
+    bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey = AppKey::Tab;
+    appShell.controls().bindings().setAll(bindings);
+
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x20u /* VK_SPACE */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().confirmPressed);
+    CHECK(!appShell.lastMenuInput().cancelPressed);
+
+    // Held rebound Confirm must not repeat.
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x20u /* VK_SPACE */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x09u /* VK_TAB */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().cancelPressed);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x09u /* VK_TAB */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().cancelPressed);
+
+    // 4. WM_DISPLAYCHANGE in BorderlessFullscreen updates resolution and sets
+    //    consumeFullscreenToggle() so the host re-applies the window rect.
+    appShell.toggleFullscreenBorderless();
+    CHECK(appShell.consumeFullscreenToggle());
+    CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
+    const auto dispFs = appShell.routeWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, packLp(1920, 1080));
+    CHECK(dispFs.displayChanged);
+    CHECK(appShell.display().width == 1920);
+    CHECK(appShell.display().height == 1080);
+    CHECK(appShell.consumeFullscreenToggle());
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -39873,6 +39975,7 @@ int main(int argc, char** argv) {
             testAuthenticCursorFallbackOptionsAndDisplayChangeResize();
             testMenuSameFrameKeyTapsRepeatGatingAndPlayingResizePauseCursor();
             testMenuCaptureChangedSuppressesPhantomClickAndPadNav();
+            testMenuDisplayChangeGameplayCursorAndRebindNav();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
