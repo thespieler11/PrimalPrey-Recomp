@@ -477,9 +477,12 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     const pp::DrawBatch& batch,
     ID3D11ShaderResourceView* textureSrv,
     bool applyFog = true,
-    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
+    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard,
+    bool applyTransform = true) noexcept {
     pp::DrawBatch submitted = batch;
-    applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
+    if (applyTransform) {
+        applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
+    }
     if (applyFog || blendMode == pp::d3d11::BlendMode::Standard) {
         applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash, 0.35f);
     }
@@ -1066,6 +1069,9 @@ struct LiveViewmodelBatchEntry {
     ID3D11ShaderResourceView* textureSrv = nullptr;
     bool applyFog = true;
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard;
+    // Set false when batch.viewProjection was built with buildViewmodelCameraSpaceMvp
+    // (which already bakes binding.viewmodelTransform in camera space) to avoid double-applying.
+    bool applyTransform = true;
 };
 
 // Per-item batch entry for caller-supplied world or flora geometry submitted through
@@ -1141,6 +1147,9 @@ struct LiveVisualsFramePassInput {
     ID3D11ShaderResourceView* viewmodelSrv = nullptr;
     bool viewmodelApplyFog = true;
     pp::d3d11::BlendMode viewmodelBlendMode = pp::d3d11::BlendMode::Standard;
+    // Set false when viewmodelBatch->viewProjection already includes viewmodelTransform
+    // (e.g. via buildViewmodelCameraSpaceMvp) to avoid double-applying local motion.
+    bool viewmodelApplyTransform = true;
     // Optional multi-material viewmodel batches (e.g. PlacedModelScene::batches for
     // v_rifle/v_shotgun). All entries receive the same recoil/reload/sway/lighting/fog.
     const std::vector<LiveViewmodelBatchEntry>* viewmodelBatches = nullptr;
@@ -1372,7 +1381,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
         hr = submitViewmodelBatchWithVisualFrame(
             submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
-            input.viewmodelApplyFog, input.viewmodelBlendMode);
+            input.viewmodelApplyFog, input.viewmodelBlendMode, input.viewmodelApplyTransform);
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;
@@ -1387,7 +1396,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             }
             hr = submitViewmodelBatchWithVisualFrame(
                 submitter, target, binding, *entry.batch, entry.textureSrv,
-                entry.applyFog, entry.blendMode);
+                entry.applyFog, entry.blendMode, entry.applyTransform);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;

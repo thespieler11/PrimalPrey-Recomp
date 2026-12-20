@@ -1013,6 +1013,32 @@ object WeatherElementRain:WeatherElement
             check(adsTipClip.w > 0.0f && std::fabs(adsTipClip.x / adsTipClip.w) < 0.02f,
                   "buildViewmodelCameraSpaceMvp centers muzzle on crosshair in ADS");
 
+            // Pre-baked camera-space viewmodel MVP submitted with applyTransform=false
+            // avoids double-applying recoil/reload/sway in un-oriented local space.
+            LiveViewmodelTransform bakedVm{};
+            bakedVm.offsetLocal = {0.0f, 0.0f, -0.05f};
+            bakedVm.pitchRad = 0.06f;
+            pp::DrawBatch vmBakedBatch =
+                makeQuadBatch(0.0f, 0.0f, 0.0f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            vmBakedBatch.viewProjection = buildViewmodelCameraSpaceMvp(vmParams, bakedVm);
+            LiveViewmodelBatchEntry vmBakedEntry{};
+            vmBakedEntry.batch = &vmBakedBatch;
+            vmBakedEntry.textureSrv = whiteSrv.get();
+            vmBakedEntry.applyFog = false;
+            vmBakedEntry.blendMode = d3d11::BlendMode::Standard;
+            vmBakedEntry.applyTransform = false;
+            const std::vector<LiveViewmodelBatchEntry> vmBakedEntries{vmBakedEntry};
+            LiveVisualsFramePassInput vmBakedIn{};
+            vmBakedIn.frame = &snowFrame;
+            vmBakedIn.materials = &windPipe.session().rig.materials;
+            vmBakedIn.viewProjection = pp::identityMatrix();
+            vmBakedIn.viewmodelBatches = &vmBakedEntries;
+            const LiveVisualsFramePassResult vmBakedRes =
+                submitLiveVisualsFrame(submitter, target, vmBakedIn);
+            check(vmBakedRes.succeeded() && vmBakedRes.viewmodelSubmitted &&
+                      vmBakedRes.viewmodelBatchCount == 1u,
+                  "submitLiveVisualsFrame accepts pre-baked viewmodel MVP with applyTransform=false");
+
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
             // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
             pp::DrawBatch todBatch =
