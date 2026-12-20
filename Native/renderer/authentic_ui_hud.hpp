@@ -254,14 +254,46 @@ inline void applyAlphaMask(std::vector<std::uint8_t>& rgbRgba,
         maskRgba.size() < static_cast<std::size_t>(mw) * mh * 4u) {
         return;
     }
+    if (mw == w && mh == h) {
+        for (std::uint32_t y = 0u; y < h; ++y) {
+            for (std::uint32_t x = 0u; x < w; ++x) {
+                const std::size_t idx = (static_cast<std::size_t>(y) * w + x) * 4u;
+                rgbRgba[idx + 3u] = maskRgba[idx]; // R channel of grayscale mask
+            }
+        }
+        return;
+    }
+    // Bilinearly resample mismatched-resolution alpha masks (e.g. 256x256 *_a.jpg
+    // onto 1024x1024 uprez PNGs) to avoid blocky stairstepped alpha edges.
     for (std::uint32_t y = 0u; y < h; ++y) {
-        const std::uint32_t my = (mh == h) ? y : std::min(mh - 1u, (y * mh) / h);
+        const float fy = ((static_cast<float>(y) + 0.5f) * static_cast<float>(mh) /
+                          static_cast<float>(h)) -
+                         0.5f;
+        const float cy = std::clamp(fy, 0.0f, static_cast<float>(mh - 1u));
+        const std::uint32_t y0 = static_cast<std::uint32_t>(cy);
+        const std::uint32_t y1 = std::min(mh - 1u, y0 + 1u);
+        const float wy = cy - static_cast<float>(y0);
         for (std::uint32_t x = 0u; x < w; ++x) {
-            const std::uint32_t mx = (mw == w) ? x : std::min(mw - 1u, (x * mw) / w);
-            const std::size_t mIdx = (static_cast<std::size_t>(my) * mw + mx) * 4u;
+            const float fx = ((static_cast<float>(x) + 0.5f) * static_cast<float>(mw) /
+                              static_cast<float>(w)) -
+                             0.5f;
+            const float cx = std::clamp(fx, 0.0f, static_cast<float>(mw - 1u));
+            const std::uint32_t x0 = static_cast<std::uint32_t>(cx);
+            const std::uint32_t x1 = std::min(mw - 1u, x0 + 1u);
+            const float wx = cx - static_cast<float>(x0);
+            const float a00 = static_cast<float>(
+                maskRgba[(static_cast<std::size_t>(y0) * mw + x0) * 4u]);
+            const float a10 = static_cast<float>(
+                maskRgba[(static_cast<std::size_t>(y0) * mw + x1) * 4u]);
+            const float a01 = static_cast<float>(
+                maskRgba[(static_cast<std::size_t>(y1) * mw + x0) * 4u]);
+            const float a11 = static_cast<float>(
+                maskRgba[(static_cast<std::size_t>(y1) * mw + x1) * 4u]);
+            const float top = a00 + (a10 - a00) * wx;
+            const float bot = a01 + (a11 - a01) * wx;
+            const float a = std::clamp(top + (bot - top) * wy, 0.0f, 255.0f);
             const std::size_t rIdx = (static_cast<std::size_t>(y) * w + x) * 4u;
-            const std::uint8_t a = maskRgba[mIdx]; // R channel of grayscale mask
-            rgbRgba[rIdx + 3u] = a;
+            rgbRgba[rIdx + 3u] = static_cast<std::uint8_t>(a + 0.5f);
         }
     }
 }
