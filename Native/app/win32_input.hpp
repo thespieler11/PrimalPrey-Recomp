@@ -152,6 +152,7 @@ public:
         case win32_msg::kLButtonUp:
             updateCursorPosFromButtonLParam(lParam);
             state_.setMouse(AppMouseBtn::Left, false);
+            pendingLeftRelease_ = true;
             return true;
         case win32_msg::kRButtonDown:
             updateCursorPosFromButtonLParam(lParam);
@@ -314,6 +315,8 @@ public:
         wheelNotches_ = 0;
         pendingLeftPress_ = false;
         lastConsumedLeftPress_ = false;
+        pendingLeftRelease_ = false;
+        lastConsumedLeftRelease_ = false;
         hasLastCursor_ = false;
         hasCursorPos_ = false;
     }
@@ -341,6 +344,10 @@ public:
     // including fast same-frame clicks where WM_LBUTTONUP arrived before polling.
     bool lastConsumedLeftPress() const noexcept { return lastConsumedLeftPress_; }
 
+    // True if WM_LBUTTONUP was observed during the most recently consumed frame,
+    // including rapid release+re-press sequences before polling.
+    bool lastConsumedLeftRelease() const noexcept { return lastConsumedLeftRelease_; }
+
     // Bitmask of AppKey values that transitioned up->down during the most recently
     // consumed frame, including fast same-frame key taps (WM_KEYDOWN + WM_KEYUP
     // arriving before polling).
@@ -353,6 +360,8 @@ public:
         out.wheelNotches = wheelNotches_;
         lastConsumedLeftPress_ = pendingLeftPress_;
         pendingLeftPress_ = false;
+        lastConsumedLeftRelease_ = pendingLeftRelease_;
+        pendingLeftRelease_ = false;
         lastConsumedKeyPressMask_ = pendingKeyPressMask_;
         pendingKeyPressMask_ = 0;
         state_.mouseDeltaX = 0.0f;
@@ -393,6 +402,8 @@ private:
     bool rawMousePreferred_ = false;
     bool pendingLeftPress_ = false;
     bool lastConsumedLeftPress_ = false;
+    bool pendingLeftRelease_ = false;
+    bool lastConsumedLeftRelease_ = false;
     std::uint64_t pendingKeyPressMask_ = 0;
     std::uint64_t lastConsumedKeyPressMask_ = 0;
 };

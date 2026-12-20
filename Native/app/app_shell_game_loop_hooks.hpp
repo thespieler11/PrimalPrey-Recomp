@@ -170,6 +170,7 @@ public:
                 next.height = res.height;
                 display_ = sanitizeDisplayConfig(next);
                 windowPump_.resetCursorAnchor();
+                refreshAuthenticCursorScale();
                 fullscreenTogglePending_ = true;
             }
         }
@@ -198,6 +199,7 @@ public:
     void setPaused(bool paused) noexcept {
         if (paused != paused_) {
             paused_ = paused;
+            pauseTogglePending_ = false;
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
@@ -356,6 +358,7 @@ public:
             frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         }
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
+        lastSeenPhase_ = ctx.phase;
         pauseTogglePending_ = false;
         fullscreenTogglePending_ = false;
         minimized_ = false;
@@ -412,23 +415,49 @@ public:
         // and mouse move/click edges in uniform 640x480 coordinates.
         const bool sameFrameLeftPress =
             !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftPress();
+        const bool sameFrameLeftRelease =
+            !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftRelease();
         const std::uint64_t sameFrameKeyPressMask =
             !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyPressMask() : 0ULL;
-        updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress, sameFrameKeyPressMask);
+        updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress,
+                                sameFrameLeftRelease, sameFrameKeyPressMask);
 
-        // If external caller changed phase directly, keep paused_ in sync.
+        // If external caller changed phase directly, keep paused_ and held-input
+        // latches in sync so entering Playing from Menu/Loading/Paused never
+        // leaks a held HUNT click or Escape press into frame-1 gunfire/pause,
+        // and leaving Playing for Menu/Paused never leaks gameplay key edges or
+        // an LMB release into the first frame of the destination screen.
+        const GameLoopPhase prevPhase = lastSeenPhase_;
+        bool externalPhaseSync = false;
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
+            if (prevPhase == GameLoopPhase::Playing) {
+                suppressMenuEdgesForFrame();
+            }
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
                 pauseTogglePending_ = false;
                 controls_.releaseAll();
             }
         } else if (ctx.phase == GameLoopPhase::Paused && !paused_) {
+            externalPhaseSync = true;
             paused_ = true;
             controls_.releaseAll();
-        } else if (ctx.phase == GameLoopPhase::Playing && paused_ && !pauseTogglePending_) {
-            paused_ = false;
             controls_.syncHeldFromRaw(raw);
+            if (prevPhase == GameLoopPhase::Playing) {
+                suppressMenuEdgesForFrame();
+            }
+        } else if (ctx.phase == GameLoopPhase::Playing &&
+                   (paused_ || prevPhase != GameLoopPhase::Playing)) {
+            externalPhaseSync = true;
+            const bool wasPaused = paused_;
+            paused_ = false;
+            pauseTogglePending_ = false;
+            controls_.releaseAll();
+            RawFrameInput latchRaw = raw;
+            if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
+                latchRaw.keyMask &= ~sameFrameKeyPressMask;
+            }
+            controls_.syncHeldFromRaw(latchRaw);
         }
 
         const bool allowGameplay =
@@ -483,8 +512,9 @@ public:
                    (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
         };
         const bool sameFramePauseTap =
+            !externalPhaseSync &&
+            (prevPhase == GameLoopPhase::Playing || prevPhase == GameLoopPhase::Paused) &&
             (sameFrameKeyPressMask != 0ULL) &&
-            !controls_.actionHeld(raw, AppAction::Pause) &&
             (keyTapped(AppKey::Escape) ||
              keyTapped(pauseBinding.primaryKey) ||
              keyTapped(pauseBinding.secondaryKey));
@@ -500,18 +530,17 @@ public:
             }
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
-            // Suppress menu cancel/confirm/mouse-click edges on the exact pause-toggle
-            // frame so PauseMenu does not immediately consume the same Escape press or
-            // a gameplay LMB release that coincided with opening it.
-            // Keep prevMenuCancel_ latched so holding Escape does not re-fire next frame.
-            lastMenuInput_.cancelPressed = false;
-            lastMenuInput_.confirmPressed = false;
-            lastMenuInput_.mouseLeftPressed = false;
-            lastMenuInput_.mouseLeftReleased = false;
+            // Suppress menu navigation/cancel/confirm/mouse-click edges on the exact
+            // pause-toggle frame so PauseMenu does not immediately consume the same
+            // Escape press, a gameplay WASD/arrow movement key, or a gameplay LMB
+            // release that coincided with opening it.
+            // Keep prevMenu* latched so held keys do not re-fire next frame.
+            suppressMenuEdgesForFrame();
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
-            updateCursorClip(false, false);
+            lastSeenPhase_ = ctx.phase;
+            updateCursorClip(ctx.phase == GameLoopPhase::Playing, effectiveFocused);
             return;
         }
 
@@ -519,6 +548,7 @@ public:
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
+            lastSeenPhase_ = ctx.phase;
             updateCursorClip(false, false);
             return;
         }
@@ -553,6 +583,7 @@ public:
         input.weapon = toFieldWeaponInput(snap, true, carriedZoomDelta_);
         input.weapon.reloadHeld = carriedReloadPressed_;
         input.focused = true;
+        lastSeenPhase_ = ctx.phase;
         updateCursorClip(true, true);
     }
 
@@ -725,6 +756,17 @@ private:
 #endif
     }
 
+    void suppressMenuEdgesForFrame() noexcept {
+        lastMenuInput_.upPressed = false;
+        lastMenuInput_.downPressed = false;
+        lastMenuInput_.leftPressed = false;
+        lastMenuInput_.rightPressed = false;
+        lastMenuInput_.cancelPressed = false;
+        lastMenuInput_.confirmPressed = false;
+        lastMenuInput_.mouseLeftPressed = false;
+        lastMenuInput_.mouseLeftReleased = false;
+    }
+
     void resetMenuInputState() noexcept {
         prevMenuUp_ = false;
         prevMenuDown_ = false;
@@ -739,6 +781,7 @@ private:
     void updateMenuInputSnapshot(const RawFrameInput& raw,
                                  bool focused,
                                  bool sameFrameLeftPress = false,
+                                 bool sameFrameLeftRelease = false,
                                  std::uint64_t sameFrameKeyPressMask = 0ULL) noexcept {
         MenuInputSnapshot out{};
         out.focused = focused;
@@ -802,16 +845,20 @@ private:
                                tap(pauseBinding.secondaryKey);
         const bool mouseLeft = raw.hasMouse(AppMouseBtn::Left);
         const bool mouseLeftPulse = sameFrameLeftPress && !mouseLeft && !prevMenuMouseLeft_;
+        const bool mouseLeftReclick =
+            sameFrameLeftPress && sameFrameLeftRelease && prevMenuMouseLeft_;
 
-        out.upPressed = (up || upTap) && !prevMenuUp_;
-        out.downPressed = (down || downTap) && !prevMenuDown_;
-        out.leftPressed = (left || leftTap) && !prevMenuLeft_;
-        out.rightPressed = (right || rightTap) && !prevMenuRight_;
-        out.confirmPressed = (confirm || confirmTap) && !prevMenuConfirm_;
-        out.cancelPressed = (cancel || cancelTap) && !prevMenuCancel_;
+        out.upPressed = (up && !prevMenuUp_) || upTap;
+        out.downPressed = (down && !prevMenuDown_) || downTap;
+        out.leftPressed = (left && !prevMenuLeft_) || leftTap;
+        out.rightPressed = (right && !prevMenuRight_) || rightTap;
+        out.confirmPressed = (confirm && !prevMenuConfirm_) || confirmTap;
+        out.cancelPressed = (cancel && !prevMenuCancel_) || cancelTap;
         out.mouseLeftDown = mouseLeft;
-        out.mouseLeftPressed = (mouseLeft || sameFrameLeftPress) && !prevMenuMouseLeft_;
-        out.mouseLeftReleased = (!mouseLeft && prevMenuMouseLeft_) || mouseLeftPulse;
+        out.mouseLeftPressed =
+            ((mouseLeft || sameFrameLeftPress) && !prevMenuMouseLeft_) || mouseLeftReclick;
+        out.mouseLeftReleased =
+            (!mouseLeft && prevMenuMouseLeft_) || mouseLeftPulse || mouseLeftReclick;
 
         prevMenuUp_ = up;
         prevMenuDown_ = down;
@@ -861,6 +908,7 @@ private:
     bool minimized_ = false;
     bool maximized_ = false;
     bool paused_ = false;
+    GameLoopPhase lastSeenPhase_ = GameLoopPhase::Menu;
     bool pauseTogglePending_ = false;
     bool fullscreenTogglePending_ = false;
     std::int32_t savedWindowedWidth_ = 1280;
