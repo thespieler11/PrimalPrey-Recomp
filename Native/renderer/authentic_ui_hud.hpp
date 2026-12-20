@@ -954,6 +954,12 @@ public:
         hasMousePos_ = std::isfinite(px) && std::isfinite(py);
     }
 
+    void setLoadoutTab(int tab) noexcept {
+        activeLoadoutTab_ = (tab == 1) ? 1 : 0;
+    }
+
+    int loadoutTab() const noexcept { return activeLoadoutTab_; }
+
     // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
     static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
                                                         bool pauseOpen,
@@ -1381,8 +1387,15 @@ public:
                 // Exact screens.scr:chooseequipment coordinates.
                 drawCommonChrome("choose_equipment:pp_02_choose_bg");
                 drawText(fTitle, "Choose Equipment", 320.0f, 114.0f, true, 0.85f);
-                drawImg("choose_equipment:wep_weap_hi", 38.0f, 154.0f);
-                drawImg("choose_equipment:wep_equip_hi", 105.0f, 154.0f);
+                if (activeLoadoutTab_ == 0) {
+                    drawImg("choose_equipment:wep_weap_hi", 38.0f, 154.0f);
+                } else {
+                    drawImg("choose_equipment:wep_equip_hi", 105.0f, 154.0f);
+                }
+                if (const auto& prof = menu.flow().activeProfile(); prof.has_value()) {
+                    const std::string credText = "CREDITS: $" + std::to_string(prof->credits);
+                    drawText(fSmall, credText, 415.0f, 158.0f, false);
+                }
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
@@ -1440,6 +1453,28 @@ public:
             case pp::ui::ScreenId::TrophyRoom: {
                 drawCommonChrome("loading_screen:trophy_bg", 152.0f);
                 drawText(fTitle, "Trophy Room", 320.0f, 114.0f, true, 0.85f);
+                const auto& prof = menu.flow().activeProfile();
+                if (prof.has_value() && !prof->trophies.empty()) {
+                    float ty = 178.0f;
+                    const std::size_t maxRows = std::min<std::size_t>(prof->trophies.size(), 10u);
+                    for (std::size_t ti = 0u; ti < maxRows; ++ti) {
+                        const auto& tr = prof->trophies[ti];
+                        std::string line = tr.species;
+                        if (!tr.sex.empty()) {
+                            line += " (" + tr.sex + ")";
+                        }
+                        if (tr.weight > 0) {
+                            line += " - " + std::to_string(tr.weight) + " lbs";
+                        }
+                        if (!tr.missionName.empty()) {
+                            line += " [" + tr.missionName + "]";
+                        }
+                        drawText(fSmall, line.substr(0u, 56u), 48.0f, ty, false);
+                        ty += 22.0f;
+                    }
+                } else {
+                    drawText(fBody, "No trophies recorded yet.", 320.0f, 250.0f, true);
+                }
                 drawBasicTextButton("BACK", 33.0f, 425.0f, true);
                 break;
             }
@@ -1513,6 +1548,7 @@ private:
     float mouseX_ = 0.0f;
     float mouseY_ = 0.0f;
     bool hasMousePos_ = false;
+    int activeLoadoutTab_ = 0;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
     AuthenticBitmapFont font16_;

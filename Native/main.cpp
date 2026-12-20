@@ -2459,7 +2459,9 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     std::string hitId;
                     int hitIdx = -1;
                     if (app->menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx) &&
-                        hitIdx >= 0 && hitIdx != menu->focusedIndex()) {
+                        hitIdx >= 0 && hitIdx != menu->focusedIndex() &&
+                        hitId != "episode" && hitId != "tab_weapons" && hitId != "tab_equip" &&
+                        hitId != "delete_hunter") {
                         const int cur = menu->focusedIndex();
                         const int delta = hitIdx - cur;
                         const int steps = std::min(12, delta < 0 ? -delta : delta);
@@ -2517,6 +2519,21 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         } else if (hitId == "exit_hunt") {
                             (void)menu->returnToMainMenu();
                             res.returnedToMenu = true;
+                        } else if (hitId == "episode" && hitIdx >= 0 && hitIdx < 4) {
+                            const int targetEp = hitIdx + 1;
+                            const auto& cat = app->menusSavesHook.catalog();
+                            for (const auto& ce : cat.contracts) {
+                                if (ce.requiredBaseEpisode == targetEp && !ce.objectName.empty()) {
+                                    (void)menu->selectContract(ce.objectName);
+                                    break;
+                                }
+                            }
+                        } else if (hitId == "tab_weapons") {
+                            app->menusSavesHook.setLoadoutTab(0);
+                        } else if (hitId == "tab_equip") {
+                            app->menusSavesHook.setLoadoutTab(1);
+                        } else if (hitId == "delete_hunter") {
+                            // Ignore direct click until confirmdeletehunter dialog is wired.
                         } else if (hitIdx >= 0) {
                             const int cur = menu->focusedIndex();
                             const int delta = hitIdx - cur;
@@ -2708,6 +2725,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             160.0f + 258.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "resume",
                         "screens.scr Pause Resume hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ContractSelect, false, false,
+                            160.0f + 141.0f * 1.5f, 164.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "episode" && hitIdx == 1,
+                        "screens.scr ContractSelect E2 episode tab hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::LoadoutStore, false, false,
+                            160.0f + 138.0f * 1.5f, 164.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "tab_equip" && hitIdx == 1,
+                        "screens.scr LoadoutStore equip tab hit-test mismatch");
             }
 
             // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt

@@ -616,6 +616,7 @@ public:
 
     pp::ui::LiveMenuIntegration* menu() noexcept { return menu_.get(); }
     const pp::ui::LiveMenuIntegration* menu() const noexcept { return menu_.get(); }
+    const pp::ui::CareerCatalog& catalog() const noexcept { return catalog_; }
     const pp::ui::UiDrawList& lastDrawList() const noexcept { return lastDrawList_; }
     pp::ui::ScreenId currentScreen() const noexcept {
         return menu_ ? menu_->currentScreen() : pp::ui::ScreenId::MainMenu;
@@ -648,6 +649,20 @@ public:
 #else
         (void)px;
         (void)py;
+#endif
+    }
+    void setLoadoutTab(int tab) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setLoadoutTab(tab);
+#else
+        (void)tab;
+#endif
+    }
+    int loadoutTab() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.loadoutTab();
+#else
+        return 0;
 #endif
     }
     bool hitTestAuthenticMenu(float px, float py, float vw, float vh,
