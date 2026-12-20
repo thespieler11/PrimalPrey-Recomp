@@ -209,7 +209,9 @@ inline void applyViewmodelTransformToBatch(pp::DrawBatch& batch,
 }
 
 // Applies viewmodel local recoil/sway/rotation transform and frame fog before submitting
-// a first-person weapon/equipment viewmodel DrawBatch.
+// a first-person weapon/equipment viewmodel DrawBatch. Standard (non-additive) viewmodel
+// parts still receive TOD lighting with a readable 0.35f ambient floor even when applyFog
+// is false, so guns respond to night/lightning without being washed out by distance fog.
 inline HRESULT submitViewmodelBatchWithVisualFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -220,8 +222,8 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
     pp::DrawBatch submitted = batch;
     applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
-    if (applyFog) {
-        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    if (applyFog || blendMode == pp::d3d11::BlendMode::Standard) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash, 0.35f);
     }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, applyFog);
 
