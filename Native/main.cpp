@@ -2261,13 +2261,40 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         !app.visualsHook.lastOutput().viewmodel.nightVisionActive,
                     "visuals optics toggles did not clear");
 
-            // Pause -> Resume -> Post-Hunt Summary -> Trophy Room
+            // Pause -> Resume -> Restart Hunt -> Post-Hunt Summary -> Trophy Room
             app.stepper.setPaused(true);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(menu->isPauseMenuOpen(), "pause menu did not open");
             app.stepper.setPaused(false);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(!menu->isPauseMenuOpen(), "pause menu did not resume");
+            app.binocularsActive = true;
+            app.nightVisionActive = true;
+            app.stepper.setPaused(true);
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(menu->isPauseMenuOpen(), "pause menu did not reopen for restart_hunt");
+            {
+                const float mw = static_cast<float>(app.stepper.width());
+                const float mh = static_cast<float>(app.stepper.height());
+                pp::ui::LiveMenuInputEvent down{};
+                down.moveDown = true;
+                (void)menu->handleInput(down, mw, mh);
+                (void)menu->handleInput(down, mw, mh);
+                pp::ui::LiveMenuInputEvent confirm{};
+                confirm.confirm = true;
+                const auto restartRes = menu->handleInput(confirm, mw, mh);
+                require(restartRes.activatedId == "restart_hunt" && restartRes.launchedHunt,
+                        "pause menu restart_hunt did not activate");
+                applyMenuStepResult(app, *menu, restartRes);
+                require(!app.stepper.isPaused() &&
+                            app.stepper.phase() == GameLoopPhase::Playing,
+                        "restart_hunt did not resume Playing phase");
+                require(!app.binocularsActive && !app.nightVisionActive,
+                        "restart_hunt did not clear optics state");
+                require(!app.huntCompletionRouted,
+                        "restart_hunt did not clear huntCompletionRouted");
+                app.stepOneFrame(app.config.fixedDtSeconds);
+            }
             (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime);
             require(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
                     "post-hunt summary screen did not activate");
