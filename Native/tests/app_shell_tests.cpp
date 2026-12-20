@@ -34157,6 +34157,18 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(approxEq(hooks.authenticCursorScale(), 1.0f, 1e-4));
         CHECK(hooks.hasAuthenticCursor());
 
+        // setDisplay() (called by onInit / Alt+Enter / options) also rescales loaded cursor.
+        DisplayConfig scaledDisp = hooks.display();
+        scaledDisp.width = 1280;
+        scaledDisp.height = 960;
+        hooks.setDisplay(scaledDisp);
+        CHECK(approxEq(hooks.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(hooks.hasAuthenticCursor());
+        scaledDisp.width = 640;
+        scaledDisp.height = 480;
+        hooks.setDisplay(scaledDisp);
+        CHECK(approxEq(hooks.authenticCursorScale(), 1.0f, 1e-4));
+
         // Enter active gameplay: OS cursor hidden; pause restores custom cursor.
         ctx.viewportWidth = 640u;
         ctx.viewportHeight = 480u;
@@ -34294,6 +34306,26 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.onAfterStep(ctx);
         CHECK(ctx.phase == GameLoopPhase::Paused && hooks.paused());
         CHECK(!hooks.consumePauseToggle());
+
+        // Releasing gameplay LMB on the same frame as Escape opening Pause must
+        // NOT leak mouseLeftReleased into PauseMenu.
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.consumePauseToggle();
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(640, 360));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(640, 360));
+        sendTap(0x1Bu /* VK_ESCAPE */);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused);
+        CHECK(hooks.consumePauseToggle());
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
     }
 
     // 8. Click arriving immediately after WM_SETFOCUS / WM_SIZE with no preceding

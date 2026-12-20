@@ -280,6 +280,7 @@ public:
             savedWindowedHeight_ = display_.height;
         }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
+        refreshAuthenticCursorScale();
     }
 
 #ifdef _WIN32
@@ -385,20 +386,7 @@ public:
         }
         windowPump_.resetCursorAnchor();
         updateCursorClip(false, false);
-#ifdef _WIN32
-        if (!authenticCursorHomeRoot_.empty()) {
-            const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
-            if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
-                destroyWin32Cursor(authenticCursor_);
-                authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
-                authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-                if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
-                    !cursorHidden_ && windowPump_.accumulator().isFocused()) {
-                    SetCursor(authenticCursor_);
-                }
-            }
-        }
-#endif
+        refreshAuthenticCursorScale();
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
@@ -512,12 +500,14 @@ public:
             }
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
-            // Suppress menu cancel/confirm edges on the exact pause-toggle frame so
-            // PauseMenu does not immediately consume the same Escape press that opened it.
+            // Suppress menu cancel/confirm/mouse-click edges on the exact pause-toggle
+            // frame so PauseMenu does not immediately consume the same Escape press or
+            // a gameplay LMB release that coincided with opening it.
             // Keep prevMenuCancel_ latched so holding Escape does not re-fire next frame.
             lastMenuInput_.cancelPressed = false;
             lastMenuInput_.confirmPressed = false;
             lastMenuInput_.mouseLeftPressed = false;
+            lastMenuInput_.mouseLeftReleased = false;
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
@@ -713,6 +703,23 @@ private:
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        }
+#endif
+    }
+
+    void refreshAuthenticCursorScale() noexcept {
+#ifdef _WIN32
+        if (!authenticCursorHomeRoot_.empty()) {
+            const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
+            if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
+                destroyWin32Cursor(authenticCursor_);
+                authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
+                authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+                if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
+                    !cursorHidden_ && windowPump_.accumulator().isFocused()) {
+                    SetCursor(authenticCursor_);
+                }
             }
         }
 #endif
