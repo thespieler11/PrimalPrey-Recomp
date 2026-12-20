@@ -777,7 +777,7 @@ void testLiveSubsystemHooksFullRoute() {
     GL_REQUIRE(audioHudHook.viewmodelDrawsSubmitted() >= 1u);
 #endif
 
-    // 4. Pause -> Resume
+    // 4. Pause -> Settings guard -> Resume
     stepper.setPaused(true);
     (void)runOne(1.0 / 60.0, idleIn);
     GL_REQUIRE(menu->isPauseMenuOpen());
@@ -786,6 +786,15 @@ void testLiveSubsystemHooksFullRoute() {
     GL_REQUIRE(menusSavesHook.menuDrawsSubmitted() > drawsAfterMainMenu);
     const std::uint64_t drawsAfterPause = menusSavesHook.menuDrawsSubmitted();
 #endif
+    GL_REQUIRE(menu->openSettings());
+    GL_REQUIRE(menu->isSettingsOpen());
+    menusSavesHook.syncPhaseToMenu(pp::GameLoopPhase::Paused);
+    GL_REQUIRE(menu->isSettingsOpen());
+    menusSavesHook.syncPhaseToMenu(pp::GameLoopPhase::Playing);
+    GL_REQUIRE(menu->isSettingsOpen());
+    GL_REQUIRE(menu->closeSettings(false));
+    GL_REQUIRE(!menu->isSettingsOpen());
+    GL_REQUIRE(menu->isPauseMenuOpen());
     stepper.setPaused(false);
     (void)runOne(1.0 / 60.0, idleIn);
     GL_REQUIRE(!menu->isPauseMenuOpen());

@@ -544,7 +544,7 @@ public:
     }
 
     void syncPhaseToMenu(GameLoopPhase phase) {
-        if (!menu_) {
+        if (!menu_ || menu_->isSettingsOpen()) {
             return;
         }
         if (phase == GameLoopPhase::Paused) {

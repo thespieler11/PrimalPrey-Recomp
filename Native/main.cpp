@@ -2042,10 +2042,13 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 if (isDown && wParam == 'P' &&
                     (app->stepper.phase() == GameLoopPhase::Playing || app->stepper.isPaused())) {
-                    const bool nextPaused = !app->stepper.isPaused();
-                    app->stepper.setPaused(nextPaused);
-                    app->walkDevice.setCursorEngaged(!nextPaused);
-                    return 0;
+                    auto* menu = app->menusSavesHook.menu();
+                    if (!menu || !menu->isSettingsOpen()) {
+                        const bool nextPaused = !app->stepper.isPaused();
+                        app->stepper.setPaused(nextPaused);
+                        app->walkDevice.setCursorEngaged(!nextPaused);
+                        return 0;
+                    }
                 }
                 if (isDown && wParam == VK_ESCAPE &&
                     app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
