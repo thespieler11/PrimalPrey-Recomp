@@ -2664,6 +2664,24 @@ struct LiveGameApp {
                 equippedWeaponIds.push_back(lower);
             }
         }
+        // Fallback to active hunter profile loadout if HuntLaunchDescriptor omitted weapon IDs.
+        if (targetWeaponLower.empty() && equippedWeaponIds.empty()) {
+            if (auto* menu = menusSavesHook.menu()) {
+                if (const auto& prof = menu->flow().activeProfile()) {
+                    targetWeaponLower = toLowerAscii(prof->equippedWeaponId);
+                    for (const std::string& rawId : prof->equippedWeaponIds) {
+                        const std::string lower = toLowerAscii(rawId);
+                        if (lower.empty()) {
+                            continue;
+                        }
+                        if (std::find(equippedWeaponIds.begin(), equippedWeaponIds.end(), lower) ==
+                            equippedWeaponIds.end()) {
+                            equippedWeaponIds.push_back(lower);
+                        }
+                    }
+                }
+            }
+        }
         if (equippedWeaponIds.empty() && !targetWeaponLower.empty()) {
             equippedWeaponIds.push_back(targetWeaponLower);
         }
