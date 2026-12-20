@@ -21641,6 +21641,53 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                   slowIt->second.machine.clipTimeSec > 0.0f &&
                   slowIt->second.machine.clipTimeSec < normIt->second.machine.clipTimeSec * 0.25f,
               "Dinosaur animation speed scales with stun/foam/tranq speed multipliers");
+
+        // Verify Hurt one-shot holds across non-hit ticks until completion,
+        // retriggers on consecutive hits, Death overrides Hurt, and shrinkScale propagates.
+        pp::FieldActorSyncState hurtActor{};
+        hurtActor.actorId = 703u;
+        hurtActor.speciesName = "Triceratops";
+        hurtActor.behavior = pp::WildlifeBehaviorState::Flee;
+        hurtActor.velocity = pp::Point{0.0f, 0.0f, 6.0f};
+        hurtActor.position = pp::Point{2.0f, 10.0f, 12.0f};
+        hurtActor.hitThisTick = true;
+        hurtActor.shrinkScale = 0.4f;
+        std::vector<pp::FieldActorSyncState> hurtVec{hurtActor};
+        LiveVisualsFrameInput hurtIn = upIn;
+        hurtIn.dtSec = 0.05f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h1 = fxPipe.dinoAnims().find(703u);
+        check(h1 != fxPipe.dinoAnims().end() && h1->second.machine.current == DinoAnimState::Hurt &&
+                  std::abs(h1->second.lastShrinkScale - 0.4f) < 1e-4f,
+              "hitThisTick triggers Hurt animation and propagates shrinkScale");
+
+        hurtVec[0].hitThisTick = false;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h2 = fxPipe.dinoAnims().find(703u);
+        check(h2 != fxPipe.dinoAnims().end() && h2->second.machine.current == DinoAnimState::Hurt &&
+                  !h2->second.machine.finishedOneShot,
+              "Hurt one-shot holds across subsequent non-hit ticks instead of snapping to Run");
+
+        // Advance past default Hurt duration (1.60s) -> transitions to Run.
+        for (int i = 0; i < 8; ++i) {
+            hurtIn.dtSec = 0.25f;
+            (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        }
+        const auto h3 = fxPipe.dinoAnims().find(703u);
+        check(h3 != fxPipe.dinoAnims().end() && h3->second.machine.current == DinoAnimState::Run,
+              "Hurt one-shot releases to Run once completed");
+
+        // Death overrides an active Hurt immediately.
+        hurtVec[0].hitThisTick = true;
+        hurtIn.dtSec = 0.05f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        hurtVec[0].hitThisTick = false;
+        hurtVec[0].defeated = true;
+        hurtVec[0].vitalStatus = pp::ActorVitalStatus::Defeated;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h4 = fxPipe.dinoAnims().find(703u);
+        check(h4 != fxPipe.dinoAnims().end() && h4->second.machine.current == DinoAnimState::Death,
+              "Death state overrides active Hurt one-shot immediately");
     }
 
     stepper.shutdown();

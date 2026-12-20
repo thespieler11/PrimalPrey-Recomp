@@ -1132,11 +1132,21 @@ inline HRESULT submitCloudPlaneWithVisualFrame(
     return local;
 }
 
-// Applies procedural dinosaur animation pose offset onto a DrawBatch's world matrix.
+// Applies procedural dinosaur animation pose offset and shrink scale onto a DrawBatch's world matrix.
 inline void applyDinoAnimTransformToBatch(pp::DrawBatch& batch,
                                           const LiveDinoAnimInstance& inst) noexcept {
     const LiveDinoPoseOffset pose = computeDinoAnimPoseOffset(inst);
-    batch.world = multiplyRowMajor(composeDinoPoseLocalMatrix(pose), batch.world);
+    pp::Matrix local = composeDinoPoseLocalMatrix(pose);
+    if (std::isfinite(inst.lastShrinkScale) && inst.lastShrinkScale > 0.0f &&
+        inst.lastShrinkScale < 0.9999f) {
+        const float s = std::clamp(inst.lastShrinkScale, 0.1f, 1.0f);
+        pp::Matrix shrinkM = pp::identityMatrix();
+        shrinkM[0][0] = s;
+        shrinkM[1][1] = s;
+        shrinkM[2][2] = s;
+        local = multiplyRowMajor(shrinkM, local);
+    }
+    batch.world = multiplyRowMajor(local, batch.world);
 }
 
 // Submits a single 3D dinosaur DrawBatch with frame fog and optional procedural animation pose.

@@ -382,7 +382,14 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         const DinoAnimState target = classifyDinoAnimState(
             actor, speed, config_.dinoWalkSpeedThreshold, config_.dinoRunSpeedThreshold);
 
-        if (isNew || target != inst.machine.current) {
+        const bool holdActiveHurt =
+            !isNew &&
+            inst.machine.current == DinoAnimState::Hurt &&
+            !inst.machine.finishedOneShot &&
+            target != DinoAnimState::Death &&
+            target != DinoAnimState::Sleep &&
+            !actor.hitThisTick;
+        if (!holdActiveHurt && (isNew || target != inst.machine.current || actor.hitThisTick)) {
             inst.machine.transitionTo(target);
             inst.transitionedThisFrame = true;
             ++transitions;
@@ -410,6 +417,10 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         inst.lastWorldPos = {actor.position.x, actor.position.y, actor.position.z};
         inst.lastYawRad = actor.yawRadians;
         inst.lastSpeedMps = speed;
+        inst.lastShrinkScale =
+            (std::isfinite(actor.shrinkScale) && actor.shrinkScale > 0.0f)
+                ? std::clamp(actor.shrinkScale, 0.1f, 1.0f)
+                : 1.0f;
 
         // Bridge actor hit flags into blood impact FX (with fallback when Projectiles.sss is unloaded).
         if (actor.hitThisTick) {
