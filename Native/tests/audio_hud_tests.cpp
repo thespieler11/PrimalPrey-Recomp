@@ -15791,6 +15791,298 @@ void testAudioHudGameLoopHook() {
                                     check(foundReticle && reticleDiff > 50u && sumRedDelta > 0 && sumGreenDelta < 0,
                                           "reticle_primary switches pixels from crosshair_green to crosshair_red at 640x480");
                                 }
+
+                                // 640x480 vitals/scent pixel check: health & stamina bar fills drop visibly,
+                                // hud_cover_scent renders clear of radar disc and hud_health_icon, and
+                                // 1024x768 hiresbinoc target telemetry + hud_area_limits render with zero overlap.
+                                {
+                                    pp::hud::HudConfig vsCfg{};
+                                    vsCfg.viewportWidth = 640.0f;
+                                    vsCfg.viewportHeight = 480.0f;
+                                    vsCfg.clHud = true;
+                                    vsCfg.showRadarDisc = true;
+                                    vsCfg.clShowWind = true;
+
+                                    pp::hud::HudSnapshot snapFull{};
+                                    snapFull.viewerYawDeg = 0.0f;
+                                    snapFull.vitals.health = 100.0f;
+                                    snapFull.vitals.maxHealth = 100.0f;
+                                    snapFull.vitals.stamina = 100.0f;
+                                    snapFull.vitals.maxStamina = 100.0f;
+                                    snapFull.vitals.coverScentActive = false;
+                                    snapFull.vitals.coverScentRemaining = 0.0f;
+
+                                    pp::hud::HudSnapshot snapLow = snapFull;
+                                    snapLow.vitals.health = 35.0f;
+                                    snapLow.vitals.stamina = 20.0f;
+                                    snapLow.vitals.coverScentActive = true;
+                                    snapLow.vitals.coverScentRemaining = 0.75f;
+
+                                    const pp::hud::HudLayout layFull = pp::hud::computeHudLayout(vsCfg, snapFull);
+                                    const pp::hud::HudLayout layLow = pp::hud::computeHudLayout(vsCfg, snapLow);
+
+                                    bool foundHealthBg = false;
+                                    bool foundStaminaBg = false;
+                                    bool foundHealthIcon = false;
+                                    bool foundRadarBg = false;
+                                    bool foundScent = false;
+                                    pp::hud::HudRect healthBgRect{};
+                                    pp::hud::HudRect staminaBgRect{};
+                                    pp::hud::HudRect healthIconRect{};
+                                    pp::hud::HudRect radarBgRect{};
+                                    pp::hud::HudRect scentRect{};
+                                    for (const auto& sp : layLow.sprites) {
+                                        if (sp.id == "hud_health_bar_bg") {
+                                            foundHealthBg = true;
+                                            healthBgRect = sp.rect;
+                                        } else if (sp.id == "hud_stamina_bar_bg") {
+                                            foundStaminaBg = true;
+                                            staminaBgRect = sp.rect;
+                                        } else if (sp.id == "hud_health_icon") {
+                                            foundHealthIcon = true;
+                                            healthIconRect = sp.rect;
+                                        } else if (sp.id == "radar_disc_bg") {
+                                            foundRadarBg = true;
+                                            radarBgRect = sp.rect;
+                                        } else if (sp.id == "hud_cover_scent") {
+                                            foundScent = true;
+                                            scentRect = sp.rect;
+                                        }
+                                    }
+                                    auto rectsDisjoint = [](const pp::hud::HudRect& a, const pp::hud::HudRect& b) -> bool {
+                                        return (a.x + a.w <= b.x) || (a.x >= b.x + b.w) ||
+                                               (a.y + a.h <= b.y) || (a.y >= b.y + b.h);
+                                    };
+                                    const bool scentClearOfHealth = foundScent && foundHealthIcon &&
+                                                                    rectsDisjoint(scentRect, healthIconRect);
+                                    const bool scentClearOfRadar = foundScent && foundRadarBg &&
+                                                                   rectsDisjoint(scentRect, radarBgRect);
+
+                                    pp::hud::HudFrameOutput fFull{};
+                                    fFull.baseLayout = layFull;
+                                    fFull.mergedSprites = layFull.sprites;
+                                    fFull.mergedTexts = layFull.texts;
+                                    const pp::hud::HudOverlayDrawList dlFull =
+                                        pp::hud::buildHudOverlayDrawList(fFull, 640.0f, 480.0f);
+
+                                    pp::hud::HudFrameOutput fLow{};
+                                    fLow.baseLayout = layLow;
+                                    fLow.mergedSprites = layLow.sprites;
+                                    fLow.mergedTexts = layLow.texts;
+                                    const pp::hud::HudOverlayDrawList dlLow =
+                                        pp::hud::buildHudOverlayDrawList(fLow, 640.0f, 480.0f);
+
+                                    auto captureRt640 = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                            std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hr =
+                                            cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dl);
+                                        if (FAILED(hr)) return hr;
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> bufFull, bufLow;
+                                    const HRESULT hrFull = captureRt640(dlFull, bufFull);
+                                    const HRESULT hrLow = captureRt640(dlLow, bufLow);
+                                    auto diffRect640 = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                        if (bufFull.empty() || bufLow.empty()) return 0u;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        std::uint32_t diffs = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (bufFull[idx + 0u] != bufLow[idx + 0u] ||
+                                                    bufFull[idx + 1u] != bufLow[idx + 1u] ||
+                                                    bufFull[idx + 2u] != bufLow[idx + 2u]) {
+                                                    ++diffs;
+                                                }
+                                            }
+                                        }
+                                        return diffs;
+                                    };
+
+                                    const std::uint32_t healthDiff = diffRect640(healthBgRect);
+                                    const std::uint32_t staminaDiff = diffRect640(staminaBgRect);
+                                    const std::uint32_t scentDiff = diffRect640(scentRect);
+
+                                    // 1024x768 hiresbinoc + hud_area_limits pixel check.
+                                    pp::hud::HudConfig hiCfg{};
+                                    hiCfg.viewportWidth = 1024.0f;
+                                    hiCfg.viewportHeight = 768.0f;
+                                    hiCfg.clHud = true;
+                                    hiCfg.showRadarDisc = true;
+                                    hiCfg.clShowWind = true;
+
+                                    pp::hud::HudSnapshot hiNoBinoc{};
+                                    hiNoBinoc.viewerYawDeg = 0.0f;
+                                    hiNoBinoc.vitals.health = 100.0f;
+                                    hiNoBinoc.vitals.maxHealth = 100.0f;
+                                    hiNoBinoc.vitals.stamina = 100.0f;
+                                    hiNoBinoc.vitals.maxStamina = 100.0f;
+
+                                    pp::hud::HudSnapshot hiBinoc = hiNoBinoc;
+                                    hiBinoc.reticleMode = pp::hud::ReticleMode::Binoculars;
+                                    hiBinoc.binocTarget.active = true;
+                                    hiBinoc.binocTarget.targetName = "T-REX";
+                                    hiBinoc.binocTarget.distanceMeters = 142.0f;
+                                    hiBinoc.binocTarget.bearingDeg = 25.0f;
+                                    hiBinoc.binocTarget.zoomFactor = 4.0f;
+                                    hiBinoc.areaLimitations.valid = true;
+                                    hiBinoc.areaLimitations.visionPct = 85.0f;
+                                    hiBinoc.areaLimitations.scentPct = 60.0f;
+                                    hiBinoc.areaLimitations.soundPct = 40.0f;
+
+                                    const pp::hud::HudLayout hiLayOff = pp::hud::computeHudLayout(hiCfg, hiNoBinoc);
+                                    const pp::hud::HudLayout hiLayOn = pp::hud::computeHudLayout(hiCfg, hiBinoc);
+                                    const pp::hud::HudRect binocRect = hiLayOn.anchors.binocInfo;
+                                    bool foundBinocBg = false;
+                                    bool foundBinocTarget = false;
+                                    bool foundBinocRange = false;
+                                    bool foundAreaText = false;
+                                    pp::hud::HudRect areaRect{};
+                                    for (const auto& sp : hiLayOn.sprites) {
+                                        if (sp.id == "hud_binoc_bg") {
+                                            foundBinocBg = true;
+                                        }
+                                    }
+                                    for (const auto& tx : hiLayOn.texts) {
+                                        if (tx.id == "hud_binoc_target" && tx.text == "T-REX") {
+                                            foundBinocTarget = true;
+                                        } else if (tx.id == "hud_binoc_range") {
+                                            foundBinocRange = true;
+                                        } else if (tx.id == "hud_area_limits") {
+                                            foundAreaText = true;
+                                            areaRect = {tx.x, tx.y, hiCfg.font.measureTextWidth(tx.text),
+                                                        hiCfg.font.glyphHeight};
+                                        }
+                                    }
+                                    const bool binocClearOfArea = foundBinocBg && foundAreaText &&
+                                                                  rectsDisjoint(binocRect, areaRect);
+
+                                    D3D11_TEXTURE2D_DESC rtHiDesc{};
+                                    rtHiDesc.Width = 1024u;
+                                    rtHiDesc.Height = 768u;
+                                    rtHiDesc.MipLevels = 1u;
+                                    rtHiDesc.ArraySize = 1u;
+                                    rtHiDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                                    rtHiDesc.SampleDesc.Count = 1u;
+                                    rtHiDesc.Usage = D3D11_USAGE_DEFAULT;
+                                    rtHiDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+                                    D3D11_TEXTURE2D_DESC stageHiDesc = rtHiDesc;
+                                    stageHiDesc.Usage = D3D11_USAGE_STAGING;
+                                    stageHiDesc.BindFlags = 0u;
+                                    stageHiDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                                    pp::d3d11::ComRef<ID3D11Texture2D> rtHi, stageHi;
+                                    pp::d3d11::ComRef<ID3D11RenderTargetView> rtvHi;
+                                    HRESULT hrHi = warpDevice->CreateTexture2D(&rtHiDesc, nullptr, rtHi.put());
+                                    if (SUCCEEDED(hrHi)) {
+                                        hrHi = warpDevice->CreateTexture2D(&stageHiDesc, nullptr, stageHi.put());
+                                    }
+                                    if (SUCCEEDED(hrHi)) {
+                                        hrHi = warpDevice->CreateRenderTargetView(rtHi.get(), nullptr, rtvHi.put());
+                                    }
+                                    std::uint32_t hiresBinocDiff = 0u;
+                                    std::uint32_t hiresAreaDiff = 0u;
+                                    if (SUCCEEDED(hrHi)) {
+                                        pp::hud::HudFrameOutput fHiOff{};
+                                        fHiOff.baseLayout = hiLayOff;
+                                        fHiOff.mergedSprites = hiLayOff.sprites;
+                                        fHiOff.mergedTexts = hiLayOff.texts;
+                                        const pp::hud::HudOverlayDrawList dlHiOff =
+                                            pp::hud::buildHudOverlayDrawList(fHiOff, 1024.0f, 768.0f);
+
+                                        pp::hud::HudFrameOutput fHiOn{};
+                                        fHiOn.baseLayout = hiLayOn;
+                                        fHiOn.mergedSprites = hiLayOn.sprites;
+                                        fHiOn.mergedTexts = hiLayOn.texts;
+                                        const pp::hud::HudOverlayDrawList dlHiOn =
+                                            pp::hud::buildHudOverlayDrawList(fHiOn, 1024.0f, 768.0f);
+
+                                        auto captureRt1024 = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                                 std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                            warpContext->ClearRenderTargetView(rtvHi.get(), cbBgColor);
+                                            const HRESULT hr =
+                                                cleanHook.overlay().draw(submitter, rtvHi.get(), 1024.0f, 768.0f, dl);
+                                            if (FAILED(hr)) return hr;
+                                            warpContext->CopyResource(stageHi.get(), rtHi.get());
+                                            D3D11_MAPPED_SUBRESOURCE m{};
+                                            const HRESULT mhr = warpContext->Map(stageHi.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                            if (FAILED(mhr)) return mhr;
+                                            outBuf.resize(1024u * 768u * 4u);
+                                            for (std::uint32_t y = 0u; y < 768u; ++y) {
+                                                const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                                  static_cast<std::size_t>(y) * m.RowPitch;
+                                                std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 1024u * 4u,
+                                                            src, 1024u * 4u);
+                                            }
+                                            warpContext->Unmap(stageHi.get(), 0u);
+                                            return S_OK;
+                                        };
+                                        std::vector<std::uint8_t> bufHiOff, bufHiOn;
+                                        const HRESULT h1 = captureRt1024(dlHiOff, bufHiOff);
+                                        const HRESULT h2 = captureRt1024(dlHiOn, bufHiOn);
+                                        if (SUCCEEDED(h1) && SUCCEEDED(h2)) {
+                                            auto diffRect1024 = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                                const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                                const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                                const std::uint32_t x1 = std::min(1024u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                                const std::uint32_t y1 = std::min(768u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                                std::uint32_t diffs = 0u;
+                                                for (std::uint32_t y = y0; y < y1; ++y) {
+                                                    for (std::uint32_t x = x0; x < x1; ++x) {
+                                                        const std::size_t idx = (static_cast<std::size_t>(y) * 1024u + x) * 4u;
+                                                        if (bufHiOff[idx + 0u] != bufHiOn[idx + 0u] ||
+                                                            bufHiOff[idx + 1u] != bufHiOn[idx + 1u] ||
+                                                            bufHiOff[idx + 2u] != bufHiOn[idx + 2u]) {
+                                                            ++diffs;
+                                                        }
+                                                    }
+                                                }
+                                                return diffs;
+                                            };
+                                            hiresBinocDiff = diffRect1024(binocRect);
+                                            hiresAreaDiff = diffRect1024(areaRect);
+                                        } else {
+                                            hrHi = FAILED(h1) ? h1 : h2;
+                                        }
+                                    }
+
+                                    std::cout << "VITALS_SCENT_640_HIRESBINOC_1024_PIXEL_CHECK healthDiff=" << healthDiff
+                                              << " staminaDiff=" << staminaDiff
+                                              << " scentDiff=" << scentDiff
+                                              << " scentClearHealth=" << (scentClearOfHealth ? 1 : 0)
+                                              << " scentClearRadar=" << (scentClearOfRadar ? 1 : 0)
+                                              << " hiresBinocDiff=" << hiresBinocDiff
+                                              << " hiresAreaDiff=" << hiresAreaDiff
+                                              << " binocClearArea=" << (binocClearOfArea ? 1 : 0) << "\n";
+                                    check(SUCCEEDED(hrFull) && SUCCEEDED(hrLow) &&
+                                              foundHealthBg && foundStaminaBg &&
+                                              healthDiff > 100u && staminaDiff > 100u,
+                                          "Health and stamina bar fills change pixels visibly when vitals drop at 640x480");
+                                    check(foundScent && scentClearOfHealth && scentClearOfRadar && scentDiff > 50u,
+                                          "hud_cover_scent renders clear of hud_health_icon and radar disc at 640x480");
+                                    check(SUCCEEDED(hrHi) && foundBinocBg && foundBinocTarget && foundBinocRange &&
+                                              foundAreaText && binocClearOfArea &&
+                                              hiresBinocDiff > 200u && hiresAreaDiff > 50u,
+                                          "hiresbinoc telemetry and hud_area_limits render with zero overlap at 1024x768");
+                                }
                             }
                         }
                     }
