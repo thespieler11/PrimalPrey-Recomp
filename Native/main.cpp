@@ -613,6 +613,7 @@ struct LiveGameApp {
     std::string skyboxStem;
     SsmModelCorpus modelCorpus{};
     StxTextureCorpus modelStxCorpus{};
+    ExternalImageCorpus externalImageCorpus{};
     std::unique_ptr<Catalog> dinoCatalog;
     PlacedModelScene placedModelScene{};
     d3d11::PlacedModelGpuCache placedModelGpuCache{};
@@ -761,6 +762,7 @@ struct LiveGameApp {
                 }
                 modelCorpus = buildRecursiveSsmCorpus(homePath);
                 modelStxCorpus = buildRecursiveStxCorpus(homePath);
+                externalImageCorpus = scanExternalImageFolder(homePath);
                 const fs::path gameRoot = homePath.parent_path();
                 const std::array<fs::path, 3> catCandidates{
                     gameRoot / "Dino.cat",
@@ -999,6 +1001,9 @@ struct LiveGameApp {
                     modelOpts.respectStexFogTag = true;
                     modelOpts.expand5551BinaryAlpha = true;
                     modelOpts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
+                    if (!externalImageCorpus.entries.empty()) {
+                        modelOpts.externalImages = &externalImageCorpus;
+                    }
                     placedModelScene = assemblePlacedModels(
                         allPlacements,
                         modelCorpus,
@@ -1141,6 +1146,9 @@ struct LiveGameApp {
         vmOpts.respectStexFogTag = false;
         vmOpts.expand5551BinaryAlpha = true;
         vmOpts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
+        if (!externalImageCorpus.entries.empty()) {
+            vmOpts.externalImages = &externalImageCorpus;
+        }
 
         for (const std::string& cand : candidates) {
             PlacedModelSpec spec{};
@@ -1369,6 +1377,66 @@ struct LiveGameApp {
             try {
                 Reader r(it->second);
                 const StexTexture stex(r);
+#if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+                const auto isExternalizedStub = [&]() -> bool {
+                    if (stex.width != 4u || stex.height != 4u) {
+                        return false;
+                    }
+                    auto findTag = [&](const char* name) -> const std::string* {
+                        for (const auto& kv : stex.descriptorTags) {
+                            if (toLowerAscii(kv.first) == name) return &kv.second;
+                        }
+                        for (const auto& kv : stex.headerTags) {
+                            if (toLowerAscii(kv.first) == name) return &kv.second;
+                        }
+                        return nullptr;
+                    };
+                    const std::string* extTag = findTag("externalized");
+                    if (!extTag) {
+                        return false;
+                    }
+                    const std::string v = toLowerAscii(*extTag);
+                    return v != "0" && v != "false" && v != "no" && v != "off";
+                };
+                if (!externalImageCorpus.entries.empty() && isExternalizedStub()) {
+                    std::string rgbHint;
+                    std::string alphaHint;
+                    for (const auto& kv : stex.descriptorTags) {
+                        const std::string lk = toLowerAscii(kv.first);
+                        if (lk == "externrgbmip-0" && rgbHint.empty()) rgbHint = kv.second;
+                        if (lk == "externalphamip-0" && alphaHint.empty()) alphaHint = kv.second;
+                    }
+                    const std::string leafName = it->second.filename().string();
+                    const ExternalImageMatchResult match = resolveExternalImagesForStex(
+                        externalImageCorpus,
+                        leafName,
+                        stex.hasAlphaMask(),
+                        false,
+                        {},
+                        alphaHint,
+                        rgbHint);
+                    if ((match.status == ExternalImageMatchStatus::BoundRgbOnly ||
+                         match.status == ExternalImageMatchStatus::BoundRgbAndAlpha) &&
+                        !match.rgbPath.empty()) {
+                        const fs::path* alphaPtr =
+                            (match.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                             !match.alphaPath.empty())
+                                ? &match.alphaPath
+                                : nullptr;
+                        TextureUploadPlan extPlan{};
+                        ExternalMipGenOptions extOpts{};
+                        extOpts.hasAlpha = (alphaPtr != nullptr);
+                        if (tryBuildExternalImageUploadPlanWic(
+                                match.rgbPath, alphaPtr, extOpts, extPlan)) {
+                            d3d11::ComRef<ID3D11ShaderResourceView> srv;
+                            if (SUCCEEDED(d3d11::createTexture2DSrv(device.get(), extPlan, srv)) && srv) {
+                                outSrv = std::move(srv);
+                                return true;
+                            }
+                        }
+                    }
+                }
+#endif
                 TextureUploadPlan plan{};
                 auto val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::DeclaredLevels, plan);
                 if (val.error != TextureUploadError::None) {
@@ -2578,6 +2646,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
         app.shutdown();
         return 1;
     }
+    SetWindowTextW(hwnd, L"Primal Prey");
 
     // Seed a default hunter profile in the sandbox so interactive players can click
     // straight through Main Menu -> Hunter -> Mission -> Live Hunt without typing a name.

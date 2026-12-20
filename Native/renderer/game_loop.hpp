@@ -73,7 +73,7 @@ struct GameLoopConfig {
     std::array<float, 3> skyZenithColor{0.24f, 0.44f, 0.72f};
     bool allowWarpFallback = true;
     bool startInPlaying = true;
-    std::wstring windowTitle = L"Primal Prey (Native D3D11)";
+    std::wstring windowTitle = L"Primal Prey";
 };
 
 struct GameLoopCliOptions {
