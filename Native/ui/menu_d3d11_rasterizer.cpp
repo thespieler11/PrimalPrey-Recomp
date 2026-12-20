@@ -191,8 +191,49 @@ void pushTextRun(MenuRasterBatch& batch,
     const float advanceX = std::max(1.0f, 6.0f * scale);
     const float lineStepY = glyphH + std::max(2.0f, scale * 2.0f);
 
-    // Count lines for vertical centering.
+    // Split on explicit newlines and word-wrap lines wider than rect.w.
+    const std::size_t maxCharsPerLine = (advanceX > 0.0f && rect.w >= glyphW)
+        ? std::max<std::size_t>(1u, static_cast<std::size_t>((rect.w - glyphW) / advanceX) + 1u)
+        : 1u;
+
     std::vector<std::string_view> lines;
+    auto pushWrappedParagraph = [&](std::string_view para) {
+        if (para.empty()) {
+            lines.emplace_back();
+            return;
+        }
+        std::size_t pos = 0u;
+        while (pos < para.size()) {
+            while (pos < para.size() && (para[pos] == ' ' || para[pos] == '\t')) {
+                ++pos;
+            }
+            if (pos >= para.size()) {
+                break;
+            }
+            const std::size_t remaining = para.size() - pos;
+            if (remaining <= maxCharsPerLine) {
+                lines.push_back(para.substr(pos));
+                break;
+            }
+            // Find last whitespace within maxCharsPerLine for clean word boundary wrap.
+            std::size_t breakOffset = maxCharsPerLine;
+            bool foundSpace = false;
+            for (std::size_t k = maxCharsPerLine; k > 0u; --k) {
+                const char c = para[pos + k];
+                if (c == ' ' || c == '\t') {
+                    breakOffset = k;
+                    foundSpace = true;
+                    break;
+                }
+            }
+            if (!foundSpace) {
+                breakOffset = maxCharsPerLine;
+            }
+            lines.push_back(para.substr(pos, breakOffset));
+            pos += breakOffset;
+        }
+    };
+
     std::size_t lineStart = 0u;
     for (std::size_t i = 0u; i <= text.size(); ++i) {
         if (i == text.size() || text[i] == '\n') {
@@ -200,7 +241,7 @@ void pushTextRun(MenuRasterBatch& batch,
             if (lineEnd > lineStart && text[lineEnd - 1u] == '\r') {
                 --lineEnd;
             }
-            lines.emplace_back(text.data() + lineStart, lineEnd - lineStart);
+            pushWrappedParagraph(std::string_view(text.data() + lineStart, lineEnd - lineStart));
             lineStart = i + 1u;
         }
     }
@@ -346,14 +387,14 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
             case UiPrimitiveKind::FilledRect: {
                 pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
                 if (p.borderColor.a > 0u) {
-                    const float borderT = (p.focused || p.selected) ? 2.0f : 1.0f;
+                    const float borderT = (p.focused || p.hovered || p.selected) ? 2.0f : 1.0f;
                     pushBorderRect(batch, p.rect, p.borderColor, borderT);
                 }
                 break;
             }
             case UiPrimitiveKind::StrokedRect: {
                 const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : p.color;
-                const float borderT = p.focused ? 2.0f : 1.0f;
+                const float borderT = (p.focused || p.hovered) ? 2.0f : 1.0f;
                 pushBorderRect(batch, p.rect, border, borderT);
                 break;
             }
@@ -400,7 +441,7 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
                 pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, cardBg);
                 if (!isBackdrop) {
                     const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : UiColor{120, 140, 130, 255};
-                    pushBorderRect(batch, p.rect, border, p.focused ? 2.0f : 1.0f);
+                    pushBorderRect(batch, p.rect, border, (p.focused || p.hovered) ? 2.0f : 1.0f);
                     if (!p.text.empty() && p.rect.w >= 28.0f && p.rect.h >= 16.0f) {
                         pushTextRun(batch, p.rect, p.text, border, 11.0f, true, true);
                     }

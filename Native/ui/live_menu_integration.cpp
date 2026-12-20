@@ -121,27 +121,130 @@ void pushBadge(UiDrawList& dl,
 }
 
 struct ImageFallbackMeta {
+    UiColor bg;
     UiColor border;
     std::string_view label;
 };
 
 ImageFallbackMeta imageFallbackForAsset(std::string_view assetKey) noexcept {
     if (assetKey.rfind("mission_previews:", 0) == 0) {
-        return {UiColor{110, 146, 108, 255}, "Mission"};
+        return {UiColor{28, 48, 38, 240}, UiColor{110, 168, 118, 255}, "Mission"};
     }
     if (assetKey.rfind("dino_pedia_previews:", 0) == 0) {
-        return {UiColor{174, 128, 74, 255}, "Dino"};
+        return {UiColor{52, 38, 26, 240}, UiColor{194, 138, 78, 255}, "Dino"};
     }
     if (assetKey.rfind("ssm:trophy_sign_", 0) == 0) {
-        return {UiColor{218, 182, 92, 255}, "Trophy"};
+        return {UiColor{54, 46, 24, 240}, UiColor{218, 182, 92, 255}, "Trophy"};
     }
     if (assetKey.rfind("choose_mission:", 0) == 0) {
-        return {UiColor{218, 182, 92, 255}, "Star"};
+        return {UiColor{46, 40, 22, 240}, UiColor{218, 182, 92, 255}, "Star"};
     }
     if (assetKey.rfind("loader:", 0) == 0 || assetKey.rfind("loading_screen:", 0) == 0) {
-        return {UiColor{86, 122, 102, 255}, "Loading"};
+        return {UiColor{20, 32, 28, 200}, UiColor{86, 122, 102, 255}, "Loading"};
     }
-    return {kPanelBorder, "Image"};
+    return {UiColor{30, 38, 42, 235}, kPanelBorder, "Image"};
+}
+
+// Word-wrap text into multiple lines that fit within maxWidthPx for both the
+// bitmap rasterizer (advance ~0.86*fontSize) and HUD overlay text quads.
+std::vector<std::string> wrapTextToWidth(std::string_view text,
+                                         float maxWidthPx,
+                                         float fontSize) {
+    std::vector<std::string> out;
+    if (text.empty()) {
+        return out;
+    }
+    const float safeFont = std::max(8.0f, fontSize);
+    const float approxCharW = safeFont * 0.86f;
+    const std::size_t maxChars =
+        std::max<std::size_t>(12u, static_cast<std::size_t>(std::max(1.0f, maxWidthPx) / approxCharW));
+
+    auto wrapParagraph = [&](std::string_view para) {
+        // Trim trailing CR.
+        while (!para.empty() && para.back() == '\r') {
+            para.remove_suffix(1u);
+        }
+        // Trim leading spaces.
+        std::size_t pos = 0u;
+        while (pos < para.size() && (para[pos] == ' ' || para[pos] == '\t')) {
+            ++pos;
+        }
+        if (pos >= para.size()) {
+            out.emplace_back();
+            return;
+        }
+
+        std::string current;
+        while (pos < para.size()) {
+            while (pos < para.size() && (para[pos] == ' ' || para[pos] == '\t')) {
+                ++pos;
+            }
+            if (pos >= para.size()) {
+                break;
+            }
+            const std::size_t wordStart = pos;
+            while (pos < para.size() && para[pos] != ' ' && para[pos] != '\t') {
+                ++pos;
+            }
+            std::string_view word = para.substr(wordStart, pos - wordStart);
+
+            if (current.empty()) {
+                while (word.size() > maxChars) {
+                    out.emplace_back(word.substr(0u, maxChars));
+                    word.remove_prefix(maxChars);
+                }
+                current.assign(word.data(), word.size());
+            } else if (current.size() + 1u + word.size() <= maxChars) {
+                current.push_back(' ');
+                current.append(word.data(), word.size());
+            } else {
+                out.push_back(std::move(current));
+                current.clear();
+                while (word.size() > maxChars) {
+                    out.emplace_back(word.substr(0u, maxChars));
+                    word.remove_prefix(maxChars);
+                }
+                current.assign(word.data(), word.size());
+            }
+        }
+        if (!current.empty()) {
+            out.push_back(std::move(current));
+        }
+    };
+
+    std::size_t start = 0u;
+    for (std::size_t i = 0u; i <= text.size(); ++i) {
+        if (i == text.size() || text[i] == '\n') {
+            wrapParagraph(text.substr(start, i - start));
+            start = i + 1u;
+        }
+    }
+    return out;
+}
+
+std::string shortZoneLabel(std::string_view mapOrSubtitle) {
+    if (mapOrSubtitle.empty()) {
+        return "ZONE";
+    }
+    std::string_view s = mapOrSubtitle;
+    const std::size_t slash = s.find_last_of("/\\");
+    if (slash != std::string_view::npos && slash + 1u < s.size()) {
+        s = s.substr(slash + 1u);
+    }
+    const std::size_t dot = s.rfind('.');
+    if (dot != std::string_view::npos && dot > 0u) {
+        s = s.substr(0u, dot);
+    }
+    if (s.size() > 8u) {
+        s = s.substr(0u, 8u);
+    }
+    std::string out(s);
+    for (char& ch : out) {
+        if (ch >= 'a' && ch <= 'z') {
+            ch = static_cast<char>(ch - ('a' - 'A'));
+        }
+    }
+    return out.empty() ? std::string("ZONE") : out;
 }
 
 struct RowWindow {
@@ -228,7 +331,7 @@ void pushImage(UiDrawList& dl,
     UiDrawPrimitive p;
     p.kind = UiPrimitiveKind::ImageQuad;
     p.rect = r;
-    p.color = UiColor{255, 255, 255, 255};
+    p.color = fb.bg;
     p.borderColor = fb.border;
     p.text = std::string(fb.label);
     p.assetKey = std::string(assetKey);
@@ -439,23 +542,36 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
 
 void LiveMenuIntegration::syncNavigation(bool preserveFocus) {
     std::string prevId;
+    std::string prevHoverId;
     if (preserveFocus) {
         if (const auto* sel = nav_.selectedItem(); sel != nullptr) {
             prevId = sel->id;
         }
+        const auto& oldItems = nav_.items();
+        if (hoveredIndex_ >= 0 && static_cast<std::size_t>(hoveredIndex_) < oldItems.size()) {
+            prevHoverId = oldItems[static_cast<std::size_t>(hoveredIndex_)].id;
+        }
     }
     auto items = buildNavItemsForCurrentView();
     nav_.setItems(std::move(items));
-    if (preserveFocus && !prevId.empty()) {
+    int restoredHover = -1;
+    if (preserveFocus && (!prevId.empty() || !prevHoverId.empty())) {
         const auto& newItems = nav_.items();
         for (std::size_t i = 0; i < newItems.size(); ++i) {
-            if (newItems[i].enabled && newItems[i].id == prevId) {
+            if (!prevId.empty() && newItems[i].enabled && newItems[i].id == prevId) {
                 nav_.selectIndex(static_cast<int>(i));
+                prevId.clear();
+            }
+            if (!prevHoverId.empty() && newItems[i].enabled && newItems[i].id == prevHoverId) {
+                restoredHover = static_cast<int>(i);
+                prevHoverId.clear();
+            }
+            if (prevId.empty() && prevHoverId.empty()) {
                 break;
             }
         }
     }
-    hoveredIndex_ = -1;
+    hoveredIndex_ = restoredHover;
 }
 
 pp::app::ContractSelection LiveMenuIntegration::makeContractSelection(
@@ -1585,7 +1701,43 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
                  resolveItemBorder(focused, hovered, row.locked),
                  focused, hovered, row.selected, row.locked, row.id, navIdx);
         if (!row.previewAssetKey.empty()) {
-            pushImage(dl, {r.x + 8.0f, r.y + 8.0f, 96.0f, 96.0f}, row.previewAssetKey, row.id);
+            const UiRect thumb{r.x + 8.0f, r.y + 8.0f, 96.0f, 96.0f};
+            pushImage(dl, thumb, row.previewAssetKey, row.id);
+
+            // Styled mission card badge overlay so thumbnails read clearly even
+            // when external STX preview art is not bound to the quad.
+            UiColor accent = kAccentGreen;
+            UiColor cardBg{24, 42, 34, 240};
+            std::string typeTag = row.badge.empty() ? std::string("HUNT") : row.badge;
+            if (row.locked) {
+                accent = kAccentRed;
+                cardBg = UiColor{40, 26, 26, 240};
+                typeTag = "LOCKED";
+            } else if (row.badge == "Trophy") {
+                accent = kAccentGold;
+                cardBg = UiColor{46, 38, 20, 240};
+                typeTag = "TROPHY";
+            } else if (row.badge == "Random") {
+                accent = kAccentAmber;
+                cardBg = UiColor{44, 32, 20, 240};
+                typeTag = "RANDOM";
+            } else if (row.badge == "Completed") {
+                accent = kAccentGold;
+                cardBg = UiColor{30, 44, 30, 240};
+                typeTag = "DONE";
+            }
+            pushRect(dl, {thumb.x + 2.0f, thumb.y + 2.0f, thumb.w - 4.0f, thumb.h - 4.0f},
+                     cardBg, accent, focused, hovered, row.selected, row.locked, row.id, navIdx);
+            pushRect(dl, {thumb.x + 2.0f, thumb.y + 2.0f, thumb.w - 4.0f, 18.0f},
+                     accent, accent, false, false, false, row.locked, row.id, navIdx);
+            pushText(dl, {thumb.x + 6.0f, thumb.y + 4.0f, thumb.w - 12.0f, 14.0f},
+                     typeTag, UiColor{16, 20, 22, 255}, 11.0f, row.id, navIdx);
+            pushText(dl, {thumb.x + 6.0f, thumb.y + 38.0f, thumb.w - 12.0f, 18.0f},
+                     shortZoneLabel(row.subtitle), accent, 12.0f, row.id, navIdx);
+            if (!row.value.empty()) {
+                pushText(dl, {thumb.x + 6.0f, thumb.y + 68.0f, thumb.w - 12.0f, 16.0f},
+                         row.value, kTextSecondary, 10.0f, row.id, navIdx);
+            }
         }
         pushText(dl, {r.x + 114.0f, r.y + 10.0f, r.w - 126.0f, 22.0f},
                  row.title, row.locked ? kTextMuted : kTextPrimary, 15.0f, row.id, navIdx);
@@ -1703,19 +1855,44 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
     const float pw = std::min(760.0f, dl.viewportW - 120.0f);
     const float px = (dl.viewportW - pw) * 0.5f;
     const float py = 100.0f;
-    const float estContentH = 62.0f + static_cast<float>(vm.summaryLines.size()) * 26.0f + 80.0f;
+    constexpr float kBriefingFontSize = 14.0f;
+    constexpr float kBriefingLineStep = 22.0f;
+    constexpr float kBriefingParaGap = 6.0f;
+    const float contentW = pw - 48.0f;
+
+    std::vector<std::string> wrappedLines;
+    wrappedLines.reserve(vm.summaryLines.size() * 2u);
+    for (std::size_t i = 0; i < vm.summaryLines.size(); ++i) {
+        const auto wrapped = wrapTextToWidth(vm.summaryLines[i], contentW, kBriefingFontSize);
+        if (wrapped.empty()) {
+            continue;
+        }
+        for (const auto& wl : wrapped) {
+            wrappedLines.push_back(wl);
+        }
+        if (wrapped.size() > 1u && i + 1u < vm.summaryLines.size()) {
+            wrappedLines.emplace_back();
+        }
+    }
+
+    const float estContentH = 62.0f + static_cast<float>(wrappedLines.size()) * kBriefingLineStep +
+                              kBriefingParaGap + 80.0f;
     const float maxPh = std::max(180.0f, dl.viewportH - py - 68.0f);
     const float ph = std::min(std::max(380.0f, estContentH), maxPh);
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
-    pushText(dl, {px + 24.0f, py + 20.0f, pw - 48.0f, 28.0f}, vm.title, kAccentGold, 20.0f);
+    pushText(dl, {px + 24.0f, py + 20.0f, contentW, 28.0f}, vm.title, kAccentGold, 20.0f);
 
     float bx = px + 24.0f;
     const float by = py + ph - 64.0f;
     float ly = py + 62.0f;
-    for (const auto& line : vm.summaryLines) {
-        if (ly + 22.0f > by - 10.0f) break;
-        pushText(dl, {px + 24.0f, ly, pw - 48.0f, 22.0f}, line, kTextPrimary, 14.0f);
-        ly += 26.0f;
+    for (const auto& line : wrappedLines) {
+        if (ly + 20.0f > by - 10.0f) break;
+        if (line.empty()) {
+            ly += kBriefingParaGap;
+            continue;
+        }
+        pushText(dl, {px + 24.0f, ly, contentW, 20.0f}, line, kTextPrimary, kBriefingFontSize);
+        ly += kBriefingLineStep;
     }
 
     const int baseIdx = static_cast<int>(vm.rows.size());
@@ -2079,10 +2256,15 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
             dy += thumbH;
         }
         if (!inspectedSpecies_->description.empty() && dy + 18.0f <= detail.y + detail.h - 10.0f) {
-            const float descH = std::min(56.0f, std::max(18.0f, detail.y + detail.h - 10.0f - dy));
-            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, descH},
-                     inspectedSpecies_->description, kTextPrimary, 12.0f);
-            dy += descH + 6.0f;
+            const auto descLines =
+                wrapTextToWidth(inspectedSpecies_->description, detail.w - 32.0f, 12.0f);
+            for (const auto& dlLine : descLines) {
+                if (dy + 16.0f > detail.y + detail.h - 46.0f) break;
+                pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 16.0f},
+                         dlLine, kTextPrimary, 12.0f);
+                dy += 18.0f;
+            }
+            dy += 6.0f;
         }
         if (dy + 18.0f <= detail.y + detail.h - 10.0f) {
             pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
