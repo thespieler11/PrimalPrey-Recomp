@@ -381,6 +381,7 @@ std::unordered_map<std::string, fs::path> indexStxFiles(const fs::path& homePath
     if (homePath.empty() || !fs::is_directory(homePath)) {
         return index;
     }
+    std::vector<fs::path> discovered;
     std::error_code ec;
     for (const auto& entry : fs::recursive_directory_iterator(homePath, ec)) {
         if (ec) {
@@ -391,16 +392,34 @@ std::unordered_map<std::string, fs::path> indexStxFiles(const fs::path& homePath
         }
         const auto ext = toLowerAscii(entry.path().extension().string());
         if (ext == ".stx") {
-            const std::string filename = entry.path().filename().string();
-            const std::string key = toLowerAscii(filename);
-            if (index.find(key) == index.end()) {
-                index.emplace(key, entry.path());
-            }
-            if (detail::placed_models::hasFourDigitPrefix(filename)) {
-                const std::string strippedKey = toLowerAscii(filename.substr(5u));
-                if (index.find(strippedKey) == index.end()) {
-                    index.emplace(strippedKey, entry.path());
-                }
+            discovered.push_back(entry.path());
+        }
+    }
+    auto isGroundScoped = [](const fs::path& p) -> bool {
+        const std::string lower = toLowerAscii(p.generic_string());
+        return lower.find("/terrain/") != std::string::npos ||
+               lower.find("/ground/") != std::string::npos ||
+               lower.find("/textures/terrain") != std::string::npos ||
+               lower.find("/textures/ground") != std::string::npos;
+    };
+    std::sort(discovered.begin(), discovered.end(), [&](const fs::path& a, const fs::path& b) {
+        const bool ag = isGroundScoped(a);
+        const bool bg = isGroundScoped(b);
+        if (ag != bg) {
+            return ag;
+        }
+        return toLowerAscii(a.generic_string()) < toLowerAscii(b.generic_string());
+    });
+    for (const fs::path& path : discovered) {
+        const std::string filename = path.filename().string();
+        const std::string key = toLowerAscii(filename);
+        if (index.find(key) == index.end()) {
+            index.emplace(key, path);
+        }
+        if (detail::placed_models::hasFourDigitPrefix(filename)) {
+            const std::string strippedKey = toLowerAscii(filename.substr(5u));
+            if (index.find(strippedKey) == index.end()) {
+                index.emplace(strippedKey, path);
             }
         }
     }
