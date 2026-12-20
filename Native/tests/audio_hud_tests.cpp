@@ -1174,7 +1174,9 @@ void runCorpusTests(int argc, char** argv) {
                 dp.position = {12.0f, 0.0f, 8.0f};
                 runtime.scheduleDinoDeathDrop("TRex", dp);
                 auto afterDeath = runtime.update(s1, 10.0);
-                check(!afterDeath.empty(), "SoundRuntime fires scheduled death-drop");
+                check(!afterDeath.empty() && afterDeath[0].ok() &&
+                          afterDeath[0].stem == "dyno-death-drop",
+                      "SoundRuntime fires scheduled death-drop");
 
                 // Ambient map emitter smoke check using corpus rain loop.
                 AmbientEmitter em{};
@@ -2521,6 +2523,32 @@ void testSoundScene() {
     check(due.size() == 1 && due[0].ok() && due[0].stem == "generic_death" &&
               q.pendingCount() == 0,
           "ScheduledSoundQueue fires death-drop when delay expires");
+
+    // When shared kDinoCueDeathDrop is bound (real corpus), species without a
+    // dedicated :deathdrop override play dyno-death-drop instead of DinoDeath.
+    AudioClip dropClip;
+    dropClip.stem = "dyno-death-drop";
+    dropClip.category = AudioCueCategory::Unknown;
+    dropClip.formatTag = pp::kWaveFormatPcm;
+    dropClip.sampleRate = 44100;
+    dropClip.pcm.assign(128, 3000);
+    bank.addClip(dropClip);
+    cues.bind(kDinoCueDeathDrop, "dyno-death-drop");
+    q.scheduleDinoDeathDrop(cfg, "Utahraptor", p);
+    auto sharedDrop = q.tick(0.60, mixer, bank, cues, listener);
+    check(sharedDrop.size() == 1 && sharedDrop[0].ok() &&
+              sharedDrop[0].stem == "dyno-death-drop",
+          "ScheduledSoundQueue prefers kDinoCueDeathDrop over generic DinoDeath");
+    // Dedicated per-species override still takes precedence.
+    AudioClip spDropClip = dropClip;
+    spDropClip.stem = "raptor-body-thud";
+    bank.addClip(spDropClip);
+    cues.bind("dino:utahraptor:deathdrop", "raptor-body-thud");
+    q.scheduleDinoDeathDrop(cfg, "Utahraptor", p);
+    auto speciesDrop = q.tick(0.60, mixer, bank, cues, listener);
+    check(speciesDrop.size() == 1 && speciesDrop[0].ok() &&
+              speciesDrop[0].stem == "raptor-body-thud",
+          "ScheduledSoundQueue prefers per-species :deathdrop override");
 }
 
 void testSoundRuntimeAndWindConstants() {

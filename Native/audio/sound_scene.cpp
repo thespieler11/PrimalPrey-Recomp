@@ -1,5 +1,7 @@
 #include "audio/sound_scene.hpp"
 
+#include "audio/hud_audio_bridge.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -173,6 +175,13 @@ std::vector<CuePlayResult> ScheduledSoundQueue::tick(
             CuePlayResult res{};
             if (!ev.cueId.empty()) {
                 res = playCueAt(backend, bank, cues, ev.cueId, listener, playParams);
+                // When a species has no dedicated "dino:<name>:deathdrop" binding,
+                // prefer the authentic corpus "dino:death_drop" (dyno-death-drop)
+                // body-thud cue before falling back to a generic DinoDeath roar.
+                if (!res.ok() && ev.cueId.size() > 10u &&
+                    ev.cueId.compare(ev.cueId.size() - 10u, 10u, ":deathdrop") == 0) {
+                    res = playCueAt(backend, bank, cues, kDinoCueDeathDrop, listener, playParams);
+                }
             }
             if (!res.ok() && ev.fallbackCategory != AudioCueCategory::Unknown) {
                 res = playCategoryAt(backend,
