@@ -293,6 +293,11 @@ inline bool applyWindowDisplayMode(HWND hwnd,
             rect = RectPx{left, top, left + outerW, top + outerH};
         }
     }
+    if (IsWindowVisible(hwnd) != FALSE && IsZoomed(hwnd) != FALSE) {
+        // Restore maximized windows before changing style/bounds so
+        // BorderlessFullscreen and resized Windowed modes do not inherit stale borders.
+        ShowWindow(hwnd, SW_RESTORE);
+    }
     SetLastError(0);
     SetWindowLongPtrW(hwnd, GWL_STYLE, static_cast<LONG_PTR>(style));
     const UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED |
