@@ -37153,6 +37153,117 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     }
 #endif
 
+    // 40. Regression: AppShellGameLoopHooks Alt+Enter (with repeat suppression),
+    //     WM_DISPLAYCHANGE at 1920x1080, and Alt+Tab/Alt+Space/Alt+Esc pass-through:
+    //     rescales authentic c_menu.bmp (2.0x -> 2.25x -> 2.0x), restores saved
+    //     1280x960 windowed size, emits fullscreenTogglePending_ accurately, and
+    //     never leaks Enter/Escape into Menu navigation or Playing pause.
+#ifdef _WIN32
+    {
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path() / "pp_hooks_alt_enter_cursor_test";
+        const std::filesystem::path curDir = tmpRoot / "2d art" / "Interface" / "cursors";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpRoot, ec);
+        std::filesystem::create_directories(curDir, ec);
+        CHECK(!ec);
+        constexpr std::size_t kStride = ((11u * 3u) + 3u) & ~std::size_t{3u};
+        const std::size_t fileSize = 54u + kStride * 19u;
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u; bmp[14] = 40u; bmp[18] = 11u; bmp[22] = 19u; bmp[26] = 1u; bmp[28] = 24u;
+        {
+            std::ofstream out(curDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+        }
+
+        AppShellGameLoopHooksConfig hkCfg{};
+        hkCfg.display.mode = DisplayMode::Windowed;
+        hkCfg.display.width = 1280;
+        hkCfg.display.height = 960;
+        hkCfg.enableCursorClip = false;
+        hkCfg.applyFramePacing = false;
+        AppShellGameLoopHooks hk(hkCfg);
+
+        GameLoopFrameContext hkCtx{};
+        hkCtx.viewportWidth = 1280u;
+        hkCtx.viewportHeight = 960u;
+        hkCtx.phase = GameLoopPhase::Menu;
+        hkCtx.focused = true;
+        hkCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(hk.onInit(hkCtx));
+        hk.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(hk.loadAuthenticCursor(tmpRoot));
+        CHECK(hk.hasAuthenticCursor());
+        CHECK(approxEq(hk.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(hk.handleSetCursor());
+
+        const std::intptr_t kAltDownLParam = static_cast<std::intptr_t>(1) << 29;
+        const std::intptr_t kAltRepeatLParam = kAltDownLParam | (static_cast<std::intptr_t>(1) << 30);
+
+        // Alt+Enter -> BorderlessFullscreen
+        const WindowPumpResult aeOn =
+            hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(aeOn.handled);
+        CHECK(hk.display().mode == DisplayMode::BorderlessFullscreen);
+        CHECK(hk.consumeFullscreenToggle());
+
+        // Key-repeat Alt+Enter must be ignored (no toggle back).
+        const WindowPumpResult aeRep =
+            hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltRepeatLParam);
+        CHECK(aeRep.handled);
+        CHECK(hk.display().mode == DisplayMode::BorderlessFullscreen);
+        CHECK(!hk.consumeFullscreenToggle());
+
+        // Must not leak Enter into Menu navigation.
+        FieldTickInput ti{};
+        hk.onBeforeStep(hkCtx, ti);
+        hk.onAfterStep(hkCtx);
+        CHECK(!hk.lastMenuInput().confirmPressed);
+
+        // WM_DISPLAYCHANGE(1920x1080) rescales c_menu.bmp from 2.0x to 2.25x.
+        hk.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, packClientPos(1920, 1080));
+        CHECK(hk.display().width == 1920);
+        CHECK(hk.display().height == 1080);
+        CHECK(approxEq(hk.authenticCursorScale(), 2.25f, 1e-4));
+        CHECK(hk.consumeFullscreenToggle());
+        CHECK(hk.hasAuthenticCursor());
+        CHECK(hk.handleSetCursor());
+
+        // Alt+Tab / Alt+Space / Alt+Esc pass through (handled=false) without menu leaks.
+        CHECK(!hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, kAltDownLParam).handled);
+        CHECK(!hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, kAltDownLParam).handled);
+        CHECK(!hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, kAltDownLParam).handled);
+        hk.onBeforeStep(hkCtx, ti);
+        hk.onAfterStep(hkCtx);
+        CHECK(!hk.lastMenuInput().confirmPressed);
+        CHECK(!hk.lastMenuInput().cancelPressed);
+
+        // Alt+Enter back to Windowed restores 1280x960 and rescales cursor to 2.0x.
+        const WindowPumpResult aeOff =
+            hk.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(aeOff.handled);
+        CHECK(hk.display().mode == DisplayMode::Windowed);
+        CHECK(hk.display().width == 1280);
+        CHECK(hk.display().height == 960);
+        CHECK(approxEq(hk.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(hk.consumeFullscreenToggle());
+        hk.onBeforeStep(hkCtx, ti);
+        hk.onAfterStep(hkCtx);
+        CHECK(!hk.lastMenuInput().confirmPressed);
+
+        hk.onShutdown();
+        CHECK(!hk.hasAuthenticCursor());
+        CHECK(approxEq(hk.authenticCursorScale(), 1.0f, 1e-4));
+        CHECK(!hk.handleSetCursor());
+        std::filesystem::remove_all(tmpRoot, ec);
+    }
+#endif
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
