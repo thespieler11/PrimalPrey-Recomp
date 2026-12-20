@@ -1340,9 +1340,15 @@ public:
             }
             drawText(fDlg, "Are you sure?", 320.0f, 240.0f + 10.0f, true);
 
-            const bool focusYes = (menu.focusedIndex() == 0) || (hoveredBtnId == "exit_hunt");
-            const bool focusNo = (menu.focusedIndex() == 1) || (hoveredBtnId == "resume");
-            const bool focusOpts = (menu.focusedIndex() >= 2) || (hoveredBtnId == "pause_options");
+            const bool hoverPauseBtn =
+                (hoveredBtnId == "exit_hunt" || hoveredBtnId == "resume" ||
+                 hoveredBtnId == "pause_options");
+            const bool focusYes =
+                hoverPauseBtn ? (hoveredBtnId == "exit_hunt") : (menu.focusedIndex() == 0);
+            const bool focusNo =
+                hoverPauseBtn ? (hoveredBtnId == "resume") : (menu.focusedIndex() == 1);
+            const bool focusOpts =
+                hoverPauseBtn ? (hoveredBtnId == "pause_options") : (menu.focusedIndex() >= 2);
             drawImg(focusYes ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 100.0f, 240.0f + 32.0f);
             drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
@@ -1454,8 +1460,11 @@ public:
                     ++row;
                 }
             }
-            drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
-            drawBasicTextButton("APPLY", 527.0f, 425.0f, hoveredBtnId == "apply" || focused == -1);
+            const bool hoverSettingsFooter = (hoveredBtnId == "back" || hoveredBtnId == "apply");
+            drawBasicTextButton("BACK", 33.0f, 425.0f,
+                                hoverSettingsFooter ? (hoveredBtnId == "back") : false);
+            drawBasicTextButton("APPLY", 527.0f, 425.0f,
+                                hoverSettingsFooter ? (hoveredBtnId == "apply") : (focused == -1));
             return finalizeRender();
         }
 
@@ -1671,8 +1680,11 @@ public:
                         ++row;
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, focused == 99 || hoveredBtnId == "back");
-                drawBasicTextButton("NEXT", 527.0f, 425.0f, hoveredBtnId == "next" || focused != 99);
+                const bool hoverContractFooter = (hoveredBtnId == "back" || hoveredBtnId == "next");
+                drawBasicTextButton("BACK", 33.0f, 425.0f,
+                                    hoverContractFooter ? (hoveredBtnId == "back") : (focused == 99));
+                drawBasicTextButton("NEXT", 527.0f, 425.0f,
+                                    hoverContractFooter ? (hoveredBtnId == "next") : (focused != 99));
                 break;
             }
             case pp::ui::ScreenId::LoadoutStore: {
@@ -1706,8 +1718,11 @@ public:
                         ++row;
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
-                drawBasicTextButton("HUNT", 527.0f, 425.0f, hoveredBtnId == "hunt_now" || focused == -1);
+                const bool hoverLoadoutFooter = (hoveredBtnId == "back" || hoveredBtnId == "hunt_now");
+                drawBasicTextButton("BACK", 33.0f, 425.0f,
+                                    hoverLoadoutFooter ? (hoveredBtnId == "back") : false);
+                drawBasicTextButton("HUNT", 527.0f, 425.0f,
+                                    hoverLoadoutFooter ? (hoveredBtnId == "hunt_now") : (focused == -1));
                 break;
             }
             case pp::ui::ScreenId::ProfileSelect: {
@@ -1825,10 +1840,13 @@ public:
                         }
                     }
                 }
-                const bool hiBack = (hoveredBtnId == "back") || focusBack;
-                const bool hiLoadout = (hoveredBtnId == "loadout") || focusLoadout;
-                const bool hiHunt = (hoveredBtnId == "hunt_now") || focusHunt ||
-                                    (!hiBack && !hiLoadout);
+                const bool hoverBriefingFooter =
+                    (hoveredBtnId == "back" || hoveredBtnId == "loadout" || hoveredBtnId == "hunt_now");
+                const bool hiBack = hoverBriefingFooter ? (hoveredBtnId == "back") : focusBack;
+                const bool hiLoadout = hoverBriefingFooter ? (hoveredBtnId == "loadout") : focusLoadout;
+                const bool hiHunt = hoverBriefingFooter
+                    ? (hoveredBtnId == "hunt_now")
+                    : (focusHunt || (!focusBack && !focusLoadout));
                 drawBasicTextButton("BACK", 33.0f, 425.0f, hiBack);
                 drawBasicTextButton("LOADOUT", 119.0f, 425.0f, hiLoadout);
                 drawBasicTextButton("HUNT", 527.0f, 425.0f, hiHunt);
@@ -1851,8 +1869,11 @@ public:
                 if (shown == 0) {
                     drawText(fDlg, "Hunt Complete", 320.0f, 240.0f - 12.0f, true);
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
-                drawBasicTextButton("OK", 527.0f, 425.0f, hoveredBtnId == "ok" || focused == -1);
+                const bool hoverPostHuntFooter = (hoveredBtnId == "back" || hoveredBtnId == "ok");
+                drawBasicTextButton("BACK", 33.0f, 425.0f,
+                                    hoverPostHuntFooter ? (hoveredBtnId == "back") : false);
+                drawBasicTextButton("OK", 527.0f, 425.0f,
+                                    hoverPostHuntFooter ? (hoveredBtnId == "ok") : (focused == -1));
                 break;
             }
             case pp::ui::ScreenId::Loading: {
@@ -2018,8 +2039,11 @@ public:
                         lineY += 18.0f;
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
-                drawBasicTextButton("OK", 527.0f, 425.0f, hoveredBtnId == "ok" || focused == -1);
+                const bool hoverPostHuntFooter = (hoveredBtnId == "back" || hoveredBtnId == "ok");
+                drawBasicTextButton("BACK", 33.0f, 425.0f,
+                                    hoverPostHuntFooter ? (hoveredBtnId == "back") : false);
+                drawBasicTextButton("OK", 527.0f, 425.0f,
+                                    hoverPostHuntFooter ? (hoveredBtnId == "ok") : (focused == -1));
                 break;
             }
         }
