@@ -712,6 +712,7 @@ struct LiveGameApp {
     fs::path hudStxAssetDir;
     fs::path uprezEmbeddedDir;
     pp::authentic::UprezEmbeddedIndex uprezEmbeddedIndex{};
+    std::vector<std::string> boundUprezPaths;
 
     fs::path homePath;
     std::string activeZoneName;
@@ -1659,6 +1660,11 @@ struct LiveGameApp {
                     if (pp::authentic::loadFullResImageSrv(
                             device.get(), uprezHit, outSrv, true, false, nullptr,
                             getSharedWicFactory())) {
+                        const std::string boundStr = uprezHit.string();
+                        if (std::find(boundUprezPaths.begin(), boundUprezPaths.end(), boundStr) ==
+                            boundUprezPaths.end()) {
+                            boundUprezPaths.push_back(boundStr);
+                        }
                         return true;
                     }
                 }
@@ -1874,7 +1880,29 @@ struct LiveGameApp {
         stepper.hooks().visuals = &visualsHook;
         stepper.hooks().audioHud = &audioHudHook;
 
-        return stepper.initialize(config, &fieldRuntime, &walkRuntime, boundaryFog ? &*boundaryFog : nullptr, initCtx);
+        const bool initOk = stepper.initialize(config, &fieldRuntime, &walkRuntime, boundaryFog ? &*boundaryFog : nullptr, initCtx);
+        {
+            std::string line = "[uprez] uprezEmbedded=" +
+                std::to_string(uprezEmbeddedIndex.byRelStem.size()) +
+                " root=" + (uprezEmbeddedDir.empty() ? std::string("none") : uprezEmbeddedDir.string()) +
+                " bound=" + std::to_string(boundUprezPaths.size()) +
+                " paths=";
+            for (std::size_t i = 0u; i < boundUprezPaths.size(); ++i) {
+                if (i > 0u) line.push_back(';');
+                line += boundUprezPaths[i];
+            }
+            line.push_back('\n');
+            std::cerr << line;
+            std::error_code logEc;
+            const fs::path logDir = std::filesystem::temp_directory_path(logEc);
+            if (!logEc && !logDir.empty()) {
+                std::ofstream out(logDir / "pp_native_uprez_bindings.log", std::ios::binary | std::ios::trunc);
+                if (out) {
+                    out << line;
+                }
+            }
+        }
+        return initOk;
     }
 
     void handleResize(UINT width, UINT height) {
@@ -2471,7 +2499,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     int hitIdx = -1;
                     if (app->menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx) &&
                         hitIdx >= 0 && hitIdx != menu->focusedIndex() &&
-                        hitId != "episode" && hitId != "tab_weapons" && hitId != "tab_equip" &&
+                        hitId != "episode" && hitId != "mission_row" &&
+                        hitId != "tab_weapons" && hitId != "tab_equip" && hitId != "equip_row" &&
                         hitId != "delete_hunter" && hitId != "confirm_delete_yes" &&
                         hitId != "confirm_delete_no" && hitId != "confirm_exit_yes" &&
                         hitId != "confirm_exit_no" && hitId != "pause_options") {
@@ -2559,6 +2588,26 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                     (void)menu->selectContract(ce.objectName);
                                     break;
                                 }
+                            }
+                        } else if (hitId == "loadout") {
+                            (void)menu->openLoadoutStore();
+                        } else if (hitId == "mission_row" && hitIdx >= 0) {
+                            const auto dl = menu->buildDrawList(vw, vh);
+                            std::string targetContractId;
+                            int visibleIdx = 0;
+                            for (const auto& p : dl.primitives) {
+                                if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                                    p.itemIndex >= 0 && !p.text.empty() &&
+                                    !pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
+                                    if (visibleIdx == hitIdx) {
+                                        targetContractId = p.itemId;
+                                        break;
+                                    }
+                                    ++visibleIdx;
+                                }
+                            }
+                            if (!targetContractId.empty()) {
+                                (void)menu->selectContract(targetContractId);
                             }
                         } else if (hitId == "tab_weapons") {
                             app->menusSavesHook.setLoadoutTab(0);
@@ -3001,6 +3050,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             hitId == "hunt_now",
                         "screens.scr HuntBriefing hunt_now hit-test mismatch");
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::HuntBriefing, false, false,
+                            160.0f + 158.0f * 1.5f, 436.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "loadout",
+                        "screens.scr HuntBriefing loadout hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::HuntBriefing, false, false,
+                            158.0f * 2.0f, 436.0f * 2.0f, 1280.0f, 960.0f, hitId, hitIdx) &&
+                            hitId == "loadout",
+                        "screens.scr HuntBriefing loadout 1280x960 hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ContractSelect, false, false,
+                            120.0f * 2.0f, 223.0f * 2.0f, 1280.0f, 960.0f, hitId, hitIdx) &&
+                            hitId == "mission_row" && hitIdx == 1,
+                        "screens.scr ContractSelect mission_row 1 1280x960 hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::PostHuntSummary, false, false,
                             160.0f + 560.0f * 1.5f, 435.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "ok",
@@ -3416,6 +3480,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             std::cerr << "[smoke] zone=" << app.activeZoneName
                       << " externalJpegs=" << app.externalImageCorpus.entries.size()
                       << " uprezEmbedded=" << app.uprezEmbeddedIndex.byRelStem.size()
+                      << " uprezBound=" << app.boundUprezPaths.size()
                       << " authenticUiReady=" << (app.menusSavesHook.isAuthenticUiReady() ? 1 : 0)
                       << " authenticCursor=" << (app.menusSavesHook.hasAuthenticCursor() ? 1 : 0)
                       << " authenticUiTextures=" << app.menusSavesHook.authenticUiTextureCount()
@@ -3538,12 +3603,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
 #if defined(_WIN64)
     const GameLoopCliOptions cli = parseGameLoopCli(args);
     const bool isVerify = (cli.mode == GameLoopMode::Verify);
+    const bool isHeadless = (cli.mode == GameLoopMode::Headless);
 #else
     bool isVerify = false;
+    bool isHeadless = false;
     std::wstring homeOverride;
     for (std::size_t i = 0u; i < args.size(); ++i) {
         if (args[i] == L"--verify") {
             isVerify = true;
+        } else if (args[i] == L"--smoke" || args[i] == L"--headless-frames") {
+            isHeadless = true;
         } else if (args[i] == L"--home" && i + 1u < args.size()) {
             homeOverride = args[++i];
         }
@@ -3577,7 +3646,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
         return 0;
 #endif
     } catch (const exception& e) {
-        if (!isVerify) {
+        if (isHeadless) {
+            std::string msg = std::string("[PreyNative headless error] ") + e.what() + "\n";
+            OutputDebugStringA(msg.c_str());
+            std::fputs(msg.c_str(), stderr);
+            std::fflush(stderr);
+            for (std::size_t i = 0u; i + 1u < args.size(); ++i) {
+                if (args[i] == L"--smoke-capture-dir") {
+                    const fs::path errDir(args[i + 1u]);
+                    std::error_code ec;
+                    fs::create_directories(errDir, ec);
+                    ofstream errOut(errDir / "smoke_error.txt", ios::trunc);
+                    if (errOut) {
+                        errOut << e.what() << "\n";
+                    }
+                    break;
+                }
+            }
+        } else if (!isVerify) {
             MessageBoxA(nullptr, e.what(), "PreyNative", MB_ICONERROR);
         }
         return 1;

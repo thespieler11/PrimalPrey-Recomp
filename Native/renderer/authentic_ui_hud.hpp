@@ -986,9 +986,21 @@ public:
 
     int loadoutTab() const noexcept { return activeLoadoutTab_; }
 
+    static bool isNavButtonItemId(std::string_view itemId) {
+        if (itemId.empty()) return false;
+        const std::string low = detail::toLowerAscii(itemId);
+        return low == "back" || low == "next" || low == "hunt" || low == "hunt_now" ||
+               low == "ok" || low == "cancel" || low == "apply" || low == "main_menu" ||
+               low == "contracts" || low == "loadout" || low == "trophy_room" ||
+               low == "briefing" || low == "select_contract" || low == "launch" ||
+               low == "launch_hunt" || low == "start_hunt" || low == "continue" ||
+               low == "choose_mission" || low == "delete_hunter";
+    }
+
     static bool matchesLoadoutTab(const pp::ui::CareerCatalog* catalog,
                                   std::string_view itemId,
                                   int tab) {
+        if (isNavButtonItemId(itemId)) return false;
         if (!catalog || itemId.empty()) return true;
         const std::string needle = detail::toLowerAscii(itemId);
         for (const auto& w : catalog->weapons) {
@@ -1087,6 +1099,7 @@ public:
                 break;
             case pp::ui::ScreenId::HuntBriefing:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                out.push_back({119.0f, 425.0f, 79.0f, 23.0f, "loadout", -1});
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "hunt_now", -1});
                 break;
             case pp::ui::ScreenId::PostHuntSummary:
@@ -1484,7 +1497,8 @@ public:
                 int rowCheck = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty()) {
+                        p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty() &&
+                        !isNavButtonItemId(p.itemId)) {
                         if (p.focused || p.selected || p.hovered) {
                             activeRowIdx = rowCheck;
                             if (catalog && !p.itemId.empty()) {
@@ -1594,7 +1608,8 @@ public:
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.itemIndex >= 0 && row < 8 && !p.text.empty()) {
+                        p.itemIndex >= 0 && row < 8 && !p.text.empty() &&
+                        !isNavButtonItemId(p.itemId)) {
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
                         if (p.focused || p.selected || p.hovered ||
                             (hoveredBtnId == "mission_row" && hoveredBtnIdx == row)) {
@@ -1665,7 +1680,8 @@ public:
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.itemIndex >= 0 && row < 8 && !p.text.empty()) {
+                        p.itemIndex >= 0 && row < 8 && !p.text.empty() &&
+                        !isNavButtonItemId(p.itemId)) {
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
                         if (p.focused || p.selected || p.hovered ||
                             (!confirmDeleteHunterOpen_ && hoveredBtnId == "hunter_row" && hoveredBtnIdx == row)) {
@@ -1748,15 +1764,36 @@ public:
                     drawText(fSmall, payLine, 48.0f, 200.0f, false);
                 }
                 float lineY = 228.0f;
+                bool focusBack = false;
+                bool focusLoadout = false;
+                bool focusHunt = false;
                 for (const auto& p : uiFallback.primitives) {
-                    if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty() && lineY < 405.0f) {
-                        drawText(fSmall, p.text.substr(0u, 42u), 48.0f, lineY, false, 1.0f,
-                                 0.92f, 0.90f, 0.84f, 1.0f);
-                        lineY += 18.0f;
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty()) {
+                        if (p.itemIndex >= 0 && isNavButtonItemId(p.itemId)) {
+                            const std::string lowId = detail::toLowerAscii(p.itemId);
+                            if (p.focused || p.hovered) {
+                                if (lowId == "back" || lowId == "contracts") focusBack = true;
+                                else if (lowId == "loadout") focusLoadout = true;
+                                else if (lowId == "launch" || lowId == "launch_hunt" ||
+                                         lowId == "start_hunt" || lowId == "hunt" ||
+                                         lowId == "hunt_now") focusHunt = true;
+                            }
+                            continue;
+                        }
+                        if (lineY < 405.0f) {
+                            drawText(fSmall, p.text.substr(0u, 42u), 48.0f, lineY, false, 1.0f,
+                                     0.92f, 0.90f, 0.84f, 1.0f);
+                            lineY += 18.0f;
+                        }
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
-                drawBasicTextButton("HUNT", 527.0f, 425.0f, hoveredBtnId == "hunt_now" || focused == -1);
+                const bool hiBack = (hoveredBtnId == "back") || focusBack;
+                const bool hiLoadout = (hoveredBtnId == "loadout") || focusLoadout;
+                const bool hiHunt = (hoveredBtnId == "hunt_now") || focusHunt ||
+                                    (!hiBack && !hiLoadout && focused == -1);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hiBack);
+                drawBasicTextButton("LOADOUT", 119.0f, 425.0f, hiLoadout);
+                drawBasicTextButton("HUNT", 527.0f, 425.0f, hiHunt);
                 break;
             }
             case pp::ui::ScreenId::PostHuntSummary: {
