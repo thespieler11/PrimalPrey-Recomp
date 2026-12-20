@@ -16901,6 +16901,86 @@ void testAudioHudGameLoopHook() {
                                           "Radar disc tsu_beam rotates pixels when beamAngleDeg changes from 0 to 90 at 640x480");
                                     check(SUCCEEDED(hrHfLow) && SUCCEEDED(hrHfHigh) && hfHighR > hfLowR + 40u,
                                           "HurtFlash red intensity scales monotonically with alpha (0.60 > 0.20) at 640x480");
+
+                                    // Check health/stamina bar fill cropping, cover scent text indicator,
+                                    // and wind text direction update pixels at 640x480.
+                                    pp::hud::HudSnapshot fullVitalsSnap = compassNorth;
+                                    fullVitalsSnap.showHudTime = false;
+                                    fullVitalsSnap.vitals.health = 100.0f;
+                                    fullVitalsSnap.vitals.maxHealth = 100.0f;
+                                    fullVitalsSnap.vitals.stamina = 100.0f;
+                                    fullVitalsSnap.vitals.maxStamina = 100.0f;
+                                    fullVitalsSnap.vitals.coverScentActive = false;
+                                    fullVitalsSnap.vitals.windDirDeg = 0.0f;
+                                    fullVitalsSnap.vitals.windSpeedMps = 4.0f;
+
+                                    pp::hud::HudSnapshot lowHealthSnap = fullVitalsSnap;
+                                    lowHealthSnap.vitals.health = 25.0f;
+                                    pp::hud::HudSnapshot lowStaminaSnap = fullVitalsSnap;
+                                    lowStaminaSnap.vitals.stamina = 25.0f;
+                                    pp::hud::HudSnapshot scentOnSnap = fullVitalsSnap;
+                                    scentOnSnap.vitals.coverScentActive = true;
+                                    scentOnSnap.vitals.coverScentRemaining = 0.75f;
+                                    pp::hud::HudSnapshot wind180Snap = fullVitalsSnap;
+                                    wind180Snap.vitals.windDirDeg = 180.0f;
+                                    wind180Snap.vitals.windSpeedMps = 9.5f;
+
+                                    pp::hud::HudConfig windOnCfg = full640Cfg;
+                                    windOnCfg.clShowWind = true;
+
+                                    std::vector<std::uint8_t> fvBuf, lhBuf, lsBuf, scBuf, w0Buf, w180Buf;
+                                    const HRESULT hrFv = renderAndRead640Ex(full640Cfg, fullVitalsSnap, false, 0.0f, fvBuf);
+                                    const HRESULT hrLh = renderAndRead640Ex(full640Cfg, lowHealthSnap, false, 0.0f, lhBuf);
+                                    const HRESULT hrLs = renderAndRead640Ex(full640Cfg, lowStaminaSnap, false, 0.0f, lsBuf);
+                                    const HRESULT hrSc = renderAndRead640Ex(full640Cfg, scentOnSnap, false, 0.0f, scBuf);
+                                    const HRESULT hrW0 = renderAndRead640Ex(windOnCfg, fullVitalsSnap, false, 0.0f, w0Buf);
+                                    const HRESULT hrW180 = renderAndRead640Ex(windOnCfg, wind180Snap, false, 0.0f, w180Buf);
+
+                                    const auto fvLay = pp::hud::computeHudLayout(full640Cfg, fullVitalsSnap);
+                                    pp::hud::HudRect hpRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    pp::hud::HudRect stamRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& sp : fvLay.sprites) {
+                                        if (sp.id == "hud_health_bar_bg") hpRect = sp.rect;
+                                        if (sp.id == "hud_stamina_bar_bg") stamRect = sp.rect;
+                                    }
+                                    const auto scLay = pp::hud::computeHudLayout(full640Cfg, scentOnSnap);
+                                    pp::hud::HudRect scentRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& sp : scLay.sprites) {
+                                        if (sp.id == "hud_cover_scent") {
+                                            scentRect = {sp.rect.x, sp.rect.y, 160.0f, 24.0f};
+                                            break;
+                                        }
+                                    }
+                                    const auto w0Lay = pp::hud::computeHudLayout(windOnCfg, fullVitalsSnap);
+                                    pp::hud::HudRect windRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& tx : w0Lay.texts) {
+                                        if (tx.id == "hud_wind") {
+                                            windRect = {tx.x, tx.y, 200.0f, 40.0f};
+                                            break;
+                                        }
+                                    }
+
+                                    const std::uint32_t hpDelta = (fvBuf.size() >= 640u * 480u * 4u && lhBuf.size() >= 640u * 480u * 4u && hpRect.w > 0.0f)
+                                        ? rectXorDiff640(fvBuf, lhBuf, hpRect) : 0u;
+                                    const std::uint32_t stamDelta = (fvBuf.size() >= 640u * 480u * 4u && lsBuf.size() >= 640u * 480u * 4u && stamRect.w > 0.0f)
+                                        ? rectXorDiff640(fvBuf, lsBuf, stamRect) : 0u;
+                                    const std::uint32_t scentDelta = (fvBuf.size() >= 640u * 480u * 4u && scBuf.size() >= 640u * 480u * 4u && scentRect.w > 0.0f)
+                                        ? rectXorDiff640(fvBuf, scBuf, scentRect) : 0u;
+                                    const std::uint32_t windDelta = (w0Buf.size() >= 640u * 480u * 4u && w180Buf.size() >= 640u * 480u * 4u && windRect.w > 0.0f)
+                                        ? rectXorDiff640(w0Buf, w180Buf, windRect) : 0u;
+
+                                    std::cout << "VITALS_SCENT_WIND_640_PIXEL_CHECK hpDelta=" << hpDelta
+                                              << " stamDelta=" << stamDelta
+                                              << " scentDelta=" << scentDelta
+                                              << " windDelta=" << windDelta << "\n";
+                                    check(SUCCEEDED(hrFv) && SUCCEEDED(hrLh) && hpDelta > 50u,
+                                          "Health bar fill visibly crops pixels when health drops from 100% to 25% at 640x480");
+                                    check(SUCCEEDED(hrFv) && SUCCEEDED(hrLs) && stamDelta > 50u,
+                                          "Stamina bar fill visibly crops pixels when stamina drops from 100% to 25% at 640x480");
+                                    check(SUCCEEDED(hrSc) && scentDelta > 20u,
+                                          "Cover scent indicator renders readable TGA text pixels when active at 640x480");
+                                    check(SUCCEEDED(hrW0) && SUCCEEDED(hrW180) && windDelta > 20u,
+                                          "Wind text visibly updates pixels when wind direction/speed changes at 640x480");
                                 }
                             }
                         }
