@@ -544,13 +544,16 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
                        clampToFloat(std::min(25.0, h))};
 
     // screens.scr:hiresbinoc (0x005F16B8) vs screens.scr:lowresbinoc (0x005F16E4)
+    // Place beneath the top-center circular compass dial (diameter min(72, min(w,h)*0.14))
+    // so binoculars/scope target telemetry never overlaps hud_compass_strip.
     anchors.binocHighRes = (w >= 800.0); // PLACEHOLDER: pending PrimalPrey.exe parity
     const double binocW = anchors.binocHighRes
                               ? std::min(280.0, w * 0.32)
                               : std::min(220.0, w * 0.38); // PLACEHOLDER: pending PrimalPrey.exe parity
     const double binocH = anchors.binocHighRes ? 56.0 : 44.0; // PLACEHOLDER: pending PrimalPrey.exe parity
+    const double compassDia = std::min(72.0, std::min(w, h) * 0.14);
     anchors.binocInfo = {clampToFloat(w * 0.5 - binocW * 0.5),
-                         clampToFloat(m + 40.0),
+                         clampToFloat(m + compassDia + 6.0),
                          clampToFloat(binocW),
                          clampToFloat(binocH)};
 
@@ -619,22 +622,25 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         return layout;
     }
 
-    // Top-center compass strip (hud_compass.stx).
-    const double compassWD = std::min(320.0, static_cast<double>(w) * 0.4);
-    const double compassHD = 28.0;
-    const double compassXD = (static_cast<double>(w) - compassWD) * 0.5;
+    // Top-center circular compass dial (hud_compass.stx / compass_a.jpg).
+    // The authentic asset is a circular N/E/S/W ring, so keep it square and
+    // rotate it by viewer yaw instead of UV-slicing or squashing into a strip.
+    const double compassDiaD =
+        std::min(72.0, std::min(static_cast<double>(w), static_cast<double>(h)) * 0.14);
+    const double compassXD = (static_cast<double>(w) - compassDiaD) * 0.5;
     const double compassYD = static_cast<double>(margin);
-    const float compassW = clampToFloat(compassWD);
-    const float compassH = static_cast<float>(compassHD);
+    const double compassCx = compassXD + compassDiaD * 0.5;
+    const double compassCy = compassYD + compassDiaD * 0.5;
+    const double compassBlipRadius = compassDiaD * 0.36;
+    const float compassDia = clampToFloat(compassDiaD);
     const float compassX = clampToFloat(compassXD);
-    const float compassY = static_cast<float>(compassYD);
+    const float compassY = clampToFloat(compassYD);
     {
         HudSpriteCommand compass;
         compass.id = "hud_compass_strip";
         compass.textureStem = "hud_compass";
-        compass.rect = {compassX, compassY, compassW, compassH};
-        compass.uvOffsetU = normalizeAngleDeg(snapshot.viewerYawDeg) / 360.0f;
-        compass.uvWidth = clampf(config.compassFovDeg / 360.0f, 0.05f, 1.0f);
+        compass.rect = {compassX, compassY, compassDia, compassDia};
+        compass.rotationRad = -normalizeAngleDeg(snapshot.viewerYawDeg) * kDegToRad;
         compass.layer = 2;
         layout.sprites.push_back(std::move(compass));
     }
@@ -651,13 +657,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             blip);
 
         if (p.visibleOnCompassStrip) {
-            const double blipSizeD = 10.0;
+            const double blipSizeD = 8.0;
             const float blipSize = static_cast<float>(blipSizeD);
+            const float relRad = p.relativeBearingDeg * kDegToRad;
+            const double bx = compassCx + std::sin(relRad) * compassBlipRadius;
+            const double by = compassCy - std::cos(relRad) * compassBlipRadius;
             HudSpriteCommand b;
             b.id = "compass_blip_" + p.id;
             b.textureStem = blipSpriteStem(p.kind);
-            b.rect = {clampToFloat(compassXD + static_cast<double>(p.compassStripU) * compassWD - blipSizeD * 0.5),
-                      clampToFloat(compassYD + compassHD * 0.5 - blipSizeD * 0.5),
+            b.rect = {clampToFloat(bx - blipSizeD * 0.5),
+                      clampToFloat(by - blipSizeD * 0.5),
                       blipSize, blipSize};
             b.layer = 3;
             layout.sprites.push_back(std::move(b));
@@ -665,12 +674,14 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.projectedBlips.push_back(std::move(p));
     }
 
+    double radarBottomY = static_cast<double>(margin);
     if (config.showRadarDisc) {
         RadarDiscConfig disc;
         const double discDia = std::min(148.0, std::min(static_cast<double>(w), static_cast<double>(h)) * 0.22);
         disc.diameter = clampToFloat(discDia);
         disc.centerX = clampToFloat(static_cast<double>(margin) + discDia * 0.5);
-        disc.centerY = clampToFloat(static_cast<double>(margin) + discDia * 0.5 + 22.0);
+        disc.centerY = clampToFloat(static_cast<double>(margin) + discDia * 0.5);
+        radarBottomY = static_cast<double>(margin) + discDia;
         // Animate the circular TSU sweep beam deterministically from missionTimeSeconds
         // (one full 360-degree clockwise sweep every 4 seconds).
         if (std::isfinite(snapshot.missionTimeSeconds) && snapshot.missionTimeSeconds > 0.0f) {
@@ -716,6 +727,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthFill.id = "hud_health_bar_fill";
     healthFill.textureStem = hudBarSpriteStem(HudBarState::Full, true);
     healthFill.rect = {margin + barH + 6.0f, healthY, barW * healthFrac, barH};
+    healthFill.uvOffsetU = 0.0f;
+    healthFill.uvWidth = healthFrac;
     healthFill.fillFraction = healthFrac;
     healthFill.tint = {220, 64, 64, 255};
     healthFill.layer = 3;
@@ -735,6 +748,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     staminaFill.textureStem = hudBarSpriteStem(
         staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
     staminaFill.rect = {margin + barH + 6.0f, staminaY, barW * staminaFrac, barH};
+    staminaFill.uvOffsetU = 0.0f;
+    staminaFill.uvWidth = staminaFrac;
     staminaFill.fillFraction = staminaFrac;
     staminaFill.tint = {96, 200, 255, 255};
     staminaFill.layer = 3;
@@ -751,14 +766,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.sprites.push_back(std::move(scent));
     }
 
-    // Wind indicator (cl_showwind).
+    // Wind indicator (cl_showwind). Place beneath the TSU radar disc when shown
+    // so it never collides with top-center hud_compass_strip on narrow viewports
+    // such as 640x480.
     if (config.clShowWind) {
         const float windSpeedMps =
             (std::isfinite(snapshot.vitals.windSpeedMps) && snapshot.vitals.windSpeedMps > 0.0f)
                 ? snapshot.vitals.windSpeedMps
                 : 0.0f;
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "WIND %.0f DEG %.1f MPH (%.1f MPS)",
+        std::snprintf(buf, sizeof(buf), "WIND %.0f DEG\n%.1f MPH (%.1f MPS)",
                       static_cast<double>(normalizeAngleDeg(snapshot.vitals.windDirDeg)),
                       static_cast<double>(mpsToMph(windSpeedMps)),
                       static_cast<double>(windSpeedMps));
@@ -766,7 +783,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         windText.id = "hud_wind";
         windText.text = buf;
         windText.x = margin;
-        windText.y = margin;
+        windText.y = config.showRadarDisc
+                         ? clampToFloat(radarBottomY + 6.0)
+                         : margin;
         layout.texts.push_back(std::move(windText));
     }
 
@@ -861,6 +880,27 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         cbBg.id = "hud_callbox_bg";
         cbBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
         cbBg.rect = layout.anchors.hudCallbox;
+        if (!snapshot.callboxText.empty()) {
+            float maxLineW = 0.0f;
+            std::size_t lineStart = 0u;
+            const std::size_t totalLen = snapshot.callboxText.size();
+            for (std::size_t i = 0u; i <= totalLen; ++i) {
+                if (i == totalLen || snapshot.callboxText[i] == '\n') {
+                    std::size_t lineEnd = i;
+                    if (lineEnd > lineStart && snapshot.callboxText[lineEnd - 1u] == '\r') {
+                        --lineEnd;
+                    }
+                    const std::string line = snapshot.callboxText.substr(lineStart, lineEnd - lineStart);
+                    maxLineW = std::max(maxLineW, config.font.measureTextWidth(line));
+                    lineStart = i + 1u;
+                }
+            }
+            const float neededW = maxLineW + 16.0f;
+            if (neededW > cbBg.rect.w) {
+                const float maxAvailW = std::max(cbBg.rect.w, w - cbBg.rect.x);
+                cbBg.rect.w = clampToFloat(std::min(neededW, maxAvailW));
+            }
+        }
         // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.
         cbBg.tint = {255, 255, 255, 180};
         cbBg.layer = 2;
