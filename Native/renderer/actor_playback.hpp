@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <iomanip>
 #include <ios>
 #include <limits>
@@ -729,6 +730,66 @@ public:
             return 1.0;
         }
         return actors_[actorIndex].playbackSpeedScale;
+    }
+
+    // Switches an actor's active animation clip by matching preferredClipName (exact then
+    // ASCII case-insensitive) against its cached Model::clips. Returns true if the clip is
+    // found and active (or already active), false if no matching playable clip exists.
+    bool setActorClip(std::size_t actorIndex,
+                      std::string_view preferredClipName,
+                      bool wrap = true,
+                      bool resetTimeIfChanged = true) {
+        if (actorIndex >= actors_.size()) {
+            return false;
+        }
+        AnimatedActorState& actor = actors_[actorIndex];
+        const auto modelIt = modelCache_.find(actor.spec.modelAssetId);
+        if (modelIt == modelCache_.end()) {
+            return false;
+        }
+        const Model& model = modelIt->second;
+        const auto idx = detail::actor_playback::findPlayableClipIndex(model, preferredClipName);
+        if (!idx.has_value()) {
+            return false;
+        }
+        actor.spec.playbackOptions.wrap = wrap ? ClipWrapMode::Loop : ClipWrapMode::Clamp;
+        if (actor.clip.clipIndex.has_value() && *actor.clip.clipIndex == *idx) {
+            return true;
+        }
+        actor.clip.clipIndex = *idx;
+        actor.clip.requestedName =
+            std::string(detail::actor_playback::trimAsciiSpaces(preferredClipName));
+        actor.clip.resolvedName = model.clips[*idx].name;
+        actor.clip.totalDuration = clipPositiveDuration(model.clips[*idx]);
+        if (resetTimeIfChanged) {
+            actor.clipTimeSeconds = 0.0;
+        }
+        actor.poseInitialized = false;
+        const PlaybackSample sample = sampleClip(
+            model, *idx, actor.clipTimeSeconds, actor.spec.playbackOptions);
+        applySampleToActor(actor, model, sample);
+        return true;
+    }
+
+    // Selects the first playable clip from candidates for actorIndex.
+    // Returns the resolved clip name if a playable clip was matched, or std::nullopt otherwise.
+    std::optional<std::string_view> setActorClipFromCandidates(
+        std::size_t actorIndex,
+        std::initializer_list<std::string_view> candidates,
+        bool wrap = true,
+        bool resetTimeIfChanged = true) {
+        if (actorIndex >= actors_.size()) {
+            return std::nullopt;
+        }
+        for (std::string_view name : candidates) {
+            if (!detail::actor_playback::isUsableClipName(name)) {
+                continue;
+            }
+            if (setActorClip(actorIndex, name, wrap, resetTimeIfChanged)) {
+                return std::string_view(actors_[actorIndex].clip.resolvedName);
+            }
+        }
+        return std::nullopt;
     }
 
     // Updates every batch of an animated actor to match a live gameplay world transform

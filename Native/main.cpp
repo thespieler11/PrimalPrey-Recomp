@@ -711,6 +711,7 @@ struct LiveGameApp {
     std::uint64_t lastCombatCharges = 0u;
     std::uint64_t lastCombatDiagLines = 0u;
     MissionStatus lastCombatMissionStatus = MissionStatus::Active;
+    std::vector<std::uint16_t> lastActorAnimState;
     bool huntCompletionRouted = false;
     bool pendingActorDiagLog = false;
     std::uint32_t actorDiagTurnFollowupCount = 0u;
@@ -3285,6 +3286,76 @@ struct LiveGameApp {
                             const std::size_t spawnIdx = pbActors[ai].spec.huntSpawnIndex;
                             for (const FieldActorSyncState& fa : liveActors) {
                                 if (fa.huntSpawnIndex == spawnIdx) {
+                                    if (lastActorAnimState.size() < pbActors.size()) {
+                                        lastActorAnimState.resize(pbActors.size(), 0xFFFFu);
+                                    }
+                                    const std::uint16_t animKey = static_cast<std::uint16_t>(
+                                        (static_cast<std::uint16_t>(fa.vitalStatus) << 8u) |
+                                        static_cast<std::uint16_t>(fa.behavior));
+                                    if (lastActorAnimState[ai] != animKey) {
+                                        lastActorAnimState[ai] = animKey;
+                                        if (fa.defeated) {
+                                            const auto matched = actorPlayback.setActorClipFromCandidates(
+                                                ai, {"die", "death", "dead", "sleep", "fall"}, false);
+                                            actorPlayback.setActorPlaybackSpeedScale(
+                                                ai, matched.has_value() ? 1.0 : 0.0);
+                                        } else if (fa.asleep) {
+                                            const auto matched = actorPlayback.setActorClipFromCandidates(
+                                                ai, {"sleep", "die", "fall"}, false);
+                                            actorPlayback.setActorPlaybackSpeedScale(
+                                                ai, matched.has_value() ? 1.0 : 0.0);
+                                        } else if (fa.isFlyer) {
+                                            switch (fa.behavior) {
+                                                case WildlifeBehaviorState::Charge:
+                                                case WildlifeBehaviorState::Flee:
+                                                    (void)actorPlayback.setActorClipFromCandidates(
+                                                        ai, {"fly_fast", "fly", "glide", "stand"}, true);
+                                                    break;
+                                                default:
+                                                    (void)actorPlayback.setActorClipFromCandidates(
+                                                        ai, {"fly", "glide", "stand"}, true);
+                                                    break;
+                                            }
+                                            actorPlayback.setActorPlaybackSpeedScale(ai, 1.0);
+                                        } else {
+                                            switch (fa.behavior) {
+                                                case WildlifeBehaviorState::Charge:
+                                                    (void)actorPlayback.setActorClipFromCandidates(
+                                                        ai, {"charge", "attack", "run", "walk", "stand"}, true);
+                                                    break;
+                                                case WildlifeBehaviorState::Flee:
+                                                    (void)actorPlayback.setActorClipFromCandidates(
+                                                        ai, {"run", "flee", "walk", "stand"}, true);
+                                                    break;
+                                                case WildlifeBehaviorState::Wander:
+                                                    (void)actorPlayback.setActorClipFromCandidates(
+                                                        ai, {"walk", "stand"}, true);
+                                                    break;
+                                                case WildlifeBehaviorState::Alert:
+                                                    (void)actorPlayback.setActorClipFromCandidates(
+                                                        ai, {"alert", "roar", "stand", "walk"}, true);
+                                                    break;
+                                                default:
+                                                    (void)actorPlayback.setActorClipFromCandidates(
+                                                        ai, {"stand", "idle"}, true);
+                                                    break;
+                                            }
+                                            actorPlayback.setActorPlaybackSpeedScale(ai, 1.0);
+                                        }
+                                    }
+                                    if (!fa.incapacitated) {
+                                        const double statusScale =
+                                            static_cast<double>(fa.stunDelaySpeedScale) *
+                                            static_cast<double>(fa.foamSpeedScale) *
+                                            static_cast<double>(fa.tranqSpeedScale);
+                                        const double baseBehaviorScale =
+                                            (fa.behavior == WildlifeBehaviorState::Charge ||
+                                             fa.behavior == WildlifeBehaviorState::Flee)
+                                                ? 1.35
+                                                : 1.0;
+                                        actorPlayback.setActorPlaybackSpeedScale(
+                                            ai, statusScale * baseBehaviorScale);
+                                    }
                                     const Matrix liveWorld =
                                         computeFieldActorWorldMatrix(*initWorld, fa, 1.0f);
                                     actorPlayback.applyActorBatchTransform(
@@ -3667,6 +3738,7 @@ struct LiveGameApp {
         lastCombatCharges = 0u;
         lastCombatDiagLines = 0u;
         lastCombatMissionStatus = MissionStatus::Active;
+        lastActorAnimState.clear();
         pendingActorDiagLog = true;
         actorDiagTurnFollowupCount = 0u;
         actorDiagMoveFollowupCount = 0u;

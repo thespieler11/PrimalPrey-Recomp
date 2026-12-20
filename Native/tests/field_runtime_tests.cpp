@@ -7004,6 +7004,24 @@ OBJECT Quetzalcoatlus:Dinosaur
         // Out-of-bounds setter is a safe no-op.
         scaledPlayback.setActorPlaybackSpeedScale(999u, 0.25);
 
+        // Dynamic clip switching: out-of-bounds / missing clip leave current clip intact,
+        // candidate list selects first playable clip case-insensitively.
+        const std::string origClipName = scaledPlayback.actors()[0].clip.resolvedName;
+        FR_REQUIRE(!scaledPlayback.setActorClip(999u, origClipName));
+        FR_REQUIRE(!scaledPlayback.setActorClip(0u, "missing_clip_xyz"));
+        FR_REQUIRE(scaledPlayback.actors()[0].clip.resolvedName == origClipName);
+        FR_REQUIRE(scaledPlayback.setActorClip(0u, origClipName, false));
+        FR_REQUIRE(scaledPlayback.actors()[0].spec.playbackOptions.wrap == pp::ClipWrapMode::Clamp);
+        const auto matchedCandidate = scaledPlayback.setActorClipFromCandidates(
+            0u, {"none", "missing_clip_xyz", origClipName}, true);
+        FR_REQUIRE(matchedCandidate.has_value());
+        FR_REQUIRE(*matchedCandidate == origClipName);
+        FR_REQUIRE(scaledPlayback.actors()[0].spec.playbackOptions.wrap == pp::ClipWrapMode::Loop);
+        FR_REQUIRE(!scaledPlayback.setActorClipFromCandidates(
+                        0u, {"none", "missing_clip_xyz"}, false)
+                        .has_value());
+        FR_REQUIRE(scaledPlayback.actors()[0].clip.resolvedName == origClipName);
+
         // FieldBridge::syncActorPlaybackSpeeds on an empty runtime/playback pair is a safe no-op.
         const pp::FieldBridge emptySpeedBridge{};
         emptySpeedBridge.syncActorPlaybackSpeeds(scaledPlayback);
