@@ -440,51 +440,72 @@ public:
                 ? preferredCategory
                 : detail::inferCategoryFromRelPath(relStem, baseStem);
 
+        auto pickBest = [this](const std::vector<std::size_t>& indices,
+                               TextureVisualCategory preferredCat) -> const UprezTextureEntry* {
+            if (indices.empty()) {
+                return nullptr;
+            }
+            const UprezTextureEntry* best = &entries_[indices[0]];
+            for (std::size_t k = 1u; k < indices.size(); ++k) {
+                const UprezTextureEntry& cand = entries_[indices[k]];
+                if (detail::isBetterUprezCandidate(cand, *best, preferredCat)) {
+                    best = &cand;
+                }
+            }
+            return best;
+        };
+
+        const UprezTextureEntry* stxFallback = nullptr;
+
         // 1. Exact relative path match (highest priority).
+        //    If only a low-res .stx fallback matches the exact relative path, remember
+        //    it and keep searching so an uprez image of the same category still wins.
         if (!relStem.empty()) {
             const auto relIt = byRelStem_.find(relStem);
             if (relIt != byRelStem_.end() && !relIt->second.empty()) {
-                const UprezTextureEntry* best = &entries_[relIt->second[0]];
-                for (std::size_t k = 1u; k < relIt->second.size(); ++k) {
-                    const UprezTextureEntry& cand = entries_[relIt->second[k]];
-                    if (detail::isBetterUprezCandidate(cand, *best, TextureVisualCategory::Unknown)) {
-                        best = &cand;
-                    }
+                const UprezTextureEntry* best = pickBest(relIt->second, TextureVisualCategory::Unknown);
+                if (best != nullptr && best->isUprez()) {
+                    return best;
                 }
-                return best;
+                stxFallback = best;
             }
         }
 
-        // 2. Basename stem match (disambiguated by category hint, then tier & format).
+        // 2. Basename stem match (disambiguated by category hint, then area/tier/format).
         if (!baseStem.empty()) {
             const auto baseIt = byBaseStem_.find(baseStem);
             if (baseIt != byBaseStem_.end() && !baseIt->second.empty()) {
-                const UprezTextureEntry* best = &entries_[baseIt->second[0]];
-                for (std::size_t k = 1u; k < baseIt->second.size(); ++k) {
-                    const UprezTextureEntry& cand = entries_[baseIt->second[k]];
-                    if (detail::isBetterUprezCandidate(cand, *best, catHint)) {
-                        best = &cand;
-                    }
+                const UprezTextureEntry* best = pickBest(baseIt->second, catHint);
+                const bool categoryCompatible =
+                    (catHint == TextureVisualCategory::Unknown) ||
+                    (best != nullptr && best->category == catHint);
+                if (best != nullptr && best->isUprez() && (stxFallback == nullptr || categoryCompatible)) {
+                    return best;
                 }
-                return best;
+                if (stxFallback == nullptr) {
+                    stxFallback = best;
+                }
             }
             // 3. Viewmodel weapon stem fallback ("v_rifle" -> "rifle", "v_shotgun" -> "shotgun").
+            //    Still runs if step 1/2 only found a low-res .stx fallback (e.g. v_rifle.stx).
             if (baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_') {
                 const std::string weaponStem = baseStem.substr(2u);
                 const auto wIt = byBaseStem_.find(weaponStem);
                 if (wIt != byBaseStem_.end() && !wIt->second.empty()) {
-                    const UprezTextureEntry* best = &entries_[wIt->second[0]];
-                    for (std::size_t k = 1u; k < wIt->second.size(); ++k) {
-                        const UprezTextureEntry& cand = entries_[wIt->second[k]];
-                        if (detail::isBetterUprezCandidate(cand, *best, catHint)) {
-                            best = &cand;
-                        }
+                    const UprezTextureEntry* best = pickBest(wIt->second, catHint);
+                    const bool categoryCompatible =
+                        (catHint == TextureVisualCategory::Unknown) ||
+                        (best != nullptr && best->category == catHint);
+                    if (best != nullptr && best->isUprez() && (stxFallback == nullptr || categoryCompatible)) {
+                        return best;
                     }
-                    return best;
+                    if (stxFallback == nullptr) {
+                        stxFallback = best;
+                    }
                 }
             }
         }
-        return nullptr;
+        return stxFallback;
     }
 
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }

@@ -14943,9 +14943,18 @@ static void testUprezTextureResolverSynthetic() {
         touch(dimHome / "models" / "animals" / "t_rex" / "0101-trex_m.stx");
         writeFakePng(dimTopaz / "models" / "animals" / "t_rex" / "trex_m.png", 1024u, 1024u);
 
-        // Weapon / viewmodel: low-res .stx + 512x512 Home BMP (resolved via both 0278-rifle and v_rifle).
+        // Weapon / viewmodel: low-res .stx (including v_rifle.stx!) + 512x512 Home BMP.
+        // resolve("v_rifle") must NOT stop at the low-res v_rifle.stx fallback.
         touch(dimHome / "models" / "weapons" / "0278-rifle.stx");
+        touch(dimHome / "models" / "weapons" / "v_rifle.stx");
         writeFakeBmp(dimHome / "models" / "weapons" / "rifle.bmp", 512u, 512u);
+
+        // Exact relative .stx path in one subdir must upgrade to same-category Topaz PNG
+        // in another subdir, while never crossing categories (terrain vs particle).
+        touch(dimHome / "models" / "animals" / "alt" / "0102-trex_f.stx");
+        writeFakePng(dimTopaz / "models" / "animals" / "t_rex" / "trex_f.png", 1024u, 1024u);
+        touch(dimHome / "2d art" / "Ground textures" / "0099-mud.stx");
+        writeFakePng(dimTopaz / "2d art" / "Particles" / "mud.png", 1024u, 1024u);
 
         UprezTextureIndex dimIdx;
         dimIdx.buildFromDirectories(dimHome, dimTopaz);
@@ -14966,6 +14975,21 @@ static void testUprezTextureResolverSynthetic() {
                   dinoDims.valid && dinoDims.width == 1024u && dinoDims.height == 1024u,
               "uprez dinosaur skin selects 1024x1024 Topaz PNG over .stx");
 
+        const UprezTextureEntry* dinoAltPick = dimIdx.resolve("models/animals/alt/0102-trex_f.stx");
+        const UprezImageDimensions dinoAltDims =
+            dinoAltPick ? readUprezImageDimensions(dinoAltPick->path) : UprezImageDimensions{};
+        check(dinoAltPick != nullptr && dinoAltPick->isUprez() &&
+                  dinoAltPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoAltDims.valid && dinoAltDims.width == 1024u && dinoAltDims.height == 1024u,
+              "uprez dinosaur skin upgrades exact relative .stx to same-category 1024x1024 Topaz PNG");
+
+        const UprezTextureEntry* mudTerrainPick =
+            dimIdx.resolve("2d art/Ground textures/0099-mud.stx");
+        check(mudTerrainPick != nullptr &&
+                  mudTerrainPick->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  mudTerrainPick->category == TextureVisualCategory::Terrain,
+              "uprez exact relative terrain .stx does not cross-match a Particle PNG");
+
         const UprezTextureEntry* wepPick = dimIdx.resolve("models/weapons/0278-rifle.stx");
         const UprezImageDimensions wepDims =
             wepPick ? readUprezImageDimensions(wepPick->path) : UprezImageDimensions{};
@@ -14978,7 +15002,7 @@ static void testUprezTextureResolverSynthetic() {
             vmPick ? readUprezImageDimensions(vmPick->path) : UprezImageDimensions{};
         check(vmPick != nullptr && vmPick->isUprez() &&
                   vmDims.valid && vmDims.width == 512u && vmDims.height == 512u,
-              "uprez viewmodel v_rifle resolves to 512x512 rifle.bmp");
+              "uprez viewmodel v_rifle skips v_rifle.stx and selects 512x512 rifle.bmp");
 
         const UprezTextureEntry* shotgunPick = dimIdx.resolve("v_shotgun");
         const UprezImageDimensions shotgunDims =
