@@ -681,8 +681,73 @@ object WeatherElementRain:WeatherElement
             const LiveVisualsFramePassResult fullRes =
                 submitLiveVisualsFrame(submitter, target, passIn);
             check(fullRes.succeeded(), "submitLiveVisualsFrame succeeded across all passes");
-            check(fullRes.skySubmitted && fullRes.waterSubmitted && fullRes.viewmodelSubmitted,
+            check(fullRes.skySubmitted && fullRes.waterSubmitted && fullRes.viewmodelSubmitted &&
+                      fullRes.viewmodelBatchCount == 1u,
                   "submitLiveVisualsFrame submitted sky, water, and viewmodel passes");
+
+            // Multi-material viewmodel batches (e.g. PlacedModelScene::batches) submit all valid entries.
+            const DrawBatch vmBlendBatch =
+                makeQuadBatch(0.24f, -0.10f, 0.10f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+            LiveVisualsFramePassInput multiVmIn = passIn;
+            multiVmIn.viewmodelBatch = nullptr;
+            multiVmIn.viewmodelSrv = nullptr;
+            std::vector<LiveViewmodelBatchEntry> multiVmBatches{
+                LiveViewmodelBatchEntry{&vmBatch, whiteSrv.get(), true, d3d11::BlendMode::Standard},
+                LiveViewmodelBatchEntry{nullptr, whiteSrv.get(), true, d3d11::BlendMode::Standard},
+                LiveViewmodelBatchEntry{&vmBlendBatch, whiteSrv.get(), false, d3d11::BlendMode::Additive},
+            };
+            multiVmIn.viewmodelBatches = &multiVmBatches;
+            const LiveVisualsFramePassResult multiVmRes =
+                submitLiveVisualsFrame(submitter, target, multiVmIn);
+            check(multiVmRes.succeeded() && multiVmRes.viewmodelSubmitted &&
+                      multiVmRes.viewmodelBatchCount == 2u,
+                  "submitLiveVisualsFrame submitted 2 valid multi-material viewmodel batches and skipped null entry");
+
+            // Unfogged Standard viewmodel parts still darken at night (0.35f floor)
+            // while unfogged Additive parts stay bright.
+            LiveVisualsFrameOutput nightVmFrame = fullOut;
+            nightVmFrame.celestial.daylightFactor = 0.0f;
+            nightVmFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+            D3D11VisualFrameBinding nightVmBind = buildD3D11VisualFrameBinding(nightVmFrame);
+            nightVmBind.viewmodelTransform = LiveViewmodelTransform{};
+            nightVmBind.nightVisionActive = false;
+            LiveVisualsFrameOutput dayVmFrame = fullOut;
+            dayVmFrame.celestial.daylightFactor = 1.0f;
+            dayVmFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+            D3D11VisualFrameBinding dayVmBind = buildD3D11VisualFrameBinding(dayVmFrame);
+            dayVmBind.viewmodelTransform = LiveViewmodelTransform{};
+            dayVmBind.nightVisionActive = false;
+
+            const DrawBatch unfoggedVmQuad =
+                makeQuadBatch(0.3f, -0.5f, 0.5f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            const DrawBatch unfoggedVmAddQuad =
+                makeQuadBatch(0.3f, -0.5f, 0.5f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+            const float blackClear[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            context->ClearRenderTargetView(rtv.get(), blackClear);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+            check(SUCCEEDED(submitViewmodelBatchWithVisualFrame(
+                      submitter, target, dayVmBind, unfoggedVmQuad, whiteSrv.get(),
+                      false, d3d11::BlendMode::Standard)),
+                  "unfogged day viewmodel submission succeeded");
+            const double dayVmLuma = measureAverageLuma();
+            context->ClearRenderTargetView(rtv.get(), blackClear);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+            check(SUCCEEDED(submitViewmodelBatchWithVisualFrame(
+                      submitter, target, nightVmBind, unfoggedVmQuad, whiteSrv.get(),
+                      false, d3d11::BlendMode::Standard)),
+                  "unfogged night viewmodel submission succeeded");
+            const double nightVmLuma = measureAverageLuma();
+            check(nightVmLuma < dayVmLuma * 0.65 && nightVmLuma > 5.0,
+                  "unfogged Standard viewmodel darkens at night with readable ambient floor");
+            context->ClearRenderTargetView(rtv.get(), blackClear);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+            check(SUCCEEDED(submitViewmodelBatchWithVisualFrame(
+                      submitter, target, nightVmBind, unfoggedVmAddQuad, whiteSrv.get(),
+                      false, d3d11::BlendMode::Additive)),
+                  "unfogged night additive viewmodel submission succeeded");
+            const double nightVmAddLuma = measureAverageLuma();
+            check(nightVmAddLuma > nightVmLuma * 1.5,
+                  "unfogged Additive viewmodel stays bright at night");
             check(!fullRes.opticsOverlaySubmitted,
                   "submitLiveVisualsFrame skips optics overlay when inactive");
             check(fullRes.sceneSubmitted == 1u && fullRes.floraSubmitted == 1u,
@@ -14237,6 +14302,30 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(worldCalls == 1 && overlayCalls == 1 && hook.worldRenders() == 1u &&
               hook.worldFrames() == 1u && hook.overlayRenders() == 1u,
           "LiveVisualsHook dispatches world and overlay render callbacks");
+
+    // Verify drop-in VisualHook weapon/optics setters feed onAfterStep directly.
+    hook.setFrameInputProvider({});
+    hook.setWeaponKey("shotgun");
+    hook.setNightVisionActive(true);
+    hook.setBinocularsActive(false);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.activeWeaponKey() == "shotgun" &&
+              hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+              hook.lastBinding().nightVisionActive &&
+              hook.lastBinding().activeOptic == OpticsOverlayKind::NightVision,
+          "LiveVisualsHook drop-in weapon/nightvision setters forward to pipeline");
+    hook.setBinocularsActive(true);
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(hook.binocularsActive() &&
+              hook.lastBinding().activeOptic == OpticsOverlayKind::Binoculars,
+          "LiveVisualsHook binoculars setter takes precedence over nightvision");
+    hook.clearOpticsState();
+    check(!hook.binocularsActive() && !hook.nightVisionActive(),
+          "LiveVisualsHook clearOpticsState resets active optics flags");
 
     stepper.shutdown();
     check(!hook.isInitialized() && !hook.hasFrame() && !hook.hasBinding(),
