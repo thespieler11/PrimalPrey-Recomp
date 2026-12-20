@@ -16083,6 +16083,198 @@ void testAudioHudGameLoopHook() {
                                               hiresBinocDiff > 200u && hiresAreaDiff > 50u,
                                           "hiresbinoc telemetry and hud_area_limits render with zero overlap at 1024x768");
                                 }
+
+                                // 640x480 AudioHudGameLoopHook::onRenderOverlay phase gating (Menu/Playing/Paused)
+                                // and 1280x720 widescreen HUD composition pixel check over known background.
+                                {
+                                    auto countChanged640 = [&](const std::vector<std::uint8_t>& buf) -> std::uint32_t {
+                                        if (buf.size() < 640u * 480u * 4u) return 0u;
+                                        std::uint32_t diffs = 0u;
+                                        for (std::size_t i = 0u; i < 640u * 480u * 4u; i += 4u) {
+                                            if (buf[i + 0u] != 32u || buf[i + 1u] != 64u || buf[i + 2u] != 96u) {
+                                                ++diffs;
+                                            }
+                                        }
+                                        return diffs;
+                                    };
+                                    auto capturePhase640 = [&](pp::GameLoopPhase phase,
+                                                               std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        pp::GameLoopFrameContext pCtx{};
+                                        pCtx.phase = phase;
+                                        pCtx.paused = (phase == pp::GameLoopPhase::Paused);
+                                        pCtx.viewportWidth = 640u;
+                                        pCtx.viewportHeight = 480u;
+                                        pCtx.d3dDevice = warpDevice.get();
+                                        pCtx.rendererSubmitter = &submitter;
+                                        pCtx.backBufferRtv = rtvCb.get();
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        cleanHook.onRenderOverlay(pCtx);
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> bufMenu, bufPlaying, bufSummary;
+                                    const HRESULT hrMenu = capturePhase640(pp::GameLoopPhase::Menu, bufMenu);
+                                    const HRESULT hrPlaying = capturePhase640(pp::GameLoopPhase::Playing, bufPlaying);
+                                    const HRESULT hrSummary = capturePhase640(pp::GameLoopPhase::Summary, bufSummary);
+                                    const std::uint32_t menuDiff = countChanged640(bufMenu);
+                                    const std::uint32_t playingDiff = countChanged640(bufPlaying);
+                                    const std::uint32_t summaryDiff = countChanged640(bufSummary);
+
+                                    // 1280x720 widescreen HUD composition pixel check.
+                                    pp::hud::HudConfig hdCfg{};
+                                    hdCfg.viewportWidth = 1280.0f;
+                                    hdCfg.viewportHeight = 720.0f;
+                                    hdCfg.clHud = true;
+                                    hdCfg.clShowWind = true;
+                                    hdCfg.showRadarDisc = true;
+                                    hdCfg.clAmmoString = true;
+
+                                    pp::hud::HudSnapshot hdSnap{};
+                                    hdSnap.viewerYawDeg = 45.0f;
+                                    hdSnap.reticleMode = pp::hud::ReticleMode::Default;
+                                    hdSnap.reticleColor = pp::hud::ReticleColor::Green;
+                                    hdSnap.weapon.name = "Rifle";
+                                    hdSnap.weapon.ammoInMag = 8;
+                                    hdSnap.weapon.maxMag = 10;
+                                    hdSnap.weapon.ammoReserve = 24;
+                                    pp::hud::HudEquipmentSlot eqSlot{};
+                                    eqSlot.slotIndex = 0;
+                                    eqSlot.name = "Call";
+                                    eqSlot.equipped = true;
+                                    eqSlot.active = true;
+                                    hdSnap.equipment.push_back(eqSlot);
+                                    hdSnap.vitals.health = 85.0f;
+                                    hdSnap.vitals.maxHealth = 100.0f;
+                                    hdSnap.vitals.stamina = 70.0f;
+                                    hdSnap.vitals.maxStamina = 100.0f;
+                                    hdSnap.vitals.windDirDeg = 180.0f;
+                                    hdSnap.vitals.windSpeedMps = pp::hud::mphToMps(12.0f);
+                                    hdSnap.showHudTime = true;
+                                    hdSnap.missionTimeSeconds = 125.0f;
+                                    hdSnap.callboxActive = true;
+                                    hdSnap.callboxText = "TARGET SPOTTED";
+
+                                    const pp::hud::HudLayout hdLay = pp::hud::computeHudLayout(hdCfg, hdSnap);
+                                    pp::hud::HudFrameOutput fHd{};
+                                    fHd.baseLayout = hdLay;
+                                    fHd.mergedSprites = hdLay.sprites;
+                                    fHd.mergedTexts = hdLay.texts;
+                                    const pp::hud::HudOverlayDrawList dlHd =
+                                        pp::hud::buildHudOverlayDrawList(fHd, 1280.0f, 720.0f);
+
+                                    auto rectsDisjointHd = [](const pp::hud::HudRect& a, const pp::hud::HudRect& b) -> bool {
+                                        return (a.x + a.w <= b.x) || (a.x >= b.x + b.w) ||
+                                               (a.y + a.h <= b.y) || (a.y >= b.y + b.h);
+                                    };
+                                    bool hdHasRadar = false, hdHasCompass = false, hdHasReticle = false;
+                                    bool hdHasCallbox = false, hdHasAmmoText = false, hdHasEquip = false;
+                                    pp::hud::HudRect hdRadar{}, hdCompass{}, hdReticle{};
+                                    pp::hud::HudRect hdCallbox{}, hdAmmoText{}, hdEquip{};
+                                    for (const auto& sp : hdLay.sprites) {
+                                        if (sp.id == "radar_disc_bg") { hdHasRadar = true; hdRadar = sp.rect; }
+                                        else if (sp.id == "hud_compass_strip") { hdHasCompass = true; hdCompass = sp.rect; }
+                                        else if (sp.id == "reticle_primary") { hdHasReticle = true; hdReticle = sp.rect; }
+                                        else if (sp.id == "hud_callbox_bg") { hdHasCallbox = true; hdCallbox = sp.rect; }
+                                    }
+                                    for (const auto& tx : hdLay.texts) {
+                                        if (tx.id == "hud_ammo_text") {
+                                            hdHasAmmoText = true;
+                                            hdAmmoText = {tx.x, tx.y, hdCfg.font.measureTextWidth(tx.text), hdCfg.font.glyphHeight};
+                                        } else if (tx.id.rfind("hud_equip", 0u) == 0u) {
+                                            hdHasEquip = true;
+                                            hdEquip = {tx.x, tx.y, hdCfg.font.measureTextWidth(tx.text), hdCfg.font.glyphHeight};
+                                        }
+                                    }
+                                    const bool hdClearAmmo = hdHasCallbox && hdHasAmmoText && rectsDisjointHd(hdCallbox, hdAmmoText);
+                                    const bool hdClearEquip = hdHasCallbox && hdHasEquip && rectsDisjointHd(hdCallbox, hdEquip);
+
+                                    D3D11_TEXTURE2D_DESC rtHdDesc{};
+                                    rtHdDesc.Width = 1280u;
+                                    rtHdDesc.Height = 720u;
+                                    rtHdDesc.MipLevels = 1u;
+                                    rtHdDesc.ArraySize = 1u;
+                                    rtHdDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                                    rtHdDesc.SampleDesc.Count = 1u;
+                                    rtHdDesc.Usage = D3D11_USAGE_DEFAULT;
+                                    rtHdDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+                                    D3D11_TEXTURE2D_DESC stageHdDesc = rtHdDesc;
+                                    stageHdDesc.Usage = D3D11_USAGE_STAGING;
+                                    stageHdDesc.BindFlags = 0u;
+                                    stageHdDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                                    pp::d3d11::ComRef<ID3D11Texture2D> rtHd, stageHd;
+                                    pp::d3d11::ComRef<ID3D11RenderTargetView> rtvHd;
+                                    HRESULT hrHd = warpDevice->CreateTexture2D(&rtHdDesc, nullptr, rtHd.put());
+                                    if (SUCCEEDED(hrHd)) hrHd = warpDevice->CreateTexture2D(&stageHdDesc, nullptr, stageHd.put());
+                                    if (SUCCEEDED(hrHd)) hrHd = warpDevice->CreateRenderTargetView(rtHd.get(), nullptr, rtvHd.put());
+
+                                    std::uint32_t hdRadarDiff = 0u, hdCompassDiff = 0u, hdReticleDiff = 0u, hdCallboxDiff = 0u;
+                                    if (SUCCEEDED(hrHd)) {
+                                        warpContext->ClearRenderTargetView(rtvHd.get(), cbBgColor);
+                                        hrHd = cleanHook.overlay().draw(submitter, rtvHd.get(), 1280.0f, 720.0f, dlHd);
+                                        if (SUCCEEDED(hrHd)) {
+                                            warpContext->CopyResource(stageHd.get(), rtHd.get());
+                                            D3D11_MAPPED_SUBRESOURCE m{};
+                                            hrHd = warpContext->Map(stageHd.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                            if (SUCCEEDED(hrHd)) {
+                                                auto countRectHd = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                                    const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                                    const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                                    const std::uint32_t x1 = std::min(1280u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                                    const std::uint32_t y1 = std::min(720u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                                    std::uint32_t diffs = 0u;
+                                                    for (std::uint32_t y = y0; y < y1; ++y) {
+                                                        const auto* row = static_cast<const std::uint8_t*>(m.pData) +
+                                                                          static_cast<std::size_t>(y) * m.RowPitch;
+                                                        for (std::uint32_t x = x0; x < x1; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (row[idx + 0u] != 32u || row[idx + 1u] != 64u || row[idx + 2u] != 96u) {
+                                                                ++diffs;
+                                                            }
+                                                        }
+                                                    }
+                                                    return diffs;
+                                                };
+                                                hdRadarDiff = countRectHd(hdRadar);
+                                                hdCompassDiff = countRectHd(hdCompass);
+                                                hdReticleDiff = countRectHd(hdReticle);
+                                                hdCallboxDiff = countRectHd(hdCallbox);
+                                                warpContext->Unmap(stageHd.get(), 0u);
+                                            }
+                                        }
+                                    }
+
+                                    std::cout << "PHASE_GATE_640_HUD_1280X720_PIXEL_CHECK menuDiff=" << menuDiff
+                                              << " playingDiff=" << playingDiff
+                                              << " summaryDiff=" << summaryDiff
+                                              << " hdRadarDiff=" << hdRadarDiff
+                                              << " hdCompassDiff=" << hdCompassDiff
+                                              << " hdReticleDiff=" << hdReticleDiff
+                                              << " hdCallboxDiff=" << hdCallboxDiff
+                                              << " hdClearAmmo=" << (hdClearAmmo ? 1 : 0)
+                                              << " hdClearEquip=" << (hdClearEquip ? 1 : 0) << "\n";
+                                    check(SUCCEEDED(hrMenu) && SUCCEEDED(hrPlaying) && SUCCEEDED(hrSummary) &&
+                                              menuDiff == 0u && summaryDiff == 0u && playingDiff > 5000u,
+                                          "onRenderOverlay draws HUD pixels in Playing and suppresses them in Menu/Summary");
+                                    check(SUCCEEDED(hrHd) && hdHasRadar && hdHasCompass && hdHasReticle &&
+                                              hdHasCallbox && hdClearAmmo && hdClearEquip &&
+                                              hdRadarDiff > 500u && hdCompassDiff > 100u &&
+                                              hdReticleDiff > 50u && hdCallboxDiff > 200u,
+                                          "1280x720 widescreen HUD renders radar, compass, reticle, and callbox clear of ammo/equip");
+                                }
                             }
                         }
                     }
