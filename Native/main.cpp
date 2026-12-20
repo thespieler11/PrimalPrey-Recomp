@@ -2160,7 +2160,10 @@ struct LiveGameApp {
         for (std::size_t ai = 0u; ai < pbActors.size(); ++ai) {
             const auto& actor = pbActors[ai];
             bool anySub = false;
-            Point origin{};
+            bool hasCombinedBounds = false;
+            Point minB{};
+            Point maxB{};
+            Point fallbackOrigin{};
             for (const auto& ab : actor.batches) {
                 if (!ab.visibleAtSampleFrame || !ab.pmb.batch.texture.bound) continue;
                 if (placedModelGpuCache.findSrv(ab.pmb.batch.texture.id) == nullptr) continue;
@@ -2168,14 +2171,37 @@ struct LiveGameApp {
                     classifyBoundsAgainstFrustum(frustum, ab.worldBounds) == FrustumRelation::Outside) {
                     continue;
                 }
-                origin = ab.pmb.worldOrigin;
+                if (!anySub) {
+                    fallbackOrigin = ab.pmb.worldOrigin;
+                }
+                if (ab.hasWorldBounds) {
+                    if (!hasCombinedBounds) {
+                        minB = ab.worldBounds.min;
+                        maxB = ab.worldBounds.max;
+                        hasCombinedBounds = true;
+                    } else {
+                        minB.x = std::min(minB.x, ab.worldBounds.min.x);
+                        minB.y = std::min(minB.y, ab.worldBounds.min.y);
+                        minB.z = std::min(minB.z, ab.worldBounds.min.z);
+                        maxB.x = std::max(maxB.x, ab.worldBounds.max.x);
+                        maxB.y = std::max(maxB.y, ab.worldBounds.max.y);
+                        maxB.z = std::max(maxB.z, ab.worldBounds.max.z);
+                    }
+                }
                 anySub = true;
-                break;
             }
             if (!anySub) continue;
-            const float clipX = origin.x * vp[0][0] + origin.y * vp[1][0] + origin.z * vp[2][0] + vp[3][0];
-            const float clipY = origin.x * vp[0][1] + origin.y * vp[1][1] + origin.z * vp[2][1] + vp[3][1];
-            const float clipW = origin.x * vp[0][3] + origin.y * vp[1][3] + origin.z * vp[2][3] + vp[3][3];
+            // Probe the bounding-box center so readback hits the actor body rather than terrain under the feet.
+            const Point target = hasCombinedBounds
+                ? Point{
+                      0.5f * (minB.x + maxB.x),
+                      0.5f * (minB.y + maxB.y),
+                      0.5f * (minB.z + maxB.z),
+                  }
+                : fallbackOrigin;
+            const float clipX = target.x * vp[0][0] + target.y * vp[1][0] + target.z * vp[2][0] + vp[3][0];
+            const float clipY = target.x * vp[0][1] + target.y * vp[1][1] + target.z * vp[2][1] + vp[3][1];
+            const float clipW = target.x * vp[0][3] + target.y * vp[1][3] + target.z * vp[2][3] + vp[3][3];
             if (clipW <= 0.1f) continue;
             const float ndcX = clipX / clipW;
             const float ndcY = clipY / clipW;
@@ -2184,9 +2210,9 @@ struct LiveGameApp {
             if (px < 0 || py < 0 || px >= static_cast<int>(vw) || py >= static_cast<int>(vh)) {
                 continue;
             }
-            const double dx = static_cast<double>(origin.x) - static_cast<double>(wf.cameraPose.eye.x);
-            const double dy = static_cast<double>(origin.y) - static_cast<double>(wf.cameraPose.eye.y);
-            const double dz = static_cast<double>(origin.z) - static_cast<double>(wf.cameraPose.eye.z);
+            const double dx = static_cast<double>(target.x) - static_cast<double>(wf.cameraPose.eye.x);
+            const double dy = static_cast<double>(target.y) - static_cast<double>(wf.cameraPose.eye.y);
+            const double dz = static_cast<double>(target.z) - static_cast<double>(wf.cameraPose.eye.z);
             const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist < bestDist) {
                 bestDist = dist;
