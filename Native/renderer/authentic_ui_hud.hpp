@@ -1488,8 +1488,13 @@ public:
         if (menu.isSettingsOpen()) {
             drawCommonChrome("options_screen:options_bg");
             drawText(fTitle, "Options", 320.0f, 114.0f, true, 0.85f);
-            drawText(fSmall, "GAME SETTINGS", 52.0f, 160.0f, false, 1.0f, 0.85f, 0.96f, 0.72f, 1.0f);
-            drawText(fSmall, "KEYS", 356.0f, 160.0f, false, 1.0f, 0.85f, 0.96f, 0.72f, 1.0f);
+            // Options_bg.bmp already has baked "GAME SETTINGS" / "KEYS" headers and static
+            // left-column labels (Visual Quality, Sound & Graphics, 3D Sound..Resolution).
+            // Mask only the left panel interior with the matching dark green-black fill so
+            // interactive GAME SETTINGS rows never overlap the baked bitmap text.
+            drawQuadNdc(whiteSrv_.get(),
+                        vt.toPxX(38.0f), vt.toPxY(177.0f), vt.toPxW(310.0f), vt.toPxH(243.0f),
+                        0.0f, 0.0f, 1.0f, 1.0f, 0.008f, 0.067f, 0.008f, 1.0f);
             int row = 0;
             std::vector<int> seenItemIndices;
             const float rowStep = 18.0f;

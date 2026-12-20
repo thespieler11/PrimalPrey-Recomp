@@ -450,6 +450,8 @@ public:
 
         // Fixed-timestep simulation step (only while Playing and not paused).
         std::uint32_t steps = 0u;
+        bool anyFiredThisFrame = false;
+        bool anyReloadCompletedThisFrame = false;
         if (phase_ == GameLoopPhase::Playing && !ctx.paused) {
             accumulator_ += clampedDt;
             while (accumulator_ + 1.0e-12 >= config_.fixedDtSeconds &&
@@ -461,6 +463,12 @@ public:
                 if (field_ && walk_) {
                     lastTick_ = field_->step(*walk_, input, static_cast<float>(config_.fixedDtSeconds));
                     hasLastTick_ = true;
+                    if (lastTick_.sim.weapon.fired) {
+                        anyFiredThisFrame = true;
+                    }
+                    if (lastTick_.sim.weapon.reloadCompleted) {
+                        anyReloadCompletedThisFrame = true;
+                    }
                     lastMission_ = field_->missionSnapshot();
                     stats_.actorsTracked = field_->actors().size();
                     stats_.missionStatus = lastMission_.status;
@@ -478,6 +486,16 @@ public:
             if (steps == config_.maxSubstepsPerFrame && accumulator_ > config_.fixedDtSeconds) {
                 // Prevent spiral of death on very slow frames.
                 accumulator_ = 0.0;
+            }
+            // Preserve edge-triggered weapon events across multi-substep frames so
+            // muzzle flash, recoil, and gunshot audio never drop below 60 FPS.
+            if (steps > 0u && hasLastTick_) {
+                if (anyFiredThisFrame) {
+                    lastTick_.sim.weapon.fired = true;
+                }
+                if (anyReloadCompletedThisFrame) {
+                    lastTick_.sim.weapon.reloadCompleted = true;
+                }
             }
         }
         ctx.simStepsThisFrame = steps;

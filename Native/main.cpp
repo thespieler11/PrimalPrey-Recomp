@@ -2077,13 +2077,136 @@ struct LiveGameApp {
         }
     }
 
+    struct ActorPixelProbe {
+        bool valid = false;
+        std::size_t actorIndex = 0u;
+        int px = 0;
+        int py = 0;
+        bool hasBefore = false;
+        bool hasAfter = false;
+        std::array<std::uint8_t, 4> beforeRgba{};
+        std::array<std::uint8_t, 4> afterRgba{};
+        int changedPixels3x3 = 0;
+        std::array<std::uint8_t, 4> beforePatch[9]{};
+    };
+
+    bool readBackBufferPatch3x3(int cx, int cy, std::array<std::uint8_t, 4> outPatch[9]) const {
+        ID3D11Texture2D* backBuf = swapChain.colorTexture();
+        if (!device || !context || !backBuf) {
+            return false;
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        backBuf->GetDesc(&desc);
+        if (desc.Width == 0u || desc.Height == 0u || desc.SampleDesc.Count > 1u) {
+            return false;
+        }
+        const int x0 = std::clamp(cx - 1, 0, static_cast<int>(desc.Width) - 1);
+        const int y0 = std::clamp(cy - 1, 0, static_cast<int>(desc.Height) - 1);
+        const int x1 = std::clamp(cx + 1, 0, static_cast<int>(desc.Width) - 1);
+        const int y1 = std::clamp(cy + 1, 0, static_cast<int>(desc.Height) - 1);
+        const UINT w = static_cast<UINT>(x1 - x0 + 1);
+        const UINT h = static_cast<UINT>(y1 - y0 + 1);
+        D3D11_TEXTURE2D_DESC stageDesc = desc;
+        stageDesc.Width = w;
+        stageDesc.Height = h;
+        stageDesc.MipLevels = 1u;
+        stageDesc.ArraySize = 1u;
+        stageDesc.Usage = D3D11_USAGE_STAGING;
+        stageDesc.BindFlags = 0u;
+        stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        stageDesc.MiscFlags = 0u;
+        d3d11::ComRef<ID3D11Texture2D> staging;
+        if (FAILED(device->CreateTexture2D(&stageDesc, nullptr, staging.put())) || !staging) {
+            return false;
+        }
+        D3D11_BOX box{};
+        box.left = static_cast<UINT>(x0);
+        box.top = static_cast<UINT>(y0);
+        box.front = 0u;
+        box.right = static_cast<UINT>(x1 + 1);
+        box.bottom = static_cast<UINT>(y1 + 1);
+        box.back = 1u;
+        context->CopySubresourceRegion(staging.get(), 0u, 0u, 0u, 0u, backBuf, 0u, &box);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(staging.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) || !mapped.pData) {
+            return false;
+        }
+        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+        const bool isBgra = (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+                             desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+        for (int dy = 0; dy < 3; ++dy) {
+            const UINT sy = static_cast<UINT>(std::min<int>(dy, static_cast<int>(h) - 1));
+            const auto* row = base + static_cast<std::size_t>(sy) * mapped.RowPitch;
+            for (int dx = 0; dx < 3; ++dx) {
+                const UINT sx = static_cast<UINT>(std::min<int>(dx, static_cast<int>(w) - 1));
+                const std::uint8_t* p = row + static_cast<std::size_t>(sx) * 4u;
+                outPatch[dy * 3 + dx] = isBgra
+                    ? std::array<std::uint8_t, 4>{p[2], p[1], p[0], p[3]}
+                    : std::array<std::uint8_t, 4>{p[0], p[1], p[2], p[3]};
+            }
+        }
+        context->Unmap(staging.get(), 0u);
+        return true;
+    }
+
+    ActorPixelProbe findNearestOnScreenActorProbe(const ZoneWalkFrame& wf,
+                                                  const Matrix& vp) const {
+        ActorPixelProbe probe{};
+        const auto& pbActors = actorPlayback.actors();
+        const float vw = static_cast<float>(swapChain.width());
+        const float vh = static_cast<float>(swapChain.height());
+        const FrustumPlanes frustum = extractD3DFrustumPlanes(vp);
+        double bestDist = 1.0e30;
+        for (std::size_t ai = 0u; ai < pbActors.size(); ++ai) {
+            const auto& actor = pbActors[ai];
+            bool anySub = false;
+            Point origin{};
+            for (const auto& ab : actor.batches) {
+                if (!ab.visibleAtSampleFrame || !ab.pmb.batch.texture.bound) continue;
+                if (placedModelGpuCache.findSrv(ab.pmb.batch.texture.id) == nullptr) continue;
+                if (ab.hasWorldBounds &&
+                    classifyBoundsAgainstFrustum(frustum, ab.worldBounds) == FrustumRelation::Outside) {
+                    continue;
+                }
+                origin = ab.pmb.worldOrigin;
+                anySub = true;
+                break;
+            }
+            if (!anySub) continue;
+            const float clipX = origin.x * vp[0][0] + origin.y * vp[1][0] + origin.z * vp[2][0] + vp[3][0];
+            const float clipY = origin.x * vp[0][1] + origin.y * vp[1][1] + origin.z * vp[2][1] + vp[3][1];
+            const float clipW = origin.x * vp[0][3] + origin.y * vp[1][3] + origin.z * vp[2][3] + vp[3][3];
+            if (clipW <= 0.1f) continue;
+            const float ndcX = clipX / clipW;
+            const float ndcY = clipY / clipW;
+            const int px = static_cast<int>((ndcX * 0.5f + 0.5f) * vw);
+            const int py = static_cast<int>((0.5f - ndcY * 0.5f) * vh);
+            if (px < 0 || py < 0 || px >= static_cast<int>(vw) || py >= static_cast<int>(vh)) {
+                continue;
+            }
+            const double dx = static_cast<double>(origin.x) - static_cast<double>(wf.cameraPose.eye.x);
+            const double dy = static_cast<double>(origin.y) - static_cast<double>(wf.cameraPose.eye.y);
+            const double dz = static_cast<double>(origin.z) - static_cast<double>(wf.cameraPose.eye.z);
+            const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist < bestDist) {
+                bestDist = dist;
+                probe.valid = true;
+                probe.actorIndex = ai;
+                probe.px = px;
+                probe.py = py;
+            }
+        }
+        return probe;
+    }
+
     void appendActorDiagLog(const char* stage,
                             const ZoneWalkFrame& wf,
                             const d3d11::PlacedModelSubmitStats* opaqueStats,
                             HRESULT opaqueHr,
                             const d3d11::PlacedModelSubmitStats* alphaStats,
                             HRESULT alphaHr,
-                            const Matrix* viewProjection = nullptr) const {
+                            const Matrix* viewProjection = nullptr,
+                            const ActorPixelProbe* probe = nullptr) const {
         if (headless) {
             return;
         }
@@ -2117,6 +2240,45 @@ struct LiveGameApp {
                 " alphaHr=" + std::to_string(static_cast<long>(alphaHr));
         }
         outText.push_back('\n');
+        if (probe && probe->valid) {
+            outText += "[actor_pixel_diag] i=" + std::to_string(probe->actorIndex) +
+                " px=(" + std::to_string(probe->px) + "," + std::to_string(probe->py) + ")" +
+                " hasBefore=" + std::to_string(probe->hasBefore ? 1 : 0) +
+                " hasAfter=" + std::to_string(probe->hasAfter ? 1 : 0) +
+                " changed3x3=" + std::to_string(probe->changedPixels3x3) +
+                " before=(" + std::to_string(probe->beforeRgba[0]) + "," +
+                std::to_string(probe->beforeRgba[1]) + "," +
+                std::to_string(probe->beforeRgba[2]) + "," +
+                std::to_string(probe->beforeRgba[3]) + ")" +
+                " after=(" + std::to_string(probe->afterRgba[0]) + "," +
+                std::to_string(probe->afterRgba[1]) + "," +
+                std::to_string(probe->afterRgba[2]) + "," +
+                std::to_string(probe->afterRgba[3]) + ")";
+            const auto& pbActorsRef = actorPlayback.actors();
+            if (probe->actorIndex < pbActorsRef.size() &&
+                !pbActorsRef[probe->actorIndex].batches.empty()) {
+                const auto& ab = pbActorsRef[probe->actorIndex].batches.front();
+                const auto& b = ab.pmb.batch;
+                const std::uint8_t v0a = b.vertices.empty() ? 0u : b.vertices.front().alpha;
+                const std::uint8_t v0r = b.vertices.empty() ? 0u : b.vertices.front().color[0];
+                const std::uint8_t v0g = b.vertices.empty() ? 0u : b.vertices.front().color[1];
+                const std::uint8_t v0b = b.vertices.empty() ? 0u : b.vertices.front().color[2];
+                outText += " alphaMode=" + std::to_string(static_cast<int>(b.state.alpha)) +
+                    " depthMode=" + std::to_string(static_cast<int>(b.state.depth)) +
+                    " cull=" + std::to_string(static_cast<int>(b.state.cull)) +
+                    " fccw=" + std::to_string(b.state.frontCounterClockwise ? 1 : 0) +
+                    " vcolMode=" + std::to_string(static_cast<int>(b.state.vertexColor)) +
+                    " fog=" + std::to_string(b.fog.enabled ? 1 : 0) +
+                    " fogS=" + std::to_string(b.fog.start) +
+                    " fogE=" + std::to_string(b.fog.end) +
+                    " v0rgba=(" + std::to_string(v0r) + "," + std::to_string(v0g) + "," +
+                    std::to_string(v0b) + "," + std::to_string(v0a) + ")" +
+                    " yBounds=(" + std::to_string(ab.worldBounds.min.y) + ".." +
+                    std::to_string(ab.worldBounds.max.y) + ")" +
+                    " pass=" + std::to_string(static_cast<int>(ab.pmb.pass));
+            }
+            outText.push_back('\n');
+        }
         const auto& pbActors = actorPlayback.actors();
         const bool hasVp = (viewProjection != nullptr);
         const FrustumPlanes diagFrustum =
@@ -2575,6 +2737,30 @@ struct LiveGameApp {
                         view.matrices.viewProjection,
                         wf.cameraPose.eye,
                         actorFrameFog);
+                    bool wantActorDiagThisFrame = false;
+                    const char* actorDiagStage = "hunt_frame_delta";
+                    if (pendingActorDiagLog) {
+                        wantActorDiagThisFrame = true;
+                        actorDiagStage = "first_hunt_frame";
+                    } else if (!headless && actorDiagFollowupCount < 8u) {
+                        const float dyaw = std::fabs(wf.flyPose.yaw - lastActorDiagYaw);
+                        const float dx = wf.cameraPose.eye.x - lastActorDiagEye.x;
+                        const float dz = wf.cameraPose.eye.z - lastActorDiagEye.z;
+                        if (dyaw >= 0.75f || (dx * dx + dz * dz) >= 400.0f) {
+                            wantActorDiagThisFrame = true;
+                        }
+                    }
+                    ActorPixelProbe pixelProbe{};
+                    if (wantActorDiagThisFrame && !headless) {
+                        pixelProbe = findNearestOnScreenActorProbe(wf, view.matrices.viewProjection);
+                        if (pixelProbe.valid) {
+                            pixelProbe.hasBefore = readBackBufferPatch3x3(
+                                pixelProbe.px, pixelProbe.py, pixelProbe.beforePatch);
+                            if (pixelProbe.hasBefore) {
+                                pixelProbe.beforeRgba = pixelProbe.beforePatch[4];
+                            }
+                        }
+                    }
                     d3d11::PlacedModelSubmitStats actorOpaqueStats{};
                     d3d11::PlacedModelSubmitStats actorAlphaStats{};
                     const HRESULT actorOpaqueHr = d3d11::submitAnimatedActorPass(
@@ -2593,35 +2779,40 @@ struct LiveGameApp {
                         ModelPassFilter::AlphaBlendOnly,
                         &actorAlphaStats,
                         true);
-                    if (pendingActorDiagLog) {
-                        pendingActorDiagLog = false;
-                        lastActorDiagYaw = wf.flyPose.yaw;
-                        lastActorDiagEye = wf.cameraPose.eye;
+                    if (wantActorDiagThisFrame) {
+                        if (pixelProbe.valid && pixelProbe.hasBefore) {
+                            std::array<std::uint8_t, 4> afterPatch[9]{};
+                            pixelProbe.hasAfter = readBackBufferPatch3x3(
+                                pixelProbe.px, pixelProbe.py, afterPatch);
+                            if (pixelProbe.hasAfter) {
+                                pixelProbe.afterRgba = afterPatch[4];
+                                int changed = 0;
+                                for (int k = 0; k < 9; ++k) {
+                                    if (afterPatch[k] != pixelProbe.beforePatch[k]) {
+                                        ++changed;
+                                    }
+                                }
+                                pixelProbe.changedPixels3x3 = changed;
+                            }
+                        }
+                        if (pendingActorDiagLog) {
+                            pendingActorDiagLog = false;
+                            lastActorDiagYaw = wf.flyPose.yaw;
+                            lastActorDiagEye = wf.cameraPose.eye;
+                        } else {
+                            lastActorDiagYaw = wf.flyPose.yaw;
+                            lastActorDiagEye = wf.cameraPose.eye;
+                            ++actorDiagFollowupCount;
+                        }
                         appendActorDiagLog(
-                            "first_hunt_frame",
+                            actorDiagStage,
                             wf,
                             &actorOpaqueStats,
                             actorOpaqueHr,
                             &actorAlphaStats,
                             actorAlphaHr,
-                            &view.matrices.viewProjection);
-                    } else if (!headless && actorDiagFollowupCount < 8u) {
-                        const float dyaw = std::fabs(wf.flyPose.yaw - lastActorDiagYaw);
-                        const float dx = wf.cameraPose.eye.x - lastActorDiagEye.x;
-                        const float dz = wf.cameraPose.eye.z - lastActorDiagEye.z;
-                        if (dyaw >= 0.75f || (dx * dx + dz * dz) >= 400.0f) {
-                            lastActorDiagYaw = wf.flyPose.yaw;
-                            lastActorDiagEye = wf.cameraPose.eye;
-                            ++actorDiagFollowupCount;
-                            appendActorDiagLog(
-                                "hunt_frame_delta",
-                                wf,
-                                &actorOpaqueStats,
-                                actorOpaqueHr,
-                                &actorAlphaStats,
-                                actorAlphaHr,
-                                &view.matrices.viewProjection);
-                        }
+                            &view.matrices.viewProjection,
+                            pixelProbe.valid ? &pixelProbe : nullptr);
                     }
                 } else if (pendingActorDiagLog) {
                     pendingActorDiagLog = false;
@@ -2633,8 +2824,8 @@ struct LiveGameApp {
                 const bool shotFiredThisFrame =
                     ctx.phase == GameLoopPhase::Playing &&
                     !stepper.isPaused() &&
-                    visualsHook.hasBinding() &&
-                    visualsHook.lastOutput().weaponFiredThisFrame;
+                    ((visualsHook.hasBinding() && visualsHook.lastOutput().weaponFiredThisFrame) ||
+                     (ctx.lastTick != nullptr && ctx.lastTick->sim.weapon.fired));
                 if (shotFiredThisFrame) {
                     muzzleFlashTimer = kMuzzleFlashDurationSec;
                     audioHudHook.setMuzzleFlashActive(1.0f);

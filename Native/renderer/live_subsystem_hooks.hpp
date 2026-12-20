@@ -1216,15 +1216,18 @@ public:
                     q.layer = 100;
                     q.blendMode = pp::hud::CrosshairBlendMode::Additive;
                     q.category = pp::hud::HudOverlayCategory::Other;
-                    q.color = pp::hud::HudOverlayColor{r, g, b, a * intensity};
+                    // D3D11Renderer's Additive blend uses ONE/ONE (ignores source alpha),
+                    // so premultiply RGB by intensity for a smooth, bright muzzle flash fade.
+                    q.color = pp::hud::HudOverlayColor{
+                        r * intensity, g * intensity, b * intensity, a * intensity};
                     q.spriteTint = q.color;
                     flashDl.quads.push_back(std::move(q));
                 };
                 // Outer warm-orange halo + crosshair star arms + bright yellow-white core.
-                pushFlashQuad(110.0f * scale * pulse, 110.0f * scale * pulse, 1.0f, 0.45f, 0.08f, 0.42f);
-                pushFlashQuad(155.0f * scale * pulse, 20.0f * scale * pulse, 1.0f, 0.68f, 0.18f, 0.55f);
-                pushFlashQuad(20.0f * scale * pulse, 155.0f * scale * pulse, 1.0f, 0.68f, 0.18f, 0.55f);
-                pushFlashQuad(56.0f * scale * pulse, 56.0f * scale * pulse, 1.0f, 0.96f, 0.72f, 0.88f);
+                pushFlashQuad(132.0f * scale * pulse, 132.0f * scale * pulse, 1.0f, 0.50f, 0.10f, 0.55f);
+                pushFlashQuad(190.0f * scale * pulse, 24.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
+                pushFlashQuad(24.0f * scale * pulse, 190.0f * scale * pulse, 1.0f, 0.72f, 0.22f, 0.72f);
+                pushFlashQuad(72.0f * scale * pulse, 72.0f * scale * pulse, 1.0f, 0.98f, 0.78f, 1.00f);
                 if (!flashDl.quads.empty() && SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, flashDl))) {
                     ++muzzleFlashDrawsSubmitted_;
                 }
