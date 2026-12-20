@@ -447,6 +447,12 @@ bool LiveAudioHudIntegration::initializeOutput() {
 }
 
 void LiveAudioHudIntegration::shutdownOutput() noexcept {
+    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+        activeBackend_->stop(ambientLoopVoice_);
+    }
+    ambientLoopVoice_ = kInvalidVoice;
+    ambientLoopGain_ = -1.0f;
+    stats_.ambientLoopActive = false;
     if (ownedWasapi_) {
         ownedWasapi_->shutdown();
         stats_.wasapiInitialized = false;
@@ -608,12 +614,55 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         skipHurtCueThisFrame,
         skipDeathCueThisFrame);
 
-    // Sync ambient loop toggle and drive weather loop / thunder from frame inputs.
+    // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();
     if (sr.ambientSoundsEnabled() != config_.enableAmbientLoop) {
         sr.setAmbientSoundsEnabled(config_.enableAmbientLoop);
     }
     if (activeBackend_) {
+        const float rawBus = sr.buses().effectiveGain(AudioBus::Ambient);
+        const float safeBus = (std::isfinite(rawBus) && rawBus > 0.0f) ? rawBus : 0.0f;
+        const float areaScale = sr.areaLimitations().valid
+            ? (std::isfinite(sr.areaLimitations().soundPct)
+                   ? std::clamp(sr.areaLimitations().soundPct / 100.0f, 0.0f, 1.0f)
+                   : 0.0f)
+            : 1.0f;
+        const float ambientGain = 0.35f * std::clamp(areaScale * safeBus, 0.0f, 1.0f);
+        const bool wantAmbientBed = config_.enableAmbientLoop &&
+                                    sr.soundEnabled() &&
+                                    sr.emitters().empty() &&
+                                    ambientGain > 0.0f;
+        if (!wantAmbientBed) {
+            if (ambientLoopVoice_ != kInvalidVoice) {
+                activeBackend_->stop(ambientLoopVoice_);
+                ambientLoopVoice_ = kInvalidVoice;
+                ambientLoopGain_ = -1.0f;
+            }
+        } else if (ambientLoopVoice_ == kInvalidVoice ||
+                   !activeBackend_->isPlaying(ambientLoopVoice_)) {
+            SpatialSoundParams ambParams{};
+            ambParams.positional = false;
+            ambParams.loop = true;
+            ambParams.baseGain = ambientGain;
+            ambParams.position = out.listener.position;
+            CuePlayResult ambRes = playCueAt(
+                *activeBackend_, sr.bank(), sr.cues(), kAmbientCueWildlifeLoop,
+                out.listener, ambParams);
+            if (ambRes.handle != kInvalidVoice) {
+                ambientLoopVoice_ = ambRes.handle;
+                ambientLoopGain_ = ambientGain;
+            } else {
+                ambientLoopVoice_ = kInvalidVoice;
+                ambientLoopGain_ = -1.0f;
+            }
+        } else if (std::fabs(ambientGain - ambientLoopGain_) > 0.001f) {
+            activeBackend_->setVoiceGain(ambientLoopVoice_, ambientGain);
+            ambientLoopGain_ = ambientGain;
+        }
+        out.ambientLoopActive =
+            (ambientLoopVoice_ != kInvalidVoice && activeBackend_->isPlaying(ambientLoopVoice_));
+        stats_.ambientLoopActive = out.ambientLoopActive;
+
         WeatherAudioController& weather = sr.weather();
         if (!config_.enableWeatherAudio || !config_.enableAmbientLoop || !sr.soundEnabled()) {
             if (weather.loopVoice() != kInvalidVoice) {
@@ -703,6 +752,11 @@ void LiveAudioHudIntegration::setViewportSize(float width, float height) noexcep
 }
 
 void LiveAudioHudIntegration::reset() {
+    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+        activeBackend_->stop(ambientLoopVoice_);
+    }
+    ambientLoopVoice_ = kInvalidVoice;
+    ambientLoopGain_ = -1.0f;
     if (session_) {
         session_->reset();
     }

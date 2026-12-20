@@ -11771,6 +11771,67 @@ void testLiveAudioHudIntegration() {
               "non-lethal hit with post-damage health < damage stays alive with pain and hurt flash");
     }
 
+    // Default ambient wildlife bed: starts when enableAmbientLoop=true and no emitters
+    // are registered, honors Ambient bus gain and mute, and yields when emitters exist.
+    {
+        pp::audio::SoftwareAudioMixer ambMixer(44100u);
+        pp::audio::LiveAudioHudConfig ambCfg{};
+        ambCfg.useWasapiIfAvailable = false;
+        ambCfg.enableAmbientLoop = true;
+        ambCfg.enableWeatherAudio = false;
+        pp::audio::LiveAudioHudIntegration ambBridge(ambMixer, ambCfg);
+        ambBridge.session().sound().bank().addClip(
+            makeToneClip("wildlifeloop", 180.0f, pp::audio::AudioCueCategory::AmbientLoop));
+        ambBridge.session().sound().cues().bind(pp::audio::kAmbientCueWildlifeLoop, "wildlifeloop");
+
+        pp::FieldTickResult tAmb{};
+        tAmb.walk.cameraPose.eye = {0.0f, 1.8f, 0.0f};
+        tAmb.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        tAmb.sim.playerHealth = 100.0f;
+        pp::audio::LiveAudioHudFrameInputs ambIn{};
+        ambIn.dtSec = 1.0 / 60.0;
+
+        const auto rAmb1 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(rAmb1.ambientLoopActive &&
+                  ambBridge.stats().ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 1u,
+              "live bridge starts default wildlifeloop ambient bed when no emitters exist");
+
+        // Scale Ambient bus down and verify voice gain updates without duplicating voice.
+        ambBridge.session().sound().buses().setBusGain(pp::audio::AudioBus::Ambient, 0.5f);
+        const auto rAmb2 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(rAmb2.ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 1u,
+              "live bridge keeps single ambient bed voice when updating Ambient bus gain");
+
+        // Mute sound -> ambient bed stops immediately.
+        ambBridge.session().sound().setSoundEnabled(false);
+        const auto rAmb3 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(!rAmb3.ambientLoopActive &&
+                  !ambBridge.stats().ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 0u,
+              "live bridge stops default ambient bed when SoundRuntime sound is muted");
+
+        // Unmute -> restarts; adding a zone emitter yields the fallback ambient bed.
+        ambBridge.session().sound().setSoundEnabled(true);
+        const auto rAmb4 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(rAmb4.ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 1u,
+              "live bridge restarts default ambient bed when unmuted");
+
+        pp::audio::AmbientEmitter zoneEmitter{};
+        zoneEmitter.id = "zone_water";
+        zoneEmitter.cueOrStem = pp::audio::kAmbientCueWaterLoop;
+        zoneEmitter.params.positional = true;
+        zoneEmitter.params.loop = true;
+        zoneEmitter.params.maxDistance = 100.0f;
+        ambBridge.session().sound().addEmitter(zoneEmitter);
+        const auto rAmb5 = ambBridge.updateFromFieldTick(tAmb, {}, ambIn);
+        check(!rAmb5.ambientLoopActive &&
+                  ambMixer.activeStemCount("wildlifeloop") == 0u,
+              "live bridge stops fallback ambient bed once zone emitters are registered");
+    }
+
     // Degenerate viewport fallback in buildHudOverlayDrawList.
     const auto safeList = pp::hud::buildHudOverlayDrawList(
         r1.sessionStep, 0.0f, -50.0f, true);

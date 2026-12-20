@@ -57,6 +57,7 @@ struct LiveAudioHudStats {
     std::uint64_t hurtFlashFrames = 0u;
     std::uint64_t nightVisionFrames = 0u;
     std::uint64_t thunderEventsDispatched = 0u;
+    bool ambientLoopActive = false;
     bool weatherLoopActive = false;
     bool wasapiInitialized = false;
     bool usingSoftwareFallback = false;
@@ -69,6 +70,7 @@ struct LiveAudioHudFrameResult {
     ListenerState listener{};
     std::vector<CuePlayResult> fieldSoundEvents;
     std::size_t stoppedLoopCount = 0u;
+    bool ambientLoopActive = false;
     bool weatherLoopActive = false;
     bool thunderPlayed = false;
     bool nightVisionActive = false;
@@ -161,6 +163,8 @@ private:
     std::unique_ptr<AudioHudSession> session_;
     LiveAudioHudStats stats_{};
     std::string backendStatus_;
+    VoiceHandle ambientLoopVoice_ = kInvalidVoice;
+    float ambientLoopGain_ = -1.0f;
     bool prevHurtFlashActive_ = false;
 };
 
