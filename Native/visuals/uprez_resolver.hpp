@@ -574,6 +574,32 @@ public:
         return (bestUprez != nullptr) ? bestUprez : stxFallback;
     }
 
+    // Resolves a live dinosaur skin texture through the uprez index, enforcing
+    // TextureVisualCategory::DinoSkin so particle/terrain/weapon stems cannot shadow it.
+    [[nodiscard]] const UprezTextureEntry* resolveDinoSkin(
+        std::string_view skinStemOrPath) const noexcept {
+        return resolve(skinStemOrPath, TextureVisualCategory::DinoSkin);
+    }
+
+    // Resolves a live weapon or first-person viewmodel texture (e.g. "v_rifle",
+    // "0273-v_rifle.stx", "v_shotgun", "rifle") enforcing TextureVisualCategory::Weapon.
+    [[nodiscard]] const UprezTextureEntry* resolveWeaponOrViewmodel(
+        std::string_view weaponOrViewmodelStemOrPath) const noexcept {
+        return resolve(weaponOrViewmodelStemOrPath, TextureVisualCategory::Weapon);
+    }
+
+    // Resolves a live world/terrain/water/skybox/flora texture with an optional
+    // category hint (defaults to the route inferred by resolveTextureVisualRoute).
+    [[nodiscard]] const UprezTextureEntry* resolveWorldTexture(
+        std::string_view stemOrRelPath,
+        TextureVisualCategory preferredCategory = TextureVisualCategory::Unknown) const noexcept {
+        const TextureVisualCategory cat =
+            (preferredCategory != TextureVisualCategory::Unknown)
+                ? preferredCategory
+                : resolveTextureVisualRoute(stemOrRelPath).category;
+        return resolve(stemOrRelPath, cat);
+    }
+
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
     [[nodiscard]] std::size_t totalCount() const noexcept { return entries_.size(); }
     [[nodiscard]] std::size_t topazEmbeddedCount() const noexcept { return topazEmbeddedCount_; }

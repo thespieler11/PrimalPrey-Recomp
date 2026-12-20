@@ -18438,6 +18438,87 @@ static void testUprezTextureResolverSynthetic() {
                   decalStx->tier == UprezTextureTier::EmbeddedStxFallback &&
                   decalStx->category == TextureVisualCategory::ImpactDecal,
               "uprez .stx fallback prefers matching-category nested 0030-Blood over flat 0047-Blood");
+
+        // Category-aware helpers + LiveVisualsPipeline integration:
+        // live dino skins, weapons, and viewmodels resolve directly through
+        // UprezTextureIndex to full-res Topaz/Home images with exact dimensions.
+        const fs::path pipeHome = tempRoot / "pipe_home";
+        const fs::path pipeTopaz = tempRoot / "pipe_topaz";
+        touch(pipeHome / "Models/Animals/trex_m_body.stx");
+        touch(pipeHome / "Models/Weapons/0273-rifle.stx");
+        touch(pipeHome / "Models/Weapons/0276-shotgun.stx");
+        touch(pipeHome / "2D Art/Ground Textures/0007-Dirt.stx");
+
+        writeFakePng(pipeTopaz / "Models/Animals/trex_m_body.png", 2048u, 2048u);
+        writeFakePng(pipeTopaz / "Models/Weapons/rifle.png", 1024u, 1024u);
+        writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
+        writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
+
+        UprezTextureIndex pipeIdx;
+        pipeIdx.buildFromDirectories(pipeHome, pipeTopaz);
+
+        const UprezTextureEntry* pipeWorldPick = pipeIdx.resolveWorldTexture("0007-Dirt.stx");
+        check(pipeWorldPick != nullptr && pipeWorldPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeWorldPick->category == TextureVisualCategory::Terrain &&
+                  pipeWorldPick->dimensions.valid && pipeWorldPick->dimensions.width == 2048u &&
+                  pipeWorldPick->dimensions.height == 2048u,
+              "resolveWorldTexture picks 2048x2048 Topaz Terrain Dirt over 4096x4096 Particle Dirt");
+
+        const UprezTextureEntry* pipeDinoPick = pipeIdx.resolveDinoSkin("trex_m_body");
+        check(pipeDinoPick != nullptr && pipeDinoPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeDinoPick->category == TextureVisualCategory::DinoSkin &&
+                  pipeDinoPick->dimensions.valid && pipeDinoPick->dimensions.width == 2048u &&
+                  pipeDinoPick->dimensions.height == 2048u,
+              "resolveDinoSkin picks 2048x2048 Topaz T-Rex skin");
+
+        const UprezTextureEntry* vmRiflePick = pipeIdx.resolveWeaponOrViewmodel("v_rifle");
+        check(vmRiflePick != nullptr && vmRiflePick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vmRiflePick->category == TextureVisualCategory::Weapon &&
+                  vmRiflePick->dimensions.valid && vmRiflePick->dimensions.width == 1024u &&
+                  vmRiflePick->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel picks 1024x1024 Topaz rifle.png for v_rifle");
+
+        LiveVisualsPipeline pipeline;
+        pipeline.attachUprezIndex(&pipeIdx);
+        pp::FieldActorSyncState trex{};
+        trex.actorId = 7u;
+        trex.speciesName = "T_Rex";
+        std::vector<pp::FieldActorSyncState> actors{trex};
+        LiveVisualsFrameInput fin{};
+        fin.weaponKey = "Rifle";
+        const LiveVisualsFrameOutput outRifle = pipeline.stepFrame(fin, nullptr, &actors);
+        check(outRifle.viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  outRifle.viewmodel.uprezTextureDimensions.valid &&
+                  outRifle.viewmodel.uprezTextureDimensions.width == 1024u &&
+                  outRifle.viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsPipeline resolves rifle viewmodel to 1024x1024 Topaz PNG");
+        const auto dinoIt = pipeline.dinoAnims().find(7u);
+        check(dinoIt != pipeline.dinoAnims().end() &&
+                  dinoIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoIt->second.uprezSkinDimensions.valid &&
+                  dinoIt->second.uprezSkinDimensions.width == 2048u &&
+                  dinoIt->second.uprezSkinDimensions.height == 2048u,
+              "LiveVisualsPipeline resolves live T-Rex skin to 2048x2048 Topaz PNG");
+
+        fin.weaponKey = "Shotgun";
+        const LiveVisualsFrameOutput outShotgun = pipeline.stepFrame(fin, nullptr, &actors);
+        check(outShotgun.viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  outShotgun.viewmodel.uprezTextureDimensions.valid &&
+                  outShotgun.viewmodel.uprezTextureDimensions.width == 1024u &&
+                  outShotgun.viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsPipeline resolves shotgun viewmodel to 1024x1024 Home BMP");
+
+        pipeline.attachUprezIndex(nullptr);
+        check(pipeline.viewmodel().uprezTextureTier == UprezTextureTier::None &&
+                  pipeline.dinoAnims().at(7u).uprezSkinTier == UprezTextureTier::None,
+              "LiveVisualsPipeline::attachUprezIndex(nullptr) clears cached uprez metadata");
+        pipeline.attachUprezIndex(&pipeIdx);
+        check(pipeline.viewmodel().uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  pipeline.viewmodel().uprezTextureDimensions.width == 1024u &&
+                  pipeline.dinoAnims().at(7u).uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeline.dinoAnims().at(7u).uprezSkinDimensions.width == 2048u,
+              "LiveVisualsPipeline::attachUprezIndex re-resolves existing dino and viewmodel");
     }
 
     fs::remove_all(tempRoot, ec);
