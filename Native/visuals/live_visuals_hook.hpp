@@ -195,7 +195,6 @@ public:
         if (!activeWeaponKey_.empty()) {
             input.weaponKey = activeWeaponKey_;
         }
-        input.nightVisionActive = nightVisionActive_;
         if (binocularsActive_) {
             input.activeOptic = OpticsOverlayKind::Binoculars;
         } else if (scopeActive_) {
@@ -207,6 +206,8 @@ public:
         } else {
             input.activeOptic = OpticsOverlayKind::None;
         }
+        input.nightVisionActive =
+            (input.activeOptic == OpticsOverlayKind::NightVision);
         if (frameInputProvider_) {
             frameInputProvider_(ctx, input);
         }
