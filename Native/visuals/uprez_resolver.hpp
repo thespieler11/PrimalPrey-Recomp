@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -57,7 +58,106 @@ struct UprezTextureEntry {
     std::string extension;           // lowercase including leading '.'
     UprezTextureTier tier = UprezTextureTier::None;
     TextureVisualCategory category = TextureVisualCategory::Unknown;
+
+    [[nodiscard]] bool isUprez() const noexcept {
+        return tier == UprezTextureTier::TopazEmbeddedPng ||
+               tier == UprezTextureTier::HomeExternal;
+    }
 };
+
+// Lightweight header-only image dimension reader (PNG IHDR, BMP DIB, JPEG SOF)
+// so tests and live loaders can verify full uprez resolution without WIC/D3D11.
+struct UprezImageDimensions {
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    bool valid = false;
+};
+
+[[nodiscard]] inline UprezImageDimensions readUprezImageDimensions(
+    const std::filesystem::path& path) {
+    UprezImageDimensions out{};
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        return out;
+    }
+    unsigned char header[32]{};
+    in.read(reinterpret_cast<char*>(header), sizeof(header));
+    const std::streamsize n = in.gcount();
+    if (n >= 24 &&
+        header[0] == 0x89 && header[1] == 'P' && header[2] == 'N' && header[3] == 'G' &&
+        header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A &&
+        header[12] == 'I' && header[13] == 'H' && header[14] == 'D' && header[15] == 'R') {
+        out.width = (static_cast<std::uint32_t>(header[16]) << 24u) |
+                    (static_cast<std::uint32_t>(header[17]) << 16u) |
+                    (static_cast<std::uint32_t>(header[18]) << 8u) |
+                    static_cast<std::uint32_t>(header[19]);
+        out.height = (static_cast<std::uint32_t>(header[20]) << 24u) |
+                     (static_cast<std::uint32_t>(header[21]) << 16u) |
+                     (static_cast<std::uint32_t>(header[22]) << 8u) |
+                     static_cast<std::uint32_t>(header[23]);
+        out.valid = (out.width > 0u && out.height > 0u);
+        return out;
+    }
+    if (n >= 26 && header[0] == 'B' && header[1] == 'M') {
+        const std::int32_t w =
+            static_cast<std::int32_t>(static_cast<std::uint32_t>(header[18]) |
+                                      (static_cast<std::uint32_t>(header[19]) << 8u) |
+                                      (static_cast<std::uint32_t>(header[20]) << 16u) |
+                                      (static_cast<std::uint32_t>(header[21]) << 24u));
+        const std::int32_t h =
+            static_cast<std::int32_t>(static_cast<std::uint32_t>(header[22]) |
+                                      (static_cast<std::uint32_t>(header[23]) << 8u) |
+                                      (static_cast<std::uint32_t>(header[24]) << 16u) |
+                                      (static_cast<std::uint32_t>(header[25]) << 24u));
+        const std::uint32_t absH = (h < 0) ? static_cast<std::uint32_t>(-static_cast<std::int64_t>(h))
+                                           : static_cast<std::uint32_t>(h);
+        if (w > 0 && absH > 0u) {
+            out.width = static_cast<std::uint32_t>(w);
+            out.height = absH;
+            out.valid = true;
+        }
+        return out;
+    }
+    if (n >= 4 && header[0] == 0xFF && header[1] == 0xD8) {
+        in.seekg(2, std::ios::beg);
+        while (in.good()) {
+            int b = in.get();
+            if (b != 0xFF) {
+                break;
+            }
+            while (b == 0xFF) {
+                b = in.get();
+            }
+            if (b == EOF || b == 0xD9 || b == 0xDA) {
+                break;
+            }
+            if (b == 0x01 || (b >= 0xD0 && b <= 0xD7)) {
+                continue;
+            }
+            unsigned char lenBuf[2]{};
+            if (!in.read(reinterpret_cast<char*>(lenBuf), 2)) {
+                break;
+            }
+            const std::uint16_t segLen =
+                static_cast<std::uint16_t>((static_cast<std::uint16_t>(lenBuf[0]) << 8u) | lenBuf[1]);
+            if (segLen < 2u) {
+                break;
+            }
+            if (b == 0xC0 || b == 0xC1 || b == 0xC2) {
+                unsigned char sof[5]{};
+                if (segLen >= 7u && in.read(reinterpret_cast<char*>(sof), 5)) {
+                    out.height = (static_cast<std::uint32_t>(sof[1]) << 8u) | sof[2];
+                    out.width = (static_cast<std::uint32_t>(sof[3]) << 8u) | sof[4];
+                    out.valid = (out.width > 0u && out.height > 0u);
+                }
+                break;
+            }
+            in.seekg(static_cast<std::streamoff>(segLen - 2u), std::ios::cur);
+        }
+        return out;
+    }
+    return out;
+}
 
 namespace detail {
 
@@ -344,6 +444,21 @@ public:
                     }
                 }
                 return best;
+            }
+            // 3. Viewmodel weapon stem fallback ("v_rifle" -> "rifle", "v_shotgun" -> "shotgun").
+            if (baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_') {
+                const std::string weaponStem = baseStem.substr(2u);
+                const auto wIt = byBaseStem_.find(weaponStem);
+                if (wIt != byBaseStem_.end() && !wIt->second.empty()) {
+                    const UprezTextureEntry* best = &entries_[wIt->second[0]];
+                    for (std::size_t k = 1u; k < wIt->second.size(); ++k) {
+                        const UprezTextureEntry& cand = entries_[wIt->second[k]];
+                        if (detail::isBetterUprezCandidate(cand, *best, catHint)) {
+                            best = &cand;
+                        }
+                    }
+                    return best;
+                }
             }
         }
         return nullptr;

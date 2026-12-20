@@ -1061,6 +1061,206 @@ object WeatherElementRain:WeatherElement
                       vmBakedRes.viewmodelBatchCount == 1u,
                   "submitLiveVisualsFrame accepts pre-baked viewmodel MVP with applyTransform=false and depth clear");
 
+            // All adapter batch builders must set texture.bound = true even for default TextureRef.
+            {
+                pp::DrawBatch checkBatch{};
+                WeatherParticleInstance wp{};
+                wp.headPos = {0.0f, 1.0f, 2.0f};
+                wp.tailPos = {0.0f, 0.4f, 2.0f};
+                wp.headRgba = {255u, 255u, 255u, 200u};
+                wp.tailRgba = {255u, 255u, 255u, 120u};
+                check(buildWeatherParticleBatch({wp}, pp::identityMatrix(), pp::TextureRef{},
+                                                0.02f, 4u, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildWeatherParticleBatch sets texture.bound = true");
+
+                TransientVisualFx tfx{};
+                tfx.kind = TransientFxKind::MuzzleFlash;
+                tfx.position = {0.0f, 0.0f, 2.0f};
+                tfx.scale = 0.5f;
+                tfx.remainingLifeSec = 0.1f;
+                tfx.initialLifeSec = 0.1f;
+                check(buildTransientFxBatch(tfx, pp::identityMatrix(),
+                                            {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                                            pp::TextureRef{}, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildTransientFxBatch sets texture.bound = true");
+
+                CelestialObjectDrawDesc cel{};
+                cel.type = CelestialObjectType::Sun;
+                cel.direction = {0.0f, 0.8f, 0.6f};
+                cel.opacity = 1.0f;
+                check(buildCelestialBillboardBatch(cel, {0.0f, 0.0f, 0.0f},
+                                                   {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                                                   pp::identityMatrix(), pp::TextureRef{},
+                                                   90.0f, 6.0f, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildCelestialBillboardBatch sets texture.bound = true");
+
+                OpticsOverlayDrawDesc opt{};
+                opt.active = true;
+                opt.kind = OpticsOverlayKind::WeaponScope;
+                opt.opacity01 = 1.0f;
+                check(buildOpticsOverlayBatch(opt, pp::TextureRef{}, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildOpticsOverlayBatch sets texture.bound = true");
+
+                D3D11VisualFrameBinding cloudB{};
+                check(buildCloudPlaneBatch(cloudB, {0.0f, 0.0f, 0.0f}, pp::identityMatrix(),
+                                           pp::TextureRef{}, 55.0f, 120.0f, 4.0f, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildCloudPlaneBatch sets texture.bound = true");
+            }
+
+            // Offscreen pixel verification: rifle viewmodel rendered across all 4 horizontal
+            // barrel orientations (-X, +X, +Z, -Z) must point upward/forward toward the
+            // center crosshair (red muzzle tip pixels above & closer to center than blue stock).
+            {
+                auto makeRifleBox = [](const std::array<float, 3>& pMin,
+                                       const std::array<float, 3>& pMax,
+                                       std::array<std::uint8_t, 3> rgb,
+                                       pp::DrawBatch& batch) {
+                    const float x0 = pMin[0], y0 = pMin[1], z0 = pMin[2];
+                    const float x1 = pMax[0], y1 = pMax[1], z1 = pMax[2];
+                    const std::uint32_t base = static_cast<std::uint32_t>(batch.vertices.size());
+                    const std::array<std::array<float, 3>, 8> c{{
+                        {x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0},
+                        {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1},
+                    }};
+                    for (std::size_t i = 0u; i < 8u; ++i) {
+                        batch.vertices.push_back(pp::SceneVertex{
+                            {c[i][0], c[i][1], c[i][2]},
+                            (i & 1u) ? 1.0f : 0.0f,
+                            (i & 2u) ? 0.0f : 1.0f,
+                            rgb, 255u});
+                    }
+                    const std::array<std::uint32_t, 36> idx{{
+                        0, 2, 1, 0, 3, 2, // -Z
+                        4, 5, 6, 4, 6, 7, // +Z
+                        0, 1, 5, 0, 5, 4, // -Y
+                        3, 7, 6, 3, 6, 2, // +Y
+                        0, 4, 7, 0, 7, 3, // -X
+                        1, 2, 6, 1, 6, 5, // +X
+                    }};
+                    for (std::uint32_t k : idx) {
+                        batch.indices.push_back(base + k);
+                    }
+                };
+
+                auto rotateYQuarter = [](const pp::DrawBatch& src, int quarterTurns) {
+                    pp::DrawBatch dst = src;
+                    const float angle = static_cast<float>(quarterTurns) * 1.57079632679f;
+                    const float cs = std::cos(angle);
+                    const float sn = std::sin(angle);
+                    for (pp::SceneVertex& v : dst.vertices) {
+                        const float x = v.position.x;
+                        const float z = v.position.z;
+                        v.position.x = x * cs + z * sn;
+                        v.position.z = -x * sn + z * cs;
+                    }
+                    return dst;
+                };
+
+                pp::DrawBatch baseRifle{};
+                baseRifle.source = pp::BatchSourceKind::Custom;
+                baseRifle.world = pp::identityMatrix();
+                baseRifle.state.alpha = AlphaMode::Opaque;
+                baseRifle.state.depth = DepthMode::ReadWrite;
+                baseRifle.state.cull = CullMode::None;
+                baseRifle.state.vertexColor = VertexColorMode::ModulateRgb;
+                baseRifle.texture.bound = true;
+                // Wide blue buttstock at +X (+0.5..+1.0), tapered red barrel/muzzle at -X (-1.0..-0.4).
+                makeRifleBox({0.5f, -0.22f, -0.09f}, {1.0f, 0.16f, 0.09f}, {20u, 60u, 240u}, baseRifle);
+                makeRifleBox({-0.4f, -0.08f, -0.06f}, {0.5f, 0.08f, 0.06f}, {180u, 180u, 180u}, baseRifle);
+                makeRifleBox({-1.0f, -0.03f, -0.03f}, {-0.4f, 0.03f, 0.03f}, {245u, 30u, 30u}, baseRifle);
+
+                const char* orientLabels[4]{"-X barrel", "+Z barrel", "+X barrel", "-Z barrel"};
+                const int expectedAxes[4]{0, 2, 0, 2};
+                const int expectedSigns[4]{-1, 1, 1, -1};
+                for (int q = 0; q < 4; ++q) {
+                    pp::DrawBatch rifle = rotateYQuarter(baseRifle, q);
+                    const ViewmodelBarrelOrientation orient =
+                        inferViewmodelBarrelOrientation({&rifle}, 0.58f);
+                    check(orient.valid && orient.axis == expectedAxes[q] && orient.sign == expectedSigns[q],
+                          (std::string("inferViewmodelBarrelOrientation detects ") + orientLabels[q]).c_str());
+
+                    ViewmodelCameraSpaceParams p{};
+                    p.boundsCenter = orient.center;
+                    p.scale = orient.normScale;
+                    p.barrelAxis = orient.axis;
+                    p.barrelSign = orient.sign;
+                    p.barrelHalfLength = orient.barrelHalfLength;
+                    p.aiming = false;
+                    p.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                    rifle.viewProjection = buildViewmodelCameraSpaceMvp(p);
+
+                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    d3d11::OffscreenPassTarget vmTarget = target;
+                    vmTarget.boundaryFog = nullptr;
+                    vmTarget.boundaryFogRangePolicy =
+                        d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+                    LiveViewmodelBatchEntry e{};
+                    e.batch = &rifle;
+                    e.textureSrv = whiteSrv.get();
+                    e.applyFog = false;
+                    e.blendMode = d3d11::BlendMode::Standard;
+                    e.applyTransform = false;
+                    const HRESULT subHr = submitViewmodelBatchWithVisualFrame(
+                        submitter, vmTarget, D3D11VisualFrameBinding{}, rifle, whiteSrv.get(),
+                        /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                    check(SUCCEEDED(subHr), (std::string("offscreen viewmodel render succeeded for ") + orientLabels[q]).c_str());
+
+                    context->CopyResource(stagingTex.get(), colorTex.get());
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    const HRESULT mapHr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                    check(SUCCEEDED(mapHr) && m.pData != nullptr, "map viewmodel orientation readback");
+                    if (SUCCEEDED(mapHr) && m.pData != nullptr) {
+                        double blueX = 0.0, blueY = 0.0;
+                        double redX = 0.0, redY = 0.0;
+                        std::size_t blueCount = 0u, redCount = 0u;
+                        const auto* baseBytes = static_cast<const std::uint8_t*>(m.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = baseBytes + static_cast<std::size_t>(y) * m.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > 120u && r < 80u && g < 120u) {
+                                    blueX += static_cast<double>(x);
+                                    blueY += static_cast<double>(y);
+                                    ++blueCount;
+                                } else if (r > 120u && b < 80u && g < 120u) {
+                                    redX += static_cast<double>(x);
+                                    redY += static_cast<double>(y);
+                                    ++redCount;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(blueCount > 0u && redCount > 0u,
+                              (std::string("offscreen rifle pixels show both stock and muzzle for ") + orientLabels[q]).c_str());
+                        if (blueCount > 0u && redCount > 0u) {
+                            const double stockMeanX = blueX / static_cast<double>(blueCount);
+                            const double stockMeanY = blueY / static_cast<double>(blueCount);
+                            const double muzzleMeanX = redX / static_cast<double>(redCount);
+                            const double muzzleMeanY = redY / static_cast<double>(redCount);
+                            const double centerX = static_cast<double>(kW) * 0.5;
+                            const double dx = muzzleMeanX - stockMeanX;
+                            const double dy = muzzleMeanY - stockMeanY;
+                            // Top-down pixel Y: muzzle must be strictly ABOVE stock (dy < 0),
+                            // closer to horizontal crosshair center, and angled upward (not flat).
+                            check(muzzleMeanY < stockMeanY &&
+                                      std::fabs(muzzleMeanX - centerX) < std::fabs(stockMeanX - centerX) &&
+                                      std::fabs(dy) > 0.25 * std::fabs(dx),
+                                  (std::string("offscreen rifle barrel points upward/forward toward crosshair for ") +
+                                      orientLabels[q]).c_str());
+                        }
+                    }
+                }
+            }
+
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
             // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
             pp::DrawBatch todBatch =
@@ -14600,6 +14800,96 @@ static void testUprezTextureResolverSynthetic() {
     check(bg != nullptr && bg->tier == UprezTextureTier::HomeExternal &&
               bg->extension == ".bmp",
           "uprez resolver finds native Interface main menu BMP");
+
+    // 3. Verify chosen image dimensions are the full uprez'd dimensions across
+    //    world, dinosaur, weapon, and viewmodel textures (never low-res fallbacks).
+    {
+        auto writeFakePng = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            const unsigned char bytes[24]{
+                0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+                static_cast<unsigned char>((w >> 24u) & 0xFFu),
+                static_cast<unsigned char>((w >> 16u) & 0xFFu),
+                static_cast<unsigned char>((w >> 8u) & 0xFFu),
+                static_cast<unsigned char>(w & 0xFFu),
+                static_cast<unsigned char>((h >> 24u) & 0xFFu),
+                static_cast<unsigned char>((h >> 16u) & 0xFFu),
+                static_cast<unsigned char>((h >> 8u) & 0xFFu),
+                static_cast<unsigned char>(h & 0xFFu),
+            };
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
+        auto writeFakeBmp = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            unsigned char bytes[26]{};
+            bytes[0] = 'B';
+            bytes[1] = 'M';
+            bytes[18] = static_cast<unsigned char>(w & 0xFFu);
+            bytes[19] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+            bytes[20] = static_cast<unsigned char>((w >> 16u) & 0xFFu);
+            bytes[21] = static_cast<unsigned char>((w >> 24u) & 0xFFu);
+            bytes[22] = static_cast<unsigned char>(h & 0xFFu);
+            bytes[23] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+            bytes[24] = static_cast<unsigned char>((h >> 16u) & 0xFFu);
+            bytes[25] = static_cast<unsigned char>((h >> 24u) & 0xFFu);
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
+
+        const fs::path dimRoot = tempRoot / "dims";
+        const fs::path dimHome = dimRoot / "Home";
+        const fs::path dimTopaz = dimRoot / "topaz";
+
+        // World terrain: low-res .stx + 256x256 Home BMP + 1024x1024 Topaz PNG.
+        touch(dimHome / "2d art" / "Ground textures" / "0007-Dirt.stx");
+        writeFakeBmp(dimHome / "2d art" / "Ground textures" / "Dirt.bmp", 256u, 256u);
+        writeFakePng(dimTopaz / "2d art" / "Ground textures" / "Dirt.png", 1024u, 1024u);
+
+        // Dinosaur skin: low-res .stx + 1024x1024 Topaz PNG.
+        touch(dimHome / "models" / "animals" / "t_rex" / "0101-trex_m.stx");
+        writeFakePng(dimTopaz / "models" / "animals" / "t_rex" / "trex_m.png", 1024u, 1024u);
+
+        // Weapon / viewmodel: low-res .stx + 512x512 Home BMP (resolved via both 0278-rifle and v_rifle).
+        touch(dimHome / "models" / "weapons" / "0278-rifle.stx");
+        writeFakeBmp(dimHome / "models" / "weapons" / "rifle.bmp", 512u, 512u);
+
+        UprezTextureIndex dimIdx;
+        dimIdx.buildFromDirectories(dimHome, dimTopaz);
+
+        const UprezTextureEntry* worldPick = dimIdx.resolve("2d art/Ground textures/0007-Dirt.stx");
+        const UprezImageDimensions worldDims =
+            worldPick ? readUprezImageDimensions(worldPick->path) : UprezImageDimensions{};
+        check(worldPick != nullptr && worldPick->isUprez() &&
+                  worldPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  worldDims.valid && worldDims.width == 1024u && worldDims.height == 1024u,
+              "uprez world terrain selects 1024x1024 Topaz PNG over 256x256 BMP and .stx");
+
+        const UprezTextureEntry* dinoPick = dimIdx.resolve("models/animals/t_rex/0101-trex_m.stx");
+        const UprezImageDimensions dinoDims =
+            dinoPick ? readUprezImageDimensions(dinoPick->path) : UprezImageDimensions{};
+        check(dinoPick != nullptr && dinoPick->isUprez() &&
+                  dinoPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoDims.valid && dinoDims.width == 1024u && dinoDims.height == 1024u,
+              "uprez dinosaur skin selects 1024x1024 Topaz PNG over .stx");
+
+        const UprezTextureEntry* wepPick = dimIdx.resolve("models/weapons/0278-rifle.stx");
+        const UprezImageDimensions wepDims =
+            wepPick ? readUprezImageDimensions(wepPick->path) : UprezImageDimensions{};
+        check(wepPick != nullptr && wepPick->isUprez() &&
+                  wepDims.valid && wepDims.width == 512u && wepDims.height == 512u,
+              "uprez weapon selects 512x512 Home BMP over .stx");
+
+        const UprezTextureEntry* vmPick = dimIdx.resolve("v_rifle");
+        const UprezImageDimensions vmDims =
+            vmPick ? readUprezImageDimensions(vmPick->path) : UprezImageDimensions{};
+        check(vmPick != nullptr && vmPick->isUprez() &&
+                  vmDims.valid && vmDims.width == 512u && vmDims.height == 512u,
+              "uprez viewmodel v_rifle resolves to 512x512 rifle.bmp");
+    }
 
     fs::remove_all(tempRoot, ec);
 }

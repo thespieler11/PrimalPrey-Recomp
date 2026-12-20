@@ -97,6 +97,9 @@ inline HRESULT submitSceneBatchWithVisualFrame(
     const DrawQueueItem& item,
     const VisualMaterialCache& materials) noexcept {
     pp::DrawBatch submitted = batch;
+    if (textureSrv != nullptr) {
+        submitted.texture.bound = true;
+    }
     const bool materialFogEnabled = materials.isFogEnabled(item.materialStem);
     if (materialFogEnabled) {
         applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
@@ -119,6 +122,9 @@ inline HRESULT submitWaterBatchWithVisualFrame(
     ID3D11ShaderResourceView* textureSrv,
     ID3D11ShaderResourceView* sceneDepthSrv) noexcept {
     pp::DrawBatch submitted = batch;
+    if (textureSrv != nullptr) {
+        submitted.texture.bound = true;
+    }
     applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
     applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
@@ -143,6 +149,9 @@ inline HRESULT submitFloraBatchWithVisualFrame(
     float heightThresholdY = 0.05f,
     float swayGain = 0.015f) noexcept {
     pp::DrawBatch submitted = batch;
+    if (textureSrv != nullptr) {
+        submitted.texture.bound = true;
+    }
     const bool materialFogEnabled = materials.isFogEnabled(item.materialStem);
     if (materialFogEnabled) {
         applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
@@ -524,6 +533,9 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard,
     bool applyTransform = true) noexcept {
     pp::DrawBatch submitted = batch;
+    if (textureSrv != nullptr) {
+        submitted.texture.bound = true;
+    }
     if (applyTransform) {
         applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
     }
@@ -564,6 +576,7 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
 
     outBatch.source = pp::BatchSourceKind::Custom;
     outBatch.texture = texture;
+    outBatch.texture.bound = true;
     outBatch.world = pp::identityMatrix();
     outBatch.viewProjection = viewProjection;
     outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
@@ -777,6 +790,7 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
 
     outBatch.source = pp::BatchSourceKind::Custom;
     outBatch.texture = texture;
+    outBatch.texture.bound = true;
     outBatch.world = pp::identityMatrix();
     outBatch.viewProjection = viewProjection;
     outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
@@ -870,6 +884,7 @@ inline HRESULT submitTransientFxWithVisualFrame(
 
     outBatch.source = pp::BatchSourceKind::Custom;
     outBatch.texture = texture;
+    outBatch.texture.bound = true;
     outBatch.world = pp::identityMatrix();
     outBatch.viewProjection = viewProjection;
     outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
@@ -932,6 +947,7 @@ inline HRESULT submitCelestialWithVisualFrame(
 
     outBatch.source = pp::BatchSourceKind::Custom;
     outBatch.texture = texture;
+    outBatch.texture.bound = true;
     outBatch.world = pp::identityMatrix();
     outBatch.viewProjection = pp::identityMatrix();
     outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
@@ -1009,6 +1025,7 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
 
     outBatch.source = pp::BatchSourceKind::Custom;
     outBatch.texture = texture;
+    outBatch.texture.bound = true;
     outBatch.world = pp::identityMatrix();
     outBatch.viewProjection = viewProjection;
     outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
@@ -1097,6 +1114,9 @@ inline HRESULT submitDinoBatchWithVisualFrame(
     const std::string& materialStem,
     const VisualMaterialCache& materials) noexcept {
     pp::DrawBatch submitted = batch;
+    if (textureSrv != nullptr) {
+        submitted.texture.bound = true;
+    }
     if (animInstance != nullptr) {
         applyDinoAnimTransformToBatch(submitted, *animInstance);
     }
@@ -1371,6 +1391,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
                 input.sceneDepthSrv);
         } else {
             pp::DrawBatch submitted = *input.waterBatch;
+            submitted.texture.bound = true;
             applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
             binding.applyFogToBatch(
                 submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
