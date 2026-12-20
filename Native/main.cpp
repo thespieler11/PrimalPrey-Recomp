@@ -1287,6 +1287,17 @@ struct LiveGameApp {
             return;
         }
 
+        // Bake each batch's placement world matrix (ZUpToYUpRemap120NegYZX axis basis)
+        // into vertex positions and reset batch.world to identity. Otherwise the shader
+        // applies gWorld AFTER inferViewmodelBarrelOrientation/buildViewmodelCameraSpaceMvp
+        // ran on un-remapped raw SSM vertices, rotating the barrel 90 degrees sideways.
+        for (PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
+            for (SceneVertex& v : pmb.batch.vertices) {
+                v.position = transformPoint(v.position, pmb.batch.world);
+            }
+            pmb.batch.world = identityMatrix();
+        }
+
         // Compute local AABB to center, normalize scale, and orient longest axis forward (+Z).
         bool anyVert = false;
         Point minP{};
