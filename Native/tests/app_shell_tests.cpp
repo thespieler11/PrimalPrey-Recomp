@@ -32756,11 +32756,15 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(hook.display().height == 720);
     CHECK(hook.consumeFullscreenToggle());
 
-    // WM_DISPLAYCHANGE while Windowed must not clobber Windowed dimensions.
+    // WM_DISPLAYCHANGE while Windowed must not clobber Windowed dimensions,
+    // and must still release any stale cursor clip.
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.isCursorClipped());
     const std::intptr_t dispSize2 = static_cast<std::intptr_t>(
         (std::uint32_t{1440} << 16) | std::uint32_t{2560});
     const auto rDispWin = hook.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, dispSize2);
     CHECK(rDispWin.displayChanged);
+    CHECK(!hook.isCursorClipped());
     CHECK(hook.display().width == 1280);
     CHECK(hook.display().height == 720);
     CHECK(!hook.consumeFullscreenToggle());
