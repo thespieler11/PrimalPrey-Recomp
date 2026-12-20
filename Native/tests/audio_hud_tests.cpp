@@ -17614,35 +17614,56 @@ void testAudioHudGameLoopHook() {
                                             std::uint32_t xgChg = 0u, xgPre = 0u;
                                             std::uint32_t xrChg = 0u, xrPre = 0u;
                                             std::uint32_t tsChg = 0u, tsPre = 0u;
+                                            std::uint32_t tbChg = 0u, tbPre = 0u;
+                                            std::uint32_t tmChg = 0u, tmPre = 0u;
                                             std::uint32_t hcChg = 0u, hcPre = 0u;
                                             std::uint32_t bfChg = 0u, bfPre = 0u;
                                             std::uint32_t beChg = 0u, bePre = 0u;
+                                            std::uint32_t buChg = 0u, buPre = 0u;
                                             std::uint32_t bsfChg = 0u, bsfPre = 0u;
+                                            std::uint32_t bseChg = 0u, bsePre = 0u;
+                                            std::uint32_t bsuChg = 0u, bsuPre = 0u;
                                             const HRESULT hrXg = checkSpriteAlpha("crosshair_green", xgChg, xgPre);
                                             const HRESULT hrXr = checkSpriteAlpha("crosshair_red", xrChg, xrPre);
                                             const HRESULT hrTs = checkSpriteAlpha("tsu", tsChg, tsPre);
+                                            const HRESULT hrTb = checkSpriteAlpha("tsu_beam", tbChg, tbPre);
+                                            const HRESULT hrTm = checkSpriteAlpha("tsu_map", tmChg, tmPre);
                                             const HRESULT hrHc = checkSpriteAlpha("hud_compass", hcChg, hcPre);
                                             const HRESULT hrBf = checkSpriteAlpha("hud_bar_full", bfChg, bfPre);
                                             const HRESULT hrBe = checkSpriteAlpha("hud_bar_empty", beChg, bePre);
+                                            const HRESULT hrBu = checkSpriteAlpha("hud_bar_unavailable", buChg, buPre);
                                             const HRESULT hrBsf = checkSpriteAlpha("hud_bar_solid_full", bsfChg, bsfPre);
+                                            const HRESULT hrBse = checkSpriteAlpha("hud_bar_solid_empty", bseChg, bsePre);
+                                            const HRESULT hrBsu = checkSpriteAlpha("hud_bar_solid_unavailable", bsuChg, bsuPre);
                                             std::cout << "TOPAZ_ALPHA_PRESERVE_1024_PIXEL_CHECK"
                                                       << " xhairGreen=(" << xgChg << "," << xgPre << ")"
                                                       << " xhairRed=(" << xrChg << "," << xrPre << ")"
                                                       << " tsu=(" << tsChg << "," << tsPre << ")"
+                                                      << " tsuBeam=(" << tbChg << "," << tbPre << ")"
+                                                      << " tsuMap=(" << tmChg << "," << tmPre << ")"
                                                       << " compass=(" << hcChg << "," << hcPre << ")"
                                                       << " barFull=(" << bfChg << "," << bfPre << ")"
                                                       << " barEmpty=(" << beChg << "," << bePre << ")"
-                                                      << " barSolidFull=(" << bsfChg << "," << bsfPre << ")\n";
+                                                      << " barUnavail=(" << buChg << "," << buPre << ")"
+                                                      << " barSolidFull=(" << bsfChg << "," << bsfPre << ")"
+                                                      << " barSolidEmpty=(" << bseChg << "," << bsePre << ")"
+                                                      << " barSolidUnavail=(" << bsuChg << "," << bsuPre << ")\n";
                                             check(SUCCEEDED(hrXg) && SUCCEEDED(hrXr) && SUCCEEDED(hrTs) &&
-                                                      SUCCEEDED(hrHc) && SUCCEEDED(hrBf) && SUCCEEDED(hrBe) && SUCCEEDED(hrBsf) &&
+                                                      SUCCEEDED(hrTb) && SUCCEEDED(hrTm) &&
+                                                      SUCCEEDED(hrHc) && SUCCEEDED(hrBf) && SUCCEEDED(hrBe) &&
+                                                      SUCCEEDED(hrBu) && SUCCEEDED(hrBsf) && SUCCEEDED(hrBse) &&
+                                                      SUCCEEDED(hrBsu) &&
                                                       xgChg > 100u && xgPre > 1000u &&
                                                       xrChg > 100u && xrPre > 1000u &&
-                                                      tsChg > 1000u &&
+                                                      tsChg > 1000u && tbChg > 1000u && tmChg > 1000u &&
                                                       hcChg > 500u && hcPre > 1000u &&
                                                       bfChg > 500u && bfPre > 1000u &&
                                                       beChg > 500u && bePre > 1000u &&
-                                                      bsfChg > 500u && bsfPre > 1000u,
-                                                  "Alpha-masked Topaz HUD sprites render ink AND preserve transparent background pixels at 1024x768");
+                                                      buChg > 500u && buPre > 1000u &&
+                                                      bsfChg > 500u && bsfPre > 1000u &&
+                                                      bseChg > 500u && bsePre > 1000u &&
+                                                      bsuChg > 500u && bsuPre > 1000u,
+                                                  "All 12 Topaz HUD sprites render ink AND alpha-masked sprites preserve transparent background pixels at 1024x768");
                                         }
                                     }
                                 }
