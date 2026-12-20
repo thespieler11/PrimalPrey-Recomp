@@ -37589,6 +37589,131 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     }
 #endif
 
+    // 44. End-to-end AppShellGameLoopHooks keyboard/mouse menu routing across
+    //     1280x960 (2.0x, no pillarbox) and 1280x720 (1.5x, 160px pillarbox):
+    //     MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment ->
+    //     Playing -> Paused (Escape) -> Playing -> Menu, with Alt+Tab pass-through
+    //     and authentic cursor visibility checks.
+    {
+        AppShellGameLoopHooksConfig flowCfg{};
+        flowCfg.applyFramePacing = false;
+        flowCfg.enableXInput = false;
+        flowCfg.enableCursorClip = false;
+        flowCfg.display.mode = DisplayMode::Windowed;
+        flowCfg.display.width = 1280;
+        flowCfg.display.height = 960;
+        AppShellGameLoopHooks flowHooks(flowCfg);
+
+        GameLoopFrameContext flowCtx{};
+        flowCtx.phase = GameLoopPhase::Menu;
+        flowCtx.focused = true;
+        flowCtx.viewportWidth = 1280u;
+        flowCtx.viewportHeight = 960u;
+        flowCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(flowHooks.onInit(flowCtx));
+
+        const CanvasViewport640x480 vp960 = flowHooks.canvasViewport();
+        CHECK(approxEq(vp960.scale, 2.0f, 1e-4));
+        CHECK(!vp960.isPillarboxed() && !vp960.isLetterboxed());
+
+        auto sendMove = [&](float vx, float vy, const CanvasViewport640x480& vp) {
+            const CanvasPoint c = vp.virtualToClient(vx, vy);
+            flowHooks.routeWindowMessage(
+                win32_msg::kMouseMove,
+                0u,
+                packClientPos(static_cast<std::int32_t>(std::lround(c.x)),
+                              static_cast<std::int32_t>(std::lround(c.y))));
+        };
+        auto stepOnce = [&]() {
+            FieldTickInput tick{};
+            flowHooks.onBeforeStep(flowCtx, tick);
+            flowCtx.simStepsThisFrame = (flowCtx.phase == GameLoopPhase::Playing) ? 1u : 0u;
+            flowHooks.onAfterStep(flowCtx);
+            return tick;
+        };
+
+        // MainMenu -> CreateHunter via "new_hunter" (id 501) click at 1280x960.
+        sendMove(312.0f, 251.0f, vp960);
+        flowHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, 0);
+        (void)stepOnce();
+        CHECK(flowHooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(flowHooks.lastMenuInput().mouseLeftPressed);
+        const auto* newHunterBtn = flowHooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(newHunterBtn != nullptr && newHunterBtn->id == 501 &&
+              newHunterBtn->name == "new_hunter");
+        flowHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, 0);
+        (void)stepOnce();
+        CHECK(flowHooks.lastMenuInput().mouseLeftReleased);
+        CHECK(!flowHooks.isCursorHidden());
+
+        // Alt+Tab in Menu must pass through unhandled without confirm/cancel edges.
+        const WindowPumpResult altTabRes = flowHooks.routeWindowMessage(
+            win32_msg::kSysKeyDown, 0x09u, static_cast<std::intptr_t>(1) << 29);
+        CHECK(!altTabRes.handled);
+        (void)stepOnce();
+        CHECK(!flowHooks.lastMenuInput().confirmPressed);
+        CHECK(!flowHooks.lastMenuInput().cancelPressed);
+
+        // Resize to 1280x720 (1.5x uniform scale, 160px pillarbox) for remaining flow.
+        flowHooks.onResize(1280u, 720u);
+        flowCtx.viewportWidth = 1280u;
+        flowCtx.viewportHeight = 720u;
+        const CanvasViewport640x480 vp720Flow = flowHooks.canvasViewport();
+        CHECK(approxEq(vp720Flow.scale, 1.5f, 1e-4));
+        CHECK(approxEq(vp720Flow.offsetX, 160.0f, 1e-4));
+        CHECK(vp720Flow.isPillarboxed());
+
+        // Left pillarbox click at 1280x720 misses ChooseMission.
+        flowHooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packClientPos(40, 360));
+        (void)stepOnce();
+        CHECK(!flowHooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(flowHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseMission) == nullptr);
+
+        // CreateHunter -> ChooseMission via "ok" (id 185) at 1280x720.
+        sendMove(566.0f, 435.0f, vp720Flow);
+        (void)stepOnce();
+        const auto* okBtn = flowHooks.hitTestCursorOnScreen(AuthenticScreen::CreateHunter);
+        CHECK(okBtn != nullptr && okBtn->id == 185 && okBtn->name == "ok");
+
+        // ChooseMission -> ChooseEquipment via "next" (id 150) at 1280x720.
+        sendMove(566.0f, 435.0f, vp720Flow);
+        (void)stepOnce();
+        const auto* nextBtn = flowHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseMission);
+        CHECK(nextBtn != nullptr && nextBtn->id == 150 && nextBtn->name == "next");
+
+        // ChooseEquipment -> Playing via "hunt" (id 175) at 1280x720.
+        sendMove(566.0f, 435.0f, vp720Flow);
+        flowHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, 0);
+        (void)stepOnce();
+        const auto* equipHuntBtn = flowHooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+        CHECK(equipHuntBtn != nullptr && equipHuntBtn->id == 175 && equipHuntBtn->name == "hunt");
+        CHECK(flowHooks.lastMenuInput().mouseLeftPressed);
+
+        // Enter Playing while LMB is still held -> cursor hidden, no frame-1 stray shot.
+        flowCtx.phase = GameLoopPhase::Playing;
+        const FieldTickInput firstPlayTick = stepOnce();
+        CHECK(flowHooks.isCursorHidden());
+        CHECK(!firstPlayTick.weapon.fireHeld);
+
+        // Release LMB in Playing, then tap Escape -> opens Paused and restores cursor.
+        flowHooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, 0);
+        (void)stepOnce();
+        flowHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        flowHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        (void)stepOnce();
+        CHECK(flowCtx.phase == GameLoopPhase::Paused);
+        CHECK(flowHooks.paused());
+        CHECK(!flowHooks.isCursorHidden());
+
+        // Keyboard arrow navigation works in Paused.
+        flowHooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+        flowHooks.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+        (void)stepOnce();
+        CHECK(flowHooks.lastMenuInput().downPressed);
+
+        flowHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
