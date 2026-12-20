@@ -17982,6 +17982,183 @@ void testAudioHudGameLoopHook() {
                                                       cleanHook.overlay().lastTextGlyphQuadCount() == 16u &&
                                                       cbTopChg > 100u && cbBotChg > 100u && cbMarginChg == 0u,
                                                   "Multi-line callbox text renders authentic TGA glyphs on both rows with zero dark-pill margin bleed at 1024x768");
+
+                                            // Verify HurtFlash and NightVision screen tint washes blend cleanly
+                                            // across the viewport without wiping out the underlying scene.
+                                            auto checkWashPixels = [&](pp::hud::HudOverlayCategory cat,
+                                                                       const pp::hud::HudOverlayColor& col,
+                                                                       std::uint32_t& outChanged,
+                                                                       bool& outBlended) -> HRESULT {
+                                                outChanged = 0u;
+                                                outBlended = false;
+                                                pp::hud::HudOverlayDrawList wDl{};
+                                                pp::hud::HudOverlayQuad wq{};
+                                                wq.category = cat;
+                                                wq.ndcMinX = -1.0f;
+                                                wq.ndcMaxX = 1.0f;
+                                                wq.ndcMinY = -1.0f;
+                                                wq.ndcMaxY = 1.0f;
+                                                wq.color = col;
+                                                wq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                                wDl.quads.push_back(wq);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, wDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapW{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapW))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapW.pData);
+                                                    // Sample center pixel to verify partial blend (neither pure bg nor pure wash).
+                                                    const std::uint8_t* mid = srcBytes + 384u * mapW.RowPitch + 512u * 4u;
+                                                    const int mr = mid[0], mg = mid[1], mb = mid[2];
+                                                    const int wr = static_cast<int>(std::lround(col.r * 255.0f));
+                                                    const int wg = static_cast<int>(std::lround(col.g * 255.0f));
+                                                    const int wb = static_cast<int>(std::lround(col.b * 255.0f));
+                                                    const bool diffFromBg = (std::abs(mr - 32) > 4 || std::abs(mg - 64) > 4 || std::abs(mb - 96) > 4);
+                                                    const bool diffFromSolid = (std::abs(mr - wr) > 4 || std::abs(mg - wg) > 4 || std::abs(mb - wb) > 4);
+                                                    outBlended = diffFromBg && diffFromSolid;
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 16u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapW.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 16u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t hurtChg = 0u, nvgWashChg = 0u;
+                                            bool hurtBlend = false, nvgWashBlend = false;
+                                            const HRESULT hrHurt = checkWashPixels(
+                                                pp::hud::HudOverlayCategory::HurtFlash, {0.9f, 0.1f, 0.1f, 0.45f},
+                                                hurtChg, hurtBlend);
+                                            const HRESULT hrNvgWash = checkWashPixels(
+                                                pp::hud::HudOverlayCategory::NightVision, {0.1f, 0.85f, 0.2f, 0.35f},
+                                                nvgWashChg, nvgWashBlend);
+                                            std::cout << "SCREEN_WASH_1024_PIXEL_CHECK"
+                                                      << " hurt=(" << hurtChg << "," << (hurtBlend ? 1 : 0) << ")"
+                                                      << " nvg=(" << nvgWashChg << "," << (nvgWashBlend ? 1 : 0) << ")\n";
+                                            check(SUCCEEDED(hrHurt) && SUCCEEDED(hrNvgWash) &&
+                                                      hurtChg == 3072u && hurtBlend &&
+                                                      nvgWashChg == 3072u && nvgWashBlend,
+                                                  "HurtFlash and NightVision washes blend across 1024x768 without wiping out scene RGB");
+
+                                            // Verify missing/unknown HUD sprite stems are skipped with zero pixels
+                                            // changed (never drawing fake white placeholder squares).
+                                            pp::hud::HudOverlayDrawList missDl{};
+                                            pp::hud::HudOverlayQuad mq{};
+                                            mq.category = pp::hud::HudOverlayCategory::Reticle;
+                                            mq.stem = "nonexistent_hud_sprite_xyz";
+                                            mq.ndcMinX = -0.25f;
+                                            mq.ndcMaxX = 0.25f;
+                                            mq.ndcMinY = -0.25f;
+                                            mq.ndcMaxY = 0.25f;
+                                            mq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                            mq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                            mq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                            missDl.quads.push_back(mq);
+                                            warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                            const HRESULT hrMiss = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, missDl);
+                                            std::uint32_t missChg = 0u;
+                                            if (SUCCEEDED(hrMiss)) {
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapM{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapM))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapM.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapM.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++missChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                            }
+                                            std::cout << "MISSING_SPRITE_SKIP_1024_PIXEL_CHECK"
+                                                      << " skipped=" << cleanHook.overlay().lastSkippedQuadCount()
+                                                      << " changed=" << missChg << "\n";
+                                            check(SUCCEEDED(hrMiss) &&
+                                                      cleanHook.overlay().lastSkippedQuadCount() == 1u &&
+                                                      missChg == 0u,
+                                                  "Unknown HUD sprite stem is skipped with zero pixels changed (no white placeholder square) at 1024x768");
+
+                                            // Verify Optics quads for scope and binoculars substitute the centered
+                                            // crosshair_green reticle at 1024x768 while keeping viewport corners intact.
+                                            auto checkOpticsSub = [&](const char* stem,
+                                                                      std::uint32_t& outCenterChg,
+                                                                      bool& outCornersIntact) -> HRESULT {
+                                                outCenterChg = 0u;
+                                                outCornersIntact = true;
+                                                pp::hud::HudOverlayDrawList oDl{};
+                                                pp::hud::HudOverlayQuad oq{};
+                                                oq.category = pp::hud::HudOverlayCategory::Optics;
+                                                oq.stem = stem;
+                                                oq.ndcMinX = -1.0f;
+                                                oq.ndcMaxX = 1.0f;
+                                                oq.ndcMinY = -1.0f;
+                                                oq.ndcMaxY = 1.0f;
+                                                oq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                oq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                oq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                                oDl.quads.push_back(oq);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, oDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapO{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapO))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapO.pData);
+                                                    const std::uint32_t corners[4][2] = {{16u, 16u}, {1008u, 16u}, {16u, 752u}, {1008u, 752u}};
+                                                    for (const auto& c : corners) {
+                                                        const std::uint8_t* p = srcBytes + static_cast<std::size_t>(c[1]) * mapO.RowPitch + static_cast<std::size_t>(c[0]) * 4u;
+                                                        if (std::abs(static_cast<int>(p[0]) - 32) > 4 ||
+                                                            std::abs(static_cast<int>(p[1]) - 64) > 4 ||
+                                                            std::abs(static_cast<int>(p[2]) - 96) > 4) {
+                                                            outCornersIntact = false;
+                                                        }
+                                                    }
+                                                    for (std::uint32_t y = 192u; y < 576u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapO.RowPitch;
+                                                        for (std::uint32_t x = 320u; x < 704u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outCenterChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t scopeSubChg = 0u, binocSubChg = 0u;
+                                            bool scopeCorners = false, binocCorners = false;
+                                            const HRESULT hrScopeSub = checkOpticsSub("scope", scopeSubChg, scopeCorners);
+                                            const HRESULT hrBinocSub = checkOpticsSub("binoculars", binocSubChg, binocCorners);
+                                            std::cout << "OPTICS_SUBSTITUTION_1024_PIXEL_CHECK"
+                                                      << " scope=(" << scopeSubChg << "," << (scopeCorners ? 1 : 0) << ")"
+                                                      << " binoculars=(" << binocSubChg << "," << (binocCorners ? 1 : 0) << ")\n";
+                                            check(SUCCEEDED(hrScopeSub) && SUCCEEDED(hrBinocSub) &&
+                                                      scopeSubChg > 100u && scopeCorners &&
+                                                      binocSubChg > 100u && binocCorners,
+                                                  "Optics scope and binoculars substitute centered crosshair_green keeping viewport corners intact at 1024x768");
                                         }
                                     }
                                 }
