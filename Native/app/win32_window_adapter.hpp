@@ -398,7 +398,8 @@ private:
                 return 0;
             }
             if (msg == WM_INPUT || msg == WM_SIZE || msg == WM_DPICHANGED ||
-                msg == WM_DISPLAYCHANGE || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) {
+                msg == WM_DISPLAYCHANGE || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP ||
+                msg == WM_ENTERSIZEMOVE || msg == WM_ENTERMENULOOP) {
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
             }
             if (res.handled) {
