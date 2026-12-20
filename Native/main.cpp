@@ -2527,6 +2527,19 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             res.returnedToMenu = true;
                         } else if (hitId == "pause_options") {
                             (void)menu->openSettings();
+                        } else if (hitId == "settings_row" && hitIdx >= 0) {
+                            const int cur = menu->focusedIndex();
+                            const int delta = hitIdx - cur;
+                            const int steps = std::min(12, delta < 0 ? -delta : delta);
+                            for (int s = 0; s < steps; ++s) {
+                                pp::ui::LiveMenuInputEvent stepEv{};
+                                if (delta > 0) stepEv.moveDown = true;
+                                else stepEv.moveUp = true;
+                                (void)menu->handleInput(stepEv, vw, vh);
+                            }
+                            pp::ui::LiveMenuInputEvent confirm{};
+                            confirm.confirm = true;
+                            res = menu->handleInput(confirm, vw, vh);
                         } else if (hitId == "episode" && hitIdx >= 0 && hitIdx < 4) {
                             const int targetEp = hitIdx + 1;
                             const auto& cat = app->menusSavesHook.catalog();
@@ -2787,6 +2800,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             160.0f + 320.0f * 1.5f, 318.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "pause_options" && hitIdx == 2,
                         "screens.scr quickquitdialog Options hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, true,
+                            160.0f + 200.0f * 1.5f, 188.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "settings_row" && hitIdx == 0,
+                        "screens.scr options settings_row hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::HuntBriefing, false, false,
+                            160.0f + 560.0f * 1.5f, 435.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "hunt_now",
+                        "screens.scr HuntBriefing hunt_now hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::PostHuntSummary, false, false,
+                            160.0f + 560.0f * 1.5f, 435.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "ok",
+                        "screens.scr PostHuntSummary ok hit-test mismatch");
             }
 
             // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt

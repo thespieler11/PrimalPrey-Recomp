@@ -989,6 +989,9 @@ public:
         if (settingsOpen) {
             out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
             out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
+            for (int r = 0; r < 9; ++r) {
+                out.push_back({48.0f, 178.0f + static_cast<float>(r) * 24.0f, 540.0f, 22.0f, "settings_row", r});
+            }
             return out;
         }
         if (quickExitDialogOpen && screen == pp::ui::ScreenId::MainMenu) {
@@ -1037,6 +1040,14 @@ public:
                 for (int r = 0; r < 8; ++r) {
                     out.push_back({33.0f, 180.0f + static_cast<float>(r) * 30.0f, 400.0f, 26.0f, "hunter_row", r});
                 }
+                break;
+            case pp::ui::ScreenId::HuntBriefing:
+                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "hunt_now", -1});
+                break;
+            case pp::ui::ScreenId::PostHuntSummary:
+                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "ok", -1});
                 break;
             case pp::ui::ScreenId::Dinopedia:
             case pp::ui::ScreenId::Credits:
@@ -1247,6 +1258,41 @@ public:
             drawImg(isHi ? "dialogs:button_bg_over" : "dialogs:button_bg_lo", vx, vy);
             drawText(fBody, label, vx + 39.0f, vy + 2.0f, true);
         };
+
+        // Dedicated authentic screens.scr:options overlay (also reachable from pause quickquitdialog).
+        if (menu.isSettingsOpen()) {
+            drawCommonChrome("options_screen:options_bg");
+            drawText(fTitle, "Options", 320.0f, 114.0f, true, 0.85f);
+            int row = 0;
+            for (const auto& p : uiFallback.primitives) {
+                if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                    p.itemIndex >= 0 && row < 9 && !p.text.empty()) {
+                    const float ry = 178.0f + static_cast<float>(row) * 24.0f;
+                    const bool isHi = (p.focused || p.hovered || focused == row || hovered == row);
+                    if (isHi) {
+                        drawQuadNdc(whiteSrv_.get(),
+                                    vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(20.0f),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
+                    }
+                    drawText(isHi ? fBody : fSmall,
+                             p.text.substr(0u, 58u),
+                             56.0f, ry + 3.0f, false, 1.0f,
+                             isHi ? 1.0f : 0.90f,
+                             isHi ? 0.94f : 0.88f,
+                             isHi ? 0.55f : 0.82f,
+                             1.0f);
+                    ++row;
+                }
+            }
+            drawBasicTextButton("BACK", 33.0f, 425.0f, false);
+            drawBasicTextButton("APPLY", 527.0f, 425.0f, true);
+            if (hasMousePos_ && cursorSrv_) {
+                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
+                            cursorW_ * vt.scale, cursorH_ * vt.scale,
+                            0.0f, 0.0f, 1.0f, 1.0f);
+            }
+            return S_OK;
+        }
 
         switch (screen) {
             case pp::ui::ScreenId::MainMenu: {
@@ -1496,6 +1542,85 @@ public:
                             320.0f + 25.0f, 240.0f + 32.0f);
                     drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
                 }
+                break;
+            }
+            case pp::ui::ScreenId::HuntBriefing: {
+                // Authentic briefing screen using screens.scr chrome + active contract preview thumbnail.
+                drawCommonChrome("main_menu:pp_screen_02");
+                drawText(fTitle, "Mission Briefing", 320.0f, 114.0f, true, 0.85f);
+                const pp::ui::ContractEntry* activeContract =
+                    menu.flow().selectedContract().has_value()
+                        ? &(*menu.flow().selectedContract())
+                        : (catalog && !catalog->contracts.empty() ? &catalog->contracts.front() : nullptr);
+                if (activeContract) {
+                    const int activeEp = std::clamp(activeContract->requiredBaseEpisode, 1, 4);
+                    std::string previewKey = "preview:e1_m1";
+                    if (activeContract->isTrophyHunt && hasKey("preview:trophy")) {
+                        previewKey = "preview:trophy";
+                    } else if (activeContract->isRandom && hasKey("preview:random")) {
+                        previewKey = "preview:random";
+                    } else {
+                        int missionInEp = 1;
+                        int epSeen = 0;
+                        if (catalog) {
+                            for (const auto& ce : catalog->contracts) {
+                                if (ce.requiredBaseEpisode == activeEp && !ce.isRandom && !ce.isTrophyHunt) {
+                                    ++epSeen;
+                                    if (ce.objectName == activeContract->objectName) {
+                                        missionInEp = std::clamp(epSeen, 1, 6);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        const std::string cand =
+                            "preview:e" + std::to_string(activeEp) + "_m" + std::to_string(missionInEp);
+                        if (hasKey(cand)) previewKey = cand;
+                    }
+                    if (hasKey(previewKey)) {
+                        drawImg(previewKey, 376.0f, 178.0f, 224.0f, 128.0f);
+                    }
+                    drawText(fBody, activeContract->displayName.substr(0u, 34u), 48.0f, 178.0f, false);
+                    std::string payLine = "PAY: $" + std::to_string(activeContract->rewardCredits);
+                    if (activeContract->winWeight > 0) {
+                        payLine += "  WT: " + std::to_string(activeContract->winWeight);
+                    }
+                    if (activeContract->winTime > 0) {
+                        payLine += "  T: " + std::to_string(activeContract->winTime) + "s";
+                    }
+                    drawText(fSmall, payLine, 48.0f, 200.0f, false);
+                }
+                float lineY = 228.0f;
+                for (const auto& p : uiFallback.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty() && lineY < 405.0f) {
+                        drawText(fSmall, p.text.substr(0u, 42u), 48.0f, lineY, false, 1.0f,
+                                 0.92f, 0.90f, 0.84f, 1.0f);
+                        lineY += 18.0f;
+                    }
+                }
+                drawBasicTextButton("BACK", 33.0f, 425.0f, false);
+                drawBasicTextButton("HUNT", 527.0f, 425.0f, true);
+                break;
+            }
+            case pp::ui::ScreenId::PostHuntSummary: {
+                // Authentic post-hunt summary framed with screens.scr:windialog / losedialog dialog_bg.
+                drawCommonChrome("main_menu:pp_screen_02");
+                drawText(fTitle, "Mission Over", 320.0f, 114.0f, true, 0.85f);
+                drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
+                float lineY = 240.0f - 52.0f;
+                int shown = 0;
+                for (const auto& p : uiFallback.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty() && shown < 5) {
+                        drawText(fDlg, p.text.substr(0u, 32u), 320.0f, lineY, true);
+                        lineY += 17.0f;
+                        ++shown;
+                    }
+                }
+                if (shown == 0) {
+                    drawText(fDlg, "Hunt Complete", 320.0f, 240.0f - 12.0f, true);
+                }
+                drawBasicTextButton("BACK", 33.0f, 425.0f, false);
+                drawBasicTextButton("OK", 527.0f, 425.0f, true);
                 break;
             }
             case pp::ui::ScreenId::Loading: {
