@@ -671,6 +671,11 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         disc.diameter = clampToFloat(discDia);
         disc.centerX = clampToFloat(static_cast<double>(margin) + discDia * 0.5);
         disc.centerY = clampToFloat(static_cast<double>(margin) + discDia * 0.5 + 22.0);
+        // Animate the circular TSU sweep beam deterministically from missionTimeSeconds
+        // (one full 360-degree clockwise sweep every 4 seconds).
+        if (std::isfinite(snapshot.missionTimeSeconds) && snapshot.missionTimeSeconds > 0.0f) {
+            disc.beamAngleDeg = normalizeAngleDeg(snapshot.missionTimeSeconds * 90.0f);
+        }
         auto discSprites = computeRadarDiscLayout(disc, snapshot.viewerYawDeg, layout.projectedBlips);
         for (auto& s : discSprites) {
             layout.sprites.push_back(std::move(s));

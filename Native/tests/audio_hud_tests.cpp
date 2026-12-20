@@ -14095,6 +14095,26 @@ void testAudioHudGameLoopHook() {
                         check(sawCompassRot && sawBeamRot,
                               "computeRadarDiscLayout rotates circular tsu_compass/tsu_beam via rotationRad without UV slicing");
 
+                        // Verify computeHudLayout animates radar_disc_beam from missionTimeSeconds.
+                        pp::hud::HudConfig beamCfg{};
+                        beamCfg.viewportWidth = 1024.0f;
+                        beamCfg.viewportHeight = 768.0f;
+                        beamCfg.showRadarDisc = true;
+                        pp::hud::HudSnapshot beamSnap0{};
+                        beamSnap0.missionTimeSeconds = 0.0f;
+                        pp::hud::HudSnapshot beamSnap1{};
+                        beamSnap1.missionTimeSeconds = 1.0f;
+                        float beamRot0 = -999.0f;
+                        float beamRot1 = -999.0f;
+                        for (const auto& sp : pp::hud::computeHudLayout(beamCfg, beamSnap0).sprites) {
+                            if (sp.id == "radar_disc_beam") beamRot0 = sp.rotationRad;
+                        }
+                        for (const auto& sp : pp::hud::computeHudLayout(beamCfg, beamSnap1).sprites) {
+                            if (sp.id == "radar_disc_beam") beamRot1 = sp.rotationRad;
+                        }
+                        check(std::fabs(beamRot0) < 1e-4f && std::fabs(beamRot1 - 1.5707963f) < 1e-3f,
+                              "computeHudLayout animates radar_disc_beam rotationRad from missionTimeSeconds");
+
                         if (cleanHook.overlay().hasTexture("tsu_beam")) {
                             auto renderBeam = [&](float angleDeg, std::vector<std::uint8_t>& outRgba) -> bool {
                                 pp::hud::HudFrameOutput bFrame{};
