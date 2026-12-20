@@ -39171,6 +39171,228 @@ void testAuthenticCursorFallbackOptionsAndDisplayChangeResize() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenuSameFrameKeyTapsRepeatGatingAndPlayingResizePauseCursor() {
+    using namespace pp;
+    using namespace pp::app;
+
+    auto packLp = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        const std::uint32_t lx = static_cast<std::uint16_t>(static_cast<std::int16_t>(x));
+        const std::uint32_t ly = static_cast<std::uint16_t>(static_cast<std::int16_t>(y));
+        return static_cast<std::intptr_t>(lx | (ly << 16));
+    };
+    auto noop = [](const GameLoopFrameContext&) {};
+    constexpr std::intptr_t kRepeatBit = static_cast<std::intptr_t>(1) << 30;
+
+    // Minimal 11x19 24-bit magenta-keyed c_menu.bmp for scale checks.
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_app_shell_menu_taps_test";
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(cursorDir, ec);
+    {
+        constexpr std::int32_t w = kAuthenticCursorWidth;
+        constexpr std::int32_t h = kAuthenticCursorHeight;
+        constexpr std::size_t rowBytes = static_cast<std::size_t>(w) * 3u;
+        constexpr std::size_t stride = (rowBytes + 3u) & ~static_cast<std::size_t>(3u);
+        constexpr std::size_t totalBytes = 54u + stride * static_cast<std::size_t>(h);
+        std::vector<std::uint8_t> bmp(totalBytes, 0u);
+        auto writeU16 = [&](std::size_t off, std::uint16_t v) {
+            bmp[off] = static_cast<std::uint8_t>(v & 0xFFu);
+            bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        };
+        auto writeU32 = [&](std::size_t off, std::uint32_t v) {
+            bmp[off] = static_cast<std::uint8_t>(v & 0xFFu);
+            bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+            bmp[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+            bmp[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+        };
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        writeU32(2, static_cast<std::uint32_t>(totalBytes));
+        writeU32(10, 54u);
+        writeU32(14, 40u);
+        writeU32(18, static_cast<std::uint32_t>(w));
+        writeU32(22, static_cast<std::uint32_t>(-h));
+        writeU16(26, 1u);
+        writeU16(28, 24u);
+        for (std::int32_t y = 0; y < h; ++y) {
+            for (std::int32_t x = 0; x < w; ++x) {
+                const std::size_t px = 54u + static_cast<std::size_t>(y) * stride +
+                                       static_cast<std::size_t>(x) * 3u;
+                if (x == 0 && y == 0) {
+                    bmp[px] = 0u; bmp[px + 1u] = 0u; bmp[px + 2u] = 0u;
+                } else {
+                    bmp[px] = 255u; bmp[px + 1u] = 0u; bmp[px + 2u] = 255u;
+                }
+            }
+        }
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+    }
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.applyFramePacing = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+
+    AppShellGameLoopHooks appShell(cfg);
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+#ifdef _WIN32
+    CHECK(appShell.loadAuthenticCursor(tempRoot));
+    CHECK(approxEq(appShell.authenticCursorScale(), 1.5f, 1e-4));
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    // Same-frame WM_KEYDOWN + WM_KEYUP taps in Menu phase must reach MenuInputSnapshot
+    // for all 6 menu navigation keys (Up/Down/Left/Right/Enter/Escape).
+    struct TapCase {
+        std::uint32_t vk;
+        bool MenuInputSnapshot::*field;
+    };
+    const TapCase cases[] = {
+        {0x26u /* VK_UP */, &MenuInputSnapshot::upPressed},
+        {0x28u /* VK_DOWN */, &MenuInputSnapshot::downPressed},
+        {0x25u /* VK_LEFT */, &MenuInputSnapshot::leftPressed},
+        {0x27u /* VK_RIGHT */, &MenuInputSnapshot::rightPressed},
+        {0x0Du /* VK_RETURN */, &MenuInputSnapshot::confirmPressed},
+        {0x1Bu /* VK_ESCAPE */, &MenuInputSnapshot::cancelPressed},
+    };
+    for (const TapCase& tc : cases) {
+        appShell.routeWindowMessage(win32_msg::kKeyDown, tc.vk, 0);
+        appShell.routeWindowMessage(win32_msg::kKeyUp, tc.vk, 0);
+        (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+        CHECK(appShell.lastMenuInput().focused);
+        CHECK(appShell.lastMenuInput().*(tc.field));
+        // Next idle frame must clear the edge cleanly.
+        (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+        CHECK(!(appShell.lastMenuInput().*(tc.field)));
+    }
+
+    // Holding Down and receiving OS auto-repeat WM_KEYDOWN must fire only once.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().downPressed);
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, kRepeatBit);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().downPressed);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().downPressed);
+
+    // Rapid release + re-press of Down in the same frame must re-fire downPressed.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().downPressed);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().downPressed);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+
+    // External ctx.focused = false must suppress menu edges and restore OS cursor.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, false, noop, noop);
+    CHECK(!appShell.lastMenuInput().focused);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+#ifdef _WIN32
+    CHECK(!appShell.handleSetCursor());
+#endif
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x0Du /* VK_RETURN */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().focused);
+#ifdef _WIN32
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    // Verify authentic screens.scr hit-testing for CreateHunter, ChooseMission, and
+    // ChooseEquipment secondary controls at both 1280x960 and 1280x720 (pillarboxed).
+    auto checkResHits = [&](std::int32_t w, std::int32_t h) {
+        appShell.routeWindowMessage(win32_window_msg::kSize,
+                                    win32_window_msg::kSizeRestored,
+                                    packLp(w, h));
+        const CanvasViewport640x480 vp = appShell.canvasViewport();
+        auto checkBtn = [&](AuthenticScreen screen, float vx, float vy, std::int32_t id, const char* name) {
+            const CanvasPoint c = vp.virtualToClient(vx, vy);
+            const ScreenButtonRect* hit = appShell.hitTestScreenPoint(
+                screen, static_cast<std::int32_t>(std::lround(c.x)),
+                static_cast<std::int32_t>(std::lround(c.y)));
+            CHECK(hit != nullptr);
+            if (hit != nullptr) {
+                CHECK(hit->id == id);
+                CHECK(hit->name == name);
+            }
+        };
+        checkBtn(AuthenticScreen::CreateHunter, 100.0f, 194.0f, 400, "hunter_0");
+        checkBtn(AuthenticScreen::CreateHunter, 500.0f, 406.0f, 450, "delete_hunter");
+        checkBtn(AuthenticScreen::CreateHunter, 566.0f, 435.0f, 185, "ok");
+        checkBtn(AuthenticScreen::ChooseMission, 120.0f, 164.0f, 200, "episode_1");
+        checkBtn(AuthenticScreen::ChooseMission, 100.0f, 224.0f, 101, "mission_1");
+        checkBtn(AuthenticScreen::ChooseMission, 566.0f, 435.0f, 150, "next");
+        checkBtn(AuthenticScreen::ChooseMission, 72.0f, 435.0f, 151, "back");
+        checkBtn(AuthenticScreen::ChooseEquipment, 70.0f, 164.0f, 350, "tab_weapons");
+        checkBtn(AuthenticScreen::ChooseEquipment, 150.0f, 164.0f, 351, "tab_equip");
+        checkBtn(AuthenticScreen::ChooseEquipment, 540.0f, 397.0f, 380, "buy");
+        checkBtn(AuthenticScreen::ChooseEquipment, 100.0f, 191.0f, 300, "item_0");
+        checkBtn(AuthenticScreen::ChooseEquipment, 566.0f, 435.0f, 175, "hunt");
+        checkBtn(AuthenticScreen::ChooseEquipment, 72.0f, 435.0f, 176, "back");
+    };
+    checkResHits(1280, 960);
+    checkResHits(1280, 720);
+
+    // Resizing while Playing (cursorHidden_ == true) must keep cursor hidden while
+    // updating authenticCursorScale() so Escape-to-Pause immediately shows 2.0x cursor.
+    stepper.setPhase(GameLoopPhase::Playing);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    appShell.routeWindowMessage(win32_window_msg::kSize,
+                                win32_window_msg::kSizeRestored,
+                                packLp(1280, 960));
+    CHECK(appShell.isCursorHidden());
+#ifdef _WIN32
+    CHECK(approxEq(appShell.authenticCursorScale(), 2.0f, 1e-4));
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    // Same-frame Escape tap opens Pause and reveals the 2.0x authentic cursor.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.paused());
+    CHECK(!appShell.isCursorHidden());
+#ifdef _WIN32
+    CHECK(approxEq(appShell.authenticCursorScale(), 2.0f, 1e-4));
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    // Shrinking below 640x480 clamps authentic cursor scale to 1.0x.
+    appShell.routeWindowMessage(win32_window_msg::kSize,
+                                win32_window_msg::kSizeRestored,
+                                packLp(320, 240));
+    CHECK(approxEq(appShell.canvasViewport().scale, 0.5f, 1e-4));
+#ifdef _WIN32
+    CHECK(approxEq(appShell.authenticCursorScale(), 1.0f, 1e-4));
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    stepper.shutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -39514,6 +39736,7 @@ int main(int argc, char** argv) {
             testMenuFlow1920x1080QuickQuitAndHeldHuntLmbSuppression();
             testMenuCursorLiveResizeAndExternalPauseLmbSuppression();
             testAuthenticCursorFallbackOptionsAndDisplayChangeResize();
+            testMenuSameFrameKeyTapsRepeatGatingAndPlayingResizePauseCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

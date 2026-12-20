@@ -418,7 +418,13 @@ public:
             savedWindowedHeight_ = display_.height;
         }
         windowPump_.resetCursorAnchor();
-        updateCursorClip(false, false);
+        const bool keepHidden =
+            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
+        if (keepHidden) {
+            releaseCursorClipOnly();
+        } else {
+            updateCursorClip(false, false);
+        }
         refreshAuthenticCursorScale();
     }
 
@@ -770,6 +776,13 @@ private:
         dst.padMask |= pad.padMask;
     }
 #endif
+
+    void releaseCursorClipOnly() noexcept {
+        cursorClipped_ = false;
+#ifdef _WIN32
+        ClipCursor(nullptr);
+#endif
+    }
 
     void updateCursorClip(bool activeGameplay, bool focused) noexcept {
         const bool wantHide = activeGameplay && focused && !minimized_;
