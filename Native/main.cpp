@@ -713,6 +713,7 @@ struct LiveGameApp {
     fs::path uprezEmbeddedDir;
     pp::authentic::UprezEmbeddedIndex uprezEmbeddedIndex{};
     std::vector<std::string> boundUprezPaths;
+    std::unordered_map<std::string, std::pair<std::uint32_t, std::uint32_t>> boundUprezDims;
 
     fs::path homePath;
     std::string activeZoneName;
@@ -1660,10 +1661,30 @@ struct LiveGameApp {
                     if (pp::authentic::loadFullResImageSrv(
                             device.get(), uprezHit, outSrv, true, false, nullptr,
                             getSharedWicFactory())) {
+                        std::uint32_t w = 0u;
+                        std::uint32_t h = 0u;
+                        if (outSrv) {
+                            pp::d3d11::ComRef<ID3D11Resource> res;
+                            outSrv->GetResource(res.put());
+                            if (res) {
+                                pp::d3d11::ComRef<ID3D11Texture2D> tex;
+                                if (SUCCEEDED(res->QueryInterface(
+                                        __uuidof(ID3D11Texture2D),
+                                        reinterpret_cast<void**>(tex.put()))) && tex) {
+                                    D3D11_TEXTURE2D_DESC td{};
+                                    tex->GetDesc(&td);
+                                    w = td.Width;
+                                    h = td.Height;
+                                }
+                            }
+                        }
                         const std::string boundStr = uprezHit.string();
                         if (std::find(boundUprezPaths.begin(), boundUprezPaths.end(), boundStr) ==
                             boundUprezPaths.end()) {
                             boundUprezPaths.push_back(boundStr);
+                        }
+                        if (w > 0u && h > 0u) {
+                            boundUprezDims[boundStr] = {w, h};
                         }
                         return true;
                     }
@@ -1882,25 +1903,7 @@ struct LiveGameApp {
 
         const bool initOk = stepper.initialize(config, &fieldRuntime, &walkRuntime, boundaryFog ? &*boundaryFog : nullptr, initCtx);
         {
-            std::string line = "[uprez] uprezEmbedded=" +
-                std::to_string(uprezEmbeddedIndex.byRelStem.size()) +
-                " root=" + (uprezEmbeddedDir.empty() ? std::string("none") : uprezEmbeddedDir.string()) +
-                " bound=" + std::to_string(boundUprezPaths.size()) +
-                " paths=";
-            for (std::size_t i = 0u; i < boundUprezPaths.size(); ++i) {
-                if (i > 0u) line.push_back(';');
-                line += boundUprezPaths[i];
-            }
-            line.push_back('\n');
-            std::cerr << line;
-            std::error_code logEc;
-            const fs::path logDir = std::filesystem::temp_directory_path(logEc);
-            if (!logEc && !logDir.empty()) {
-                std::ofstream out(logDir / "pp_native_uprez_bindings.log", std::ios::binary | std::ios::trunc);
-                if (out) {
-                    out << line;
-                }
-            }
+            appendUprezBindingLog("startup", true);
             const auto& activeCat = menusSavesHook.catalog();
             std::cerr << "[catalog] hasReal=" << (hasRealCatalog ? 1 : 0)
                       << " contracts=" << activeCat.contracts.size()
@@ -1908,6 +1911,41 @@ struct LiveGameApp {
                       << " equipment=" << activeCat.equipment.size() << "\n";
         }
         return initOk;
+    }
+
+    void appendUprezBindingLog(const char* stage, bool truncate) const {
+        std::string line = "[uprez] stage=" + std::string(stage ? stage : "unknown") +
+            " uprezEmbedded=" + std::to_string(uprezEmbeddedIndex.byRelStem.size()) +
+            " root=" + (uprezEmbeddedDir.empty() ? std::string("none") : uprezEmbeddedDir.string()) +
+            " bound=" + std::to_string(boundUprezPaths.size()) +
+            " weaponTextures=" + std::to_string(loadedWeaponTextures) +
+            " modelTextures=" + std::to_string(loadedModelTextures) +
+            " skyFaces=" + std::to_string(loadedSkyboxFaces) +
+            " terrainSrvs=" + std::to_string(terrainTextureSrvs.size()) +
+            " hudTextures=" + std::to_string(audioHudHook.loadedHudTextures()) +
+            " menuReady=" + std::to_string(menusSavesHook.isAuthenticUiReady() ? 1 : 0) +
+            " paths=";
+        for (std::size_t i = 0u; i < boundUprezPaths.size(); ++i) {
+            if (i > 0u) line.push_back(';');
+            line += boundUprezPaths[i];
+            const auto dit = boundUprezDims.find(boundUprezPaths[i]);
+            if (dit != boundUprezDims.end()) {
+                line += "(" + std::to_string(dit->second.first) + "x" +
+                        std::to_string(dit->second.second) + ")";
+            }
+        }
+        line.push_back('\n');
+        std::cerr << line;
+        std::error_code logEc;
+        const fs::path logDir = std::filesystem::temp_directory_path(logEc);
+        if (!logEc && !logDir.empty()) {
+            const std::ios::openmode mode =
+                std::ios::binary | (truncate ? std::ios::trunc : std::ios::app);
+            std::ofstream out(logDir / "pp_native_uprez_bindings.log", mode);
+            if (out) {
+                out << line;
+            }
+        }
     }
 
     void handleResize(UINT width, UINT height) {
@@ -2345,6 +2383,7 @@ struct LiveGameApp {
             }
             uploadWeaponViewmodelTextures();
         }
+        appendUprezBindingLog("hunt_enter", false);
     }
 
     void shutdown() {
@@ -2467,6 +2506,319 @@ static void processPadMenuOrPause(LiveGameApp& app, const pp::input::Pad& pad) {
     }
 }
 
+static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
+    const float vw = static_cast<float>(app.stepper.width());
+    const float vh = static_cast<float>(app.stepper.height());
+    app.menusSavesHook.setMenuMousePos(mx, my);
+    if (auto* menu = app.menusSavesHook.menu()) {
+        std::string hitId;
+        int hitIdx = -1;
+        if (app.menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx)) {
+            pp::ui::LiveMenuStepResult res{};
+            if (hitId == "hunt") {
+                (void)menu->openContractSelect();
+            } else if (hitId == "newhunter") {
+                (void)menu->openProfileSelect();
+            } else if (hitId == "trophy_room") {
+                (void)menu->openTrophyRoom();
+            } else if (hitId == "options") {
+                (void)menu->openSettings();
+            } else if (hitId == "quit") {
+                app.menusSavesHook.setQuickExitDialogOpen(true);
+            } else if (hitId == "confirm_exit_yes") {
+                res.exitedApp = true;
+            } else if (hitId == "confirm_exit_no") {
+                app.menusSavesHook.setQuickExitDialogOpen(false);
+            } else if (hitId == "back") {
+                pp::ui::LiveMenuInputEvent cancel{};
+                cancel.cancel = true;
+                res = menu->handleInput(cancel, vw, vh);
+            } else if (hitId == "next" && menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
+                if (menu->openHuntBriefing()) {
+                    res.handled = true;
+                    res.stateChanged = true;
+                    res.activatedId = "next";
+                }
+            } else if (hitId == "hunt_now" &&
+                       (menu->currentScreen() == pp::ui::ScreenId::HuntBriefing ||
+                        menu->currentScreen() == pp::ui::ScreenId::LoadoutStore)) {
+                res.launchedHunt = menu->beginHuntLoad();
+                res.handled = res.launchedHunt;
+                res.stateChanged = res.launchedHunt;
+                res.activatedId = "hunt_now";
+            } else if (hitId == "ok" && menu->currentScreen() == pp::ui::ScreenId::ProfileSelect) {
+                if (menu->flow().activeProfile().has_value()) {
+                    const bool opened = menu->openContractSelect();
+                    res.handled = opened;
+                    res.stateChanged = opened;
+                    res.activatedId = "ok";
+                }
+            } else if (hitId == "ok" && menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary) {
+                res.returnedToMenu = menu->returnToMainMenu();
+                res.handled = res.returnedToMenu;
+                res.stateChanged = res.returnedToMenu;
+                res.activatedId = "ok";
+            } else if (hitId == "apply" && menu->isSettingsOpen()) {
+                res.settingsApplied = menu->closeSettings(true);
+                res.handled = res.settingsApplied;
+                res.stateChanged = res.settingsApplied;
+                res.activatedId = "apply_settings";
+            } else if (hitId == "next" || hitId == "ok" || hitId == "hunt_now" || hitId == "apply") {
+                pp::ui::LiveMenuInputEvent confirm{};
+                confirm.confirm = true;
+                res = menu->handleInput(confirm, vw, vh);
+            } else if (hitId == "resume") {
+                (void)menu->resumeHunt();
+                res.launchedHunt = true;
+                res.activatedId = "resume";
+            } else if (hitId == "exit_hunt") {
+                (void)menu->returnToMainMenu();
+                res.returnedToMenu = true;
+            } else if (hitId == "pause_options") {
+                (void)menu->openSettings();
+            } else if (hitId == "settings_row" && hitIdx >= 0) {
+                const int cur = menu->focusedIndex();
+                const int delta = hitIdx - cur;
+                const int steps = std::min(12, delta < 0 ? -delta : delta);
+                for (int s = 0; s < steps; ++s) {
+                    pp::ui::LiveMenuInputEvent stepEv{};
+                    if (delta > 0) stepEv.moveDown = true;
+                    else stepEv.moveUp = true;
+                    (void)menu->handleInput(stepEv, vw, vh);
+                }
+                pp::ui::LiveMenuInputEvent confirm{};
+                confirm.confirm = true;
+                res = menu->handleInput(confirm, vw, vh);
+            } else if (hitId == "episode" && hitIdx >= 0 && hitIdx < 4) {
+                const int targetEp = hitIdx + 1;
+                const auto& cat = app.menusSavesHook.catalog();
+                for (const auto& ce : cat.contracts) {
+                    if (ce.requiredBaseEpisode == targetEp && !ce.objectName.empty()) {
+                        (void)menu->selectContract(ce.objectName);
+                        break;
+                    }
+                }
+            } else if (hitId == "loadout") {
+                (void)menu->openLoadoutStore();
+            } else if (hitId == "mission_row" && hitIdx >= 0) {
+                const auto dl = menu->buildDrawList(vw, vh);
+                std::string targetContractId;
+                int visibleIdx = 0;
+                for (const auto& p : dl.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && !p.text.empty() &&
+                        !pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
+                        if (visibleIdx == hitIdx) {
+                            targetContractId = p.itemId;
+                            break;
+                        }
+                        ++visibleIdx;
+                    }
+                }
+                if (!targetContractId.empty()) {
+                    (void)menu->selectContract(targetContractId);
+                }
+            } else if (hitId == "tab_weapons") {
+                app.menusSavesHook.setLoadoutTab(0);
+            } else if (hitId == "tab_equip") {
+                app.menusSavesHook.setLoadoutTab(1);
+            } else if (hitId == "equip_row" && hitIdx >= 0) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+                const int tab = app.menusSavesHook.loadoutTab();
+                const auto dl = menu->buildDrawList(vw, vh);
+                const auto& cat = app.menusSavesHook.catalog();
+                int targetNavIdx = -1;
+                int visibleIdx = 0;
+                for (const auto& p : dl.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && !p.text.empty()) {
+                        if (pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
+                                &cat, p.itemId, tab)) {
+                            if (visibleIdx == hitIdx) {
+                                targetNavIdx = p.itemIndex;
+                                break;
+                            }
+                            ++visibleIdx;
+                        }
+                    }
+                }
+                if (targetNavIdx >= 0) {
+                    const int cur = menu->focusedIndex();
+                    const int delta = targetNavIdx - cur;
+                    const int steps = std::min(32, delta < 0 ? -delta : delta);
+                    for (int s = 0; s < steps; ++s) {
+                        pp::ui::LiveMenuInputEvent stepEv{};
+                        if (delta > 0) stepEv.moveDown = true;
+                        else stepEv.moveUp = true;
+                        (void)menu->handleInput(stepEv, vw, vh);
+                    }
+                    pp::ui::LiveMenuInputEvent confirm{};
+                    confirm.confirm = true;
+                    res = menu->handleInput(confirm, vw, vh);
+                }
+#endif
+            } else if (hitId == "delete_hunter") {
+                if (menu->flow().activeProfile().has_value()) {
+                    app.menusSavesHook.setConfirmDeleteHunterOpen(true);
+                }
+            } else if (hitId == "confirm_delete_yes") {
+                (void)app.menusSavesHook.confirmDeleteActiveHunter();
+            } else if (hitId == "confirm_delete_no") {
+                app.menusSavesHook.setConfirmDeleteHunterOpen(false);
+            } else if (hitIdx >= 0) {
+                const int cur = menu->focusedIndex();
+                const int delta = hitIdx - cur;
+                const int steps = std::min(12, delta < 0 ? -delta : delta);
+                for (int s = 0; s < steps; ++s) {
+                    pp::ui::LiveMenuInputEvent stepEv{};
+                    if (delta > 0) stepEv.moveDown = true;
+                    else stepEv.moveUp = true;
+                    (void)menu->handleInput(stepEv, vw, vh);
+                }
+                pp::ui::LiveMenuInputEvent confirm{};
+                confirm.confirm = true;
+                res = menu->handleInput(confirm, vw, vh);
+            }
+            applyMenuStepResult(app, *menu, res);
+            return true;
+        }
+        pp::ui::LiveMenuInputEvent mev{};
+        mev.hasMousePos = true;
+        mev.mouseClick = true;
+        mev.mouseX = mx;
+        mev.mouseY = my;
+        const auto res = menu->handleInput(mev, vw, vh);
+        applyMenuStepResult(app, *menu, res);
+        return true;
+    }
+    return false;
+}
+
+static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
+    if (app.menusSavesHook.isConfirmDeleteHunterOpen()) {
+        if (wParam == VK_ESCAPE) {
+            app.menusSavesHook.setConfirmDeleteHunterOpen(false);
+        } else if (wParam == VK_LEFT || wParam == 'A') {
+            app.menusSavesHook.setModalFocusYes(true);
+        } else if (wParam == VK_RIGHT || wParam == 'D') {
+            app.menusSavesHook.setModalFocusYes(false);
+        } else if (wParam == VK_TAB || wParam == VK_UP || wParam == VK_DOWN ||
+                   wParam == 'W' || wParam == 'S') {
+            app.menusSavesHook.setModalFocusYes(!app.menusSavesHook.modalFocusYes());
+        } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
+            if (app.menusSavesHook.modalFocusYes()) {
+                (void)app.menusSavesHook.confirmDeleteActiveHunter();
+            } else {
+                app.menusSavesHook.setConfirmDeleteHunterOpen(false);
+            }
+        }
+        return true;
+    }
+    if (app.menusSavesHook.isQuickExitDialogOpen()) {
+        if (wParam == VK_ESCAPE) {
+            app.menusSavesHook.setQuickExitDialogOpen(false);
+        } else if (wParam == VK_LEFT || wParam == 'A') {
+            app.menusSavesHook.setModalFocusYes(true);
+        } else if (wParam == VK_RIGHT || wParam == 'D') {
+            app.menusSavesHook.setModalFocusYes(false);
+        } else if (wParam == VK_TAB || wParam == VK_UP || wParam == VK_DOWN ||
+                   wParam == 'W' || wParam == 'S') {
+            app.menusSavesHook.setModalFocusYes(!app.menusSavesHook.modalFocusYes());
+        } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
+            if (app.menusSavesHook.modalFocusYes()) {
+                if (auto* menu = app.menusSavesHook.menu()) {
+                    pp::ui::LiveMenuStepResult res{};
+                    res.exitedApp = true;
+                    applyMenuStepResult(app, *menu, res);
+                }
+            } else {
+                app.menusSavesHook.setQuickExitDialogOpen(false);
+            }
+        }
+        return true;
+    }
+    if (auto* menu = app.menusSavesHook.menu()) {
+        pp::ui::LiveMenuInputEvent mev{};
+        if (wParam == VK_UP || wParam == 'W') mev.moveUp = true;
+        else if (wParam == VK_DOWN || wParam == 'S' || wParam == VK_TAB) mev.moveDown = true;
+        else if (wParam == VK_LEFT || wParam == 'A') mev.moveLeft = true;
+        else if (wParam == VK_RIGHT || wParam == 'D') mev.moveRight = true;
+        else if (wParam == VK_RETURN || wParam == VK_SPACE) mev.confirm = true;
+        else if (wParam == VK_ESCAPE) mev.cancel = true;
+        if (mev.moveUp || mev.moveDown || mev.moveLeft || mev.moveRight ||
+            mev.confirm || mev.cancel) {
+            const float vw = static_cast<float>(app.stepper.width());
+            const float vh = static_cast<float>(app.stepper.height());
+            if (mev.confirm && menu->currentScreen() == pp::ui::ScreenId::ProfileSelect) {
+                const auto dl = menu->buildDrawList(vw, vh);
+                std::string focusedId;
+                bool focusedIsAction = false;
+                for (const auto& p : dl.primitives) {
+                    if (p.focused && p.itemIndex >= 0 && !p.itemId.empty()) {
+                        focusedId = p.itemId;
+                        focusedIsAction =
+                            pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId) ||
+                            p.itemId == "create" || p.itemId == "delete_hunter" ||
+                            p.itemId == "confirm_delete" || p.itemId == "cancel_delete";
+                        break;
+                    }
+                }
+                if (focusedIsAction && focusedId != "ok") {
+                    const auto res = menu->handleInput(mev, vw, vh);
+                    applyMenuStepResult(app, *menu, res);
+                    return true;
+                }
+                if (!focusedIsAction && !focusedId.empty()) {
+                    (void)menu->selectProfile(focusedId);
+                }
+                pp::ui::LiveMenuStepResult res{};
+                if (menu->flow().activeProfile().has_value()) {
+                    const bool opened = menu->openContractSelect();
+                    res.handled = opened;
+                    res.stateChanged = opened;
+                    res.activatedId = "ok";
+                }
+                applyMenuStepResult(app, *menu, res);
+                return true;
+            }
+            if (mev.confirm && menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
+                const auto dl = menu->buildDrawList(vw, vh);
+                std::string focusedBtn;
+                for (const auto& p : dl.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.focused && p.itemIndex >= 0 &&
+                        pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
+                        focusedBtn = p.itemId;
+                        break;
+                    }
+                }
+                pp::ui::LiveMenuStepResult res{};
+                if (focusedBtn == "loadout") {
+                    (void)menu->openLoadoutStore();
+                    res.handled = true;
+                    res.stateChanged = true;
+                    res.activatedId = "loadout";
+                } else if (focusedBtn == "back" || focusedBtn == "contracts") {
+                    pp::ui::LiveMenuInputEvent cancel{};
+                    cancel.cancel = true;
+                    res = menu->handleInput(cancel, vw, vh);
+                } else {
+                    res.launchedHunt = menu->beginHuntLoad();
+                    res.handled = res.launchedHunt;
+                    res.stateChanged = res.launchedHunt;
+                    res.activatedId = "hunt_now";
+                }
+                applyMenuStepResult(app, *menu, res);
+                return true;
+            }
+            const auto res = menu->handleInput(mev, vw, vh);
+            applyMenuStepResult(app, *menu, res);
+            return true;
+        }
+    }
+    return false;
+}
+
 LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* app = reinterpret_cast<LiveGameApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
@@ -2533,189 +2885,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
                 const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
                 const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
-                const float vw = static_cast<float>(app->stepper.width());
-                const float vh = static_cast<float>(app->stepper.height());
-                app->menusSavesHook.setMenuMousePos(mx, my);
-                if (auto* menu = app->menusSavesHook.menu()) {
-                    std::string hitId;
-                    int hitIdx = -1;
-                    if (app->menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx)) {
-                        pp::ui::LiveMenuStepResult res{};
-                        if (hitId == "hunt") {
-                            (void)menu->openContractSelect();
-                        } else if (hitId == "newhunter") {
-                            (void)menu->openProfileSelect();
-                        } else if (hitId == "trophy_room") {
-                            (void)menu->openTrophyRoom();
-                        } else if (hitId == "options") {
-                            (void)menu->openSettings();
-                        } else if (hitId == "quit") {
-                            app->menusSavesHook.setQuickExitDialogOpen(true);
-                        } else if (hitId == "confirm_exit_yes") {
-                            res.exitedApp = true;
-                        } else if (hitId == "confirm_exit_no") {
-                            app->menusSavesHook.setQuickExitDialogOpen(false);
-                        } else if (hitId == "back") {
-                            pp::ui::LiveMenuInputEvent cancel{};
-                            cancel.cancel = true;
-                            res = menu->handleInput(cancel, vw, vh);
-                        } else if (hitId == "next" && menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
-                            if (menu->openHuntBriefing()) {
-                                res.handled = true;
-                                res.stateChanged = true;
-                                res.activatedId = "next";
-                            }
-                        } else if (hitId == "hunt_now" &&
-                                   (menu->currentScreen() == pp::ui::ScreenId::HuntBriefing ||
-                                    menu->currentScreen() == pp::ui::ScreenId::LoadoutStore)) {
-                            res.launchedHunt = menu->beginHuntLoad();
-                            res.handled = res.launchedHunt;
-                            res.stateChanged = res.launchedHunt;
-                            res.activatedId = "hunt_now";
-                        } else if (hitId == "ok" && menu->currentScreen() == pp::ui::ScreenId::ProfileSelect) {
-                            if (menu->flow().activeProfile().has_value()) {
-                                res.returnedToMenu = menu->returnToMainMenu();
-                                res.handled = res.returnedToMenu;
-                                res.stateChanged = res.returnedToMenu;
-                                res.activatedId = "ok";
-                            }
-                        } else if (hitId == "ok" && menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary) {
-                            res.returnedToMenu = menu->returnToMainMenu();
-                            res.handled = res.returnedToMenu;
-                            res.stateChanged = res.returnedToMenu;
-                            res.activatedId = "ok";
-                        } else if (hitId == "apply" && menu->isSettingsOpen()) {
-                            res.settingsApplied = menu->closeSettings(true);
-                            res.handled = res.settingsApplied;
-                            res.stateChanged = res.settingsApplied;
-                            res.activatedId = "apply_settings";
-                        } else if (hitId == "next" || hitId == "ok" || hitId == "hunt_now" || hitId == "apply") {
-                            pp::ui::LiveMenuInputEvent confirm{};
-                            confirm.confirm = true;
-                            res = menu->handleInput(confirm, vw, vh);
-                        } else if (hitId == "resume") {
-                            (void)menu->resumeHunt();
-                            res.launchedHunt = true;
-                            res.activatedId = "resume";
-                        } else if (hitId == "exit_hunt") {
-                            (void)menu->returnToMainMenu();
-                            res.returnedToMenu = true;
-                        } else if (hitId == "pause_options") {
-                            (void)menu->openSettings();
-                        } else if (hitId == "settings_row" && hitIdx >= 0) {
-                            const int cur = menu->focusedIndex();
-                            const int delta = hitIdx - cur;
-                            const int steps = std::min(12, delta < 0 ? -delta : delta);
-                            for (int s = 0; s < steps; ++s) {
-                                pp::ui::LiveMenuInputEvent stepEv{};
-                                if (delta > 0) stepEv.moveDown = true;
-                                else stepEv.moveUp = true;
-                                (void)menu->handleInput(stepEv, vw, vh);
-                            }
-                            pp::ui::LiveMenuInputEvent confirm{};
-                            confirm.confirm = true;
-                            res = menu->handleInput(confirm, vw, vh);
-                        } else if (hitId == "episode" && hitIdx >= 0 && hitIdx < 4) {
-                            const int targetEp = hitIdx + 1;
-                            const auto& cat = app->menusSavesHook.catalog();
-                            for (const auto& ce : cat.contracts) {
-                                if (ce.requiredBaseEpisode == targetEp && !ce.objectName.empty()) {
-                                    (void)menu->selectContract(ce.objectName);
-                                    break;
-                                }
-                            }
-                        } else if (hitId == "loadout") {
-                            (void)menu->openLoadoutStore();
-                        } else if (hitId == "mission_row" && hitIdx >= 0) {
-                            const auto dl = menu->buildDrawList(vw, vh);
-                            std::string targetContractId;
-                            int visibleIdx = 0;
-                            for (const auto& p : dl.primitives) {
-                                if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                                    p.itemIndex >= 0 && !p.text.empty() &&
-                                    !pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
-                                    if (visibleIdx == hitIdx) {
-                                        targetContractId = p.itemId;
-                                        break;
-                                    }
-                                    ++visibleIdx;
-                                }
-                            }
-                            if (!targetContractId.empty()) {
-                                (void)menu->selectContract(targetContractId);
-                            }
-                        } else if (hitId == "tab_weapons") {
-                            app->menusSavesHook.setLoadoutTab(0);
-                        } else if (hitId == "tab_equip") {
-                            app->menusSavesHook.setLoadoutTab(1);
-                        } else if (hitId == "equip_row" && hitIdx >= 0) {
-#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
-                            const int tab = app->menusSavesHook.loadoutTab();
-                            const auto dl = menu->buildDrawList(vw, vh);
-                            const auto& cat = app->menusSavesHook.catalog();
-                            int targetNavIdx = -1;
-                            int visibleIdx = 0;
-                            for (const auto& p : dl.primitives) {
-                                if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                                    p.itemIndex >= 0 && !p.text.empty()) {
-                                    if (pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
-                                            &cat, p.itemId, tab)) {
-                                        if (visibleIdx == hitIdx) {
-                                            targetNavIdx = p.itemIndex;
-                                            break;
-                                        }
-                                        ++visibleIdx;
-                                    }
-                                }
-                            }
-                            if (targetNavIdx >= 0) {
-                                const int cur = menu->focusedIndex();
-                                const int delta = targetNavIdx - cur;
-                                const int steps = std::min(32, delta < 0 ? -delta : delta);
-                                for (int s = 0; s < steps; ++s) {
-                                    pp::ui::LiveMenuInputEvent stepEv{};
-                                    if (delta > 0) stepEv.moveDown = true;
-                                    else stepEv.moveUp = true;
-                                    (void)menu->handleInput(stepEv, vw, vh);
-                                }
-                                pp::ui::LiveMenuInputEvent confirm{};
-                                confirm.confirm = true;
-                                res = menu->handleInput(confirm, vw, vh);
-                            }
-#endif
-                        } else if (hitId == "delete_hunter") {
-                            if (menu->flow().activeProfile().has_value()) {
-                                app->menusSavesHook.setConfirmDeleteHunterOpen(true);
-                            }
-                        } else if (hitId == "confirm_delete_yes") {
-                            (void)app->menusSavesHook.confirmDeleteActiveHunter();
-                        } else if (hitId == "confirm_delete_no") {
-                            app->menusSavesHook.setConfirmDeleteHunterOpen(false);
-                        } else if (hitIdx >= 0) {
-                            const int cur = menu->focusedIndex();
-                            const int delta = hitIdx - cur;
-                            const int steps = std::min(12, delta < 0 ? -delta : delta);
-                            for (int s = 0; s < steps; ++s) {
-                                pp::ui::LiveMenuInputEvent stepEv{};
-                                if (delta > 0) stepEv.moveDown = true;
-                                else stepEv.moveUp = true;
-                                (void)menu->handleInput(stepEv, vw, vh);
-                            }
-                            pp::ui::LiveMenuInputEvent confirm{};
-                            confirm.confirm = true;
-                            res = menu->handleInput(confirm, vw, vh);
-                        }
-                        applyMenuStepResult(*app, *menu, res);
-                        return 0;
-                    }
-                    pp::ui::LiveMenuInputEvent mev{};
-                    mev.hasMousePos = true;
-                    mev.mouseClick = true;
-                    mev.mouseX = mx;
-                    mev.mouseY = my;
-                    const auto res = menu->handleInput(mev, vw, vh);
-                    applyMenuStepResult(*app, *menu, res);
-                }
+                (void)dispatchMenuClick(*app, mx, my);
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -2765,94 +2935,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     return 0;
                 }
                 if (isDown && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
-                    if (app->menusSavesHook.isConfirmDeleteHunterOpen()) {
-                        if (wParam == VK_ESCAPE) {
-                            app->menusSavesHook.setConfirmDeleteHunterOpen(false);
-                        } else if (wParam == VK_LEFT || wParam == 'A') {
-                            app->menusSavesHook.setModalFocusYes(true);
-                        } else if (wParam == VK_RIGHT || wParam == 'D') {
-                            app->menusSavesHook.setModalFocusYes(false);
-                        } else if (wParam == VK_TAB || wParam == VK_UP || wParam == VK_DOWN ||
-                                   wParam == 'W' || wParam == 'S') {
-                            app->menusSavesHook.setModalFocusYes(!app->menusSavesHook.modalFocusYes());
-                        } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
-                            if (app->menusSavesHook.modalFocusYes()) {
-                                (void)app->menusSavesHook.confirmDeleteActiveHunter();
-                            } else {
-                                app->menusSavesHook.setConfirmDeleteHunterOpen(false);
-                            }
-                        }
+                    if (dispatchMenuKeyDown(*app, wParam)) {
                         return 0;
-                    }
-                    if (app->menusSavesHook.isQuickExitDialogOpen()) {
-                        if (wParam == VK_ESCAPE) {
-                            app->menusSavesHook.setQuickExitDialogOpen(false);
-                        } else if (wParam == VK_LEFT || wParam == 'A') {
-                            app->menusSavesHook.setModalFocusYes(true);
-                        } else if (wParam == VK_RIGHT || wParam == 'D') {
-                            app->menusSavesHook.setModalFocusYes(false);
-                        } else if (wParam == VK_TAB || wParam == VK_UP || wParam == VK_DOWN ||
-                                   wParam == 'W' || wParam == 'S') {
-                            app->menusSavesHook.setModalFocusYes(!app->menusSavesHook.modalFocusYes());
-                        } else if (wParam == VK_RETURN || wParam == VK_SPACE) {
-                            if (app->menusSavesHook.modalFocusYes()) {
-                                if (auto* menu = app->menusSavesHook.menu()) {
-                                    pp::ui::LiveMenuStepResult res{};
-                                    res.exitedApp = true;
-                                    applyMenuStepResult(*app, *menu, res);
-                                }
-                            } else {
-                                app->menusSavesHook.setQuickExitDialogOpen(false);
-                            }
-                        }
-                        return 0;
-                    }
-                    if (auto* menu = app->menusSavesHook.menu()) {
-                        pp::ui::LiveMenuInputEvent mev{};
-                        if (wParam == VK_UP || wParam == 'W') mev.moveUp = true;
-                        else if (wParam == VK_DOWN || wParam == 'S' || wParam == VK_TAB) mev.moveDown = true;
-                        else if (wParam == VK_LEFT || wParam == 'A') mev.moveLeft = true;
-                        else if (wParam == VK_RIGHT || wParam == 'D') mev.moveRight = true;
-                        else if (wParam == VK_RETURN || wParam == VK_SPACE) mev.confirm = true;
-                        else if (wParam == VK_ESCAPE) mev.cancel = true;
-                        if (mev.moveUp || mev.moveDown || mev.moveLeft || mev.moveRight ||
-                            mev.confirm || mev.cancel) {
-                            const float vw = static_cast<float>(app->stepper.width());
-                            const float vh = static_cast<float>(app->stepper.height());
-                            if (mev.confirm && menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
-                                const auto dl = menu->buildDrawList(vw, vh);
-                                std::string focusedBtn;
-                                for (const auto& p : dl.primitives) {
-                                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                                        p.focused && p.itemIndex >= 0 &&
-                                        pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
-                                        focusedBtn = p.itemId;
-                                        break;
-                                    }
-                                }
-                                pp::ui::LiveMenuStepResult res{};
-                                if (focusedBtn == "loadout") {
-                                    (void)menu->openLoadoutStore();
-                                    res.handled = true;
-                                    res.stateChanged = true;
-                                    res.activatedId = "loadout";
-                                } else if (focusedBtn == "back" || focusedBtn == "contracts") {
-                                    pp::ui::LiveMenuInputEvent cancel{};
-                                    cancel.cancel = true;
-                                    res = menu->handleInput(cancel, vw, vh);
-                                } else {
-                                    res.launchedHunt = menu->beginHuntLoad();
-                                    res.handled = res.launchedHunt;
-                                    res.stateChanged = res.launchedHunt;
-                                    res.activatedId = "hunt_now";
-                                }
-                                applyMenuStepResult(*app, *menu, res);
-                                return 0;
-                            }
-                            const auto res = menu->handleInput(mev, vw, vh);
-                            applyMenuStepResult(*app, *menu, res);
-                            return 0;
-                        }
                     }
                 }
                 const bool isExtended = (lParam & (1LL << 24)) != 0;
@@ -3174,10 +3258,40 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "screens.scr Dinopedia dino_row hit-test mismatch");
             }
 
-            // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt
-            require(menu->openProfileSelect(), "openProfileSelect failed");
-            require(menu->createAndSelectProfile("SmokeHunter"), "createAndSelectProfile failed");
-            require(menu->openContractSelect(), "openContractSelect failed");
+            // Walk the real menu path with simulated clicks and keys (never calling openContractSelect() directly).
+            {
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                auto clickVirt = [&](float vx, float vy) {
+                    (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
+                };
+
+                // MainMenu -> click New Hunter -> ProfileSelect
+                require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                        "smoke test must start on MainMenu");
+                clickVirt(300.0f, 250.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::ProfileSelect,
+                        "MainMenu New Hunter click did not open ProfileSelect");
+                require(menu->createAndSelectProfile("SmokeHunter"), "createAndSelectProfile failed");
+
+                // Regression test (Merge 10 f3785d43): clicking OK on ProfileSelect MUST open ContractSelect,
+                // NOT return to MainMenu.
+                clickVirt(560.0f, 435.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                        "ProfileSelect OK click did not open ContractSelect");
+
+                // Verify Enter on ProfileSelect also confirms the selected hunter and opens ContractSelect.
+                clickVirt(60.0f, 435.0f); // BACK -> MainMenu
+                require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                        "ContractSelect BACK click did not return to MainMenu");
+                clickVirt(300.0f, 250.0f); // New Hunter -> ProfileSelect
+                require(menu->currentScreen() == pp::ui::ScreenId::ProfileSelect,
+                        "MainMenu New Hunter click (2nd) did not open ProfileSelect");
+                require(dispatchMenuKeyDown(app, VK_RETURN),
+                        "ProfileSelect Enter key was not handled");
+                require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                        "ProfileSelect Enter did not open ContractSelect");
+            }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
                     "authentic UI rejected quads on Mission Select");
@@ -3196,8 +3310,22 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     "LoadoutStore catalog missing weapons");
             require(!app.menusSavesHook.catalog().equipment.empty(),
                     "LoadoutStore catalog missing equipment");
-            require(menu->openLoadoutStore(), "openLoadoutStore failed");
-            app.menusSavesHook.setLoadoutTab(0);
+            {
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                auto clickVirt = [&](float vx, float vy) {
+                    (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
+                };
+                // ContractSelect NEXT click -> HuntBriefing
+                clickVirt(560.0f, 435.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::HuntBriefing,
+                        "ContractSelect NEXT click did not open HuntBriefing");
+                // HuntBriefing Change Loadout click -> LoadoutStore
+                clickVirt(150.0f, 435.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "HuntBriefing Loadout click did not open LoadoutStore");
+                clickVirt(70.0f, 162.0f); // Weapons tab
+            }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
                     "authentic UI rejected quads on Equipment");
@@ -3211,7 +3339,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)saveBgraBmp(smokeCapDir / "03_equipment.bmp", equipmentBgra, fbW, fbH);
                 }
             }
-            app.menusSavesHook.setLoadoutTab(1);
+            {
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                (void)dispatchMenuClick(app, vt.offsetX + 135.0f * vt.scale, vt.offsetY + 162.0f * vt.scale);
+            }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
                     "authentic UI rejected quads on Equipment tab 1");
@@ -3225,8 +3357,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)saveBgraBmp(smokeCapDir / "03b_equipment_tab.bmp", equipmentTab1Bgra, fbW, fbH);
                 }
             }
-            app.menusSavesHook.setLoadoutTab(0);
-            require(menu->openHuntBriefing(), "openHuntBriefing failed");
+            {
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                (void)dispatchMenuClick(app, vt.offsetX + 70.0f * vt.scale, vt.offsetY + 162.0f * vt.scale);
+                (void)dispatchMenuClick(app, vt.offsetX + 60.0f * vt.scale, vt.offsetY + 435.0f * vt.scale);
+                require(menu->currentScreen() == pp::ui::ScreenId::HuntBriefing,
+                        "LoadoutStore BACK click did not return to HuntBriefing");
+            }
             // Verify HuntBriefing keyboard navigation reaches the 'loadout' action and opens LoadoutStore.
             {
                 bool foundLoadoutAction = false;
