@@ -775,6 +775,18 @@ void testLiveSubsystemHooksFullRoute() {
 #if defined(_WIN32) && defined(_WIN64)
     GL_REQUIRE(audioHudHook.overlayDrawsSubmitted() >= 1u);
     GL_REQUIRE(audioHudHook.viewmodelDrawsSubmitted() >= 1u);
+    {
+        const std::uint64_t hudBeforeSuppress = audioHudHook.overlayDrawsSubmitted();
+        const std::uint64_t vmBeforeSuppress = audioHudHook.viewmodelDrawsSubmitted();
+        audioHudHook.setSuppressOverlay(true);
+        (void)runOne(1.0 / 60.0, pp::FieldTickInput{});
+        GL_REQUIRE(audioHudHook.overlayDrawsSubmitted() == hudBeforeSuppress);
+        GL_REQUIRE(audioHudHook.viewmodelDrawsSubmitted() == vmBeforeSuppress);
+        audioHudHook.setSuppressOverlay(false);
+        (void)runOne(1.0 / 60.0, pp::FieldTickInput{});
+        GL_REQUIRE(audioHudHook.overlayDrawsSubmitted() > hudBeforeSuppress);
+        GL_REQUIRE(audioHudHook.viewmodelDrawsSubmitted() > vmBeforeSuppress);
+    }
 #endif
 
     // 4. Pause -> Settings guard -> Resume

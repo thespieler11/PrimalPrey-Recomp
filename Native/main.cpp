@@ -1533,6 +1533,11 @@ struct LiveGameApp {
             binocularsActive = false;
             nightVisionActive = false;
         }
+        auto* activeMenu = menusSavesHook.menu();
+        const bool menuOverlayActive =
+            activeMenu != nullptr &&
+            (activeMenu->isPauseMenuOpen() || activeMenu->isSettingsOpen());
+        audioHudHook.setSuppressOverlay(menuOverlayActive);
         audioHudHook.setBinocularsActive(binocularsActive);
         audioHudHook.setNightVisionActive(nightVisionActive);
         visualsHook.setBinocularsActive(binocularsActive);

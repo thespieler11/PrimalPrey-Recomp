@@ -749,6 +749,10 @@ public:
     void setAiming(bool aiming) noexcept {
         viewmodelAiming_ = aiming;
     }
+    void setSuppressOverlay(bool suppress) noexcept {
+        suppressOverlay_ = suppress;
+    }
+    bool isOverlaySuppressed() const noexcept { return suppressOverlay_; }
     void setBinocularsActive(bool active) noexcept {
         binocularsActive_ = active;
     }
@@ -843,7 +847,7 @@ public:
     }
 
     void onRenderOverlay(const GameLoopFrameContext& ctx) override {
-        if (!initialized_ || !hasResult_ || ctx.phase != GameLoopPhase::Playing) {
+        if (!initialized_ || !hasResult_ || suppressOverlay_ || ctx.phase != GameLoopPhase::Playing) {
             return;
         }
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
@@ -919,6 +923,7 @@ private:
     bool useWasapi_ = false;
     bool skipUntexturedTextQuads_ = true;
     bool renderTextGlyphs_ = true;
+    bool suppressOverlay_ = false;
     std::filesystem::path audioDir_;
     std::filesystem::path scriptsDir_;
     std::filesystem::path stxDir_;
