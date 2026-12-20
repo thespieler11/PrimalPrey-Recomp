@@ -17044,6 +17044,95 @@ void testAudioHudGameLoopHook() {
                                           "Binoculars target telemetry visibly changes pixels below compass dial at 640x480");
                                     check(SUCCEEDED(hrScopeWep) && scopeHideWepDelta > 50u,
                                           "Scope reticle mode hides weapon ammo digits pixels (showweapon rule) at 640x480");
+
+                                    // Check thermal_optics reticle substitution (corners keep background, center changes),
+                                    // Goal/Item radar disc blips, and simultaneous NightVision + HurtFlash wash at 640x480.
+                                    pp::hud::HudOverlayDrawList thermalList{};
+                                    pp::hud::HudOverlayQuad thermalQ{};
+                                    thermalQ.category = pp::hud::HudOverlayCategory::Optics;
+                                    thermalQ.stem = "thermal_optics";
+                                    thermalQ.ndcMinX = -1.0f;
+                                    thermalQ.ndcMinY = -1.0f;
+                                    thermalQ.ndcMaxX = 1.0f;
+                                    thermalQ.ndcMaxY = 1.0f;
+                                    thermalQ.uvMinX = 0.0f;
+                                    thermalQ.uvMinY = 0.0f;
+                                    thermalQ.uvMaxX = 1.0f;
+                                    thermalQ.uvMaxY = 1.0f;
+                                    thermalQ.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                    thermalList.quads.push_back(thermalQ);
+
+                                    std::vector<std::uint8_t> thermalBuf;
+                                    HRESULT hrThermal = E_FAIL;
+                                    {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        hrThermal = cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, thermalList);
+                                        if (SUCCEEDED(hrThermal)) {
+                                            warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                            D3D11_MAPPED_SUBRESOURCE mapTh{};
+                                            if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &mapTh))) {
+                                                thermalBuf.resize(static_cast<std::size_t>(640u) * 480u * 4u);
+                                                const auto* srcBytes = static_cast<const std::uint8_t*>(mapTh.pData);
+                                                for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                                    std::memcpy(thermalBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                                srcBytes + static_cast<std::size_t>(y) * mapTh.RowPitch,
+                                                                640u * 4u);
+                                                }
+                                                warpContext->Unmap(stageCb.get(), 0u);
+                                            }
+                                        }
+                                    }
+                                    const std::size_t thCornerIdx = (10u * 640u + 10u) * 4u;
+                                    const bool thCornerIntact = (thermalBuf.size() > thCornerIdx + 2u) &&
+                                        std::abs(static_cast<int>(thermalBuf[thCornerIdx + 0]) - 32) <= 2 &&
+                                        std::abs(static_cast<int>(thermalBuf[thCornerIdx + 1]) - 64) <= 2 &&
+                                        std::abs(static_cast<int>(thermalBuf[thCornerIdx + 2]) - 96) <= 2;
+                                    std::uint32_t thCenterChanged = 0u;
+                                    if (thermalBuf.size() >= 640u * 480u * 4u) {
+                                        for (std::uint32_t y = 160u; y < 320u; ++y) {
+                                            for (std::uint32_t x = 240u; x < 400u; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (std::abs(static_cast<int>(thermalBuf[idx + 0]) - 32) > 4 ||
+                                                    std::abs(static_cast<int>(thermalBuf[idx + 1]) - 64) > 4 ||
+                                                    std::abs(static_cast<int>(thermalBuf[idx + 2]) - 96) > 4) {
+                                                    ++thCenterChanged;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    pp::hud::HudSnapshot noBlipsSnap = compassNorth;
+                                    noBlipsSnap.showHudTime = false;
+                                    noBlipsSnap.blips.clear();
+                                    pp::hud::HudSnapshot goalItemSnap = noBlipsSnap;
+                                    goalItemSnap.blips = {
+                                        {"g1", pp::hud::CompassBlipKind::Goal, 30.0f, 35.0f},
+                                        {"i1", pp::hud::CompassBlipKind::Item, -30.0f, 35.0f}
+                                    };
+                                    std::vector<std::uint8_t> noBlipBuf, goalItemBuf, comboWashBuf;
+                                    const HRESULT hrNoBlip = renderAndRead640Ex(full640Cfg, noBlipsSnap, false, 0.0f, noBlipBuf);
+                                    const HRESULT hrGoalItem = renderAndRead640Ex(full640Cfg, goalItemSnap, false, 0.0f, goalItemBuf);
+                                    const std::uint32_t goalItemDelta =
+                                        (noBlipBuf.size() >= 640u * 480u * 4u && goalItemBuf.size() >= 640u * 480u * 4u && radarRect.w > 0.0f)
+                                            ? rectXorDiff640(noBlipBuf, goalItemBuf, radarRect) : 0u;
+
+                                    const HRESULT hrComboWash = renderAndRead640Ex(reticleOnlyCfg, fxSnap, true, 0.50f, comboWashBuf);
+                                    const unsigned cwR = (comboWashBuf.size() > thCornerIdx + 2u) ? comboWashBuf[thCornerIdx + 0] : 0u;
+                                    const unsigned cwG = (comboWashBuf.size() > thCornerIdx + 2u) ? comboWashBuf[thCornerIdx + 1] : 0u;
+                                    const unsigned cwB = (comboWashBuf.size() > thCornerIdx + 2u) ? comboWashBuf[thCornerIdx + 2] : 0u;
+
+                                    std::cout << "THERMAL_BLIPS_COMBO_640_PIXEL_CHECK thCornerIntact=" << (thCornerIntact ? 1 : 0)
+                                              << " thCenterChanged=" << thCenterChanged
+                                              << " goalItemDelta=" << goalItemDelta
+                                              << " comboWashRGB=(" << cwR << "," << cwG << "," << cwB << ")\n";
+                                    check(SUCCEEDED(hrThermal) && thCornerIntact && thCenterChanged > 100u,
+                                          "thermal_optics substitutes crosshair_green reticle keeping viewport corners intact at 640x480");
+                                    check(SUCCEEDED(hrNoBlip) && SUCCEEDED(hrGoalItem) && goalItemDelta > 20u,
+                                          "Goal and Item radar disc blips visibly update pixels inside radarRect at 640x480");
+                                    // HurtFlash (0.50 alpha) composites over NightVision (33,100,89) -> ~(144,56,51),
+                                    // noticeably greener than HurtFlash alone (144,38,54).
+                                    check(SUCCEEDED(hrComboWash) && cwR > 120u && cwG > 48u && cwB < 64u,
+                                          "Simultaneous NightVision + HurtFlash composites both washes cleanly at 640x480");
                                 }
                             }
                         }
