@@ -1310,6 +1310,29 @@ void testWeaponViewmodelBasisBakeAndBarrelOrientation() {
         GL_REQUIRE(camStockTop.y > camStockBot.y + 0.05f);
     }
 }
+
+void testAuthenticLoadoutTabFiltering() {
+#if defined(PP_HUD_ENABLE_D3D11)
+    pp::ui::CareerCatalog cat{};
+    pp::ui::StoreItem wep{};
+    wep.kind = pp::ui::StoreItem::Kind::Weapon;
+    wep.id = "Rifle";
+    cat.weapons.push_back(wep);
+
+    pp::ui::StoreItem eq{};
+    eq.kind = pp::ui::StoreItem::Kind::Equipment;
+    eq.id = "Binoculars";
+    cat.equipment.push_back(eq);
+
+    GL_REQUIRE(pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(&cat, "rifle", 0));
+    GL_REQUIRE(!pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(&cat, "rifle", 1));
+    GL_REQUIRE(!pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(&cat, "BINOCULARS", 0));
+    GL_REQUIRE(pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(&cat, "BINOCULARS", 1));
+    GL_REQUIRE(pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(&cat, "unknown_item", 0));
+    GL_REQUIRE(pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(&cat, "unknown_item", 1));
+    GL_REQUIRE(pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(nullptr, "rifle", 1));
+#endif
+}
 #endif
 
 int main() {
@@ -1329,6 +1352,8 @@ int main() {
         testAuthenticPauseDialogNoMagentaPixels();
         std::cout << "game_loop_tests: viewmodel_basis_bake\n" << std::flush;
         testWeaponViewmodelBasisBakeAndBarrelOrientation();
+        std::cout << "game_loop_tests: loadout_tab_filter\n" << std::flush;
+        testAuthenticLoadoutTabFiltering();
         std::cout << "game_loop_tests: swap_chain\n" << std::flush;
         testSwapChainOffscreenAndFramePipeline();
 #endif

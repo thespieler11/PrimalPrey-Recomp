@@ -2564,6 +2564,41 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             app->menusSavesHook.setLoadoutTab(0);
                         } else if (hitId == "tab_equip") {
                             app->menusSavesHook.setLoadoutTab(1);
+                        } else if (hitId == "equip_row" && hitIdx >= 0) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+                            const int tab = app->menusSavesHook.loadoutTab();
+                            const auto dl = menu->buildDrawList(vw, vh);
+                            const auto& cat = app->menusSavesHook.catalog();
+                            int targetNavIdx = -1;
+                            int visibleIdx = 0;
+                            for (const auto& p : dl.primitives) {
+                                if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                                    p.itemIndex >= 0 && !p.text.empty()) {
+                                    if (pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
+                                            &cat, p.itemId, tab)) {
+                                        if (visibleIdx == hitIdx) {
+                                            targetNavIdx = p.itemIndex;
+                                            break;
+                                        }
+                                        ++visibleIdx;
+                                    }
+                                }
+                            }
+                            if (targetNavIdx >= 0) {
+                                const int cur = menu->focusedIndex();
+                                const int delta = targetNavIdx - cur;
+                                const int steps = std::min(32, delta < 0 ? -delta : delta);
+                                for (int s = 0; s < steps; ++s) {
+                                    pp::ui::LiveMenuInputEvent stepEv{};
+                                    if (delta > 0) stepEv.moveDown = true;
+                                    else stepEv.moveUp = true;
+                                    (void)menu->handleInput(stepEv, vw, vh);
+                                }
+                                pp::ui::LiveMenuInputEvent confirm{};
+                                confirm.confirm = true;
+                                res = menu->handleInput(confirm, vw, vh);
+                            }
+#endif
                         } else if (hitId == "delete_hunter") {
                             if (menu->flow().activeProfile().has_value()) {
                                 app->menusSavesHook.setConfirmDeleteHunterOpen(true);

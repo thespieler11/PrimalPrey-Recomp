@@ -986,6 +986,24 @@ public:
 
     int loadoutTab() const noexcept { return activeLoadoutTab_; }
 
+    static bool matchesLoadoutTab(const pp::ui::CareerCatalog* catalog,
+                                  std::string_view itemId,
+                                  int tab) {
+        if (!catalog || itemId.empty()) return true;
+        const std::string needle = detail::toLowerAscii(itemId);
+        for (const auto& w : catalog->weapons) {
+            if (detail::toLowerAscii(w.id) == needle) {
+                return tab == 0;
+            }
+        }
+        for (const auto& eq : catalog->equipment) {
+            if (detail::toLowerAscii(eq.id) == needle) {
+                return tab == 1;
+            }
+        }
+        return true;
+    }
+
     void setConfirmDeleteHunterOpen(bool open) noexcept {
         confirmDeleteHunterOpen_ = open;
     }
@@ -1621,7 +1639,8 @@ public:
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.itemIndex >= 0 && row < 10 && !p.text.empty()) {
+                        p.itemIndex >= 0 && row < 10 && !p.text.empty() &&
+                        matchesLoadoutTab(catalog, p.itemId, activeLoadoutTab_)) {
                         const float ry = 180.0f + static_cast<float>(row) * 24.0f;
                         const bool isRowHovered = (p.hovered || (hoveredBtnId == "equip_row" && hoveredBtnIdx == row));
                         const char* rowArt = "choose_equipment:equip_bars_bg";
