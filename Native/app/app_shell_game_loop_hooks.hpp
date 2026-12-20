@@ -332,8 +332,14 @@ public:
             }
         }
 
+        // Clamp look dt (matching GameLoopConfig::maxFrameDtSeconds) so a post-hitch
+        // or post-Alt-Tab frame never spins the camera via stick look.
+        const double lookDtSeconds =
+            (std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
+                ? std::min(ctx.rawDtSeconds, 0.10)
+                : 0.0;
         const FrameInputSnapshot snap = controls_.update(
-            raw, ctx.rawDtSeconds, allowGameplay, externalZoomScale);
+            raw, lookDtSeconds, allowGameplay, externalZoomScale);
         lastSnapshot_ = snap;
 
         const float zoomDelta = pendingZoomDelta_;

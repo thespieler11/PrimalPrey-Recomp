@@ -32818,6 +32818,20 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(hook.controls().radarEnabled() == radarBefore);
     CHECK(!hook.lastSnapshot().confirmPressed);
+
+    // Clamp stick-look dt on post-hitch frames (2.0s hitch must match 0.10s cap).
+    RawFrameInput stickHitch{};
+    stickHitch.focused = true;
+    stickHitch.padConnected = true;
+    stickHitch.lookStickX = 1.0f;
+    hook.setRawInputOverride(stickHitch);
+    stepper.runFrame(0.10, FieldTickInput{}, true, noop, noop);
+    const float cappedYaw = hook.lastSnapshot().lookYawDeltaRad;
+    stepper.runFrame(2.0, FieldTickInput{}, true, noop, noop);
+    const float hitchYaw = hook.lastSnapshot().lookYawDeltaRad;
+    CHECK(cappedYaw > 0.0f);
+    CHECK(approxEq(hitchYaw, cappedYaw, 1e-6));
+    hook.clearRawInputOverride();
     CHECK(!hook.lastSnapshot().pausePressed);
     CHECK(!hook.paused());
 
