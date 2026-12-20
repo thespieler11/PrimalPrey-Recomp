@@ -730,8 +730,10 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
 
     HudSpriteCommand staminaFill;
     staminaFill.id = "hud_stamina_bar_fill";
+    // Stamina is active whenever stamina > 0; do not show hud_bar_unavailable
+    // merely because cover scent is inactive.
     staminaFill.textureStem = hudBarSpriteStem(
-        snapshot.vitals.coverScentActive ? HudBarState::Full : HudBarState::Unavailable, false);
+        staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
     staminaFill.rect = {margin + barH + 6.0f, staminaY, barW * staminaFrac, barH};
     staminaFill.fillFraction = staminaFrac;
     staminaFill.tint = {96, 200, 255, 255};

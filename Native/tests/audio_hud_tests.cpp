@@ -470,6 +470,10 @@ void testHudReticleCompassAndLayout() {
         if (sp.id == "hud_health_bar_fill") {
             sawHealth = near(sp.fillFraction, 0.75f);
         }
+        if (sp.id == "hud_stamina_bar_fill") {
+            check(sp.textureStem == "hud_bar_full",
+                  "hud_stamina_bar_fill uses hud_bar_full when stamina > 0");
+        }
         if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
             sp.id == "hud_cover_scent") {
             if (overlaps(sp.rect, layout.anchors.hudCallbox) ||
@@ -491,6 +495,25 @@ void testHudReticleCompassAndLayout() {
     }
     check(vitalsClearOfAnchors,
           "bottom-left vitals stack clears screens.scr hudcallbox and hudtime rects");
+    {
+        HudSnapshot noScentSnap = snap;
+        noScentSnap.vitals.coverScentActive = false;
+        noScentSnap.vitals.stamina = 60.0f;
+        noScentSnap.vitals.maxStamina = 100.0f;
+        std::string staminaStemActive;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") staminaStemActive = sp.textureStem;
+        }
+        check(staminaStemActive == "hud_bar_full",
+              "hud_stamina_bar_fill stays hud_bar_full when coverScentActive is false and stamina > 0");
+        noScentSnap.vitals.stamina = 0.0f;
+        std::string staminaStemEmpty;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") staminaStemEmpty = sp.textureStem;
+        }
+        check(staminaStemEmpty == "hud_bar_empty",
+              "hud_stamina_bar_fill uses hud_bar_empty when stamina == 0");
+    }
     for (const auto vp : {std::pair<float, float>{640.0f, 480.0f},
                           std::pair<float, float>{1024.0f, 768.0f}}) {
         HudConfig vpCfg = cfg;
