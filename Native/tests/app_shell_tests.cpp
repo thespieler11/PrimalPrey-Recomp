@@ -32780,7 +32780,28 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(hook.lastSnapshot().moveForward > 0.5f);
     CHECK(hook.isCursorClipped());
-    hook.routeWindowMessage(win32_msg::kKeyUp, 'W', 0);
+
+    // WM_ENTERSIZEMOVE / WM_ENTERMENULOOP release held keys and cursor clip
+    // without dropping window focus (letting DefWindowProcW handle the message).
+    const auto rSizeMove = hook.routeWindowMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(rSizeMove.modalLoopEntered);
+    CHECK(!rSizeMove.handled);
+    CHECK(hook.windowPump().isFocused());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward == 0.0f);
+
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.isCursorClipped());
+    const auto rMenuLoop = hook.routeWindowMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(rMenuLoop.modalLoopEntered);
+    CHECK(!rMenuLoop.handled);
+    CHECK(hook.windowPump().isFocused());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward == 0.0f);
 
     stepper.shutdown();
 

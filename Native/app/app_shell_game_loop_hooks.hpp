@@ -89,6 +89,10 @@ public:
             controls_.releaseAll();
             updateCursorClip(false, false);
         }
+        if (res.modalLoopEntered) {
+            controls_.releaseAll();
+            updateCursorClip(false, false);
+        }
         if (res.sizeChanged) {
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
