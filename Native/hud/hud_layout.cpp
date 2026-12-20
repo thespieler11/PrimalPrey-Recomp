@@ -906,6 +906,12 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         eqText.text = eq.active ? ("[" + eq.name + "]") : eq.name;
         const float tw = config.font.measureTextWidth(eqText.text);
         eqText.x = clampToFloat(static_cast<double>(ammoRight) - static_cast<double>(tw));
+        if (snapshot.callboxActive &&
+            eqText.x < callboxBgRect.right() + 6.0f &&
+            eqY + static_cast<double>(safeGlyphHeight) > static_cast<double>(callboxBgRect.y) - 6.0) {
+            eqY = std::max(0.0, static_cast<double>(callboxBgRect.y) -
+                                    static_cast<double>(safeGlyphHeight) - 6.0);
+        }
         eqText.y = clampToFloat(eqY);
         eqText.color = eq.active ? HudColorRgba{120, 255, 120, 255}
                                  : HudColorRgba{220, 220, 220, 255};
