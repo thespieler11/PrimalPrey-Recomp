@@ -320,7 +320,14 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
     if (normRelStem.find("models/world models/time portal/") != std::string_view::npos) {
         return TextureVisualCategory::WorldProp;
     }
-    return resolveTextureVisualRoute(normBaseStem).category;
+    const TextureVisualCategory routed = resolveTextureVisualRoute(normBaseStem).category;
+    if (routed != TextureVisualCategory::Unknown) {
+        return routed;
+    }
+    if (normRelStem.find("models/weapons/") != std::string_view::npos) {
+        return TextureVisualCategory::Weapon;
+    }
+    return TextureVisualCategory::Unknown;
 }
 
 inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
@@ -526,7 +533,16 @@ public:
                 const std::string weaponStem = baseStem.substr(2u);
                 const auto wIt = byBaseStem_.find(weaponStem);
                 if (wIt != byBaseStem_.end() && !wIt->second.empty()) {
-                    considerCandidate(pickBest(wIt->second, catHint), true);
+                    const TextureVisualCategory weaponCatHint =
+                        (catHint != TextureVisualCategory::Unknown)
+                            ? catHint
+                            : resolveTextureVisualRoute(weaponStem).category;
+                    const UprezTextureEntry* wBest = pickBest(wIt->second, weaponCatHint);
+                    if (wBest != nullptr &&
+                        (weaponCatHint == TextureVisualCategory::Unknown ||
+                         wBest->category == weaponCatHint || !wBest->isUprez())) {
+                        considerCandidate(wBest, false);
+                    }
                 }
             }
         }

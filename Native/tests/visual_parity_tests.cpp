@@ -14989,6 +14989,10 @@ static void testUprezTextureResolverSynthetic() {
         touch(dimTopaz / "2d art" / "Ground textures" / "0010-rock.png");
         writeFakeBmp(dimHome / "2d art" / "Ground textures" / "0010-rock.bmp", 1024u, 1024u);
 
+        // A non-weapon Particle PNG sharing the "rifle" stem must never shadow the
+        // Weapon uprez image when resolving models/weapons/v_rifle.stx.
+        writeFakePng(dimTopaz / "2d art" / "Particles" / "rifle.png", 2048u, 2048u);
+
         UprezTextureIndex dimIdx;
         dimIdx.buildFromDirectories(dimHome, dimTopaz);
 
@@ -15069,6 +15073,14 @@ static void testUprezTextureResolverSynthetic() {
                   rockPick->dimensions.valid && rockPick->dimensions.width == 1024u &&
                   rockPick->dimensions.height == 1024u,
               "uprez skips empty/corrupt Topaz PNG and selects valid 1024x1024 Home BMP");
+
+        const UprezTextureEntry* vRiflePathPick = dimIdx.resolve("models/weapons/v_rifle.stx");
+        check(vRiflePathPick != nullptr && vRiflePathPick->isUprez() &&
+                  vRiflePathPick->category == TextureVisualCategory::Weapon &&
+                  vRiflePathPick->extension == ".bmp" &&
+                  vRiflePathPick->dimensions.valid && vRiflePathPick->dimensions.width == 512u &&
+                  vRiflePathPick->dimensions.height == 512u,
+              "uprez models/weapons/v_rifle.stx enforces Weapon category and ignores Particle rifle.png");
     }
 
     fs::remove_all(tempRoot, ec);
