@@ -27,9 +27,12 @@
 #endif
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -888,6 +891,162 @@ void testDirectPlaySuppressesMenuOverlay() {
 
     stepper.shutdown();
 }
+
+void writeSyntheticBmp24(const std::filesystem::path& path,
+                         std::uint32_t w,
+                         std::uint32_t h,
+                         std::uint8_t r,
+                         std::uint8_t g,
+                         std::uint8_t b) {
+    std::filesystem::create_directories(path.parent_path());
+    const std::uint32_t rowStride = ((w * 3u) + 3u) & ~3u;
+    const std::uint32_t imgSize = rowStride * h;
+    const std::uint32_t fileSize = 54u + imgSize;
+    std::uint8_t hdr[54]{};
+    hdr[0] = 'B';
+    hdr[1] = 'M';
+    std::memcpy(hdr + 2, &fileSize, 4);
+    const std::uint32_t offset = 54u;
+    std::memcpy(hdr + 10, &offset, 4);
+    const std::uint32_t infoSize = 40u;
+    std::memcpy(hdr + 14, &infoSize, 4);
+    const std::int32_t biW = static_cast<std::int32_t>(w);
+    const std::int32_t biH = static_cast<std::int32_t>(h);
+    std::memcpy(hdr + 18, &biW, 4);
+    std::memcpy(hdr + 22, &biH, 4);
+    const std::uint16_t planes = 1u;
+    const std::uint16_t bpp = 24u;
+    std::memcpy(hdr + 26, &planes, 2);
+    std::memcpy(hdr + 28, &bpp, 2);
+    std::memcpy(hdr + 34, &imgSize, 4);
+
+    std::vector<std::uint8_t> pixels(imgSize, 0u);
+    for (std::uint32_t y = 0u; y < h; ++y) {
+        std::uint8_t* row = pixels.data() + static_cast<std::size_t>(y) * rowStride;
+        for (std::uint32_t x = 0u; x < w; ++x) {
+            row[x * 3u + 0u] = b;
+            row[x * 3u + 1u] = g;
+            row[x * 3u + 2u] = r;
+        }
+    }
+    std::ofstream out(path, std::ios::binary);
+    GL_REQUIRE(static_cast<bool>(out));
+    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    out.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+    GL_REQUIRE(static_cast<bool>(out));
+}
+
+void testAuthenticUiRendererPixels() {
+    pp::d3d11::ComRef<ID3D11Device> device;
+    pp::d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    if (FAILED(pp::d3d11::createD3D11Device(device, context, level, true, nullptr))) {
+        return;
+    }
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path tempHome =
+        std::filesystem::temp_directory_path() / ("pp_auth_ui_test_" + std::to_string(stamp));
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{tempHome};
+
+    // Synthetic 640x480 main menu background (distinct green-gold color, no game data).
+    constexpr std::uint8_t kBgR = 44u;
+    constexpr std::uint8_t kBgG = 148u;
+    constexpr std::uint8_t kBgB = 82u;
+    writeSyntheticBmp24(
+        tempHome / "2d art" / "Interface" / "main_menu" / "pp_background.bmp",
+        640u, 480u, kBgR, kBgG, kBgB);
+
+    pp::GameLoopConfig cfg{};
+    cfg.width = 320u;
+    cfg.height = 240u;
+    cfg.startInPlaying = false;
+    cfg.clearColor = {0.0f, 0.0f, 0.0f, 1.0f};
+
+    pp::d3d11::SwapChainTarget target;
+    GL_REQUIRE(SUCCEEDED(target.initializeOffscreen(device.get(), context.get(), cfg.width, cfg.height)));
+    pp::d3d11::ProductionD3D11Submitter submitter;
+    GL_REQUIRE(SUCCEEDED(submitter.initialize(device.get(), context.get())));
+
+    pp::MenusSavesHook menusSavesHook;
+    menusSavesHook.setHomeAssetPath(tempHome);
+    pp::GameLoopStepper stepper;
+    stepper.hooks().menusSaves = &menusSavesHook;
+
+    pp::GameLoopFrameContext initCtx{};
+    initCtx.viewportWidth = cfg.width;
+    initCtx.viewportHeight = cfg.height;
+    initCtx.d3dDevice = device.get();
+    initCtx.d3dContext = context.get();
+    initCtx.backBufferRtv = target.rtv();
+    initCtx.depthDsv = target.dsv();
+    initCtx.rendererSubmitter = &submitter;
+
+    GL_REQUIRE(stepper.initialize(cfg, nullptr, nullptr, nullptr, initCtx));
+    GL_REQUIRE(menusSavesHook.isInitialized());
+    GL_REQUIRE(menusSavesHook.isAuthenticUiReady());
+
+    const pp::FieldTickInput idleIn{};
+    stepper.runFrame(
+        1.0 / 60.0,
+        idleIn,
+        true,
+        [&](const pp::GameLoopFrameContext&) {
+            GL_REQUIRE(SUCCEEDED(target.beginFrame(cfg.clearColor)));
+        },
+        [&](const pp::GameLoopFrameContext&) {
+            GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));
+        },
+        device.get(), context.get(), target.rtv(), target.dsv(), &submitter);
+
+    GL_REQUIRE(menusSavesHook.menuDrawsSubmitted() >= 1u);
+    GL_REQUIRE(menusSavesHook.menuDrawsRejected() == 0u);
+    GL_REQUIRE(menusSavesHook.lastAuthenticQuadsSubmitted() > 0u);
+    GL_REQUIRE(menusSavesHook.lastAuthenticQuadsRejected() == 0u);
+
+    // Read back the offscreen RTV and verify pp_background.bmp pixels actually rendered.
+    D3D11_TEXTURE2D_DESC desc{};
+    target.colorTexture()->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0u;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0u;
+    desc.SampleDesc.Count = 1u;
+    desc.SampleDesc.Quality = 0u;
+    pp::d3d11::ComRef<ID3D11Texture2D> staging;
+    GL_REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, staging.put())) && staging);
+    context->CopyResource(staging.get(), target.colorTexture());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    GL_REQUIRE(SUCCEEDED(context->Map(staging.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) && mapped.pData);
+
+    const std::uint32_t cx = desc.Width / 2u;
+    const std::uint32_t cy = desc.Height / 2u;
+    const auto* row = static_cast<const std::uint8_t*>(mapped.pData) +
+                      static_cast<std::size_t>(cy) * mapped.RowPitch;
+    const std::uint8_t px0 = row[cx * 4u + 0u];
+    const std::uint8_t px1 = row[cx * 4u + 1u];
+    const std::uint8_t px2 = row[cx * 4u + 2u];
+    context->Unmap(staging.get(), 0u);
+
+    // Accept either BGRA or RGBA RTV layout, matching the synthetic background color within rounding.
+    const bool matchesBgra =
+        std::abs(int(px0) - int(kBgB)) <= 4 &&
+        std::abs(int(px1) - int(kBgG)) <= 4 &&
+        std::abs(int(px2) - int(kBgR)) <= 4;
+    const bool matchesRgba =
+        std::abs(int(px0) - int(kBgR)) <= 4 &&
+        std::abs(int(px1) - int(kBgG)) <= 4 &&
+        std::abs(int(px2) - int(kBgB)) <= 4;
+    GL_REQUIRE(matchesBgra || matchesRgba);
+
+    stepper.shutdown();
+}
 #endif
 
 int main() {
@@ -901,6 +1060,8 @@ int main() {
 #if defined(_WIN32) && defined(_WIN64)
         std::cout << "game_loop_tests: direct_play_menu\n" << std::flush;
         testDirectPlaySuppressesMenuOverlay();
+        std::cout << "game_loop_tests: authentic_ui_pixels\n" << std::flush;
+        testAuthenticUiRendererPixels();
         std::cout << "game_loop_tests: swap_chain\n" << std::flush;
         testSwapChainOffscreenAndFramePipeline();
 #endif
