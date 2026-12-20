@@ -292,6 +292,7 @@ public:
     const std::vector<std::string>& warnings() const noexcept { return warnings_; }
 
 private:
+    void releaseCursorClipOnly() noexcept;
     void updateCursorClipState(bool focused) noexcept;
     void applyOpticsToHud(bool binocActive, bool scopeActive) noexcept;
     void clearCarriedInput() noexcept {

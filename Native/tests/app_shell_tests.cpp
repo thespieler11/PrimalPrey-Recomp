@@ -36865,9 +36865,30 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!host.isCursorHidden());
         CHECK(!host.isCursorClipped());
 
-        // Resume to LiveHunt, then Alt-Tab / WM_KILLFOCUS restores cursor.
+        // Resume to LiveHunt, verify mid-hunt non-minimized WM_SIZE and WM_DISPLAYCHANGE
+        // keep cursor hidden without flashing, while WM_SIZE(SIZE_MINIMIZED) and
+        // WM_KILLFOCUS unhide and unclip cleanly.
         CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
         host.host().driver().controller().syncAfterExternalTransition();
+        (void)host.stepFrame(1.0 / 60.0, 0.002);
+        CHECK(host.isCursorHidden());
+        const auto rSizeMidHunt = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packClientPos(1280, 960));
+        CHECK(rSizeMidHunt.sizeChanged && !rSizeMidHunt.minimized);
+        CHECK(host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+        const auto rDispMidHunt = host.dispatchWindowMessage(
+            win32_window_msg::kDisplayChange, 32u, packClientPos(1920, 1080));
+        CHECK(rDispMidHunt.displayChanged);
+        CHECK(host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+        const auto rMinMidHunt = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(rMinMidHunt.minimized);
+        CHECK(!host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+        (void)host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packClientPos(1280, 720));
         (void)host.stepFrame(1.0 / 60.0, 0.002);
         CHECK(host.isCursorHidden());
         host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);

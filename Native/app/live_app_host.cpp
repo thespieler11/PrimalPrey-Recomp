@@ -440,12 +440,15 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
         clearCarriedInput();
         updateCursorClipState(false);
     }
-    if (res.minimized || res.closeRequested || res.destroyReceived ||
-        res.modalLoopEntered || res.sizeChanged || res.displayChanged) {
-        if (res.minimized || res.closeRequested || res.destroyReceived || res.modalLoopEntered) {
-            clearCarriedInput();
-        }
+    if (res.minimized || res.closeRequested || res.destroyReceived || res.modalLoopEntered) {
+        clearCarriedInput();
         updateCursorClipState(false);
+    } else if (res.sizeChanged || res.displayChanged) {
+        if (shouldHideCursor(host_.windowPump().accumulator().isFocused())) {
+            releaseCursorClipOnly();
+        } else {
+            updateCursorClipState(false);
+        }
     }
     return res;
 }
@@ -514,6 +517,13 @@ bool LiveGameHost::shouldHideCursor(bool focused) const noexcept {
 
 bool LiveGameHost::shouldCaptureCursor(bool focused) const noexcept {
     return config_.enableCursorClip && shouldHideCursor(focused);
+}
+
+void LiveGameHost::releaseCursorClipOnly() noexcept {
+    cursorClipped_ = false;
+#ifdef _WIN32
+    ClipCursor(nullptr);
+#endif
 }
 
 void LiveGameHost::updateCursorClipState(bool focused) noexcept {
