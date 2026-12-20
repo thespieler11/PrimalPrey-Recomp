@@ -14973,6 +14973,11 @@ static void testUprezTextureResolverSynthetic() {
         touch(dimHome / "models" / "weapons" / "v_rifle.stx");
         writeFakeBmp(dimHome / "models" / "weapons" / "rifle.bmp", 512u, 512u);
 
+        // Exact relative lower-res uprez file must upgrade to a higher-res flat Topaz
+        // PNG of the same category (e.g. flat topaz-out-clint/embedded/ output).
+        writeFakeBmp(dimHome / "models" / "animals" / "t_rex" / "0103-trex_c.bmp", 512u, 512u);
+        writeFakePng(dimTopaz / "0103-trex_c.png", 2048u, 2048u);
+
         // Exact relative .stx path in one subdir must upgrade to same-category Topaz PNG
         // in another subdir, while never crossing categories (terrain vs particle).
         touch(dimHome / "models" / "animals" / "alt" / "0102-trex_f.stx");
@@ -14982,6 +14987,15 @@ static void testUprezTextureResolverSynthetic() {
 
         UprezTextureIndex dimIdx;
         dimIdx.buildFromDirectories(dimHome, dimTopaz);
+
+        const UprezTextureEntry* flatUpgradePick =
+            dimIdx.resolve("models/animals/t_rex/0103-trex_c.stx");
+        check(flatUpgradePick != nullptr && flatUpgradePick->isUprez() &&
+                  flatUpgradePick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  flatUpgradePick->dimensions.valid &&
+                  flatUpgradePick->dimensions.width == 2048u &&
+                  flatUpgradePick->dimensions.height == 2048u,
+              "uprez exact relative 512x512 Home BMP upgrades to flat 2048x2048 Topaz PNG");
 
         const UprezTextureEntry* worldPick = dimIdx.resolve("2d art/Ground textures/0007-Dirt.stx");
         const UprezImageDimensions worldDims =

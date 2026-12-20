@@ -475,19 +475,39 @@ public:
             return best;
         };
 
+        const UprezTextureEntry* bestUprez = nullptr;
         const UprezTextureEntry* stxFallback = nullptr;
 
-        // 1. Exact relative path match (highest priority).
-        //    If only a low-res .stx fallback matches the exact relative path, remember
-        //    it and keep searching so an uprez image of the same category still wins.
+        auto considerCandidate = [&](const UprezTextureEntry* cand,
+                                     bool enforceCategoryCompat) noexcept {
+            if (cand == nullptr) {
+                return;
+            }
+            const bool categoryCompatible =
+                !enforceCategoryCompat ||
+                (catHint == TextureVisualCategory::Unknown) ||
+                (cand->category == catHint);
+            if (cand->isUprez()) {
+                if (!categoryCompatible) {
+                    return;
+                }
+                if (bestUprez == nullptr ||
+                    detail::isBetterUprezCandidate(*cand, *bestUprez, catHint)) {
+                    bestUprez = cand;
+                }
+            } else if (stxFallback == nullptr) {
+                stxFallback = cand;
+            }
+        };
+
+        // 1. Exact relative path match.
+        //    Keep searching step 2/3 so a higher-resolution same-category uprez image
+        //    in another directory (e.g., flat topaz-out-clint/embedded/) or a non-v_
+        //    weapon uprez image is never shadowed by a lower-res exact-path file.
         if (!relStem.empty()) {
             const auto relIt = byRelStem_.find(relStem);
             if (relIt != byRelStem_.end() && !relIt->second.empty()) {
-                const UprezTextureEntry* best = pickBest(relIt->second, TextureVisualCategory::Unknown);
-                if (best != nullptr && best->isUprez()) {
-                    return best;
-                }
-                stxFallback = best;
+                considerCandidate(pickBest(relIt->second, TextureVisualCategory::Unknown), false);
             }
         }
 
@@ -495,37 +515,19 @@ public:
         if (!baseStem.empty()) {
             const auto baseIt = byBaseStem_.find(baseStem);
             if (baseIt != byBaseStem_.end() && !baseIt->second.empty()) {
-                const UprezTextureEntry* best = pickBest(baseIt->second, catHint);
-                const bool categoryCompatible =
-                    (catHint == TextureVisualCategory::Unknown) ||
-                    (best != nullptr && best->category == catHint);
-                if (best != nullptr && best->isUprez() && (stxFallback == nullptr || categoryCompatible)) {
-                    return best;
-                }
-                if (stxFallback == nullptr) {
-                    stxFallback = best;
-                }
+                considerCandidate(pickBest(baseIt->second, catHint), true);
             }
             // 3. Viewmodel weapon stem fallback ("v_rifle" -> "rifle", "v_shotgun" -> "shotgun").
-            //    Still runs if step 1/2 only found a low-res .stx fallback (e.g. v_rifle.stx).
+            //    Still runs if step 1/2 only found a low-res .stx or lower-res v_ texture.
             if (baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_') {
                 const std::string weaponStem = baseStem.substr(2u);
                 const auto wIt = byBaseStem_.find(weaponStem);
                 if (wIt != byBaseStem_.end() && !wIt->second.empty()) {
-                    const UprezTextureEntry* best = pickBest(wIt->second, catHint);
-                    const bool categoryCompatible =
-                        (catHint == TextureVisualCategory::Unknown) ||
-                        (best != nullptr && best->category == catHint);
-                    if (best != nullptr && best->isUprez() && (stxFallback == nullptr || categoryCompatible)) {
-                        return best;
-                    }
-                    if (stxFallback == nullptr) {
-                        stxFallback = best;
-                    }
+                    considerCandidate(pickBest(wIt->second, catHint), true);
                 }
             }
         }
-        return stxFallback;
+        return (bestUprez != nullptr) ? bestUprez : stxFallback;
     }
 
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
