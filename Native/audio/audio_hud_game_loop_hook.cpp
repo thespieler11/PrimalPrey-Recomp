@@ -85,7 +85,7 @@ bool AudioHudGameLoopHook::ensureOverlayInitialized(void* d3dDevice) {
     overlay_.setSkipUntexturedTextQuads(config_.skipUntexturedTextQuads);
     if (!config_.stxDir.empty()) {
         std::vector<std::string> stxErrors;
-        overlay_.loadStexDirectory(config_.stxDir, &stxErrors);
+        loadedHudTextures_ = overlay_.loadStexDirectory(config_.stxDir, &stxErrors);
         for (std::string& err : stxErrors) {
             lastLoadErrors_.push_back(std::move(err));
         }
@@ -195,7 +195,7 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
 
 void AudioHudGameLoopHook::onRenderOverlay(const pp::GameLoopFrameContext& ctx) {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
-    if (!config_.enableHudOverlayD3D11 || !hasLastFrame_) {
+    if (!config_.enableHudOverlayD3D11 || suppressOverlay_ || !hasLastFrame_) {
         return;
     }
     const bool phaseVisible =
@@ -242,6 +242,7 @@ void AudioHudGameLoopHook::onShutdown() {
     initialized_ = false;
     hasLastFrame_ = false;
     voicesPaused_ = false;
+    loadedHudTextures_ = 0u;
 }
 
 } // namespace pp::audio

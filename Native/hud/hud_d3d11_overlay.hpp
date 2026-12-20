@@ -194,12 +194,37 @@ private:
                      const HudOverlayDrawList& drawList);
     ID3D11ShaderResourceView* resolveSrv(std::string_view stem, bool& outTextured) const noexcept;
     HRESULT createBitmapFontAtlas(ID3D11Device* device);
+    HRESULT createFallbackSprites(ID3D11Device* device);
+    HRESULT createRgbaTextureSrv(ID3D11Device* device,
+                               std::uint32_t width,
+                               std::uint32_t height,
+                               const std::vector<std::uint32_t>& rgbaPixels,
+                               d3d11::ComRef<ID3D11ShaderResourceView>& outSrv);
+    ID3D11ShaderResourceView* resolveFallbackSrv(const HudOverlayQuad& q,
+                                                 d3d11::BlendMode& inOutMode,
+                                                 HudOverlayColor& inOutColor,
+                                                 float& inOutU0,
+                                                 float& inOutV0,
+                                                 float& inOutU1,
+                                                 float& inOutV1) const noexcept;
 
     ID3D11Device* device_ = nullptr; // non-owning; valid between initialize() and shutdown()
     ID3D11Texture2D* whiteTexture_ = nullptr;
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
     ID3D11Texture2D* fontTexture_ = nullptr;
     ID3D11ShaderResourceView* fontSrv_ = nullptr;
+    d3d11::ComRef<ID3D11ShaderResourceView> transparentSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> reticleCrossFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> reticleRingFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> dotFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> radarDiscFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> radarSweepFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> radarCompassFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> hudIconHealthFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> hudIconAmmoFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> hudBarFrameFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> hudBarFillFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> hudCompassStripFallbackSrv_;
     std::unordered_map<std::string, d3d11::ComRef<ID3D11ShaderResourceView>> textureCache_;
     bool skipUntexturedTextQuads_ = false;
     bool renderTextGlyphs_ = false;
