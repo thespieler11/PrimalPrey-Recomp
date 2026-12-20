@@ -15327,6 +15327,174 @@ void testAudioHudGameLoopHook() {
                                               gapY1 > gapY0 && windGapChanged == 0u,
                                           "hud_wind renders authentic glyphs clear of TSU radar disc at 640x480");
                                 }
+
+                                // Verify authentic hud_compass_strip rotation and radar gap, plus
+                                // 3-digit hud_ammo_digit alignment/gap left of hud_ammo_icon at 640x480.
+                                {
+                                    pp::hud::HudConfig caCfg = cbCfg;
+                                    caCfg.viewportWidth = 640.0f;
+                                    caCfg.viewportHeight = 480.0f;
+                                    caCfg.clHud = true;
+                                    caCfg.showRadarDisc = true;
+                                    caCfg.clLgunImage = true;
+                                    caCfg.clShowWind = false;
+
+                                    pp::hud::HudSnapshot snap0{};
+                                    snap0.viewerYawDeg = 0.0f;
+                                    snap0.weapon.name = "RIFLE";
+                                    snap0.weapon.ammoInMag = 125;
+                                    snap0.weapon.ammoReserve = 40;
+                                    snap0.weapon.ammoIcon = pp::hud::HudAmmoIcon::Bullet;
+                                    const pp::hud::HudLayout lay0 = pp::hud::computeHudLayout(caCfg, snap0);
+
+                                    pp::hud::HudSnapshot snap90 = snap0;
+                                    snap90.viewerYawDeg = 90.0f;
+                                    const pp::hud::HudLayout lay90 = pp::hud::computeHudLayout(caCfg, snap90);
+
+                                    pp::hud::HudRect compassRect{};
+                                    float radarRightPx = 0.0f;
+                                    pp::hud::HudRect ammoIconRect{};
+                                    float rightDigitRightPx = 0.0f;
+                                    std::uint32_t digitCount = 0u;
+                                    bool foundCompass = false;
+                                    bool foundAmmoIcon = false;
+                                    for (const auto& s : lay0.sprites) {
+                                        if (s.id == "hud_compass_strip") {
+                                            compassRect = s.rect;
+                                            foundCompass = true;
+                                        } else if (s.id == "radar_disc_bg") {
+                                            radarRightPx = std::max(radarRightPx, s.rect.x + s.rect.w);
+                                        } else if (s.id == "hud_ammo_icon") {
+                                            ammoIconRect = s.rect;
+                                            foundAmmoIcon = true;
+                                        } else if (s.id.rfind("hud_ammo_digit", 0u) == 0u) {
+                                            rightDigitRightPx = std::max(rightDigitRightPx, s.rect.x + s.rect.w);
+                                            ++digitCount;
+                                        }
+                                    }
+
+                                    pp::hud::HudFrameOutput f0{};
+                                    f0.baseLayout = lay0;
+                                    f0.mergedSprites = lay0.sprites;
+                                    f0.mergedTexts = lay0.texts;
+                                    const pp::hud::HudOverlayDrawList dl0 =
+                                        pp::hud::buildHudOverlayDrawList(f0, 640.0f, 480.0f);
+
+                                    pp::hud::HudFrameOutput f90{};
+                                    f90.baseLayout = lay90;
+                                    f90.mergedSprites = lay90.sprites;
+                                    f90.mergedTexts = lay90.texts;
+                                    const pp::hud::HudOverlayDrawList dl90 =
+                                        pp::hud::buildHudOverlayDrawList(f90, 640.0f, 480.0f);
+
+                                    auto captureRgba = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                           std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hr =
+                                            cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dl);
+                                        if (FAILED(hr)) return hr;
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> buf0, buf90;
+                                    const HRESULT hr0 = captureRgba(dl0, buf0);
+                                    const HRESULT hr90 = captureRgba(dl90, buf90);
+
+                                    auto pxChangedAt = [&](const std::vector<std::uint8_t>& buf,
+                                                           std::uint32_t x, std::uint32_t y) -> bool {
+                                        const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                        return buf[idx + 0u] != 32u || buf[idx + 1u] != 64u || buf[idx + 2u] != 96u;
+                                    };
+
+                                    std::uint32_t compassChanged = 0u;
+                                    std::uint32_t compassRotDiff = 0u;
+                                    std::uint32_t compassRadarGapChanged = 0u;
+                                    const std::uint32_t cx0 = static_cast<std::uint32_t>(std::max(0.0f, compassRect.x));
+                                    const std::uint32_t cy0 = static_cast<std::uint32_t>(std::max(0.0f, compassRect.y));
+                                    const std::uint32_t cx1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(compassRect.x + compassRect.w)));
+                                    const std::uint32_t cy1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(compassRect.y + compassRect.h)));
+                                    const std::uint32_t crGapX0 = static_cast<std::uint32_t>(std::ceil(radarRightPx)) + 1u;
+                                    const std::uint32_t crGapX1 = static_cast<std::uint32_t>(std::floor(compassRect.x));
+
+                                    std::uint32_t digitChanged = 0u;
+                                    std::uint32_t ammoIconChanged = 0u;
+                                    std::uint32_t digitIconGapChanged = 0u;
+                                    const std::uint32_t dgGapX0 = static_cast<std::uint32_t>(std::ceil(rightDigitRightPx)) + 1u;
+                                    const std::uint32_t dgGapX1 = static_cast<std::uint32_t>(std::floor(ammoIconRect.x));
+
+                                    if (SUCCEEDED(hr0) && SUCCEEDED(hr90) && !buf0.empty() && !buf90.empty()) {
+                                        for (std::uint32_t y = cy0; y < cy1; ++y) {
+                                            for (std::uint32_t x = cx0; x < cx1; ++x) {
+                                                if (pxChangedAt(buf0, x, y)) ++compassChanged;
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (buf0[idx + 0u] != buf90[idx + 0u] ||
+                                                    buf0[idx + 1u] != buf90[idx + 1u] ||
+                                                    buf0[idx + 2u] != buf90[idx + 2u]) {
+                                                    ++compassRotDiff;
+                                                }
+                                            }
+                                        }
+                                        if (crGapX1 > crGapX0) {
+                                            for (std::uint32_t y = cy0; y < cy1; ++y) {
+                                                for (std::uint32_t x = crGapX0; x < crGapX1; ++x) {
+                                                    if (pxChangedAt(buf0, x, y)) ++compassRadarGapChanged;
+                                                }
+                                            }
+                                        }
+                                        const std::uint32_t ay0 = static_cast<std::uint32_t>(std::max(0.0f, ammoIconRect.y));
+                                        const std::uint32_t ay1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(ammoIconRect.y + ammoIconRect.h)));
+                                        const std::uint32_t dx0 = (rightDigitRightPx > 60.0f) ? static_cast<std::uint32_t>(std::floor(rightDigitRightPx - 50.0f)) : 0u;
+                                        const std::uint32_t dx1 = std::min(640u, static_cast<std::uint32_t>(std::floor(rightDigitRightPx)));
+                                        for (std::uint32_t y = ay0; y < ay1; ++y) {
+                                            for (std::uint32_t x = dx0; x < dx1; ++x) {
+                                                if (pxChangedAt(buf0, x, y)) ++digitChanged;
+                                            }
+                                        }
+                                        const std::uint32_t ix0 = static_cast<std::uint32_t>(std::max(0.0f, ammoIconRect.x));
+                                        const std::uint32_t ix1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(ammoIconRect.x + ammoIconRect.w)));
+                                        for (std::uint32_t y = ay0; y < ay1; ++y) {
+                                            for (std::uint32_t x = ix0; x < ix1; ++x) {
+                                                if (pxChangedAt(buf0, x, y)) ++ammoIconChanged;
+                                            }
+                                        }
+                                        if (dgGapX1 > dgGapX0) {
+                                            for (std::uint32_t y = ay0; y < ay1; ++y) {
+                                                for (std::uint32_t x = dgGapX0; x < dgGapX1; ++x) {
+                                                    if (pxChangedAt(buf0, x, y)) ++digitIconGapChanged;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    std::cout << "COMPASS_AMMO_640_PIXEL_CHECK compassChanged=" << compassChanged
+                                              << " compassRotDiff=" << compassRotDiff
+                                              << " crGapX=" << crGapX0 << ".." << crGapX1
+                                              << " crGapChanged=" << compassRadarGapChanged
+                                              << " digits=" << digitCount
+                                              << " digitChanged=" << digitChanged
+                                              << " ammoIconChanged=" << ammoIconChanged
+                                              << " dgGapX=" << dgGapX0 << ".." << dgGapX1
+                                              << " dgGapChanged=" << digitIconGapChanged << "\n";
+                                    check(SUCCEEDED(hr0) && SUCCEEDED(hr90) && foundCompass &&
+                                              compassChanged > 100u && compassRotDiff > 50u &&
+                                              crGapX1 > crGapX0 && compassRadarGapChanged == 0u,
+                                          "hud_compass_strip renders, rotates with yaw, and stays clear of radar disc at 640x480");
+                                    check(foundAmmoIcon && digitCount == 3u && digitChanged > 50u &&
+                                              ammoIconChanged > 20u && dgGapX1 > dgGapX0 && digitIconGapChanged == 0u,
+                                          "3-digit hud_ammo_digit renders cleanly left of hud_ammo_icon at 640x480");
+                                }
                             }
                         }
                     }
