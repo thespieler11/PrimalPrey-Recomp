@@ -845,6 +845,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const float ammoIconSize = 24.0f;
     const float ammoRight = w - margin;
     const float ammoY = h - margin - ammoIconSize;
+    double eqY = static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 28.0;
     if (showWeapon) {
         // cl_lgunimage (VA 0x005EEE24) toggles the HUD weapon/ammo image.
         // PLACEHOLDER: pending PrimalPrey.exe parity for exact weapon image placement.
@@ -892,13 +893,21 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             }
             const float textW = config.font.measureTextWidth(ammoText.text);
             ammoText.x = clampToFloat(static_cast<double>(ammoRight) - static_cast<double>(textW));
-            ammoText.y = clampToFloat(static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 4.0);
+            double ammoTextY = static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 4.0;
+            if (snapshot.callboxActive &&
+                ammoText.x < callboxBgRect.right() + 6.0f &&
+                ammoTextY < static_cast<double>(callboxBgRect.bottom()) + 4.0 &&
+                ammoTextY + static_cast<double>(safeGlyphHeight) > static_cast<double>(callboxBgRect.y) - 6.0) {
+                ammoTextY = std::max(0.0, static_cast<double>(callboxBgRect.y) -
+                                            static_cast<double>(safeGlyphHeight) - 6.0);
+                eqY = std::min(eqY, ammoTextY - static_cast<double>(safeLineSpacing));
+            }
+            ammoText.y = clampToFloat(ammoTextY);
             layout.texts.push_back(std::move(ammoText));
         }
     }
 
     // Equipment slot badges stacked above bottom-right corner.
-    double eqY = static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 28.0;
     for (const auto& eq : snapshot.equipment) {
         if (!eq.equipped) continue;
         HudTextCommand eqText;

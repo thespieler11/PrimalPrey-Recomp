@@ -583,6 +583,9 @@ void testHudReticleCompassAndLayout() {
         HudSnapshot wideSnap{};
         wideSnap.callboxActive = true;
         wideSnap.callboxText = "WIDE RADIO CALL: ALL UNITS CONVERGE ON THE RIDGE BEACON NOW";
+        wideSnap.weapon.name = "RIFLE";
+        wideSnap.weapon.ammoInMag = 6;
+        wideSnap.weapon.ammoReserve = 24;
         HudEquipmentSlot eq{};
         eq.slotIndex = 0;
         eq.name = "BINOCULARS";
@@ -594,15 +597,24 @@ void testHudReticleCompassAndLayout() {
         for (const auto& sp : wideLayout.sprites) {
             if (sp.id == "hud_callbox_bg") wideCbRect = sp.rect;
         }
-        bool eqAboveCb = false;
+        bool ammoAboveCb = false;
+        float ammoTextY = 0.0f;
+        bool eqAboveAmmo = false;
         for (const auto& tx : wideLayout.texts) {
-            if (tx.id == "hud_equip_0") {
-                eqAboveCb = (tx.x < wideCbRect.right() &&
-                             tx.y + wideCfg.font.glyphHeight <= wideCbRect.y - 5.5f);
+            if (tx.id == "hud_ammo_text") {
+                ammoTextY = tx.y;
+                ammoAboveCb = (tx.x < wideCbRect.right() &&
+                               tx.y + wideCfg.font.glyphHeight <= wideCbRect.y - 5.5f);
             }
         }
-        check(wideCbRect.w > 450.0f && eqAboveCb,
-              "wide hud_callbox_bg shifts overlapping bottom-right hud_equip_0 cleanly upward");
+        for (const auto& tx : wideLayout.texts) {
+            if (tx.id == "hud_equip_0") {
+                eqAboveAmmo = (tx.x < wideCbRect.right() &&
+                               tx.y + wideCfg.font.glyphHeight <= ammoTextY - 1.5f);
+            }
+        }
+        check(wideCbRect.w > 450.0f && ammoAboveCb && eqAboveAmmo,
+              "wide hud_callbox_bg shifts overlapping bottom-right hud_ammo_text and hud_equip_0 cleanly upward");
     }
     {
         for (const int ammoVal : {5, 120}) {
@@ -14929,10 +14941,13 @@ void testAudioHudGameLoopHook() {
                                           "Multi-line callbox renders upward above y=400 and never overlaps hud_time or vitals");
                                 }
 
-                                // Verify wide single-line callbox keeps bottom-right equipment badge clear above it.
+                                // Verify wide single-line callbox keeps bottom-right ammo text and equipment badge clear above it.
                                 pp::hud::HudSnapshot wcbSnap{};
                                 wcbSnap.callboxActive = true;
                                 wcbSnap.callboxText = "WIDE RADIO CALL: ALL UNITS CONVERGE ON THE RIDGE BEACON NOW";
+                                wcbSnap.weapon.name = "RIFLE";
+                                wcbSnap.weapon.ammoInMag = 6;
+                                wcbSnap.weapon.ammoReserve = 24;
                                 pp::hud::HudEquipmentSlot wcbEq{};
                                 wcbEq.slotIndex = 0;
                                 wcbEq.name = "BINOCULARS";
@@ -14950,7 +14965,7 @@ void testAudioHudGameLoopHook() {
                                 const HRESULT wcbHr =
                                     cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, wcbDl);
                                 check(SUCCEEDED(wcbHr) && cleanHook.overlay().lastTextGlyphQuadCount() > 0u,
-                                      "Wide callbox with equipment badge draws via ProductionD3D11Submitter");
+                                      "Wide callbox with ammo text and equipment badge draws via ProductionD3D11Submitter");
                                 warpContext->CopyResource(stageCb.get(), rtCb.get());
                                 D3D11_MAPPED_SUBRESOURCE wcbMap{};
                                 if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &wcbMap))) {
@@ -14962,15 +14977,24 @@ void testAudioHudGameLoopHook() {
                                     float eqX = 0.0f;
                                     float eqY = 0.0f;
                                     float eqW = 0.0f;
+                                    float amX = 0.0f;
+                                    float amY = 0.0f;
+                                    float amW = 0.0f;
                                     for (const auto& tx : wcbLay.texts) {
                                         if (tx.id == "hud_equip_0") {
                                             eqX = tx.x;
                                             eqY = tx.y;
                                             eqW = cbCfg.font.measureTextWidth(tx.text);
+                                        } else if (tx.id == "hud_ammo_text") {
+                                            amX = tx.x;
+                                            amY = tx.y;
+                                            amW = cbCfg.font.measureTextWidth(tx.text);
                                         }
                                     }
                                     std::size_t eqChanged = 0u;
-                                    std::size_t eqGapChanged = 0u;
+                                    std::size_t amChanged = 0u;
+                                    std::size_t amGapChanged = 0u;
+                                    std::size_t eqAmGapChanged = 0u;
                                     const UINT eqX0 = static_cast<UINT>(std::max(0.0f, std::floor(eqX)));
                                     const UINT eqX1 = static_cast<UINT>(std::min(640.0f, std::ceil(eqX + eqW)));
                                     const UINT eqY0 = static_cast<UINT>(std::max(0.0f, std::floor(eqY)));
@@ -14986,25 +15010,60 @@ void testAudioHudGameLoopHook() {
                                             }
                                         }
                                     }
-                                    const UINT gapY0 = eqY1 + 1u;
-                                    const UINT gapY1 = static_cast<UINT>(std::floor(wcbRect.y));
-                                    for (UINT y = gapY0; y < gapY1; ++y) {
+                                    const UINT amX0 = static_cast<UINT>(std::max(0.0f, std::floor(amX)));
+                                    const UINT amX1 = static_cast<UINT>(std::min(640.0f, std::ceil(amX + amW)));
+                                    const UINT amY0 = static_cast<UINT>(std::max(0.0f, std::floor(amY)));
+                                    const UINT amY1 = static_cast<UINT>(std::min(480.0f, std::ceil(amY + cbCfg.font.glyphHeight)));
+                                    for (UINT y = amY0; y < amY1; ++y) {
                                         const auto* row = base + static_cast<std::size_t>(y) * wcbMap.RowPitch;
-                                        for (UINT x = eqX0; x < eqX1; ++x) {
+                                        for (UINT x = amX0; x < amX1; ++x) {
                                             const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
                                             const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
                                             const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
                                             if (dr > 1 || dg > 1 || db > 1) {
-                                                ++eqGapChanged;
+                                                ++amChanged;
+                                            }
+                                        }
+                                    }
+                                    const UINT amGapY0 = amY1 + 1u;
+                                    const UINT amGapY1 = static_cast<UINT>(std::floor(wcbRect.y));
+                                    for (UINT y = amGapY0; y < amGapY1; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * wcbMap.RowPitch;
+                                        for (UINT x = amX0; x < amX1; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++amGapChanged;
+                                            }
+                                        }
+                                    }
+                                    const UINT eqAmGapY0 = eqY1 + 1u;
+                                    const UINT eqAmGapY1 = amY0;
+                                    const UINT eqAmX0 = std::max(eqX0, amX0);
+                                    const UINT eqAmX1 = std::min(eqX1, amX1);
+                                    for (UINT y = eqAmGapY0; y < eqAmGapY1; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * wcbMap.RowPitch;
+                                        for (UINT x = eqAmX0; x < eqAmX1; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++eqAmGapChanged;
                                             }
                                         }
                                     }
                                     warpContext->Unmap(stageCb.get(), 0u);
                                     std::cout << "WIDE_CALLBOX_EQUIP_PIXEL_CHECK eqChanged=" << eqChanged
-                                              << " eqGapChanged=" << eqGapChanged
-                                              << " gapY=" << gapY0 << ".." << gapY1 << "\n";
-                                    check(eqChanged > 50u && gapY1 > gapY0 && eqGapChanged == 0u,
-                                          "Wide callbox keeps hud_equip_0 readable with a clean vertical pixel gap");
+                                              << " amChanged=" << amChanged
+                                              << " amGapChanged=" << amGapChanged
+                                              << " eqAmGapChanged=" << eqAmGapChanged
+                                              << " amGapY=" << amGapY0 << ".." << amGapY1
+                                              << " eqAmGapY=" << eqAmGapY0 << ".." << eqAmGapY1 << "\n";
+                                    check(eqChanged > 50u && amChanged > 50u &&
+                                              amGapY1 > amGapY0 && amGapChanged == 0u &&
+                                              eqAmGapY1 > eqAmGapY0 && eqAmGapChanged == 0u,
+                                          "Wide callbox keeps hud_ammo_text and hud_equip_0 readable with clean vertical pixel gaps");
                                 }
                             }
                         }
