@@ -37478,6 +37478,115 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         host.shutdown(false);
         std::filesystem::remove_all(tmpRoot, ec);
     }
+
+    // 43. Win32WindowAdapter MainMenu (1280x720 pillarbox, 1.5x cursor):
+    //     WM_ACTIVATE(WA_ACTIVE | minimized) and WM_SIZE(SIZE_MINIMIZED) restore
+    //     OS cursor; WM_DISPLAYCHANGE in Windowed mode preserves 1280x720 and 1.5x
+    //     cursor scale; pillarbox margin clicks miss screens.scr:main while button
+    //     center hits id 500 ("hunt").
+    {
+        std::error_code ec;
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path(ec) / "pp_menu_adapter_720_lifecycle_test";
+        std::filesystem::create_directories(tmpRoot / "2d art" / "Interface" / "cursors", ec);
+        const std::filesystem::path bmpPath =
+            tmpRoot / "2d art" / "Interface" / "cursors" / "c_menu.bmp";
+        std::vector<std::uint8_t> bmpBytes(54u + 36u * 19u, 0u);
+        bmpBytes[0] = 'B';
+        bmpBytes[1] = 'M';
+        const std::uint32_t fullSize = static_cast<std::uint32_t>(bmpBytes.size());
+        bmpBytes[2] = static_cast<std::uint8_t>(fullSize & 0xFFu);
+        bmpBytes[3] = static_cast<std::uint8_t>((fullSize >> 8) & 0xFFu);
+        bmpBytes[10] = 54u;
+        bmpBytes[14] = 40u;
+        bmpBytes[18] = 11u;
+        bmpBytes[22] = 19u;
+        bmpBytes[26] = 1u;
+        bmpBytes[28] = 24u;
+        for (int y = 0; y < 19; ++y) {
+            for (int x = 0; x < 11; ++x) {
+                const std::size_t off =
+                    54u + static_cast<std::size_t>(y) * 36u + static_cast<std::size_t>(x) * 3u;
+                bmpBytes[off + 0u] = 255u;
+                bmpBytes[off + 1u] = 0u;
+                bmpBytes[off + 2u] = 255u;
+            }
+        }
+        bmpBytes[54u + 18u * 36u + 0u] = 0u;
+        bmpBytes[54u + 18u * 36u + 1u] = 0u;
+        bmpBytes[54u + 18u * 36u + 2u] = 0u;
+        {
+            std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmpBytes.data()),
+                      static_cast<std::streamsize>(bmpBytes.size()));
+        }
+
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = false;
+        cfg.enableCursorClip = false;
+        cfg.cliArgs = {
+            "app_shell", "--headless", "--width=1280", "--height=720",
+            "--mode=windowed", "--no-vsync"
+        };
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        CHECK(adapter.loadAuthenticCursor(tmpRoot));
+        CHECK(approxEq(adapter.authenticCursorScale(), 1.5f, 1e-4));
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        CHECK(adapter.handleSetCursor());
+
+        // WM_ACTIVATE(WA_ACTIVE | minimized) -> UseOsDefault.
+        adapter.routeMessage(win32_window_msg::kActivate, 0x00010001u, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+        CHECK(!adapter.handleSetCursor());
+
+        // WM_ACTIVATE(WA_ACTIVE) -> ShowAuthenticMenu at 1.5x.
+        adapter.routeMessage(win32_window_msg::kActivate, 1u, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        CHECK(adapter.handleSetCursor());
+        CHECK(approxEq(adapter.authenticCursorScale(), 1.5f, 1e-4));
+
+        // WM_SIZE(SIZE_MINIMIZED) in MainMenu -> UseOsDefault; restore -> ShowAuthenticMenu.
+        adapter.routeMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packClientPos(0, 0));
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+        CHECK(!adapter.handleSetCursor());
+        adapter.routeMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packClientPos(1280, 720));
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        CHECK(adapter.handleSetCursor());
+
+        // WM_DISPLAYCHANGE while Windowed preserves 1280x720 and 1.5x cursor scale.
+        adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, packClientPos(1920, 1080));
+        CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+        CHECK(adapter.lastAppliedWidth() == 1280);
+        CHECK(adapter.lastAppliedHeight() == 720);
+        CHECK(adapter.savedWindowedWidth() == 1280);
+        CHECK(adapter.savedWindowedHeight() == 720);
+        CHECK(approxEq(adapter.authenticCursorScale(), 1.5f, 1e-4));
+
+        // Pillarbox click misses MainMenu; hunt center hits id 500 ("hunt").
+        const CanvasViewport640x480 vp720Menu = computeCanvasViewport640x480(1280, 720);
+        const CanvasPoint huntCenter720 = vp720Menu.virtualToClient(320.0f, 206.0f);
+        CHECK(hitTestScreenButtons(AuthenticScreen::MainMenu, 100, 360, 1280, 720) == nullptr);
+        const auto* huntBtn = hitTestScreenButtons(
+            AuthenticScreen::MainMenu,
+            static_cast<std::int32_t>(huntCenter720.x),
+            static_cast<std::int32_t>(huntCenter720.y),
+            1280,
+            720);
+        CHECK(huntBtn != nullptr && huntBtn->id == 500 && huntBtn->name == "hunt");
+
+        adapter.destroy();
+        host.shutdown(false);
+        std::filesystem::remove_all(tmpRoot, ec);
+    }
 #endif
 
     hooks.onShutdown();
