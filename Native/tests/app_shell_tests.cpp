@@ -38482,6 +38482,176 @@ void testAuthenticUiViewportEdgesAndMenuEscapeAltEnterIsolation() {
     stepper.shutdown();
 }
 
+void testMenuFastClickEscapeResumeAndCursorPremultipliedMask() {
+    using namespace pp::app;
+
+    // 1. 8-bit paletted c_menu.bmp (11x19) magenta colorkey + premultiplied BGRA/AND mask check.
+    // Verifies keyed-out magenta pixels zero RGB (no magenta halo) and set AND mask bit = 1,
+    // while opaque black outline stays (0,0,0,255) with AND mask bit = 0.
+    constexpr std::int32_t kW = 11;
+    constexpr std::int32_t kH = 19;
+    constexpr std::size_t kPaletteBytes = 4u * 3u; // 3 entries: black, magenta, white
+    constexpr std::size_t kPixelOffset = 54u + kPaletteBytes;
+    constexpr std::size_t kStride8 = (static_cast<std::size_t>(kW) + 3u) & ~std::size_t{3u};
+    const std::size_t fileSize8 = kPixelOffset + kStride8 * static_cast<std::size_t>(kH);
+    std::vector<std::uint8_t> bmp8(fileSize8, 0u);
+    std::fill(bmp8.begin() + static_cast<std::ptrdiff_t>(kPixelOffset), bmp8.end(), static_cast<std::uint8_t>(1u)); // default to palette index 1 (magenta)
+    auto writeU32 = [&](std::size_t off, std::uint32_t v) {
+        bmp8[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp8[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        bmp8[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        bmp8[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    bmp8[0] = 'B';
+    bmp8[1] = 'M';
+    writeU32(2u, static_cast<std::uint32_t>(fileSize8));
+    writeU32(10u, static_cast<std::uint32_t>(kPixelOffset));
+    writeU32(14u, 40u);
+    writeU32(18u, static_cast<std::uint32_t>(kW));
+    writeU32(22u, static_cast<std::uint32_t>(kH));
+    bmp8[26] = 1u;
+    bmp8[28] = 8u;
+    writeU32(46u, 3u); // biClrUsed = 3
+    // Palette entry 0: opaque black (B,G,R,0)
+    bmp8[54u + 0u] = 0u;   bmp8[54u + 1u] = 0u;   bmp8[54u + 2u] = 0u;   bmp8[54u + 3u] = 0u;
+    // Palette entry 1: magenta colorkey (255,0,255)
+    bmp8[54u + 4u] = 255u; bmp8[54u + 5u] = 0u;   bmp8[54u + 6u] = 255u; bmp8[54u + 7u] = 0u;
+    // Palette entry 2: opaque white
+    bmp8[54u + 8u] = 255u; bmp8[54u + 9u] = 255u; bmp8[54u + 10u] = 255u; bmp8[54u + 11u] = 0u;
+    // Top row (bottom-up BMP -> last row): (0,0) black outline, (1,0) white tip, (2,0) magenta bg.
+    const std::size_t topRowOff = kPixelOffset + static_cast<std::size_t>(kH - 1) * kStride8;
+    bmp8[topRowOff + 0u] = 0u;
+    bmp8[topRowOff + 1u] = 2u;
+    bmp8[topRowOff + 2u] = 1u;
+
+    RgbaBitmap parsed{};
+    CHECK(parseUncompressedBmpToRgba(bmp8.data(), bmp8.size(), parsed, BmpColorKey::Magenta));
+    CHECK(parsed.valid());
+    CHECK(parsed.width == kW && parsed.height == kH);
+    // (0,0) opaque black
+    CHECK(parsed.rgba[0] == 0u && parsed.rgba[1] == 0u && parsed.rgba[2] == 0u && parsed.rgba[3] == 255u);
+    // (1,0) opaque white
+    CHECK(parsed.rgba[4] == 255u && parsed.rgba[5] == 255u && parsed.rgba[6] == 255u && parsed.rgba[7] == 255u);
+    // (2,0) transparent magenta colorkey
+    CHECK(parsed.rgba[11] == 0u);
+
+    // Scale to 1280x720 (1.5x) and verify nearest-neighbor keeps crisp alpha & outline.
+    const RgbaBitmap scaled = scaleRgbaBitmapNearest(parsed, 1.5f);
+    CHECK(scaled.valid());
+    CHECK(scaled.width == 17 && scaled.height == 29);
+
+    std::vector<std::uint8_t> bgra(static_cast<std::size_t>(scaled.width) *
+                                   static_cast<std::size_t>(scaled.height) * 4u, 0xAAu);
+    std::vector<std::uint8_t> mask;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(scaled, bgra.data(), mask);
+    const std::size_t maskStride = ((static_cast<std::size_t>(scaled.width) + 15u) / 16u) * 2u;
+    CHECK(mask.size() == maskStride * static_cast<std::size_t>(scaled.height));
+    // Top-left pixel (0,0) opaque black: A=255, AND mask bit = 0.
+    CHECK(bgra[3] == 255u);
+    CHECK((mask[0] & 0x80u) == 0u);
+    // Last pixel on row 0 is magenta-keyed transparent: BGRA strictly zeroed, AND mask bit = 1.
+    const std::size_t lastX = static_cast<std::size_t>(scaled.width - 1);
+    const std::size_t lastOff = lastX * 4u;
+    CHECK(bgra[lastOff + 0u] == 0u && bgra[lastOff + 1u] == 0u &&
+          bgra[lastOff + 2u] == 0u && bgra[lastOff + 3u] == 0u);
+    CHECK((mask[lastX >> 3] & static_cast<std::uint8_t>(0x80u >> (lastX & 7u))) != 0u);
+
+    // 2. Same-frame click+release (mouse move + down + up) reaches Menu across 1280x720 pillarbox,
+    //    and Escape toggles Playing -> Paused -> Playing cleanly while suppressing held-LMB gunfire.
+    auto packLp = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return (static_cast<std::intptr_t>(static_cast<std::uint16_t>(y)) << 16) |
+               static_cast<std::intptr_t>(static_cast<std::uint16_t>(x));
+    };
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks appShell(cfg);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    const CanvasViewport640x480 vp = appShell.canvasViewport();
+    CHECK(approxEq(vp.scale, 1.5f, 1e-4));
+    CHECK(approxEq(vp.offsetX, 160.0f, 1e-4));
+
+    auto fastClick = [&](AuthenticScreen screen, float vx, float vy, std::int32_t expectedId) {
+        const CanvasPoint c = vp.virtualToClient(vx, vy);
+        const std::intptr_t lp = packLp(
+            static_cast<std::int32_t>(std::lround(c.x)),
+            static_cast<std::int32_t>(std::lround(c.y)));
+        appShell.routeWindowMessage(win32_msg::kMouseMove, 0u, lp);
+        appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, lp);
+        appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, lp);
+        const GameLoopFrameContext f = stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+        CHECK(f.phase == GameLoopPhase::Menu);
+        CHECK(appShell.lastMenuInput().cursorInsideCanvas);
+        CHECK(appShell.lastMenuInput().mouseLeftPressed);
+        CHECK(appShell.lastMenuInput().mouseLeftReleased);
+        const ScreenButtonRect* hit = appShell.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->id == expectedId);
+    };
+
+    fastClick(AuthenticScreen::MainMenu, 312.0f, 251.0f, 501);        // new_hunter
+    fastClick(AuthenticScreen::CreateHunter, 566.0f, 435.0f, 185);    // ok
+    fastClick(AuthenticScreen::ChooseMission, 566.0f, 435.0f, 150);   // next
+    fastClick(AuthenticScreen::ChooseEquipment, 566.0f, 435.0f, 175); // hunt
+
+    // Enter Playing -> cursor hidden.
+    stepper.setPhase(GameLoopPhase::Playing);
+    const GameLoopFrameContext playCtx = stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(playCtx.phase == GameLoopPhase::Playing);
+    CHECK(appShell.isCursorHidden());
+
+    // Escape in Playing -> Paused, cursor restored, cancelPressed suppressed.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    const GameLoopFrameContext pauseCtx = stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(pauseCtx.phase == GameLoopPhase::Paused);
+    CHECK(appShell.paused());
+    CHECK(appShell.consumePauseToggle());
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.lastMenuInput().cancelPressed);
+    stepper.setPaused(true);
+
+    // Hold LMB in Paused and press Escape to resume -> Playing, cursor hidden again,
+    // and held LMB must NOT fire a stray shot on the resume frame.
+    const std::intptr_t centerLp = packLp(640, 360);
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, centerLp);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    const GameLoopFrameContext resumeCtx = stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(resumeCtx.phase == GameLoopPhase::Playing);
+    CHECK(!resumeCtx.paused);
+    CHECK(!appShell.paused());
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.isCursorHidden());
+    CHECK(!appShell.lastSnapshot().primaryFire);
+
+    // Release LMB, then fresh press fires cleanly.
+    stepper.setPaused(false);
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, centerLp);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, centerLp);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastSnapshot().primaryFire);
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -38821,6 +38991,7 @@ int main(int argc, char** argv) {
             testMenuInputRoutingAuthenticCursorAndFlow();
             testGameLoopStepperMenuFlowAndCursorLifecycle();
             testAuthenticUiViewportEdgesAndMenuEscapeAltEnterIsolation();
+            testMenuFastClickEscapeResumeAndCursorPremultipliedMask();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
