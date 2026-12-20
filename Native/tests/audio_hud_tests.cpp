@@ -525,6 +525,23 @@ void testHudReticleCompassAndLayout() {
               "hud_stamina_bar_fill uses hud_bar_empty when stamina == 0");
     }
     {
+        HudSnapshot longCbSnap = snap;
+        longCbSnap.callboxActive = true;
+        longCbSnap.callboxText = "TROPHY DOWN: TYRANNOSAURUS REX";
+        const HudLayout longCbLayout = computeHudLayout(cfg, longCbSnap);
+        bool sawExpandedCbBg = false;
+        for (const auto& sp : longCbLayout.sprites) {
+            if (sp.id == "hud_callbox_bg") {
+                const float expectedW = cfg.font.measureTextWidth(longCbSnap.callboxText) + 16.0f;
+                sawExpandedCbBg = (sp.rect.w >= expectedW - 0.5f &&
+                                   sp.rect.w > longCbLayout.anchors.hudCallbox.w &&
+                                   sp.rect.right() <= cfg.viewportWidth);
+            }
+        }
+        check(sawExpandedCbBg && near(longCbLayout.anchors.hudCallbox.w, 200.0f),
+              "hud_callbox_bg widens to frame long combat banners without altering screens.scr anchor");
+    }
+    {
         for (const int ammoVal : {5, 120}) {
             HudSnapshot ammoSnap = snap;
             ammoSnap.weapon.ammoInMag = ammoVal;
@@ -14695,6 +14712,77 @@ void testAudioHudGameLoopHook() {
                                           "Right-aligned ammo digits and icon render visible pixels on 1024x768");
                                     check(ammoTextChanged > 20u,
                                           "Weapon/ammo text string renders visible pixels above ammo digits on 1024x768");
+                                }
+                            }
+                        }
+                        {
+                            // Verify expanded hud_callbox_bg frames long combat banner text
+                            // beyond the default 200px screens.scr:hudcallbox slot.
+                            D3D11_TEXTURE2D_DESC tdCb{};
+                            tdCb.Width = 640u;
+                            tdCb.Height = 480u;
+                            tdCb.MipLevels = 1u;
+                            tdCb.ArraySize = 1u;
+                            tdCb.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                            tdCb.SampleDesc.Count = 1u;
+                            tdCb.Usage = D3D11_USAGE_DEFAULT;
+                            tdCb.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                            D3D11_TEXTURE2D_DESC sdCb = tdCb;
+                            sdCb.Usage = D3D11_USAGE_STAGING;
+                            sdCb.BindFlags = 0u;
+                            sdCb.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                            pp::d3d11::ComRef<ID3D11Texture2D> rtCb;
+                            pp::d3d11::ComRef<ID3D11Texture2D> stageCb;
+                            pp::d3d11::ComRef<ID3D11RenderTargetView> rtvCb;
+                            if (SUCCEEDED(device->CreateTexture2D(&tdCb, nullptr, rtCb.put())) &&
+                                SUCCEEDED(device->CreateTexture2D(&sdCb, nullptr, stageCb.put())) &&
+                                SUCCEEDED(device->CreateRenderTargetView(rtCb.get(), nullptr, rtvCb.put()))) {
+                                pp::hud::HudConfig cbCfg{};
+                                cbCfg.viewportWidth = 640.0f;
+                                cbCfg.viewportHeight = 480.0f;
+                                cbCfg.clHud = true;
+                                cbCfg.showRadarDisc = false;
+                                cbCfg.clShowWind = false;
+                                pp::hud::HudSnapshot cbSnap{};
+                                cbSnap.callboxActive = true;
+                                cbSnap.callboxText = "TROPHY DOWN: TYRANNOSAURUS REX";
+                                const pp::hud::HudLayout cbLay = pp::hud::computeHudLayout(cbCfg, cbSnap);
+                                pp::hud::HudFrameOutput cbFrame{};
+                                cbFrame.baseLayout = cbLay;
+                                cbFrame.mergedSprites = cbLay.sprites;
+                                cbFrame.mergedTexts = cbLay.texts;
+                                const pp::hud::HudOverlayDrawList cbDl =
+                                    pp::hud::buildHudOverlayDrawList(cbFrame, 640.0f, 480.0f);
+
+                                const float cbBgColor[4] = {32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f};
+                                warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                const HRESULT cbHr =
+                                    cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, cbDl);
+                                check(SUCCEEDED(cbHr) && cleanHook.overlay().lastTexturedQuadCount() > 0u,
+                                      "Expanded long callbox banner draws via ProductionD3D11Submitter");
+
+                                warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                D3D11_MAPPED_SUBRESOURCE cbMap{};
+                                if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &cbMap))) {
+                                    const auto* base = static_cast<const std::uint8_t*>(cbMap.pData);
+                                    std::size_t extChanged = 0u;
+                                    for (UINT y = 400u; y < 420u; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * cbMap.RowPitch;
+                                        for (UINT x = 202u; x < 264u; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++extChanged;
+                                            }
+                                        }
+                                    }
+                                    warpContext->Unmap(stageCb.get(), 0u);
+                                    std::cout << "LONG_CALLBOX_PIXEL_CHECK extChanged=" << extChanged << "\n";
+                                    check(extChanged > 200u,
+                                          "Expanded callbox background and text render visible pixels past x=200");
                                 }
                             }
                         }

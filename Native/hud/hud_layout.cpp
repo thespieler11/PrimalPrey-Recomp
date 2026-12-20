@@ -880,6 +880,27 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         cbBg.id = "hud_callbox_bg";
         cbBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
         cbBg.rect = layout.anchors.hudCallbox;
+        if (!snapshot.callboxText.empty()) {
+            float maxLineW = 0.0f;
+            std::size_t lineStart = 0u;
+            const std::size_t totalLen = snapshot.callboxText.size();
+            for (std::size_t i = 0u; i <= totalLen; ++i) {
+                if (i == totalLen || snapshot.callboxText[i] == '\n') {
+                    std::size_t lineEnd = i;
+                    if (lineEnd > lineStart && snapshot.callboxText[lineEnd - 1u] == '\r') {
+                        --lineEnd;
+                    }
+                    const std::string line = snapshot.callboxText.substr(lineStart, lineEnd - lineStart);
+                    maxLineW = std::max(maxLineW, config.font.measureTextWidth(line));
+                    lineStart = i + 1u;
+                }
+            }
+            const float neededW = maxLineW + 16.0f;
+            if (neededW > cbBg.rect.w) {
+                const float maxAvailW = std::max(cbBg.rect.w, w - cbBg.rect.x);
+                cbBg.rect.w = clampToFloat(std::min(neededW, maxAvailW));
+            }
+        }
         // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.
         cbBg.tint = {255, 255, 255, 180};
         cbBg.layer = 2;
