@@ -168,7 +168,8 @@ inline bool isStockDinoSkinStem(std::string_view lowStem) noexcept {
 inline bool isStockEquipmentStem(std::string_view lowStem) noexcept {
     return lowStem == "binoculars" || lowStem == "call_box" || lowStem == "cover_scent" ||
            lowStem == "dino_bait" || lowStem == "night_vision" || lowStem == "scope" ||
-           lowStem == "stasis_mine" || lowStem == "thermal_optics" || lowStem == "tsu";
+           lowStem == "stasis_mine" || lowStem == "themal_optics" ||
+           lowStem == "thermal_optics" || lowStem == "tsu";
 }
 
 inline bool eqLowerAscii(std::string_view lowStem, std::string_view mixedCase) noexcept {

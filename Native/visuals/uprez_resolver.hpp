@@ -321,8 +321,13 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
             normBaseStem == "tsu_map") {
             return TextureVisualCategory::TsuOverlay;
         }
-        if (normBaseStem == "tsu_beam") {
+        if (normBaseStem == "tsu_beam" ||
+            normBaseStem == "stasis_effect" ||
+            normBaseStem == "stasis_effect_ring") {
             return TextureVisualCategory::EquipmentFx;
+        }
+        if (normBaseStem == "thermal") {
+            return TextureVisualCategory::OpticsOverlay;
         }
         return TextureVisualCategory::Equipment;
     }
@@ -620,10 +625,18 @@ public:
             canonicalEquipStem = "stasis_mine";
         } else if (unprefixed == "coverscent") {
             canonicalEquipStem = "cover_scent";
-        } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs") {
+        } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs" ||
+                   unprefixed == "sdenightvision" || unprefixed == "usenightvision") {
             canonicalEquipStem = "night_vision";
-        } else if (unprefixed == "thermaloptics" || unprefixed == "thermal") {
+        } else if (unprefixed == "thermaloptics" || unprefixed == "thermal" ||
+                   unprefixed == "themal_optics" || unprefixed == "usethermal") {
             canonicalEquipStem = "thermal_optics";
+        } else if (unprefixed == "weaponscope" || unprefixed == "normal_scope" ||
+                   unprefixed == "usescope") {
+            canonicalEquipStem = "scope";
+        } else if (unprefixed == "binoc" || unprefixed == "sdebinoc" ||
+                   unprefixed == "usebinoculars") {
+            canonicalEquipStem = "binoculars";
         } else if (unprefixed == "mappingdevice") {
             canonicalEquipStem = "tsu";
         }
@@ -632,17 +645,40 @@ public:
             cat = TextureVisualCategory::Equipment;
             const UprezTextureEntry* direct = resolve(weaponOrViewmodelStemOrPath, cat);
             const UprezTextureEntry* canon = resolve(canonicalEquipStem, cat);
+            const UprezTextureEntry* best = direct;
             if (canon != nullptr &&
-                (direct == nullptr ||
-                 detail::isBetterUprezCandidate(*canon, *direct, cat))) {
-                return canon;
+                (best == nullptr ||
+                 detail::isBetterUprezCandidate(*canon, *best, cat))) {
+                best = canon;
             }
-            return direct;
+            // ThermalOptics uses 0140-thermal.stx (OpticsOverlay) when no dedicated
+            // Equipment thermal_optics texture is present in the index.
+            if (canonicalEquipStem == "thermal_optics" &&
+                (best == nullptr || !best->isUprez())) {
+                const UprezTextureEntry* overlay =
+                    resolve("thermal", TextureVisualCategory::OpticsOverlay);
+                if (overlay != nullptr &&
+                    (best == nullptr || overlay->isUprez())) {
+                    return overlay;
+                }
+            }
+            return best;
         }
 
         const TextureVisualCategory baseCat = resolveTextureVisualRoute(baseStem).category;
-        if (baseCat == TextureVisualCategory::Equipment) {
-            cat = TextureVisualCategory::Equipment;
+        if (baseCat == TextureVisualCategory::Equipment ||
+            baseCat == TextureVisualCategory::EquipmentFx ||
+            baseCat == TextureVisualCategory::TsuOverlay ||
+            baseCat == TextureVisualCategory::CrosshairOverlay ||
+            baseCat == TextureVisualCategory::OpticsOverlay ||
+            baseCat == TextureVisualCategory::HudOverlay ||
+            baseCat == TextureVisualCategory::ProjectileFx ||
+            baseCat == TextureVisualCategory::MuzzleFlash ||
+            baseCat == TextureVisualCategory::RailTrail) {
+            cat = baseCat;
+        } else if (baseCat == TextureVisualCategory::Unknown &&
+                   baseStem.rfind("crosshair", 0u) == 0u) {
+            cat = TextureVisualCategory::CrosshairOverlay;
         } else if (hasViewmodelPrefix) {
             const TextureVisualCategory strippedCat =
                 resolveTextureVisualRoute(unprefixed).category;

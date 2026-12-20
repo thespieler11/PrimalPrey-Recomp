@@ -54,11 +54,16 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         return "v_rifle";
     }
     std::string low = detail::toLowerAscii(weaponKey);
+    if (low.rfind("file;", 0) == 0) {
+        low.erase(0u, 5u);
+    }
     const std::size_t slash = low.find_last_of("/\\");
     if (slash != std::string::npos) {
         low.erase(0u, slash + 1u);
     }
-    if (low.size() > 4u && low.compare(low.size() - 4u, 4u, ".ssm") == 0) {
+    if (low.size() > 4u &&
+        (low.compare(low.size() - 4u, 4u, ".ssm") == 0 ||
+         low.compare(low.size() - 4u, 4u, ".stx") == 0)) {
         low.resize(low.size() - 4u);
     }
     if (low.rfind("v_", 0) == 0) {
@@ -132,18 +137,17 @@ inline void applyUprezToViewmodel(LiveViewmodelState& vm,
     if (index == nullptr) {
         return;
     }
-    const UprezTextureEntry* entry =
-        index->resolveWeaponOrViewmodel(vm.modelStem);
-    if (!vm.weaponKey.empty()) {
-        const UprezTextureEntry* keyEntry =
-            index->resolveWeaponOrViewmodel(vm.weaponKey);
-        if (entry == nullptr) {
-            entry = keyEntry;
-        } else if (keyEntry != nullptr &&
-                   detail::isBetterUprezCandidate(*keyEntry, *entry,
-                                                  TextureVisualCategory::Unknown)) {
-            entry = keyEntry;
-        }
+    const UprezTextureEntry* keyEntry =
+        !vm.weaponKey.empty() ? index->resolveWeaponOrViewmodel(vm.weaponKey) : nullptr;
+    const UprezTextureEntry* stemEntry =
+        !vm.modelStem.empty() ? index->resolveWeaponOrViewmodel(vm.modelStem) : nullptr;
+    const UprezTextureEntry* entry = keyEntry;
+    if (entry == nullptr) {
+        entry = stemEntry;
+    } else if (stemEntry != nullptr &&
+               stemEntry->category == keyEntry->category &&
+               detail::isBetterUprezCandidate(*stemEntry, *keyEntry, keyEntry->category)) {
+        entry = stemEntry;
     }
     if (entry != nullptr) {
         vm.uprezTexturePath = entry->path.generic_string();
