@@ -333,7 +333,12 @@ public:
     // Call from WM_SETCURSOR (when LOWORD(lParam) == HTCLIENT).
     // During active FPS gameplay (cursorHidden_), hides the OS cursor cleanly
     // without ShowCursor refcount drift. In menus/pause, shows c_menu.bmp.
+    // When unfocused (Alt-Tab / WM_KILLFOCUS), returns false so DefWindowProcW
+    // restores the standard OS cursor over the background window.
     bool handleSetCursor() const noexcept {
+        if (!windowPump_.accumulator().isFocused()) {
+            return false;
+        }
         if (cursorHidden_) {
             SetCursor(nullptr);
             return true;

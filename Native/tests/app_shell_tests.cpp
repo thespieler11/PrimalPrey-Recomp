@@ -34214,6 +34214,13 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
             CHECK(!hooks.isCursorHidden());
             CHECK(hooks.handleSetCursor());
         }
+        // Focus loss (Alt-Tab / WM_KILLFOCUS) yields WM_SETCURSOR to DefWindowProcW
+        // so the standard OS cursor is restored over the background window.
+        hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!hooks.isCursorHidden());
+        CHECK(!hooks.handleSetCursor());
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(hooks.handleSetCursor());
 #endif
         std::filesystem::remove_all(tmpRoot, ec);
     }
