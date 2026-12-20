@@ -1166,6 +1166,7 @@ object WeatherElementRain:WeatherElement
 #include "visuals/equip_visuals.hpp"
 #include "visuals/impact_fx.hpp"
 #include "visuals/live_visuals_hook.hpp"
+#include "visuals/uprez_resolver.hpp"
 #include "visuals/live_visuals_pipeline.hpp"
 #include "visuals/model_routing.hpp"
 #include "visuals/surface_flora.hpp"
@@ -14413,6 +14414,129 @@ void testLiveVisualsHookAndMotionsSynthetic() {
           "LiveVisualsHook clears state cleanly on shutdown");
 }
 
+static void testUprezTextureResolverSynthetic() {
+    using namespace pp::visuals;
+    namespace fs = std::filesystem;
+
+    // 1. Missing/empty roots fail gracefully.
+    {
+        UprezTextureIndex emptyIdx;
+        const std::size_t n = emptyIdx.buildFromDirectories(
+            fs::path("nonexistent_pp_uprez_home_dir"),
+            fs::path("nonexistent_pp_uprez_topaz_dir"));
+        check(n == 0u && emptyIdx.empty() && emptyIdx.resolve("water") == nullptr,
+              "uprez resolver handles missing directories cleanly");
+    }
+
+    // 2. Build a synthetic Home + Topaz embedded-STX PNG tree in temp_directory_path.
+    const fs::path tempRoot =
+        fs::temp_directory_path() / "pp_visuals_uprez_resolver_test";
+    std::error_code ec;
+    fs::remove_all(tempRoot, ec);
+    const fs::path homeRoot = tempRoot / "Home";
+    const fs::path topazRoot = tempRoot / "topaz_embedded";
+
+    auto touch = [](const fs::path& p) {
+        std::error_code mkdirEc;
+        fs::create_directories(p.parent_path(), mkdirEc);
+        std::ofstream out(p, std::ios::binary);
+        out << "x";
+    };
+
+    // Tier 3 (.stx fallback) + Tier 2 (Home JPG/BMP) + Tier 1 (Topaz embedded PNG).
+    touch(homeRoot / "2d art" / "Water textures" / "0096-water.stx");
+    touch(homeRoot / "2d art" / "Water textures" / "water.jpg");
+    touch(topazRoot / "2d art" / "Water textures" / "water.png");
+
+    // Duplicate stem disambiguation: Blood (Particle vs ImpactDecal).
+    touch(homeRoot / "2d art" / "Overlays" / "Blood.jpg");
+    touch(homeRoot / "2d art" / "Particles" / "0047-Blood.stx");
+    touch(topazRoot / "2d art" / "Particles" / "Blood.png");
+
+    // Duplicate stem disambiguation: Dirt (Terrain vs Particle).
+    touch(homeRoot / "2d art" / "Ground textures" / "Dirt.stx");
+    touch(homeRoot / "2d art" / "Particles" / "Dirt.jpg");
+    touch(topazRoot / "2d art" / "Ground textures" / "Dirt.png");
+
+    // HUD / TSU embedded-STX Topaz PNG upgrades.
+    touch(homeRoot / "models" / "weapons" / "crosshair" / "0228-hud_compass.stx");
+    touch(topazRoot / "models" / "weapons" / "crosshair" / "hud_compass.png");
+    touch(homeRoot / "models" / "equipment" / "tsu_map.jpg");
+    touch(topazRoot / "models" / "equipment" / "tsu_map.png");
+
+    // Native Home external-only asset (e.g. Interface BMP or Topaz JPEG without PNG override).
+    touch(homeRoot / "models" / "weapons" / "rifle.jpg");
+    touch(homeRoot / "models" / "weapons" / "0278-rifle.stx");
+    touch(homeRoot / "2d art" / "Interface" / "main_menu" / "pp_background.bmp");
+
+    UprezTextureIndex idx;
+    const std::size_t total = idx.buildFromDirectories(homeRoot, topazRoot);
+    check(total == 16u, "uprez resolver indexes all 16 synthetic files");
+    check(idx.topazEmbeddedCount() == 5u, "uprez resolver counts 5 Topaz embedded PNGs");
+    check(idx.homeExternalCount() == 6u, "uprez resolver counts 6 Home external images");
+    check(idx.embeddedStxCount() == 5u, "uprez resolver counts 5 embedded STX fallbacks");
+
+    // Water: Topaz embedded PNG beats Home JPG and .stx (with 4-digit prefix stripped).
+    const UprezTextureEntry* water = idx.resolve("2d art/Water textures/0096-water.stx");
+    check(water != nullptr && water->tier == UprezTextureTier::TopazEmbeddedPng &&
+              water->extension == ".png" &&
+              water->normalizedRelStem == "2d art/water textures/water",
+          "uprez resolver prefers Topaz embedded water.png over Home jpg and .stx");
+
+    // Duplicate stem disambiguation: Blood.
+    const UprezTextureEntry* bloodParticle =
+        idx.resolve("0047-Blood.stx", TextureVisualCategory::Particle);
+    check(bloodParticle != nullptr &&
+              bloodParticle->tier == UprezTextureTier::TopazEmbeddedPng &&
+              bloodParticle->normalizedRelStem == "2d art/particles/blood",
+          "uprez resolver maps Blood particle to Topaz Particles/Blood.png");
+    const UprezTextureEntry* bloodDecal =
+        idx.resolve("0030-Blood.stx", TextureVisualCategory::ImpactDecal);
+    check(bloodDecal != nullptr &&
+              bloodDecal->tier == UprezTextureTier::HomeExternal &&
+              bloodDecal->normalizedRelStem == "2d art/overlays/blood",
+          "uprez resolver maps Blood decal to Home Overlays/Blood.jpg");
+
+    // Duplicate stem disambiguation: Dirt.
+    const UprezTextureEntry* dirtTerrain =
+        idx.resolve("2d art\\Ground textures\\Dirt.stx");
+    check(dirtTerrain != nullptr &&
+              dirtTerrain->tier == UprezTextureTier::TopazEmbeddedPng &&
+              dirtTerrain->normalizedRelStem == "2d art/ground textures/dirt",
+          "uprez resolver maps Dirt terrain to Topaz Ground textures/Dirt.png");
+    const UprezTextureEntry* dirtParticle =
+        idx.resolve("Dirt", TextureVisualCategory::Particle);
+    check(dirtParticle != nullptr &&
+              dirtParticle->tier == UprezTextureTier::HomeExternal &&
+              dirtParticle->normalizedRelStem == "2d art/particles/dirt",
+          "uprez resolver maps Dirt particle to Home Particles/Dirt.jpg");
+
+    // HUD / TSU upgrades.
+    const UprezTextureEntry* compass =
+        idx.resolve("models/weapons/crosshair/0228-hud_compass.stx");
+    check(compass != nullptr && compass->tier == UprezTextureTier::TopazEmbeddedPng &&
+              compass->category == TextureVisualCategory::HudOverlay,
+          "uprez resolver upgrades hud_compass.stx to Topaz PNG");
+    const UprezTextureEntry* tsuMap = idx.resolve("tsu_map.stx");
+    check(tsuMap != nullptr && tsuMap->tier == UprezTextureTier::TopazEmbeddedPng &&
+              tsuMap->category == TextureVisualCategory::TsuOverlay,
+          "uprez resolver upgrades tsu_map.stx to Topaz PNG over sibling jpg");
+
+    // Home external beats embedded .stx when no Topaz PNG exists.
+    const UprezTextureEntry* rifle = idx.resolve("models/weapons/0278-rifle.stx");
+    check(rifle != nullptr && rifle->tier == UprezTextureTier::HomeExternal &&
+              rifle->extension == ".jpg",
+          "uprez resolver prefers Home rifle.jpg over embedded .stx");
+
+    // Native Interface BMP resolves cleanly.
+    const UprezTextureEntry* bg = idx.resolve("2d art/Interface/main_menu/pp_background.bmp");
+    check(bg != nullptr && bg->tier == UprezTextureTier::HomeExternal &&
+              bg->extension == ".bmp",
+          "uprez resolver finds native Interface main menu BMP");
+
+    fs::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -14577,6 +14701,7 @@ int main(int argc, char** argv) {
         testLiveVisualsPipelineEndToEndSynthetic();
         testLiveVisualsD3D11BindingAndOpticsSynthetic();
         testLiveVisualsHookAndMotionsSynthetic();
+        testUprezTextureResolverSynthetic();
     }
 
     if (g_failures != 0) {
