@@ -36,6 +36,19 @@ inline float vec3Speed(const Point& v) noexcept {
     return static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
 }
 
+inline std::string stripSeparatorsLower(std::string_view input) {
+    std::string out;
+    out.reserve(input.size());
+    for (char ch : input) {
+        if (ch == '_' || ch == '-' || ch == ' ' || ch == '.') {
+            continue;
+        }
+        out.push_back(static_cast<char>(
+            (ch >= 'A' && ch <= 'Z') ? (ch - 'A' + 'a') : ch));
+    }
+    return out;
+}
+
 inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (weaponKey.empty()) {
         return "v_rifle";
@@ -44,42 +57,43 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (low.rfind("v_", 0) == 0) {
         return low;
     }
-    if (low == "tranquilizerrifle" || low == "tranqrifle" || low == "sdwtranqr" ||
-        low == "trankrifleproj") {
+    const std::string key = stripSeparatorsLower(low);
+    if (key == "tranquilizerrifle" || key == "tranqrifle" || key == "sdwtranqr" ||
+        key == "trankrifleproj") {
         return "v_tranquilizer_rifle";
     }
-    if (low == "tranquilizerpistol" || low == "tranqpistol" || low == "sdwtranq" ||
-        low == "trankproj") {
+    if (key == "tranquilizerpistol" || key == "tranqpistol" || key == "sdwtranq" ||
+        key == "trankproj") {
         return "v_tranquilizer_pistol";
     }
-    if (low == "shotgun" || low == "sdwshotgun" || low == "shotgunproj") {
+    if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
         return "v_shotgun";
     }
-    if (low == "railgun" || low == "rail" || low == "sdwrail" || low == "railproj") {
+    if (key == "railgun" || key == "rail" || key == "sdwrail" || key == "railproj") {
         return "v_railgun";
     }
-    if (low == "shockrod" || low == "electro" || low == "electroproj") {
+    if (key == "shockrod" || key == "electro" || key == "electroproj") {
         return "v_shock_rod";
     }
-    if (low == "shrinkray" || low == "shrink" || low == "sdwshrink" || low == "shrinkproj") {
+    if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" || key == "shrinkproj") {
         return "v_shrink_ray";
     }
-    if (low == "sonicgun" || low == "sonic" || low == "sonicproj") {
+    if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
         return "v_sonic_gun";
     }
-    if (low == "stasisgun" || low == "stasis" || low == "stasisproj") {
+    if (key == "stasisgun" || key == "stasis" || key == "stasisproj") {
         return "v_stasis_gun";
     }
-    if (low == "callbox" || low == "sdecallbox") {
+    if (key == "callbox" || key == "sdecallbox") {
         return "v_call_box";
     }
-    if (low == "dinobait" || low == "bait" || low == "sdedinobait") {
+    if (key == "dinobait" || key == "bait" || key == "sdedinobait") {
         return "v_dino_bait";
     }
-    if (low == "stasismine" || low == "mine" || low == "sdestasismine") {
+    if (key == "stasismine" || key == "mine" || key == "sdestasismine") {
         return "v_stasis_mine";
     }
-    if (low == "tsu" || low == "mappingdevice") {
+    if (key == "tsu" || key == "mappingdevice") {
         return "v_tsu";
     }
     return "v_rifle";
@@ -87,16 +101,17 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
 
 inline std::string resolveDinoModelStem(std::string_view speciesName) {
     const std::string low = detail::toLowerAscii(speciesName);
-    if (low == "trex" || low == "t-rex" || low == "t_rex" || low == "tyrannosaurus") {
+    const std::string key = stripSeparatorsLower(low);
+    if (key == "trex" || key == "tyrannosaurus" || key == "tyrannosaurusrex") {
         return "t_rex";
     }
-    if (low == "iguanodon" || low == "iguanadon") {
+    if (key == "iguanodon" || key == "iguanadon") {
         return "iguanadon";
     }
-    if (low == "styracosaurus" || low == "styrachosaurus") {
+    if (key == "styracosaurus" || key == "styrachosaurus") {
         return "styrachosaurus";
     }
-    if (low == "raptor" || low == "utahraptor") {
+    if (key == "raptor" || key == "utahraptor") {
         return "utahraptor";
     }
     return low.empty() ? std::string("t_rex") : low;

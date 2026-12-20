@@ -14409,6 +14409,37 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(!hook.binocularsActive() && !hook.nightVisionActive(),
           "LiveVisualsHook clearOpticsState resets active optics flags");
 
+    // Verify snake_case, kebab-case, and spaced weapon/dino names route cleanly.
+    const std::pair<const char*, const char*> weaponStemCases[] = {
+        {"tranquilizer_rifle", "v_tranquilizer_rifle"},
+        {"tranquilizer_pistol", "v_tranquilizer_pistol"},
+        {"shock_rod", "v_shock_rod"},
+        {"shrink-ray", "v_shrink_ray"},
+        {"sonic gun", "v_sonic_gun"},
+        {"stasis_gun", "v_stasis_gun"},
+        {"call_box", "v_call_box"},
+        {"dino_bait", "v_dino_bait"},
+        {"stasis_mine", "v_stasis_mine"},
+    };
+    for (const auto& [weaponKey, expectedStem] : weaponStemCases) {
+        hook.setWeaponKey(weaponKey);
+        stepper.runFrame(1.0 / 60.0, tickInput, true,
+                         [](const pp::GameLoopFrameContext&) {},
+                         [](const pp::GameLoopFrameContext&) {});
+        check(hook.lastFrame().viewmodel.modelStem == expectedStem,
+              "LiveVisualsPipeline routes separated weapon key to exact viewmodel stem");
+    }
+    pp::FieldActorSyncState trexActor{};
+    trexActor.actorId = 42u;
+    trexActor.speciesName = "T. Rex";
+    std::vector<pp::FieldActorSyncState> actorList{trexActor};
+    LiveVisualsFrameInput dinoIn{};
+    dinoIn.dtSec = 1.0f / 60.0f;
+    (void)hook.pipeline().stepFrame(dinoIn, nullptr, &actorList);
+    const auto dinoIt = hook.pipeline().dinoAnims().find(42u);
+    check(dinoIt != hook.pipeline().dinoAnims().end() && dinoIt->second.modelStem == "t_rex",
+          "LiveVisualsPipeline normalizes spaced/dotted T. Rex species name to t_rex");
+
     stepper.shutdown();
     check(!hook.isInitialized() && !hook.hasFrame() && !hook.hasBinding(),
           "LiveVisualsHook clears state cleanly on shutdown");
