@@ -98,6 +98,14 @@ public:
         pipeline_.attachSession(externalSession);
     }
 
+    void attachUprezIndex(const UprezTextureIndex* uprezIndex) noexcept {
+        pipeline_.attachUprezIndex(uprezIndex);
+    }
+
+    [[nodiscard]] const UprezTextureIndex* uprezIndex() const noexcept {
+        return pipeline_.uprezIndex();
+    }
+
     // Optional hook to supply host-specific inputs each frame (flora instances,
     // weapon key, active optic, view/projection overrides, extra material stems).
     void setFrameInputProvider(FrameInputProvider provider) {

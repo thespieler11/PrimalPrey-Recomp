@@ -18519,6 +18519,31 @@ static void testUprezTextureResolverSynthetic() {
                   pipeline.dinoAnims().at(7u).uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
                   pipeline.dinoAnims().at(7u).uprezSkinDimensions.width == 2048u,
               "LiveVisualsPipeline::attachUprezIndex re-resolves existing dino and viewmodel");
+
+        LiveVisualsHook hook{};
+        hook.attachUprezIndex(&pipeIdx);
+        check(hook.uprezIndex() == &pipeIdx && hook.pipeline().uprezIndex() == &pipeIdx,
+              "LiveVisualsHook::attachUprezIndex forwards to pipeline");
+        hook.setWeaponKey("Rifle");
+        pp::GameLoopFrameContext hookCtx{};
+        hookCtx.simDtSeconds = 1.0 / 60.0;
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep resolves rifle viewmodel to 1024x1024 Topaz PNG");
+        hook.setWeaponKey("Shotgun");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep refreshes uprez on weapon switch to Shotgun");
+        hook.attachUprezIndex(nullptr);
+        check(hook.uprezIndex() == nullptr &&
+                  hook.pipeline().viewmodel().uprezTextureTier == UprezTextureTier::None,
+              "LiveVisualsHook::attachUprezIndex(nullptr) clears cached uprez metadata");
     }
 
     fs::remove_all(tempRoot, ec);
