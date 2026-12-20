@@ -18448,7 +18448,9 @@ static void testUprezTextureResolverSynthetic() {
         touch(pipeHome / "Models/Animals/uta_m_body.stx");
         touch(pipeHome / "Models/Animals/uta_c_body.stx");
         touch(pipeHome / "Models/Weapons/0273-rifle.stx");
+        touch(pipeHome / "Models/Weapons/v_rifle.stx");
         touch(pipeHome / "Models/Weapons/0276-shotgun.stx");
+        touch(pipeHome / "Models/Equipment/call_box.stx");
         touch(pipeHome / "2D Art/Ground Textures/0007-Dirt.stx");
 
         writeFakePng(pipeTopaz / "Models/Animals/trex_m_body.png", 2048u, 2048u);
@@ -18456,6 +18458,7 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Animals/uta_c_body.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Weapons/rifle.png", 1024u, 1024u);
         writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Equipment/call_box.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
         writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
 
@@ -18580,6 +18583,23 @@ static void testUprezTextureResolverSynthetic() {
                   pipeline.dinoAnims().at(7u).uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
                   pipeline.dinoAnims().at(7u).uprezSkinDimensions.width == 2048u,
               "LiveVisualsPipeline::attachUprezIndex re-resolves existing dino and viewmodel");
+
+        fin.weaponKey = "CallBox";
+        const LiveVisualsFrameOutput outCallBox = pipeline.stepFrame(fin, nullptr, &actors);
+        check(outCallBox.viewmodel.modelStem == "v_call_box" &&
+                  outCallBox.viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  outCallBox.viewmodel.uprezTextureDimensions.valid &&
+                  outCallBox.viewmodel.uprezTextureDimensions.width == 1024u &&
+                  outCallBox.viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsPipeline resolves equipment viewmodel v_call_box to 1024x1024 Topaz PNG");
+        const UprezTextureEntry* callBoxDirect =
+            pipeline.resolveWeaponOrViewmodel("v_call_box");
+        check(callBoxDirect != nullptr &&
+                  callBoxDirect->category == TextureVisualCategory::Equipment &&
+                  callBoxDirect->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  callBoxDirect->dimensions.width == 1024u &&
+                  callBoxDirect->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes equipment viewmodel v_call_box to Equipment Topaz PNG");
 
         LiveVisualsHook hook{};
         hook.attachUprezIndex(&pipeIdx);
