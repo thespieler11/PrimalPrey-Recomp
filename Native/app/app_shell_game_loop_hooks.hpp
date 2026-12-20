@@ -334,7 +334,7 @@ public:
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
-        } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_) {
+        } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_ && !minimized_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -771,7 +771,7 @@ private:
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
-                } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_) {
+                } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_ && !minimized_) {
                     SetCursor(authenticCursor_);
                 }
             }

@@ -34272,9 +34272,37 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         }
         hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
         CHECK(!hooks.handleSetCursor());
+        // Reloading the authentic cursor while minimized must still yield WM_SETCURSOR.
+        CHECK(hooks.loadAuthenticCursor(tmpRoot));
+        CHECK(!hooks.handleSetCursor());
         hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
                                  packClientPos(640, 480));
         CHECK(hooks.handleSetCursor());
+        // Same-frame WM_LBUTTONDOWN + WM_LBUTTONUP click pulse at 1280x720 (pillarboxed 640x480)
+        // must fire both mouseLeftPressed and mouseLeftReleased and hit-test the button cleanly.
+        {
+            ctx.phase = GameLoopPhase::Menu;
+            ctx.paused = false;
+            ctx.viewportWidth = 1280u;
+            ctx.viewportHeight = 720u;
+            hooks.setPaused(false);
+            hooks.onResize(1280u, 720u);
+            const CanvasPoint huntClient = vp720.virtualToClient(320.0f, 206.0f);
+            const std::int32_t hx = static_cast<std::int32_t>(std::lround(huntClient.x));
+            const std::int32_t hy = static_cast<std::int32_t>(std::lround(huntClient.y));
+            hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(hx, hy));
+            hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(hx, hy));
+            FieldTickInput ti{};
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            const MenuInputSnapshot& mi = hooks.lastMenuInput();
+            CHECK(mi.hasCursorPos && mi.cursorInsideCanvas);
+            CHECK(mi.mouseLeftPressed && mi.mouseLeftReleased && !mi.mouseLeftDown);
+            const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+            CHECK(hit != nullptr && hit->id == 500 && hit->name == "hunt");
+            CHECK(approxEq(ti.walk.forward, 0.0f, 1e-6));
+            CHECK(!hooks.isCursorHidden() && !hooks.isCursorClipped());
+        }
         // onShutdown() yields WM_SETCURSOR and resets cursor scale/handle cleanly.
         {
             AppShellGameLoopHooksConfig sdCfg{};
