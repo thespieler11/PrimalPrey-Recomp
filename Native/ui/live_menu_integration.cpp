@@ -826,7 +826,15 @@ bool LiveMenuIntegration::returnToMainMenu() {
     settingsOpen_ = false;
     inspectedTrophy_.reset();
     inspectedSpecies_.reset();
-    menu_.flow().transitionTo(ScreenId::MainMenu);
+    if (menu_.currentScreen() == ScreenId::Loading ||
+        menu_.currentScreen() == ScreenId::HuntBriefing) {
+        (void)menu_.flow().transitionTo(ScreenId::ContractSelect);
+    }
+    const auto tr = menu_.flow().transitionTo(ScreenId::MainMenu);
+    if (!tr.ok) {
+        lastStatus_ = tr.error;
+        return false;
+    }
     syncRouterToScreen(ScreenId::MainMenu);
     lastStatus_ = "Main Menu";
     syncNavigation();

@@ -20151,6 +20151,32 @@ void testMenusSavesGameLoopHook() {
         pp::require(dinoTrophyAction != nullptr && !dinoTrophyAction->enabled,
                     "Dinopedia trophy_room action must be disabled when no profile is active");
 
+        // Verify returnToMainMenu() cleanly routes out of HuntBriefing and Loading without desync.
+        pp::require(live.returnToMainMenu(), "returnToMainMenu before briefing/loading check");
+        pp::require(live.openProfileSelect(), "openProfileSelect for briefing/loading check");
+        pp::require(live.createAndSelectProfile("ReturnHunter"), "create ReturnHunter");
+        pp::require(live.openContractSelect(), "openContractSelect for briefing/loading check");
+        pp::require(live.selectContract("E1M1_HookHunt"), "select E1M1_HookHunt for briefing/loading check");
+        pp::require(live.openHuntBriefing(), "openHuntBriefing for return check");
+        pp::require(live.returnToMainMenu() &&
+                        live.currentScreen() == ScreenId::MainMenu &&
+                        live.currentAppState() == pp::app::AppState::MainMenu,
+                    "returnToMainMenu from HuntBriefing must sync both screen and router");
+
+        pp::require(live.openContractSelect(), "openContractSelect for loading return check");
+        pp::require(live.selectContract("E1M1_HookHunt"), "select E1M1_HookHunt for loading return check");
+        pp::require(live.openHuntBriefing(), "openHuntBriefing for loading return check");
+        pp::require(live.beginHuntLoad(), "beginHuntLoad for loading return check");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(hook.hasPendingHuntLaunch(), "hook must capture launch request on Loading");
+        pp::require(live.returnToMainMenu() &&
+                        live.currentScreen() == ScreenId::MainMenu &&
+                        live.currentAppState() == pp::app::AppState::MainMenu,
+                    "returnToMainMenu from Loading must sync both screen and router");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!hook.hasPendingHuntLaunch(),
+                    "returning to MainMenu from Loading must clear pending hunt launch");
+
         pp::require(live.returnToMainMenu(), "returnToMainMenu must succeed");
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
         const auto* exitHit2 = hook.lastDrawList().findHitById("exit");
