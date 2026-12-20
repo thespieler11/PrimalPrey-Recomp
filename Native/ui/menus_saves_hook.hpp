@@ -165,14 +165,21 @@ public:
             return;
         }
         if (phase == pp::GameLoopPhase::Paused) {
-            if (!integration_->isPauseMenuOpen() &&
-                integration_->currentScreen() == ScreenId::InHunt) {
-                (void)integration_->openPauseMenu();
+            if (!integration_->isPauseMenuOpen()) {
+                if (integration_->currentScreen() == ScreenId::InHunt) {
+                    directPlayPaused_ = false;
+                    (void)integration_->openPauseMenu();
+                } else if (suppressMenuWhenDirectPlay_) {
+                    directPlayPaused_ = true;
+                }
             }
         } else if (phase == pp::GameLoopPhase::Playing) {
+            directPlayPaused_ = false;
             if (integration_->isPauseMenuOpen()) {
                 (void)integration_->resumeHunt();
             }
+        } else {
+            directPlayPaused_ = false;
         }
         desiredPhase_ = computeDesiredPhase();
         lastEmittedPhase_ = desiredPhase_;
@@ -455,6 +462,7 @@ public:
         desiredPhase_ = computeDesiredPhase();
         lastEmittedPhase_ = desiredPhase_;
         pauseOpenedByInput_ = false;
+        directPlayPaused_ = false;
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
         rasterizerInitAttempted_ = false;
@@ -569,16 +577,29 @@ public:
         if (incomingPhase == pp::GameLoopPhase::Paused || !integration_->isPauseMenuOpen()) {
             pauseOpenedByInput_ = false;
         }
+        if (integration_->currentScreen() == ScreenId::InHunt ||
+            integration_->isPauseMenuOpen() ||
+            integration_->isSettingsOpen()) {
+            directPlayPaused_ = false;
+        }
         if (!inputChangedScreenOrOverlay && incomingPhase != lastEmittedPhase_) {
-            if (incomingPhase == pp::GameLoopPhase::Paused &&
-                integration_->isInLiveHunt()) {
-                (void)integration_->openPauseMenu();
+            if (incomingPhase == pp::GameLoopPhase::Paused) {
+                if (integration_->isInLiveHunt()) {
+                    directPlayPaused_ = false;
+                    (void)integration_->openPauseMenu();
+                } else if (suppressMenuWhenDirectPlay_ &&
+                           lastEmittedPhase_ == pp::GameLoopPhase::Playing) {
+                    directPlayPaused_ = true;
+                }
             } else if (incomingPhase == pp::GameLoopPhase::Playing &&
-                       lastEmittedPhase_ == pp::GameLoopPhase::Paused &&
-                       integration_->isPauseMenuOpen() &&
-                       !integration_->isSettingsOpen() &&
-                       !pauseOpenedByInput_) {
-                (void)integration_->resumeHunt();
+                       lastEmittedPhase_ == pp::GameLoopPhase::Paused) {
+                if (directPlayPaused_) {
+                    directPlayPaused_ = false;
+                } else if (integration_->isPauseMenuOpen() &&
+                           !integration_->isSettingsOpen() &&
+                           !pauseOpenedByInput_) {
+                    (void)integration_->resumeHunt();
+                }
             }
         }
 
@@ -591,6 +612,15 @@ public:
         }
 
         desiredPhase_ = computeDesiredPhase();
+        if (directPlayPaused_) {
+            ctx.phase = pp::GameLoopPhase::Paused;
+            ctx.paused = true;
+            input = pp::FieldTickInput{};
+            input.focused = false;
+            lastEmittedPhase_ = pp::GameLoopPhase::Paused;
+            lastObservedScreen_ = integration_->currentScreen();
+            return;
+        }
         if (isDirectPlaySuppressed(incomingPhase)) {
             ctx.phase = incomingPhase;
             ctx.paused = false;
@@ -645,7 +675,9 @@ public:
             viewportHeight_ = ctx.viewportHeight;
         }
 
-        if (!integration_->isInLiveHunt() && !isDirectPlaySuppressed(ctx.phase)) {
+        if (!integration_->isInLiveHunt() &&
+            !directPlayPaused_ &&
+            !isDirectPlaySuppressed(ctx.phase)) {
             lastDrawList_ = integration_->buildDrawList(
                 static_cast<float>(viewportWidth_), static_cast<float>(viewportHeight_));
             hasDrawList_ = true;
@@ -701,6 +733,7 @@ public:
         clearPendingLaunchRequest();
         activeHuntCompleted_ = false;
         pauseOpenedByInput_ = false;
+        directPlayPaused_ = false;
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
         rasterizerInitAttempted_ = false;
@@ -735,6 +768,9 @@ private:
     pp::GameLoopPhase computeDesiredPhase() const noexcept {
         if (!integration_) {
             return pp::GameLoopPhase::Menu;
+        }
+        if (directPlayPaused_) {
+            return pp::GameLoopPhase::Paused;
         }
         if (integration_->router().isExiting()) {
             return pp::GameLoopPhase::Exiting;
@@ -830,6 +866,7 @@ private:
     pp::GameLoopPhase desiredPhase_ = pp::GameLoopPhase::Menu;
     pp::GameLoopPhase lastEmittedPhase_ = pp::GameLoopPhase::Menu;
     bool pauseOpenedByInput_ = false;
+    bool directPlayPaused_ = false;
     std::uint64_t overlayBuildCount_ = 0u;
     std::uint64_t inputEventsProcessed_ = 0u;
     std::uint64_t lastSettingsApplyCount_ = 0u;

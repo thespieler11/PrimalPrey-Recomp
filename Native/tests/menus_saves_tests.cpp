@@ -21013,6 +21013,47 @@ void testMenusSavesHookDirectPlayAndSyncPhase() {
     hook.onRenderOverlay(ctx);
     require(!hook.hasDrawList(), "direct-play suppression skips menu draw list");
 
+    // Direct-play pause/resume via syncPhaseToMenu must stay Paused (never kick to MainMenu).
+    hook.syncPhaseToMenu(pp::GameLoopPhase::Paused);
+    require(hook.desiredPhase() == pp::GameLoopPhase::Paused,
+            "direct-play syncPhaseToMenu(Paused) keeps desiredPhase Paused");
+    ctx.phase = pp::GameLoopPhase::Paused;
+    pp::FieldTickInput pausedInput{};
+    pausedInput.focused = true;
+    pausedInput.requestExtract = true;
+    hook.onBeforeStep(ctx, pausedInput);
+    require(ctx.phase == pp::GameLoopPhase::Paused && ctx.paused,
+            "direct-play pause keeps ctx Paused");
+    require(!pausedInput.focused && !pausedInput.requestExtract,
+            "direct-play pause clears FieldTickInput");
+    hook.onRenderOverlay(ctx);
+    require(!hook.hasDrawList(),
+            "direct-play pause does not draw MainMenu overlay");
+
+    hook.syncPhaseToMenu(pp::GameLoopPhase::Playing);
+    require(hook.desiredPhase() == pp::GameLoopPhase::Playing ||
+                hook.desiredPhase() == pp::GameLoopPhase::Menu,
+            "direct-play syncPhaseToMenu(Playing) clears direct-play pause");
+    ctx.phase = pp::GameLoopPhase::Playing;
+    pp::FieldTickInput resumedInput{};
+    resumedInput.focused = true;
+    resumedInput.requestExtract = true;
+    hook.onBeforeStep(ctx, resumedInput);
+    require(ctx.phase == pp::GameLoopPhase::Playing && !ctx.paused,
+            "direct-play resume returns to Playing");
+    require(resumedInput.focused && resumedInput.requestExtract,
+            "direct-play resume preserves live FieldTickInput");
+
+    // Host-driven ctx.phase transition to Paused and back to Playing works identically.
+    ctx.phase = pp::GameLoopPhase::Paused;
+    hook.onBeforeStep(ctx, pausedInput);
+    require(ctx.phase == pp::GameLoopPhase::Paused && ctx.paused,
+            "direct-play host-driven pause stays Paused");
+    ctx.phase = pp::GameLoopPhase::Playing;
+    hook.onBeforeStep(ctx, resumedInput);
+    require(ctx.phase == pp::GameLoopPhase::Playing && !ctx.paused,
+            "direct-play host-driven resume returns to Playing");
+
     // Once the player enters a real menu hunt, syncPhaseToMenu pauses/resumes cleanly.
     require(integration.createAndSelectProfile("Alex"), "create profile");
     require(integration.openContractSelect(), "open contracts");
@@ -21401,11 +21442,30 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::parseEquipmentScript(equipText));
 
     LiveMenuIntegration live(store, catalog, nullptr, nullptr, nullptr, false);
+    pp::require(live.openProfileSelect(), "openProfileSelect failed");
+    {
+        const UiDrawList pDl = live.buildDrawList(640.0f, 480.0f);
+        const UiHitRegion* createHit = pDl.findHitById("create");
+        pp::require(createHit != nullptr && createHit->rect.w >= 120.0f,
+                    "ProfileSelect Create Hunter button must be wide enough for label");
+    }
     pp::require(live.createAndSelectProfile("Tester"), "createAndSelectProfile failed");
 
     // 1. ContractSelect: clicking "Art Research" when "Random Mission" is selected
     //    switches selection, focus, and preview title to "Art Research".
     pp::require(live.openContractSelect(), "openContractSelect failed");
+    {
+        const UiDrawList c640 = live.buildDrawList(640.0f, 480.0f);
+        const UiHitRegion* loadoutBtn = c640.findHitById("loadout");
+        const UiHitRegion* trophyBtn = c640.findHitById("trophy_room");
+        const UiHitRegion* nextBtn = c640.findHitById("briefing");
+        pp::require(loadoutBtn != nullptr && loadoutBtn->rect.w >= 120.0f,
+                    "ContractSelect Loadout / Store button must be wide enough for label");
+        pp::require(trophyBtn != nullptr && trophyBtn->rect.w >= 110.0f,
+                    "ContractSelect Trophy Room button must be wide enough for label");
+        pp::require(nextBtn != nullptr && trophyBtn->rect.x + trophyBtn->rect.w <= nextBtn->rect.x,
+                    "ContractSelect Trophy Room button must not overlap NEXT button");
+    }
     pp::require(live.selectContract("RandomMission"), "selectContract RandomMission failed");
     {
         const UiDrawList cDl = live.buildDrawList(1280.0f, 720.0f);
