@@ -503,7 +503,12 @@ bool LiveGameHost::shouldCaptureCursor(bool focused) const noexcept {
 
 void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     const bool wantClip = shouldCaptureCursor(focused);
+    const bool wasClipped = cursorClipped_;
     cursorClipped_ = wantClip;
+    if (wantClip && !wasClipped) {
+        // Drop any stale menu/pause WM_MOUSEMOVE anchor so entering LiveHunt never jumps.
+        host_.windowPump().resetCursorAnchor();
+    }
 #ifdef _WIN32
     if (hwnd_ == nullptr) {
         return;

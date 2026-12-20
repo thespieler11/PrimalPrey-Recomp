@@ -33,7 +33,7 @@ namespace pp::app {
 
 struct Win32WindowAdapterConfig {
     std::wstring className = L"PreyNativeHostWindowClass";
-    std::wstring title = L"Prey Native";
+    std::wstring title = L"Primal Prey";
     DisplayConfig initialDisplay{};
     bool showWindow = true;
     bool enableDpiAwareness = true;
@@ -234,7 +234,7 @@ public:
         }
         hInstance_ = GetModuleHandleW(nullptr);
         className_ = config.className.empty() ? L"PreyNativeHostWindowClass" : config.className;
-        title_ = config.title.empty() ? L"Prey Native" : config.title;
+        title_ = config.title.empty() ? L"Primal Prey" : config.title;
 
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
@@ -336,6 +336,15 @@ public:
 
     bool hasAttachedHost() const noexcept { return attachedHost_ != nullptr; }
     bool isDestroyed() const noexcept { return destroyed_; }
+    const std::wstring& title() const noexcept { return title_; }
+    void setTitle(const std::wstring& title) noexcept {
+        title_ = title.empty() ? L"Primal Prey" : title;
+#ifdef _WIN32
+        if (hwnd_ != nullptr) {
+            SetWindowTextW(hwnd_, title_.c_str());
+        }
+#endif
+    }
     DisplayMode lastDisplayMode() const noexcept { return lastDisplayMode_; }
     std::int32_t lastAppliedWidth() const noexcept { return lastAppliedWidth_; }
     std::int32_t lastAppliedHeight() const noexcept { return lastAppliedHeight_; }
@@ -423,10 +432,10 @@ private:
     HWND hwnd_ = nullptr;
     HINSTANCE hInstance_ = nullptr;
     std::wstring className_;
-    std::wstring title_;
     bool classRegistered_ = false;
 #endif
 
+    std::wstring title_ = L"Primal Prey";
     LiveGameHost* attachedHost_ = nullptr;
     DisplayMode lastDisplayMode_ = DisplayMode::Windowed;
     std::int32_t lastAppliedWidth_ = 1280;

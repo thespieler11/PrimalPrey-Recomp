@@ -495,7 +495,12 @@ private:
 
     void updateCursorClip(bool activeGameplay, bool focused) noexcept {
         const bool wantClip = config_.enableCursorClip && activeGameplay && focused && !minimized_;
+        const bool wasClipped = cursorClipped_;
         cursorClipped_ = wantClip;
+        if (wantClip && !wasClipped) {
+            // Drop any stale menu/pause WM_MOUSEMOVE anchor so entering gameplay never jumps.
+            windowPump_.resetCursorAnchor();
+        }
 #ifdef _WIN32
         if (hwnd_ == nullptr) {
             return;

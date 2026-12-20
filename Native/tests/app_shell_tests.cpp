@@ -32349,7 +32349,14 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     std::string err;
     CHECK(host.startup(cfg, &err));
 
+    Win32WindowAdapterConfig defaultWinCfg{};
+    CHECK(defaultWinCfg.title == L"Primal Prey");
     Win32WindowAdapter adapter;
+    CHECK(adapter.title() == L"Primal Prey");
+    adapter.setTitle(L"");
+    CHECK(adapter.title() == L"Primal Prey");
+    adapter.setTitle(L"Primal Prey - Hunt");
+    CHECK(adapter.title() == L"Primal Prey - Hunt");
     adapter.attachHost(host);
     CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
     CHECK(adapter.savedWindowedWidth() == 1280);
@@ -32714,10 +32721,16 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
     CHECK(hook.windowPump().isFocused());
 
-    // Seed cursor anchor and re-clip before Alt+Enter so we can verify both
-    // stale clip release and no camera jump after mode toggle.
+    // Moving the cursor while unclipped (e.g. during menu/focus restore) must not produce
+    // a one-frame look jump when transitioning back to clipped gameplay.
+    hook.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        static_cast<std::intptr_t>((std::uint32_t{100} << 16) | std::uint32_t{100}));
+    CHECK(!hook.isCursorClipped());
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(hook.isCursorClipped());
+    CHECK(hook.lastSnapshot().lookYawDeltaRad == 0.0f);
+    CHECK(hook.lastSnapshot().lookPitchDeltaRad == 0.0f);
     hook.routeWindowMessage(
         win32_msg::kMouseMove, 0u,
         static_cast<std::intptr_t>((std::uint32_t{200} << 16) | std::uint32_t{300}));
