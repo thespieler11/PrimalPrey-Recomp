@@ -1267,6 +1267,7 @@ struct LiveGameApp {
                     std::to_string(equippedWeaponIds.size()) + "] " + baseName;
         }
         audioHudHook.setActiveWeaponDisplay(std::move(label), ammoIconForWeapon(activeWeaponId));
+        visualsHook.setWeaponKey(activeWeaponId);
     }
 
     void applyActiveWeaponToFieldRuntime(std::string_view weaponId) {
@@ -1530,6 +1531,8 @@ struct LiveGameApp {
         }
         audioHudHook.setBinocularsActive(binocularsActive);
         audioHudHook.setNightVisionActive(nightVisionActive);
+        visualsHook.setBinocularsActive(binocularsActive);
+        visualsHook.setNightVisionActive(nightVisionActive);
 
         const bool has3dWeapon =
             stepper.phase() == GameLoopPhase::Playing &&
@@ -1803,6 +1806,7 @@ struct LiveGameApp {
                 binocularsActive = false;
                 nightVisionActive = false;
                 audioHudHook.clearOpticsState();
+                visualsHook.clearOpticsState();
                 if (auto* menu = menusSavesHook.menu()) {
                     (void)menu->completeHuntFromFieldRuntime(fieldRuntime);
                 }
@@ -1886,6 +1890,7 @@ struct LiveGameApp {
         binocularsActive = false;
         nightVisionActive = false;
         audioHudHook.clearOpticsState();
+        visualsHook.clearOpticsState();
         const std::wstring zoneW(targetZoneAscii.begin(), targetZoneAscii.end());
         const std::wstring missionW(targetMissionAscii.begin(), targetMissionAscii.end());
         const std::uint64_t nextSeed = 1u;
@@ -2211,6 +2216,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         app.audioHudHook.lastResult().snapshot.weapon.ammoIcon ==
                             pp::hud::HudAmmoIcon::Shell,
                     "HUD snapshot did not receive [2/2] Shotgun");
+            require(app.visualsHook.lastOutput().viewmodel.modelStem == "v_shotgun",
+                    "visuals viewmodel stem did not switch to v_shotgun");
             require(app.cycleWeaponSlot(-1), "cycleWeaponSlot(-1) failed");
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.activeWeaponSlot == 0u && app.activeWeaponId == "rifleproj",
@@ -2222,8 +2229,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         app.audioHudHook.lastResult().snapshot.weapon.ammoIcon ==
                             pp::hud::HudAmmoIcon::Bullet,
                     "HUD snapshot did not receive [1/2] Rifle");
+            require(app.visualsHook.lastOutput().viewmodel.modelStem == "v_rifle",
+                    "visuals viewmodel stem did not cycle back to v_rifle");
 
-            // Optics toggles (binoculars + night vision) wired to AudioHudHook.
+            // Optics toggles (binoculars + night vision) wired to AudioHudHook and VisualsHook.
             app.binocularsActive = true;
             app.nightVisionActive = true;
             app.stepOneFrame(app.config.fixedDtSeconds);
@@ -2231,12 +2240,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         app.audioHudHook.nightVisionActive() &&
                         app.audioHudHook.lastResult().nightVisionActive,
                     "optics toggles did not reach AudioHudHook");
+            require(app.visualsHook.binocularsActive() &&
+                        app.visualsHook.nightVisionActive() &&
+                        app.visualsHook.lastOutput().viewmodel.nightVisionActive &&
+                        app.visualsHook.lastOutput().viewmodel.opticsOverlay.has_value(),
+                    "optics toggles did not reach VisualsHook");
             app.binocularsActive = false;
             app.nightVisionActive = false;
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(!app.audioHudHook.binocularsActive() &&
                         !app.audioHudHook.nightVisionActive(),
                     "optics toggles did not clear");
+            require(!app.visualsHook.binocularsActive() &&
+                        !app.visualsHook.nightVisionActive() &&
+                        !app.visualsHook.lastOutput().viewmodel.nightVisionActive,
+                    "visuals optics toggles did not clear");
 
             // Pause -> Resume -> Post-Hunt Summary -> Trophy Room
             app.stepper.setPaused(true);

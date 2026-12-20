@@ -621,6 +621,23 @@ public:
         return true;
     }
 
+    void setWeaponKey(std::string weaponKey) {
+        activeWeaponKey_ = std::move(weaponKey);
+    }
+    void setBinocularsActive(bool active) noexcept {
+        binocularsActive_ = active;
+    }
+    void setNightVisionActive(bool active) noexcept {
+        nightVisionActive_ = active;
+    }
+    void clearOpticsState() noexcept {
+        binocularsActive_ = false;
+        nightVisionActive_ = false;
+    }
+    const std::string& activeWeaponKey() const noexcept { return activeWeaponKey_; }
+    bool binocularsActive() const noexcept { return binocularsActive_; }
+    bool nightVisionActive() const noexcept { return nightVisionActive_; }
+
     void onAfterStep(const GameLoopFrameContext& ctx) override {
         if (!initialized_) {
             return;
@@ -632,6 +649,15 @@ public:
                    ? static_cast<float>(ctx.rawDtSeconds)
                    : (1.0f / 60.0f));
         in.boundaryFog = ctx.boundaryFog;
+        in.weaponKey = activeWeaponKey_;
+        in.nightVisionActive = nightVisionActive_;
+        if (binocularsActive_) {
+            in.activeOptic = pp::visuals::OpticsOverlayKind::Binoculars;
+        } else if (nightVisionActive_) {
+            in.activeOptic = pp::visuals::OpticsOverlayKind::NightVision;
+        } else {
+            in.activeOptic = pp::visuals::OpticsOverlayKind::None;
+        }
         if (ctx.walk) {
             const ZoneWalkFrame wf = ctx.walk->currentFrame();
             in.cameraPos = {wf.cameraPose.eye.x, wf.cameraPose.eye.y, wf.cameraPose.eye.z};
@@ -673,6 +699,9 @@ private:
     pp::visuals::LiveVisualsPipeline pipeline_{};
     pp::visuals::LiveVisualsFrameOutput lastOutput_{};
     pp::visuals::D3D11VisualFrameBinding lastBinding_{};
+    std::string activeWeaponKey_;
+    bool binocularsActive_ = false;
+    bool nightVisionActive_ = false;
     bool initialized_ = false;
     bool hasBinding_ = false;
     std::uint64_t framesStepped_ = 0u;
