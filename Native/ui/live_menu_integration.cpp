@@ -1723,6 +1723,11 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
     }
     if (navRes.selectionChanged) {
         out.handled = true;
+        if (menu_.currentScreen() == ScreenId::TrophyRoom) {
+            inspectedTrophy_.reset();
+        } else if (menu_.currentScreen() == ScreenId::Dinopedia) {
+            inspectedSpecies_.reset();
+        }
         if (const auto* item = nav_.selectedItem()) {
             out.message = item->label;
         }
@@ -2175,7 +2180,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         if (row.selected) {
             selectedPreview = &row;
         }
-        pushAuthText(dl, t, 46.0f, ry + 3.0f, 138.0f, 22.0f,
+        pushAuthText(dl, t, 46.0f, ry + 3.0f, row.starAssetKey.empty() ? 138.0f : 128.0f, 22.0f,
                      row.title, "font:f_12",
                      row.locked ? UiColor{150, 145, 140, 255}
                                 : (focused || row.selected ? UiColor{255, 240, 175, 255}
@@ -2540,7 +2545,7 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
         if (focused || hovered || row.selected) {
-            pushAuthImage(dl, t, 44.0f, ly, 219.0f, 22.0f, "choose_equipment:equip_focused", row.id, navIdx);
+            pushAuthImage(dl, t, 44.0f, ly, 520.0f, 22.0f, "choose_equipment:equip_focused", row.id, navIdx);
         }
         const std::string rowLabel = row.subtitle.empty() ? row.title : (row.title + " - " + row.subtitle);
         pushAuthText(dl, t, 50.0f, ly + 1.0f, 520.0f, 20.0f, rowLabel, "font:f_12",
@@ -2756,7 +2761,8 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
         } else {
             const float ry = 178.0f + static_cast<float>(visualRow++) * rowStep;
             if (focused || hovered) {
-                pushAuthImage(dl, t, 48.0f, ry + 3.0f, 245.0f, 11.0f, "options_screen:Keys_focused", items[i].id, idx);
+                const float barY = ry + std::max(0.0f, (rowStep - 11.0f) * 0.5f);
+                pushAuthImage(dl, t, 48.0f, barY, 245.0f, 11.0f, "options_screen:Keys_focused", items[i].id, idx);
             }
             pushAuthText(dl, t, 52.0f, ry, isSlider ? 260.0f : 520.0f, rowStep,
                          buildSettingsRowText(items[i].id), "font:f_11",
