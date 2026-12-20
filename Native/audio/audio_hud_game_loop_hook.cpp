@@ -239,6 +239,8 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
                 w, h, hud.smallFont().fallbackMetrics());
             appendSprites(resizedFrame.mergedSprites, resizedFrame.opticsLayout.sprites);
             appendTexts(resizedFrame.mergedTexts, resizedFrame.opticsLayout.texts);
+        } else {
+            resizedFrame.opticsLayout = {};
         }
 
         if (hud.callBox().isEquipped()) {
@@ -246,6 +248,8 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
                 hud.config(), resizedFrame.baseLayout.anchors);
             appendSprites(resizedFrame.mergedSprites, resizedFrame.callBoxLayout.sprites);
             appendTexts(resizedFrame.mergedTexts, resizedFrame.callBoxLayout.texts);
+        } else {
+            resizedFrame.callBoxLayout = {};
         }
 
         if (!resizedFrame.tsuKeyLegend.sprites.empty() ||
