@@ -37903,6 +37903,151 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
 #endif
     }
 
+    // 46. AppShellGameLoopHooks Menu gamepad/stick rising-edge routing, Alt+Enter /
+    //     Alt+Tab / Alt+Space / Alt+Esc non-leakage, and LMB-held focus-loss clearing
+    //     so Alt-Tab never triggers a phantom menu click on refocus.
+    {
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.display.width = 1280;
+        cfg.display.height = 720;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+        AppShellGameLoopHooks padHooks(cfg);
+
+        GameLoopFrameContext padCtx{};
+        padCtx.phase = GameLoopPhase::Menu;
+        padCtx.focused = true;
+        padCtx.viewportWidth = 1280u;
+        padCtx.viewportHeight = 720u;
+        padCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(padHooks.onInit(padCtx));
+
+        auto stepPad = [&]() {
+            FieldTickInput in{};
+            padHooks.onBeforeStep(padCtx, in);
+            padHooks.onAfterStep(padCtx);
+        };
+
+        // Gamepad DPad + South/East rising-edge gating in Menu phase.
+        RawFrameInput padRaw{};
+        padRaw.focused = true;
+        padRaw.padConnected = true;
+        padRaw.setPad(AppPadBtn::DPadUp, true);
+        padHooks.setRawInputOverride(padRaw);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().upPressed);
+        stepPad();
+        CHECK(!padHooks.lastMenuInput().upPressed);
+
+        padRaw = RawFrameInput{};
+        padRaw.focused = true;
+        padRaw.padConnected = true;
+        padRaw.setPad(AppPadBtn::DPadDown, true);
+        padHooks.setRawInputOverride(padRaw);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().downPressed);
+
+        padRaw = RawFrameInput{};
+        padRaw.focused = true;
+        padRaw.padConnected = true;
+        padRaw.setPad(AppPadBtn::DPadLeft, true);
+        padHooks.setRawInputOverride(padRaw);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().leftPressed);
+
+        padRaw = RawFrameInput{};
+        padRaw.focused = true;
+        padRaw.padConnected = true;
+        padRaw.setPad(AppPadBtn::DPadRight, true);
+        padHooks.setRawInputOverride(padRaw);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().rightPressed);
+
+        // Stick deflection crosses threshold once and does not re-fire while held.
+        padRaw = RawFrameInput{};
+        padRaw.focused = true;
+        padRaw.padConnected = true;
+        padRaw.moveStickY = -0.85f;
+        padHooks.setRawInputOverride(padRaw);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().downPressed);
+        stepPad();
+        CHECK(!padHooks.lastMenuInput().downPressed);
+
+        padRaw = RawFrameInput{};
+        padRaw.focused = true;
+        padRaw.padConnected = true;
+        padRaw.setPad(AppPadBtn::South, true);
+        padHooks.setRawInputOverride(padRaw);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().confirmPressed);
+        stepPad();
+        CHECK(!padHooks.lastMenuInput().confirmPressed);
+
+        padRaw = RawFrameInput{};
+        padRaw.focused = true;
+        padRaw.padConnected = true;
+        padRaw.setPad(AppPadBtn::East, true);
+        padHooks.setRawInputOverride(padRaw);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().cancelPressed);
+        stepPad();
+        CHECK(!padHooks.lastMenuInput().cancelPressed);
+
+        padHooks.clearRawInputOverride();
+        stepPad();
+
+        // Alt+Enter toggles fullscreen/borderless without leaking confirmPressed;
+        // Alt+Tab / Alt+Space / Alt+Esc return handled=false and never leak edges.
+        const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
+        const auto altEnterRes = padHooks.routeWindowMessage(
+            win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altBit);
+        CHECK(altEnterRes.handled);
+        CHECK(padHooks.consumeFullscreenToggle());
+        CHECK(padHooks.display().mode == DisplayMode::BorderlessFullscreen);
+        stepPad();
+        CHECK(!padHooks.lastMenuInput().confirmPressed);
+
+        CHECK(!padHooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altBit).handled);
+        CHECK(!padHooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altBit).handled);
+        CHECK(!padHooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+        stepPad();
+        CHECK(!padHooks.lastMenuInput().confirmPressed);
+        CHECK(!padHooks.lastMenuInput().cancelPressed);
+
+        // Hold LMB in Menu, lose focus (WM_KILLFOCUS), then refocus (WM_SETFOCUS):
+        // no phantom release or press click may leak.
+        const CanvasPoint huntPt = padHooks.canvasViewport().virtualToClient(320.0f, 206.0f);
+        const std::uint32_t hux = static_cast<std::uint16_t>(static_cast<std::int32_t>(huntPt.x));
+        const std::uint32_t huy = static_cast<std::uint16_t>(static_cast<std::int32_t>(huntPt.y));
+        const std::intptr_t huntLp = static_cast<std::intptr_t>(hux | (huy << 16));
+        padHooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, huntLp);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().mouseLeftDown);
+        CHECK(padHooks.lastMenuInput().mouseLeftPressed);
+
+        padHooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+        stepPad();
+        CHECK(!padHooks.lastMenuInput().focused);
+        CHECK(!padHooks.lastMenuInput().mouseLeftDown);
+        CHECK(!padHooks.lastMenuInput().mouseLeftReleased);
+#ifdef _WIN32
+        CHECK(!padHooks.handleSetCursor());
+#endif
+
+        padHooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+        stepPad();
+        CHECK(padHooks.lastMenuInput().focused);
+        CHECK(!padHooks.lastMenuInput().mouseLeftDown);
+        CHECK(!padHooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!padHooks.lastMenuInput().mouseLeftReleased);
+
+        padHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
