@@ -288,6 +288,12 @@ public:
 private:
     void updateCursorClipState(bool focused) noexcept;
     void applyOpticsToHud(bool binocActive, bool scopeActive) noexcept;
+    void clearCarriedInput() noexcept {
+        carriedLookYawRad_ = 0.0f;
+        carriedLookPitchRad_ = 0.0f;
+        carriedZoomDelta_ = 0.0f;
+        carriedReloadPressed_ = false;
+    }
 
     LiveGameHostConfig config_{};
     AppShellWin32Host host_{};
@@ -312,7 +318,10 @@ private:
     bool opticsBinocActive_ = false;
     bool opticsScopeActive_ = false;
     bool pendingCallBoxTrigger_ = false;
+    float carriedLookYawRad_ = 0.0f;
+    float carriedLookPitchRad_ = 0.0f;
     float carriedZoomDelta_ = 0.0f;
+    bool carriedReloadPressed_ = false;
     bool cursorClipped_ = false;
     bool initialized_ = false;
     std::uint64_t framesExecuted_ = 0;

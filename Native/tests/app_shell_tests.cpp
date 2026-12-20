@@ -33307,6 +33307,43 @@ static void testLiveGameHostScopeResetOnPauseAndResume() {
     CHECK(consumedStep);
     CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
 
+    // High-refresh (240 Hz) 0-substep frames must carry mouse look delta so yaw
+    // actually turns when the next fixed substep runs (no lost high-refresh look).
+    const double yawBeforeCarry = host.zoneWalk()->controller().state().yaw;
+    RawFrameInput mouseTurn{};
+    mouseTurn.focused = true;
+    mouseTurn.mouseDeltaX = 120.0f;
+    const auto hiLook0 = host.stepFrame(dt240, 0.001, &mouseTurn);
+    CHECK(hiLook0.stateAfter == AppState::LiveHunt);
+    CHECK(!hiLook0.fieldStepped);
+    RawFrameInput idleFocused{};
+    idleFocused.focused = true;
+    bool lookConsumed = false;
+    for (int i = 0; i < 6 && !lookConsumed; ++i) {
+        const auto next = host.stepFrame(dt240, 0.001, &idleFocused);
+        lookConsumed = next.fieldStepped;
+    }
+    CHECK(lookConsumed);
+    CHECK(std::fabs(host.zoneWalk()->controller().state().yaw - yawBeforeCarry) > 0.01);
+
+    // AppShell::advanceFrame must clamp stick-look dt to maxFrameDtSeconds on hitches.
+    {
+        AppShell shell;
+        shell.router().selectContract(ContractSelection{"c1", "Contract", "z1.zon", 1});
+        shell.router().beginLoading();
+        shell.router().setLoadProgress(1.0);
+        CHECK(shell.router().state() == AppState::LiveHunt);
+        RawFrameInput stick{};
+        stick.focused = true;
+        stick.padConnected = true;
+        stick.lookStickX = 1.0f;
+        const auto rep = shell.advanceFrame(2.0, stick, [](double, const FrameInputSnapshot&) {});
+        const double maxDt = shell.clock().config().maxFrameDtSeconds;
+        const double expectedYawRad =
+            static_cast<double>(shell.controls().settings().stickYawDegPerSec) * maxDt * kDegToRad;
+        CHECK(std::fabs(static_cast<double>(rep.input.lookYawDeltaRad) - expectedYawRad) < 1e-4);
+    }
+
     host.shutdown(false);
 }
 

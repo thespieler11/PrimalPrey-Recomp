@@ -132,9 +132,16 @@ public:
         clock_.setFocused(rawInput.focused);
 
         const bool inHuntBefore = (stateBefore == AppState::LiveHunt);
+        const double maxLookDt = (std::isfinite(clock_.config().maxFrameDtSeconds) &&
+                                  clock_.config().maxFrameDtSeconds > 0.0)
+            ? clock_.config().maxFrameDtSeconds
+            : 0.10;
+        const double lookDtSeconds = (std::isfinite(rawFrameDtSeconds) && rawFrameDtSeconds > 0.0)
+            ? (rawFrameDtSeconds > maxLookDt ? maxLookDt : rawFrameDtSeconds)
+            : 0.0;
         FrameInputSnapshot input = controls_.update(
             rawInput,
-            rawFrameDtSeconds,
+            lookDtSeconds,
             inHuntBefore,
             externalZoomSensScale);
 
