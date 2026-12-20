@@ -14010,6 +14010,64 @@ void testAudioHudGameLoopHook() {
                                   (std::string("Optics overlay draws visible reticle without blinding viewport: ") + oc.name).c_str());
                         }
                     }
+
+                    // Cover scent regression: cover_scent.jpg is a 3D spray-can UV atlas,
+                    // not a 2D HUD icon. Verify buildHudOverlayDrawList converts
+                    // hud_cover_scent into a readable authentic-font "SCENT" text quad
+                    // and that WARP pixels change cleanly over the known background.
+                    {
+                        pp::hud::HudFrameOutput scentFrame{};
+                        pp::hud::HudSpriteCommand scentCmd{};
+                        scentCmd.id = "hud_cover_scent";
+                        scentCmd.textureStem = "cover_scent";
+                        scentCmd.rect = {24.0f, 120.0f, 24.0f, 24.0f};
+                        scentCmd.layer = 3;
+                        scentFrame.mergedSprites.push_back(scentCmd);
+                        const pp::hud::HudOverlayDrawList scentDraw =
+                            pp::hud::buildHudOverlayDrawList(scentFrame, 256.0f, 256.0f);
+                        bool sawScentText = false;
+                        bool sawRawCoverScent = false;
+                        for (const pp::hud::HudOverlayQuad& q : scentDraw.quads) {
+                            if (q.stem == "hud_cover_scent_text" && q.label == "SCENT" &&
+                                q.category == pp::hud::HudOverlayCategory::HudText) {
+                                sawScentText = true;
+                            }
+                            if (q.stem == "cover_scent") {
+                                sawRawCoverScent = true;
+                            }
+                        }
+                        check(sawScentText && !sawRawCoverScent,
+                              "hud_cover_scent maps to readable SCENT text badge, not 3D cover_scent UV atlas");
+
+                        warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                        const HRESULT sHr = cleanHook.overlay().draw(
+                            submitter, rtv.get(), 256.0f, 256.0f, scentDraw);
+                        check(SUCCEEDED(sHr), "Cover scent overlay WARP draw succeeds");
+                        warpContext->CopyResource(stageTex.get(), rtTex.get());
+                        D3D11_MAPPED_SUBRESOURCE mapped{};
+                        if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                            std::size_t sChangedPixels = 0u;
+                            for (std::uint32_t y = 0u; y < 256u; ++y) {
+                                const auto* row = static_cast<const std::uint8_t*>(mapped.pData) +
+                                                  static_cast<std::size_t>(y) * mapped.RowPitch;
+                                for (std::uint32_t x = 0u; x < 256u; ++x) {
+                                    const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                    const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                    const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                    if (dr > 1 || dg > 1 || db > 1) {
+                                        ++sChangedPixels;
+                                    }
+                                }
+                            }
+                            warpContext->Unmap(stageTex.get(), 0u);
+                            std::cout << "COVER_SCENT_PIXEL_CHECK changedPixels=" << sChangedPixels
+                                      << " glyphQuads=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                      << " skippedQuads=" << cleanHook.overlay().lastSkippedQuadCount()
+                                      << "\n";
+                            check(sChangedPixels > 50u && cleanHook.overlay().lastTextGlyphQuadCount() >= 4u,
+                                  "Cover scent SCENT text badge renders visible authentic font glyphs");
+                        }
+                    }
                 }
                 cleanHook.onShutdown();
             }

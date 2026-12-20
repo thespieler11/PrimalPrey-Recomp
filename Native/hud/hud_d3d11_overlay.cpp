@@ -208,6 +208,25 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             sp.rect.w <= 0.0f || sp.rect.h <= 0.0f) {
             continue;
         }
+        if (sp.id == "hud_cover_scent" && sp.textureStem == "cover_scent") {
+            // cover_scent.jpg is an unwrapped 3D spray-can UV atlas, not a 2D HUD icon.
+            // Render a readable authentic-font text badge instead of plastering the UV atlas.
+            HudOverlayQuad q{};
+            q.x = sp.rect.x;
+            q.y = sp.rect.y;
+            q.width = std::max(sp.rect.w, 60.0f);
+            q.height = std::max(sp.rect.h, 16.0f);
+            q.layer = sp.layer;
+            q.blendMode = CrosshairBlendMode::AlphaBlend;
+            q.category = HudOverlayCategory::HudText;
+            q.label = "SCENT";
+            q.color = HudOverlayColor{0.55f, 0.92f, 0.55f, 1.0f};
+            q.stem = "hud_cover_scent_text";
+            fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
+            incrementCategoryCount(out, q.category);
+            out.quads.push_back(std::move(q));
+            continue;
+        }
         HudOverlayQuad q{};
         q.x = sp.rect.x;
         q.y = sp.rect.y;
