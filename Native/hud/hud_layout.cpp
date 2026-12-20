@@ -799,13 +799,23 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             layout.sprites.push_back(std::move(ammoIcon));
         }
 
+        // Right-align ammo digits cleanly to the left of the ammo icon so
+        // 3+ digit counts never overlap hud_ammo_icon and 1-digit counts stay anchored.
+        const int clampedAmmo = std::max(0, snapshot.weapon.ammoInMag);
+        const std::size_t digitCount = std::to_string(clampedAmmo).size();
+        const float digitW = 14.0f;
+        const float digitSpacing = 1.0f;
+        const float digitsTotalW =
+            static_cast<float>(digitCount) * digitW +
+            static_cast<float>(digitCount > 0u ? digitCount - 1u : 0u) * digitSpacing;
+        const float digitsStartX = ammoRight - ammoIconSize - 6.0f - digitsTotalW;
         auto digits = layoutNumericDigits(
-            snapshot.weapon.ammoInMag,
-            ammoRight - ammoIconSize - 40.0f,
+            clampedAmmo,
+            digitsStartX,
             ammoY + 2.0f,
-            14.0f,
+            digitW,
             20.0f,
-            1.0f,
+            digitSpacing,
             "hud_ammo_digit");
         for (auto& d : digits) {
             layout.sprites.push_back(std::move(d));

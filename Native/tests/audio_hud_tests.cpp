@@ -514,6 +514,30 @@ void testHudReticleCompassAndLayout() {
         check(staminaStemEmpty == "hud_bar_empty",
               "hud_stamina_bar_fill uses hud_bar_empty when stamina == 0");
     }
+    {
+        for (const int ammoVal : {5, 120}) {
+            HudSnapshot ammoSnap = snap;
+            ammoSnap.weapon.ammoInMag = ammoVal;
+            const HudLayout ammoLayout = computeHudLayout(cfg, ammoSnap);
+            bool foundIcon = false;
+            HudRect iconRect{};
+            float maxDigitRight = -1.0f;
+            std::size_t digitCount = 0u;
+            for (const auto& sp : ammoLayout.sprites) {
+                if (sp.id == "hud_ammo_icon") {
+                    foundIcon = true;
+                    iconRect = sp.rect;
+                } else if (sp.id.rfind("hud_ammo_digit_", 0) == 0) {
+                    maxDigitRight = std::max(maxDigitRight, sp.rect.x + sp.rect.w);
+                    ++digitCount;
+                }
+            }
+            check(foundIcon && digitCount == std::to_string(ammoVal).size(),
+                  "hud_ammo_digit count matches ammoInMag digits");
+            check(std::fabs((iconRect.x - maxDigitRight) - 6.0f) <= 0.5f,
+                  "hud_ammo_digit stays right-aligned 6px left of hud_ammo_icon without overlap");
+        }
+    }
     for (const auto vp : {std::pair<float, float>{640.0f, 480.0f},
                           std::pair<float, float>{1024.0f, 768.0f}}) {
         HudConfig vpCfg = cfg;
