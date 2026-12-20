@@ -5654,6 +5654,360 @@ object WeatherElementRain:WeatherElement
                       "corpus equipment viewmodel renders visible WARP pixels");
             }
         }
+
+        // Corpus FX, flora, and portal uprez + multi-layer playable-loop WARP pixel test.
+        {
+            const std::vector<const char*> envModels{
+                "rail_trail.SSM",
+                "Lilly_pad.SSM",
+                "time portal.SSM",
+            };
+            auto writeMinPng = [](const std::filesystem::path& path,
+                                  std::uint32_t w,
+                                  std::uint32_t h) {
+                std::error_code ec;
+                std::filesystem::create_directories(path.parent_path(), ec);
+                unsigned char hdr[24]{
+                    0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                    0, 0, 0, 13, 'I', 'H', 'D', 'R',
+                    0, 0, 0, 0, 0, 0, 0, 0
+                };
+                hdr[16] = static_cast<unsigned char>((w >> 24u) & 0xFFu);
+                hdr[17] = static_cast<unsigned char>((w >> 16u) & 0xFFu);
+                hdr[18] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+                hdr[19] = static_cast<unsigned char>(w & 0xFFu);
+                hdr[20] = static_cast<unsigned char>((h >> 24u) & 0xFFu);
+                hdr[21] = static_cast<unsigned char>((h >> 16u) & 0xFFu);
+                hdr[22] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+                hdr[23] = static_cast<unsigned char>(h & 0xFFu);
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            };
+            auto writeDummyStx = [](const std::filesystem::path& path) {
+                std::error_code ec;
+                std::filesystem::create_directories(path.parent_path(), ec);
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                const char dummy[8]{'S', 'T', 'X', 0, 0, 0, 0, 0};
+                out.write(dummy, sizeof(dummy));
+            };
+
+            std::error_code tmpEc;
+            const std::filesystem::path tmpBase =
+                std::filesystem::temp_directory_path(tmpEc) / "pp_env_fx_flora_uprez_warp_test";
+            std::filesystem::remove_all(tmpBase, tmpEc);
+            const std::filesystem::path homeDir = tmpBase / "home";
+            const std::filesystem::path topazDir = tmpBase / "topaz";
+
+            struct LoadedEnv {
+                std::string name;
+                pp::Model model;
+            };
+            std::vector<LoadedEnv> loadedEnv;
+            loadedEnv.reserve(envModels.size());
+
+            for (const char* mName : envModels) {
+                std::filesystem::path mPath;
+                for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+                    if (!entry.is_regular_file()) continue;
+                    if (pp::visuals::detail::toLowerAscii(entry.path().filename().string()) ==
+                        pp::visuals::detail::toLowerAscii(mName)) {
+                        mPath = entry.path();
+                        break;
+                    }
+                }
+                check(!mPath.empty(), "found corpus FX/flora/portal SSM for WARP pixel test");
+                if (mPath.empty()) continue;
+
+                pp::Reader r(mPath);
+                LoadedEnv le{mName, pp::Model(r)};
+                check(!le.model.frames.empty() && !le.model.frames[0].empty() && !le.model.faces.empty(),
+                      "corpus FX/flora/portal SSM has vertices and faces");
+                if (le.model.frames.empty() || le.model.frames[0].empty() || le.model.faces.empty()) {
+                    continue;
+                }
+                for (const std::string& tex : le.model.textures) {
+                    std::string clean = tex;
+                    if (clean.size() >= 5u &&
+                        pp::visuals::detail::toLowerAscii(clean.substr(0u, 5u)) == "file;") {
+                        clean = clean.substr(5u);
+                    }
+                    const std::string stem = pp::visuals::detail::stripExtensionLower(clean);
+                    writeDummyStx(homeDir / "Models" / (stem + ".stx"));
+                    writeMinPng(topazDir / (stem + ".png"), 1024u, 1024u);
+                }
+                loadedEnv.push_back(std::move(le));
+            }
+
+            // Duplicate-stem FX disambiguation + muzzle flash & rail trail uprez checks.
+            struct FxUprezCase {
+                const char* homeRelStx;
+                const char* topazRelPng;
+                const char* query;
+                TextureVisualCategory expectedCat;
+                std::uint32_t expectedW;
+                std::uint32_t expectedH;
+            };
+            const FxUprezCase fxCases[]{
+                {"2D Art/Overlays/0030-Blood.stx", "2D Art/Overlays/0030-Blood.png",
+                 "0030-Blood.stx", TextureVisualCategory::ImpactDecal, 1024u, 1024u},
+                {"2D Art/Particles/0047-Blood.stx", "2D Art/Particles/0047-Blood.png",
+                 "0047-Blood.stx", TextureVisualCategory::Particle, 1024u, 1024u},
+                {"2D Art/Ground Textures/0007-Dirt.stx", "2D Art/Ground Textures/0007-Dirt.png",
+                 "0007-Dirt.stx", TextureVisualCategory::Terrain, 1024u, 1024u},
+                {"2D Art/Particles/0048-Dirt.stx", "2D Art/Particles/0048-Dirt.png",
+                 "0048-Dirt.stx", TextureVisualCategory::Particle, 1024u, 1024u},
+                {"2D Art/Particles/0054-Water.stx", "2D Art/Particles/0054-Water.png",
+                 "0054-Water.stx", TextureVisualCategory::Particle, 1024u, 1024u},
+                {"2D Art/Water Textures/0096-water.stx", "2D Art/Water Textures/0096-water.png",
+                 "0096-water.stx", TextureVisualCategory::WaterSurface, 1024u, 1024u},
+                {"2D Art/Overlays/0034-footprint_gastonia.stx", "2D Art/Overlays/0034-footprint_gastonia.png",
+                 "0034-footprint_gastonia.stx", TextureVisualCategory::FootprintDecal, 512u, 512u},
+                {"Models/Weapons/0252-flash_railgun.stx", "Models/Weapons/0252-flash_railgun.png",
+                 "0252-flash_railgun.stx", TextureVisualCategory::MuzzleFlash, 1024u, 1024u},
+                {"Models/Weapons/0261-rail_trail0000.stx", "Models/Weapons/0261-rail_trail0000.png",
+                 "0261-rail_trail0000.stx", TextureVisualCategory::RailTrail, 1024u, 1024u},
+            };
+            for (const FxUprezCase& fc : fxCases) {
+                writeDummyStx(homeDir / fc.homeRelStx);
+                writeMinPng(topazDir / fc.topazRelPng, fc.expectedW, fc.expectedH);
+            }
+
+            UprezTextureIndex envUprez{};
+            envUprez.buildFromDirectories(homeDir, topazDir);
+            for (const LoadedEnv& le : loadedEnv) {
+                for (const std::string& tex : le.model.textures) {
+                    const TextureVisualRoute tr = resolveTextureVisualRoute(tex);
+                    const UprezTextureEntry* resolved =
+                        envUprez.resolveWorldTexture(tex, tr.category);
+                    const bool ok =
+                        resolved != nullptr &&
+                        resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                        resolved->isUprez() &&
+                        resolved->dimensions.valid &&
+                        resolved->dimensions.width == 1024u &&
+                        resolved->dimensions.height == 1024u;
+                    if (!ok) {
+                        std::fprintf(stderr,
+                                     "  [diag] env uprez fail model=%s tex=%s tier=%d (%ux%u)\n",
+                                     le.name.c_str(), tex.c_str(),
+                                     resolved ? static_cast<int>(resolved->tier) : -1,
+                                     resolved ? resolved->dimensions.width : 0u,
+                                     resolved ? resolved->dimensions.height : 0u);
+                    }
+                    check(ok, "corpus FX/flora/portal embedded texture resolves to 1024x1024 Topaz PNG");
+                }
+            }
+            for (const FxUprezCase& fc : fxCases) {
+                const UprezTextureEntry* resolved =
+                    envUprez.resolveWorldTexture(fc.query, fc.expectedCat);
+                const bool ok =
+                    resolved != nullptr &&
+                    resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                    resolved->isUprez() &&
+                    resolved->category == fc.expectedCat &&
+                    resolved->dimensions.valid &&
+                    resolved->dimensions.width == fc.expectedW &&
+                    resolved->dimensions.height == fc.expectedH;
+                if (!ok) {
+                    std::fprintf(stderr,
+                                 "  [diag] fx uprez fail query=%s cat=%d gotCat=%d tier=%d (%ux%u)\n",
+                                 fc.query, static_cast<int>(fc.expectedCat),
+                                 resolved ? static_cast<int>(resolved->category) : -1,
+                                 resolved ? static_cast<int>(resolved->tier) : -1,
+                                 resolved ? resolved->dimensions.width : 0u,
+                                 resolved ? resolved->dimensions.height : 0u);
+                }
+                check(ok, "FX/decal/particle/surface duplicate stem resolves to exact category full-res Topaz PNG");
+            }
+            std::filesystem::remove_all(tmpBase, tmpEc);
+
+            // Multi-layer playable-loop WARP pixel render with corpus flora + portal + rain + 5 FX.
+            auto buildPlacedEnvBatch = [](const pp::Model& model,
+                                          float offsetX,
+                                          float offsetY,
+                                          float offsetZ,
+                                          float scale,
+                                          std::array<std::uint8_t, 3> rgb,
+                                          const char* name) -> pp::DrawBatch {
+                pp::DrawBatch b{};
+                b.source = pp::BatchSourceKind::Custom;
+                b.world = pp::identityMatrix();
+                b.state.cull = pp::CullMode::None;
+                b.state.depth = pp::DepthMode::ReadWrite;
+                b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                b.fog.enabled = true;
+                b.texture.id = 1u;
+                b.texture.bound = true;
+                b.texture.name = name;
+                const auto& frame0 = model.frames[0];
+                b.vertices.reserve(model.faces.size() * 3u);
+                b.indices.reserve(model.faces.size() * 3u);
+                for (const auto& f : model.faces) {
+                    for (int c = 0; c < 3; ++c) {
+                        const std::size_t vi = static_cast<std::size_t>(f.idx[c]);
+                        if (vi >= frame0.size()) continue;
+                        const auto& pt = frame0[vi];
+                        b.indices.push_back(static_cast<std::uint32_t>(b.vertices.size()));
+                        b.vertices.push_back(pp::SceneVertex{
+                            {pt.x * scale + offsetX,
+                             pt.y * scale + offsetY,
+                             pt.z * scale + offsetZ},
+                            f.uv[c * 2],
+                            f.uv[c * 2 + 1],
+                            rgb,
+                            255u});
+                    }
+                }
+                return b;
+            };
+
+            const pp::Model* lilyModel = nullptr;
+            const pp::Model* portalModel = nullptr;
+            for (const LoadedEnv& le : loadedEnv) {
+                if (le.name == "Lilly_pad.SSM") lilyModel = &le.model;
+                if (le.name == "time portal.SSM") portalModel = &le.model;
+            }
+            if (lilyModel != nullptr && portalModel != nullptr) {
+                const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                VisualMaterialCache envMaterials{};
+                LiveVisualsFrameOutput envFrame{};
+                envFrame.celestial.daylightFactor = 1.0f;
+                envFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                envFrame.fog.fogStart = 40.0f;
+                envFrame.fog.fogEnd = 120.0f;
+                envFrame.fog.farClip = 150.0f;
+                envFrame.fog.clampedToWall = true;
+                envFrame.wind.directionDeg = 45.0f;
+                envFrame.wind.speedMph = 13.42f;
+                envFrame.wind.speedMps = 6.0f;
+                envFrame.windTimeSec = 1.5f;
+
+                WeatherParticleInstance rain0{};
+                rain0.headPos = {-0.25f, 0.25f, 0.5f};
+                rain0.tailPos = {-0.25f, 0.0f, 0.5f};
+                rain0.lengthMeters = 0.25f;
+                rain0.isSprite = false;
+                rain0.headRgba = {200u, 220u, 255u, 255u};
+                rain0.tailRgba = {140u, 175u, 255u, 180u};
+                WeatherParticleInstance rain1 = rain0;
+                rain1.headPos = {0.25f, 0.20f, 0.5f};
+                rain1.tailPos = {0.25f, -0.05f, 0.5f};
+                envFrame.weatherParticles.push_back(rain0);
+                envFrame.weatherParticles.push_back(rain1);
+
+                pp::DrawBatch lilyBatch =
+                    buildPlacedEnvBatch(*lilyModel, -0.35f, -0.20f, 0.45f, 0.015f,
+                                        {60u, 190u, 80u}, "Lilly_pad.SSM");
+                pp::DrawBatch portalBatch =
+                    buildPlacedEnvBatch(*portalModel, 0.35f, -0.10f, 0.55f, 0.008f,
+                                        {110u, 170u, 255u}, "time portal.SSM");
+
+                std::vector<LiveSceneBatchEntry> sceneList(2u);
+                sceneList[0].batch = &lilyBatch;
+                sceneList[0].textureSrv = whiteSrv.get();
+                sceneList[0].isFlora = true;
+                sceneList[0].floraHeightThresholdY = 0.0f;
+                sceneList[0].floraSwayGain = 0.05f;
+                sceneList[1].batch = &portalBatch;
+                sceneList[1].textureSrv = whiteSrv.get();
+                sceneList[1].isFlora = false;
+
+                std::vector<TransientVisualFx> fxList;
+                auto makeFx = [](TransientFxKind kind, float x, float y, float z, float scale) {
+                    TransientVisualFx fx{};
+                    fx.kind = kind;
+                    fx.position = {x, y, z};
+                    fx.scale = scale;
+                    fx.initialLifeSec = 1.0f;
+                    fx.remainingLifeSec = 0.95f;
+                    return fx;
+                };
+                fxList.push_back(makeFx(TransientFxKind::MuzzleFlash, -0.10f, 0.15f, 0.30f, 0.20f));
+                fxList.push_back(makeFx(TransientFxKind::RailTrail, 0.05f, 0.10f, 0.35f, 0.22f));
+                fxList.push_back(makeFx(TransientFxKind::ImpactDecal, 0.18f, -0.15f, 0.35f, 0.18f));
+                fxList.push_back(makeFx(TransientFxKind::FootprintDecal, -0.18f, -0.35f, 0.40f, 0.18f));
+                fxList.push_back(makeFx(TransientFxKind::WaterRipple, 0.0f, -0.30f, 0.42f, 0.20f));
+
+                pp::TextureRef genericTex{};
+                genericTex.id = 1u;
+                genericTex.bound = true;
+                genericTex.name = "env_fx_test";
+
+                auto readbackRgba = [&]() -> std::vector<std::uint8_t> {
+                    std::vector<std::uint8_t> buf(static_cast<std::size_t>(kCW) * kCH * 4u, 0u);
+                    context->CopyResource(sTex.get(), cTex.get());
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    if (SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) &&
+                        mapped.pData != nullptr) {
+                        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                        for (UINT y = 0u; y < kCH; ++y) {
+                            const auto* row = base + y * mapped.RowPitch;
+                            std::memcpy(buf.data() + static_cast<std::size_t>(y) * kCW * 4u,
+                                        row, static_cast<std::size_t>(kCW) * 4u);
+                        }
+                        context->Unmap(sTex.get(), 0u);
+                    }
+                    return buf;
+                };
+
+                // First render baseline (sky + weather only, no flora/portal/FX).
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                LiveVisualsFramePassInput basePass{};
+                basePass.frame = &envFrame;
+                basePass.materials = &envMaterials;
+                basePass.viewProjection = pp::identityMatrix();
+                basePass.submitCloudPlane = false;
+                basePass.weatherSrv = whiteSrv.get();
+                basePass.weatherTexture = genericTex;
+                basePass.maxWeatherParticles = 8u;
+                const LiveVisualsFramePassResult baseRes =
+                    submitLiveVisualsFrame(submitter, cTarget, basePass);
+                const std::vector<std::uint8_t> baseRgba = readbackRgba();
+
+                // Now render full composed frame (sky + flora + portal + weather + 5 transient FX).
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                LiveVisualsFramePassInput fullEnvPass = basePass;
+                fullEnvPass.sceneBatches = &sceneList;
+                fullEnvPass.transientFx = &fxList;
+                fullEnvPass.fxSrv = whiteSrv.get();
+                fullEnvPass.fxSrvIsFallbackWhite = true;
+                fullEnvPass.fxTexture = genericTex;
+                const LiveVisualsFramePassResult fullEnvRes =
+                    submitLiveVisualsFrame(submitter, cTarget, fullEnvPass);
+                const std::vector<std::uint8_t> fullRgba = readbackRgba();
+
+                std::size_t changedPixels = 0u;
+                const std::size_t totalPixels = static_cast<std::size_t>(kCW) * kCH;
+                for (std::size_t i = 0u; i < totalPixels; ++i) {
+                    const std::size_t o = i * 4u;
+                    const int dr = std::abs(int(fullRgba[o + 0u]) - int(baseRgba[o + 0u]));
+                    const int dg = std::abs(int(fullRgba[o + 1u]) - int(baseRgba[o + 1u]));
+                    const int db = std::abs(int(fullRgba[o + 2u]) - int(baseRgba[o + 2u]));
+                    if (dr > 8 || dg > 8 || db > 8) {
+                        ++changedPixels;
+                    }
+                }
+
+                check(baseRes.succeeded() && baseRes.weatherSubmitted,
+                      "playable-loop weather-only WARP pass succeeded");
+                check(fullEnvRes.succeeded() &&
+                          fullEnvRes.weatherSubmitted &&
+                          fullEnvRes.floraSubmitted == 1u &&
+                          fullEnvRes.sceneSubmitted == 1u &&
+                          fullEnvRes.fxSubmitted == 5u &&
+                          fullEnvRes.fogClampedToWall,
+                      "playable-loop multi-layer WARP pass submitted flora, portal, weather, and 5 FX");
+                if (changedPixels < 200u) {
+                    std::fprintf(stderr,
+                                 "  [diag] playable-loop changedPixels=%zu\n",
+                                 changedPixels);
+                }
+                check(changedPixels >= 200u,
+                      "playable-loop flora + portal + transient FX add visible WARP pixels");
+            }
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
