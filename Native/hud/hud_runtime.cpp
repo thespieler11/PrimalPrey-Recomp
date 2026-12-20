@@ -135,7 +135,7 @@ bool HudRuntime::loadCatalog(const std::filesystem::path& stxDir,
     // Keep config_.font at its readable text metrics (10x16, advance=9) rather
     // than overwriting it with 64x64 hud_icon_0..9 digit sprite dimensions,
     // which otherwise pushes ammo/timer/binoc/area text far off its anchors
-    // when rendered with the 5x7 bitmap font in HudD3D11Overlay.
+    // when rendered with the authentic Interface/fonts TGA font in HudD3D11Overlay.
     return true;
 }
 

@@ -12652,6 +12652,20 @@ void testHudD3D11OverlayWarp() {
                 "crosshair_red", 256.0f, 176.0f, 128.0f, 128.0f, pp::hud::HudOverlayCategory::Reticle, 50u);
             const std::size_t ammoIconChanged = verifySpritePixels(
                 "hud_icon_bullet", 590.0f, 430.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+            const std::size_t tsuBeamChanged = verifySpritePixels(
+                "tsu_beam", 460.0f, 20.0f, 160.0f, 160.0f, pp::hud::HudOverlayCategory::Radar, 100u);
+            const std::size_t tsuBlipDinoChanged = verifySpritePixels(
+                "tsu_blip_dino", 530.0f, 90.0f, 24.0f, 24.0f, pp::hud::HudOverlayCategory::Radar, 50u);
+            const std::size_t barSolidUnavailChanged = verifySpritePixels(
+                "hud_bar_solid_unavailable", 0.0f, 430.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::AmmoCounter, 100u);
+            const std::size_t nightVisionChanged = verifySpritePixels(
+                "night_vision", 0.0f, 0.0f, 128.0f, 128.0f, pp::hud::HudOverlayCategory::NightVision, 100u);
+            const std::size_t thermalOpticsChanged = verifySpritePixels(
+                "thermal_optics", 140.0f, 0.0f, 128.0f, 128.0f, pp::hud::HudOverlayCategory::Optics, 100u);
+            const std::size_t coverScentChanged = verifySpritePixels(
+                "cover_scent", 280.0f, 0.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
+            const std::size_t callBoxIconChanged = verifySpritePixels(
+                "call_box", 360.0f, 0.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::CallBox, 100u);
 
             // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
@@ -12703,6 +12717,13 @@ void testHudD3D11OverlayWarp() {
                       << " barEmptyChanged=" << barEmptyChanged
                       << " crosshairRedChanged=" << crosshairRedChanged
                       << " ammoIconChanged=" << ammoIconChanged
+                      << " tsuBeamChanged=" << tsuBeamChanged
+                      << " tsuBlipDinoChanged=" << tsuBlipDinoChanged
+                      << " barSolidUnavailChanged=" << barSolidUnavailChanged
+                      << " nightVisionChanged=" << nightVisionChanged
+                      << " thermalOpticsChanged=" << thermalOpticsChanged
+                      << " coverScentChanged=" << coverScentChanged
+                      << " callBoxIconChanged=" << callBoxIconChanged
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
