@@ -15204,8 +15204,8 @@ void testAudioHudGameLoopHook() {
                                               << ") nvRGB=(" << nvR << "," << nvG << "," << nvB << ")\n";
                                     check(SUCCEEDED(hfHr) && hfR > 100 && hfG < 50 && hfB < 70,
                                           "HurtFlash renders red alpha-blend screen wash over known background");
-                                    check(SUCCEEDED(nvHr) && nvG > 90 && nvR >= 32 && nvB >= 96,
-                                          "NightVision renders green additive screen wash over known background");
+                                    check(SUCCEEDED(nvHr) && nvG > 90 && nvG < 180 && nvG > nvR + 40 && nvG > nvB,
+                                          "NightVision renders translucent green screen wash over known background");
                                 }
 
                                 // Verify authentic optics reticle substitution (scope -> centered
@@ -16746,8 +16746,8 @@ void testAudioHudGameLoopHook() {
                                               << " binocCenter=" << binocCenterDiff << " binocCorner=" << binocCornerDiff << "\n";
                                     check(SUCCEEDED(hrHurt) && hR > 100u && hG < 60u && hB < 65u,
                                           "HurtFlash renders red full-screen wash over (32,64,96) at 640x480");
-                                    check(SUCCEEDED(hrNvg) && nG > 90u && nG > nR + 40u,
-                                          "NightVision renders additive green screen tint over (32,64,96) at 640x480");
+                                    check(SUCCEEDED(hrNvg) && nG > 85u && nG < 180u && nG > nR + 40u && nG > nB,
+                                          "NightVision renders translucent green screen tint respecting nightVisionTintAlpha over (32,64,96) at 640x480");
                                     check(SUCCEEDED(hrScope) && scopeCenterDiff > 200u && scopeCornerDiff == 0u,
                                           "Scope optics substitutes centered reticle and leaves corners clear at 640x480");
                                     check(SUCCEEDED(hrBinoc) && binocCenterDiff > 200u && binocCornerDiff == 0u,
