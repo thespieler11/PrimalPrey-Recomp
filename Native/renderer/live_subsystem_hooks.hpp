@@ -477,7 +477,48 @@ public:
         ms.missions.push_back(std::move(m));
 
         pp::ProjectileScript ps{};
+        {
+            pp::ProjectileSpec rifle{};
+            rifle.id = "RifleProj";
+            rifle.ui.hasUiMetadata = true;
+            rifle.ui.displayName = "Rifle";
+            rifle.ui.price = 12000;
+            rifle.ui.baseEpisode = 1;
+            rifle.ui.subEpisode = 1;
+            ps.projectiles.push_back(std::move(rifle));
+
+            pp::ProjectileSpec shotgun{};
+            shotgun.id = "ShotgunProj";
+            shotgun.ui.hasUiMetadata = true;
+            shotgun.ui.displayName = "Shotgun";
+            shotgun.ui.price = 0;
+            shotgun.ui.baseEpisode = 1;
+            shotgun.ui.subEpisode = 1;
+            ps.projectiles.push_back(std::move(shotgun));
+        }
+
         pp::EquipmentScript es{};
+        {
+            pp::EquipmentSpec binocs{};
+            binocs.id = "Binoculars";
+            binocs.kind = pp::EquipmentKind::Binoculars;
+            binocs.isOptics = true;
+            binocs.ui.displayName = "Binoculars";
+            binocs.ui.price = 0;
+            binocs.ui.baseEpisode = 1;
+            binocs.ui.subEpisode = 1;
+            es.items.push_back(std::move(binocs));
+
+            pp::EquipmentSpec callBox{};
+            callBox.id = "CallBox";
+            callBox.kind = pp::EquipmentKind::CallBox;
+            callBox.emitsDinoCall = true;
+            callBox.ui.displayName = "Call Box";
+            callBox.ui.price = 1500;
+            callBox.ui.baseEpisode = 1;
+            callBox.ui.subEpisode = 1;
+            es.items.push_back(std::move(callBox));
+        }
         return pp::ui::CareerCatalog::build(ms, ps, es, nullptr);
     }
 

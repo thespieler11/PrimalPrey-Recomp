@@ -1901,6 +1901,11 @@ struct LiveGameApp {
                     out << line;
                 }
             }
+            const auto& activeCat = menusSavesHook.catalog();
+            std::cerr << "[catalog] hasReal=" << (hasRealCatalog ? 1 : 0)
+                      << " contracts=" << activeCat.contracts.size()
+                      << " weapons=" << activeCat.weapons.size()
+                      << " equipment=" << activeCat.equipment.size() << "\n";
         }
         return initOk;
     }
@@ -2554,6 +2559,9 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             pp::ui::LiveMenuInputEvent cancel{};
                             cancel.cancel = true;
                             res = menu->handleInput(cancel, vw, vh);
+                        } else if (hitId == "hunt_now" && menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
+                            res.launchedHunt = menu->beginHuntLoad();
+                            res.activatedId = "hunt_now";
                         } else if (hitId == "next" || hitId == "ok" || hitId == "hunt_now" || hitId == "apply") {
                             pp::ui::LiveMenuInputEvent confirm{};
                             confirm.confirm = true;
@@ -3094,6 +3102,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 }
             }
             require(menu->selectContract("Hunt_TRex_01"), "selectContract failed");
+            require(!app.menusSavesHook.catalog().weapons.empty(),
+                    "LoadoutStore catalog missing weapons");
+            require(!app.menusSavesHook.catalog().equipment.empty(),
+                    "LoadoutStore catalog missing equipment");
             require(menu->openLoadoutStore(), "openLoadoutStore failed");
             app.menusSavesHook.setLoadoutTab(0);
             app.stepOneFrame(app.config.fixedDtSeconds);
