@@ -12703,6 +12703,38 @@ void testAudioHudGameLoopHook() {
     registry.forEachReverse([](pp::IGameLoopHooks& h) { h.onShutdown(); });
     check(!hook.hasLastFrameResult() && !hook.isOverlayInitialized(),
           "AudioHudGameLoopHook::onShutdown releases overlay and clears frame state");
+
+    // Starting on a paused first frame seeds the HUD snapshot but must still
+    // pause any weather/ambient/field voices it just created.
+    SoftwareAudioMixer initialPausedMixer(44100u);
+    AudioHudGameLoopHook initialPausedHook(initialPausedMixer, cfg);
+    auto& ipSr = initialPausedHook.integration().session().sound();
+    ipSr.bank().addClip(makeConstClip("rain_loop", 22050, 256, 7000));
+    ipSr.populateDefaultCues();
+    ipSr.weather().setConfig(wcfg);
+    pp::GameLoopFrameContext firstPausedCtx = initCtx;
+    firstPausedCtx.phase = pp::GameLoopPhase::Paused;
+    firstPausedCtx.paused = true;
+    firstPausedCtx.simDtSeconds = 1.0 / 60.0;
+    firstPausedCtx.lastTick = &tick;
+    initialPausedHook.onInit(firstPausedCtx);
+    initialPausedHook.onAfterStep(firstPausedCtx);
+    const auto ipSnaps = initialPausedMixer.activeVoiceSnapshots();
+    bool ipAllPaused = !ipSnaps.empty();
+    for (const auto& vs : ipSnaps) {
+        if (!vs.paused) {
+            ipAllPaused = false;
+        }
+    }
+    std::vector<float> ipMix(128u * 2u, 0.0f);
+    initialPausedMixer.mixFloat(128u, ipMix);
+    float ipPeak = 0.0f;
+    for (float s : ipMix) {
+        const float a = std::fabs(s);
+        if (a > ipPeak) ipPeak = a;
+    }
+    check(initialPausedHook.hasLastFrameResult() && ipAllPaused && ipPeak == 0.0f,
+          "Initial paused frame seeds HUD snapshot and pauses newly started voices");
 }
 
 int main(int argc, char** argv) {

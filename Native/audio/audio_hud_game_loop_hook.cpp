@@ -157,6 +157,13 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
 
     lastFrame_ = integration_.updateFromFieldTick(*ctx.lastTick, actors, inputs);
     hasLastFrame_ = true;
+
+    // If the very first frame ran while paused to seed the HUD snapshot, pause
+    // any ambient/weather/field voices that updateFromFieldTick just started.
+    if (ctx.paused) {
+        integration_.backend().setAllVoicesPaused(true);
+        voicesPaused_ = true;
+    }
 }
 
 void AudioHudGameLoopHook::onRenderOverlay(const pp::GameLoopFrameContext& ctx) {
