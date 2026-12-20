@@ -592,6 +592,12 @@ SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
     return buildZoneScene(map, sceneOpts);
 }
 
+struct LiveGameApp;
+static void applyMenuStepResult(LiveGameApp& app,
+                                pp::ui::LiveMenuIntegration& menu,
+                                const pp::ui::LiveMenuStepResult& res);
+static void processPadMenuOrPause(LiveGameApp& app, const pp::input::Pad& pad);
+
 struct LiveGameApp {
     GameLoopConfig config{};
     d3d11::ComRef<ID3D11Device> device;
@@ -624,6 +630,13 @@ struct LiveGameApp {
     bool binocularsActive = false;
     bool nightVisionActive = false;
     bool huntCompletionRouted = false;
+    bool prevPadUp = false;
+    bool prevPadDown = false;
+    bool prevPadLeft = false;
+    bool prevPadRight = false;
+    bool prevPadConfirm = false;
+    bool prevPadCancel = false;
+    bool prevPadStart = false;
     ActorPlaybackScene actorPlayback{};
     HuntSpawnResult huntSpawnResult{};
     std::string activeMissionName;
@@ -1509,6 +1522,7 @@ struct LiveGameApp {
                 nowMs);
             // Always drain raw mouse deltas above so returning from Menu/Pause
             // does not snap the camera, but only apply gameplay input while Playing.
+            processPadMenuOrPause(*this, sample.pad);
             if (stepper.phase() == GameLoopPhase::Playing && !stepper.isPaused()) {
                 tickInput.walk = sample.input;
                 tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
@@ -1976,6 +1990,80 @@ static void applyMenuStepResult(LiveGameApp& app,
     }
 }
 
+static void processPadMenuOrPause(LiveGameApp& app, const pp::input::Pad& pad) {
+    if (!pad.connected) {
+        app.prevPadUp = false;
+        app.prevPadDown = false;
+        app.prevPadLeft = false;
+        app.prevPadRight = false;
+        app.prevPadConfirm = false;
+        app.prevPadCancel = false;
+        app.prevPadStart = false;
+        return;
+    }
+
+    using pp::input::Control;
+    using pp::input::index;
+    const bool heldUp = pad.buttons.test(index(Control::Up)) || pad.left.y > 0.55f;
+    const bool heldDown = pad.buttons.test(index(Control::Down)) || pad.left.y < -0.55f;
+    const bool heldLeft = pad.buttons.test(index(Control::Left)) || pad.left.x < -0.55f;
+    const bool heldRight = pad.buttons.test(index(Control::Right)) || pad.left.x > 0.55f;
+    const bool heldConfirm = pad.buttons.test(index(Control::South));
+    const bool heldCancel = pad.buttons.test(index(Control::East));
+    const bool heldStart = pad.buttons.test(index(Control::Start));
+
+    const bool pressedUp = heldUp && !app.prevPadUp;
+    const bool pressedDown = heldDown && !app.prevPadDown;
+    const bool pressedLeft = heldLeft && !app.prevPadLeft;
+    const bool pressedRight = heldRight && !app.prevPadRight;
+    const bool pressedConfirm = heldConfirm && !app.prevPadConfirm;
+    const bool pressedCancel = heldCancel && !app.prevPadCancel;
+    const bool pressedStart = heldStart && !app.prevPadStart;
+
+    app.prevPadUp = heldUp;
+    app.prevPadDown = heldDown;
+    app.prevPadLeft = heldLeft;
+    app.prevPadRight = heldRight;
+    app.prevPadConfirm = heldConfirm;
+    app.prevPadCancel = heldCancel;
+    app.prevPadStart = heldStart;
+
+    if (app.stepper.phase() == GameLoopPhase::Playing && !app.stepper.isPaused()) {
+        if (pressedStart) {
+            app.stepper.setPaused(true);
+            app.menusSavesHook.syncPhaseToMenu(app.stepper.phase());
+            app.walkDevice.setCursorEngaged(false);
+        }
+        return;
+    }
+
+    auto* menu = app.menusSavesHook.menu();
+    if (!menu) {
+        return;
+    }
+    if (pressedStart && app.stepper.isPaused() && !menu->isSettingsOpen()) {
+        app.stepper.setPaused(false);
+        app.menusSavesHook.syncPhaseToMenu(app.stepper.phase());
+        app.walkDevice.setCursorEngaged(true);
+        return;
+    }
+    if (pressedUp || pressedDown || pressedLeft || pressedRight ||
+        pressedConfirm || pressedCancel) {
+        pp::ui::LiveMenuInputEvent mev{};
+        mev.moveUp = pressedUp;
+        mev.moveDown = pressedDown;
+        mev.moveLeft = pressedLeft;
+        mev.moveRight = pressedRight;
+        mev.confirm = pressedConfirm;
+        mev.cancel = pressedCancel;
+        const auto res = menu->handleInput(
+            mev,
+            static_cast<float>(app.stepper.width()),
+            static_cast<float>(app.stepper.height()));
+        applyMenuStepResult(app, *menu, res);
+    }
+}
+
 LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* app = reinterpret_cast<LiveGameApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
@@ -2349,6 +2437,28 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         !app.visualsHook.nightVisionActive() &&
                         !app.visualsHook.lastOutput().viewmodel.nightVisionActive,
                     "visuals optics toggles did not clear");
+
+            // Controller Start pause toggle + A confirm resume via processPadMenuOrPause.
+            {
+                pp::input::Pad startPad{};
+                startPad.connected = true;
+                startPad.buttons.set(pp::input::index(pp::input::Control::Start));
+                processPadMenuOrPause(app, startPad);
+                require(app.stepper.isPaused() &&
+                            app.stepper.phase() == GameLoopPhase::Paused &&
+                            menu->isPauseMenuOpen(),
+                        "controller Start did not open pause menu");
+                processPadMenuOrPause(app, pp::input::Pad{true});
+                pp::input::Pad confirmPad{};
+                confirmPad.connected = true;
+                confirmPad.buttons.set(pp::input::index(pp::input::Control::South));
+                processPadMenuOrPause(app, confirmPad);
+                require(!app.stepper.isPaused() &&
+                            app.stepper.phase() == GameLoopPhase::Playing &&
+                            !menu->isPauseMenuOpen(),
+                        "controller South (A) did not resume from pause menu");
+                processPadMenuOrPause(app, pp::input::Pad{true});
+            }
 
             // Pause -> Resume (via menu "resume" preserving active weapon slot) -> Restart Hunt -> Post-Hunt Summary -> Trophy Room
             {
