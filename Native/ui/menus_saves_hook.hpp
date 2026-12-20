@@ -305,6 +305,9 @@ public:
         // when no queued input event already changed screen/overlay state this frame.
         // If PauseMenu was opened by queued input and the host has not yet synced
         // stepper.setPhase(desiredPhase()) to Paused, do not immediately undo it.
+        // Note: queued resume relies on the host calling stepper.setPhase(desiredPhase())
+        // after runFrame(), since GameLoopFrameContext::phase cannot distinguish a stale
+        // Paused phase from a fresh setPhase(Playing); setPaused(true); transition.
         if (incomingPhase == pp::GameLoopPhase::Paused || !integration_.isPauseMenuOpen()) {
             pauseOpenedByInput_ = false;
         }
@@ -417,6 +420,7 @@ public:
         prevRawNav_ = RawNavState{};
         clearPendingLaunchRequest();
         activeHuntCompleted_ = false;
+        pauseOpenedByInput_ = false;
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
         rasterizerInitAttempted_ = false;
