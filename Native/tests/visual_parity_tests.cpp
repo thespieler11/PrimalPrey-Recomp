@@ -18451,6 +18451,8 @@ static void testUprezTextureResolverSynthetic() {
         touch(pipeHome / "Models/Weapons/v_rifle.stx");
         touch(pipeHome / "Models/Weapons/0276-shotgun.stx");
         touch(pipeHome / "Models/Equipment/call_box.stx");
+        touch(pipeHome / "Models/Equipment/dino_bait.stx");
+        touch(pipeHome / "Models/Equipment/stasis_mine.stx");
         touch(pipeHome / "2D Art/Ground Textures/0007-Dirt.stx");
 
         writeFakePng(pipeTopaz / "Models/Animals/trex_m_body.png", 2048u, 2048u);
@@ -18459,6 +18461,8 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Weapons/rifle.png", 1024u, 1024u);
         writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Equipment/call_box.png", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Equipment/dino_bait.png", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Equipment/stasis_mine.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
         writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
 
@@ -18600,6 +18604,30 @@ static void testUprezTextureResolverSynthetic() {
                   callBoxDirect->dimensions.width == 1024u &&
                   callBoxDirect->dimensions.height == 1024u,
               "resolveWeaponOrViewmodel routes equipment viewmodel v_call_box to Equipment Topaz PNG");
+        const UprezTextureEntry* callBoxKey =
+            pipeline.resolveWeaponOrViewmodel("CallBox");
+        check(callBoxKey != nullptr &&
+                  callBoxKey->category == TextureVisualCategory::Equipment &&
+                  callBoxKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  callBoxKey->dimensions.width == 1024u &&
+                  callBoxKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes CallBox key to Equipment Topaz PNG");
+        const UprezTextureEntry* dinoBaitKey =
+            pipeline.resolveWeaponOrViewmodel("DinoBait");
+        check(dinoBaitKey != nullptr &&
+                  dinoBaitKey->category == TextureVisualCategory::Equipment &&
+                  dinoBaitKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoBaitKey->dimensions.width == 1024u &&
+                  dinoBaitKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes DinoBait key to Equipment Topaz PNG");
+        const UprezTextureEntry* stasisMineKey =
+            pipeline.resolveWeaponOrViewmodel("StasisMine");
+        check(stasisMineKey != nullptr &&
+                  stasisMineKey->category == TextureVisualCategory::Equipment &&
+                  stasisMineKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  stasisMineKey->dimensions.width == 1024u &&
+                  stasisMineKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes StasisMine key to Equipment Topaz PNG");
 
         LiveVisualsHook hook{};
         hook.attachUprezIndex(&pipeIdx);
