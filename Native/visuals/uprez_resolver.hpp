@@ -187,6 +187,14 @@ struct UprezTextureEntry {
 namespace detail {
 
 inline std::string normalizeSlashesLower(std::string_view raw) {
+    if (raw.size() >= 5u &&
+        (raw[0] == 'f' || raw[0] == 'F') &&
+        (raw[1] == 'i' || raw[1] == 'I') &&
+        (raw[2] == 'l' || raw[2] == 'L') &&
+        (raw[3] == 'e' || raw[3] == 'E') &&
+        raw[4] == ';') {
+        raw.remove_prefix(5u);
+    }
     std::string out;
     out.reserve(raw.size());
     for (char c : raw) {
@@ -620,11 +628,10 @@ public:
         if (!canonicalEquipStem.empty()) {
             cat = TextureVisualCategory::Equipment;
             const UprezTextureEntry* direct = resolve(weaponOrViewmodelStemOrPath, cat);
-            if (direct != nullptr && direct->isUprez()) {
-                return direct;
-            }
             const UprezTextureEntry* canon = resolve(canonicalEquipStem, cat);
-            if (canon != nullptr && (direct == nullptr || canon->isUprez())) {
+            if (canon != nullptr &&
+                (direct == nullptr ||
+                 detail::isBetterUprezCandidate(*canon, *direct, cat))) {
                 return canon;
             }
             return direct;
