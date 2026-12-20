@@ -560,7 +560,9 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
         const auto filtered = filterLoadoutRows(vm.rows);
         items.reserve(filtered.size() + vm.actions.size());
         for (const auto& r : filtered) {
-            items.push_back({r.id, r.title, r.selectable && !r.locked});
+            // Keep locked weapons/equipment focusable so Up/Down walks every row
+            // and the INFORMATION panel updates for unaffordable/at-cap items.
+            items.push_back({r.id, r.title, r.selectable});
         }
     } else {
         items.reserve(vm.rows.size() + vm.actions.size());
@@ -1282,6 +1284,24 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         out.message = lastStatus_;
         return out;
     }
+    if (screen == ScreenId::LoadoutStore &&
+        (itemId == "hunt" || itemId == "briefing" ||
+         itemId == "launch_hunt" || itemId == "start_hunt")) {
+        // screens.scr:chooseequipment HUNT (textbutton 175) launches the hunt directly
+        // after refreshing the briefing with the latest equipped loadout.
+        const auto prep = menu_.flow().enterHuntBriefing();
+        if (!prep.ok) {
+            lastStatus_ = prep.error;
+            out.handled = false;
+            out.message = lastStatus_;
+            return out;
+        }
+        out.handled = beginHuntLoad();
+        out.stateChanged = out.handled;
+        out.launchedHunt = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
     if (screen == ScreenId::HuntBriefing &&
         (itemId == "start_hunt" || itemId == "begin_loading" || itemId == "launch")) {
         out.handled = beginHuntLoad();
@@ -1391,7 +1411,7 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                     }
                 }
                 if (matched) {
-                    out.handled = tr.ok;
+                    out.handled = true;
                     out.stateChanged = tr.ok;
                     out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
                     lastStatus_ = out.message;
@@ -2207,12 +2227,12 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     emitScrollIndicatorBadge(dl, win, visibleRows.size());
 
     const ScreenRow* focusedRow = nullptr;
+    const ScreenRow* selectedRow = nullptr;
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = visibleRows[i];
         const int navIdx = static_cast<int>(i);
         const std::size_t slot = i - win.first;
         const bool focused = (nav_.selectedIndex() == navIdx);
-        const bool hovered = (hoveredIndex_ == navIdx);
         const float ry = 180.0f + static_cast<float>(slot) * 24.0f;
         const std::string_view barTex = focused ? "choose_equipment:equip_focused"
             : (row.selected ? "choose_equipment:equip_select" : "choose_equipment:equip_bars_bg");
@@ -2223,10 +2243,14 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                                 : (focused || row.selected ? UiColor{255, 240, 175, 255}
                                                            : UiColor{230, 232, 220, 255}),
                      false, true, row.id, navIdx, 11.0f);
-        if (focused || row.selected) {
+        if (focused) {
             focusedRow = &row;
         }
-        pushHitRegion(dl, rect640(t, 33.0f, ry, 219.0f, 22.0f), row.id, navIdx, row.selectable && !row.locked);
+        if (!selectedRow && row.selected) {
+            selectedRow = &row;
+        }
+        // Keep row hit regions enabled so clicking a locked item focuses it for inspection.
+        pushHitRegion(dl, rect640(t, 33.0f, ry, 219.0f, 22.0f), row.id, navIdx, row.selectable);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
@@ -2237,26 +2261,80 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                      false, true, "loadout_empty_hint", -1, 11.0f);
     }
 
-    if (!focusedRow && !visibleRows.empty()) {
-        focusedRow = &visibleRows[win.first];
+    if (!focusedRow) {
+        focusedRow = selectedRow ? selectedRow : (!visibleRows.empty() ? &visibleRows[win.first] : nullptr);
     }
     if (focusedRow) {
-        pushAuthText(dl, t, 268.0f, 308.0f, 320.0f, 20.0f,
+        const StoreItem* storeItem = nullptr;
+        for (const auto& w : catalog_.weapons) {
+            if (pp::detail::hunt::iequalsAscii(w.id, focusedRow->id)) {
+                storeItem = &w;
+                break;
+            }
+        }
+        if (!storeItem) {
+            for (const auto& eq : catalog_.equipment) {
+                if (pp::detail::hunt::iequalsAscii(eq.id, focusedRow->id)) {
+                    storeItem = &eq;
+                    break;
+                }
+            }
+        }
+
+        pushAuthText(dl, t, 268.0f, 304.0f, 320.0f, 18.0f,
                      focusedRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "equip_detail_title", -1, 13.0f);
-        pushAuthText(dl, t, 268.0f, 330.0f, 320.0f, 38.0f,
-                     focusedRow->subtitle, "font:f_12",
-                     UiColor{225, 225, 215, 255}, false, false, "equip_detail_sub", -1, 11.0f);
-        if (!focusedRow->badge.empty()) {
-            pushAuthText(dl, t, 268.0f, 368.0f, 230.0f, 18.0f,
-                         focusedRow->badge, "font:f_12",
-                         UiColor{195, 220, 170, 255}, false, true, "equip_detail_badge", -1, 11.0f);
+
+        const std::string detailBody =
+            (storeItem && hasNonWhitespace(storeItem->description))
+                ? storeItem->description
+                : focusedRow->subtitle;
+        const auto wrappedBody = wrapTextToWidth(detailBody, 316.0f, 8.0f);
+        float bodyY = 324.0f;
+        for (std::size_t li = 0; li < wrappedBody.size() && li < 3u; ++li) {
+            pushAuthText(dl, t, 268.0f, bodyY, 320.0f, 14.0f,
+                         wrappedBody[li], "font:f_12",
+                         UiColor{225, 225, 215, 255}, false, true,
+                         "equip_detail_sub", -1, 11.0f);
+            bodyY += 13.0f;
         }
-        // Authentic green stat bar (green_bar_bg 132x10 + green_bar 124x10).
+
+        std::string statusLine = focusedRow->badge;
+        if (focusedRow->locked && !focusedRow->lockReason.empty()) {
+            statusLine = statusLine.empty()
+                ? focusedRow->lockReason
+                : (statusLine + "  -  " + focusedRow->lockReason);
+        } else if (!focusedRow->value.empty() && focusedRow->value != focusedRow->badge) {
+            statusLine = statusLine.empty()
+                ? focusedRow->value
+                : (statusLine + "  -  " + focusedRow->value);
+        }
+        if (!statusLine.empty()) {
+            pushAuthText(dl, t, 268.0f, 368.0f, 320.0f, 16.0f,
+                         statusLine, "font:f_12",
+                         focusedRow->locked ? UiColor{235, 180, 140, 255}
+                                            : UiColor{195, 220, 170, 255},
+                         false, true, "equip_detail_badge", -1, 11.0f);
+        }
+
+        // Authentic green stat bar(s) (green_bar_bg 132x10 + green_bar 124x10).
+        auto normBar = [](std::int64_t raw) -> float {
+            if (raw <= 0) return 0.0f;
+            if (raw <= 10) return static_cast<float>(raw) / 10.0f;
+            return std::min(1.0f, static_cast<float>(raw) / 100.0f);
+        };
+        float barFill = focusedRow->selected ? 1.0f : 0.65f;
+        if (storeItem &&
+            (storeItem->uiRangeBar > 0 || storeItem->uiStunBar > 0 || storeItem->uiAmmoBar > 0)) {
+            const float r = normBar(storeItem->uiRangeBar);
+            const float s = normBar(storeItem->uiStunBar);
+            const float a = normBar(storeItem->uiAmmoBar);
+            barFill = std::max(r, std::max(s, a));
+        }
         pushAuthImage(dl, t, 268.0f, 392.0f, 132.0f, 10.0f,
                       "choose_equipment:green_bar_bg", "equip_bar_bg");
-        pushAuthImageCropped(dl, t, 272.0f, 392.0f, 124.0f * (focusedRow->selected ? 1.0f : 0.65f), 10.0f,
-                             focusedRow->selected ? 1.0f : 0.65f, 1.0f,
+        pushAuthImageCropped(dl, t, 272.0f, 392.0f, 124.0f * barFill, 10.0f,
+                             barFill, 1.0f,
                              "choose_equipment:green_bar", "equip_bar_fill");
     }
 
