@@ -36058,6 +36058,113 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.lastMenuInput().cancelPressed);
     }
 
+    // 30. QuickQuitDialog / QuickExitDialog hit-testing at 1280x720 & 1280x960,
+    //     gamepad left-stick menu thresholds, and WM_CLOSE teardown in Menu.
+    {
+        FieldTickInput ti{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+
+        auto checkDialogAt = [&](std::int32_t w, std::int32_t h) {
+            DisplayConfig d = hooks.display();
+            d.mode = DisplayMode::Windowed;
+            d.width = w;
+            d.height = h;
+            hooks.setDisplay(d);
+            const CanvasViewport640x480 vp = hooks.canvasViewport();
+
+            auto moveVirt = [&](float vx, float vy) {
+                const CanvasPoint cp = vp.virtualToClient(vx, vy);
+                hooks.routeWindowMessage(
+                    win32_msg::kMouseMove, 0,
+                    packClientPos(static_cast<std::int32_t>(std::lround(cp.x)),
+                                  static_cast<std::int32_t>(std::lround(cp.y))));
+                hooks.onBeforeStep(ctx, ti);
+                hooks.onAfterStep(ctx);
+            };
+
+            // QuickQuitDialog: yes / no / options
+            moveVirt(258.0f, 282.0f);
+            const ScreenButtonRect* qqYes = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+            CHECK(qqYes != nullptr && qqYes->name == "yes");
+            moveVirt(383.0f, 282.0f);
+            const ScreenButtonRect* qqNo = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+            CHECK(qqNo != nullptr && qqNo->name == "no");
+            moveVirt(320.0f, 316.0f);
+            const ScreenButtonRect* qqOpt = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+            CHECK(qqOpt != nullptr && qqOpt->name == "options");
+
+            // QuickExitDialog: yes (600) / no (601)
+            moveVirt(258.0f, 282.0f);
+            const ScreenButtonRect* qeYes = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickExitDialog);
+            CHECK(qeYes != nullptr && qeYes->id == 600 && qeYes->name == "yes");
+            moveVirt(383.0f, 282.0f);
+            const ScreenButtonRect* qeNo = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickExitDialog);
+            CHECK(qeNo != nullptr && qeNo->id == 601 && qeNo->name == "no");
+
+            if (vp.isPillarboxed()) {
+                hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(80, 282));
+                hooks.onBeforeStep(ctx, ti);
+                hooks.onAfterStep(ctx);
+                CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+                CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog) == nullptr);
+                CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::QuickExitDialog) == nullptr);
+            }
+        };
+
+        checkDialogAt(1280, 720);
+        checkDialogAt(1280, 960);
+
+        // Gamepad left-stick analog deadzone/threshold for Menu navigation.
+        RawFrameInput stick{};
+        stick.focused = true;
+        stick.padConnected = true;
+        stick.moveStickY = 0.5f; // below 0.6 threshold
+        stick.moveStickX = -0.5f;
+        hooks.setRawInputOverride(stick);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed && !hooks.lastMenuInput().leftPressed);
+
+        stick.moveStickY = 0.7f; // above 0.6 threshold -> rising edge once
+        stick.moveStickX = -0.7f;
+        hooks.setRawInputOverride(stick);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().upPressed && hooks.lastMenuInput().leftPressed);
+
+        // Held stick must not re-fire rising edges.
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed && !hooks.lastMenuInput().leftPressed);
+
+        // Negative deflection -> down + right rising edges.
+        stick.moveStickY = -0.7f;
+        stick.moveStickX = 0.7f;
+        hooks.setRawInputOverride(stick);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().downPressed && hooks.lastMenuInput().rightPressed);
+
+        hooks.clearRawInputOverride();
+
+        // WM_CLOSE in Menu sets quitRequested, clears menu edges, and yields WM_SETCURSOR.
+        const WindowPumpResult closeRes =
+            hooks.routeWindowMessage(win32_window_msg::kClose, 0, 0);
+        CHECK(closeRes.closeRequested);
+        CHECK(hooks.quitRequested());
+        CHECK(!hooks.lastMenuInput().focused);
+        CHECK(!hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.lastMenuInput().rightPressed);
+        CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+        CHECK(!hooks.handleSetCursor());
+#endif
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
