@@ -4752,7 +4752,9 @@ object WeatherElementRain:WeatherElement
         cTarget.boundaryFog = &policy;
         cTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
-        const std::array<const char*, 2> corpusWeapons{"rifle.SSM", "shotgun.SSM"};
+        const std::array<const char*, 5> corpusWeapons{
+            "rifle.SSM", "shotgun.SSM", "railgun.SSM",
+            "tranquilizer_rifle.SSM", "tranquilizer_pistol.SSM"};
         for (const char* wName : corpusWeapons) {
             std::filesystem::path wPath;
             for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
@@ -4773,15 +4775,34 @@ object WeatherElementRain:WeatherElement
             if (model.frames.empty() || model.frames[0].empty() || model.faces.empty()) continue;
 
             const auto& pts = model.frames[0];
-            float minY = pts[0].y;
-            float maxY = pts[0].y;
+            pp::DrawBatch probeBatch{};
+            probeBatch.vertices.reserve(pts.size());
             for (const pp::Point& pt : pts) {
-                minY = std::min(minY, pt.y);
-                maxY = std::max(maxY, pt.y);
+                pp::SceneVertex v{};
+                v.position = pt;
+                probeBatch.vertices.push_back(v);
             }
-            const float extY = maxY - minY;
-            const float muzzleCut = minY + extY * 0.25f;
-            const float stockCut = maxY - extY * 0.25f;
+            const ViewmodelBarrelOrientation orient =
+                inferViewmodelBarrelOrientation({&probeBatch}, 0.58f);
+            check(orient.valid,
+                  "corpus weapon WARP inferViewmodelBarrelOrientation succeeded");
+            if (!orient.valid) continue;
+
+            auto axisCoord = [&](const pp::Point& pt) noexcept -> float {
+                if (orient.axis == 0) return pt.x;
+                if (orient.axis == 1) return pt.y;
+                return pt.z;
+            };
+            float minA = axisCoord(pts[0]);
+            float maxA = minA;
+            for (const pp::Point& pt : pts) {
+                const float c = axisCoord(pt);
+                minA = std::min(minA, c);
+                maxA = std::max(maxA, c);
+            }
+            const float extA = maxA - minA;
+            const float loCut = minA + extA * 0.25f;
+            const float hiCut = maxA - extA * 0.25f;
 
             pp::DrawBatch wBatch{};
             wBatch.source = pp::BatchSourceKind::Custom;
@@ -4800,14 +4821,17 @@ object WeatherElementRain:WeatherElement
                     const std::size_t vi = static_cast<std::size_t>(f.idx[k]);
                     if (vi >= pts.size()) continue;
                     const pp::Point& pt = pts[vi];
+                    const float c = axisCoord(pt);
                     pp::SceneVertex v{};
                     v.position = pt;
                     v.u = f.uv[k * 2];
                     v.v = f.uv[k * 2 + 1];
                     v.alpha = 255u;
-                    if (pt.y <= muzzleCut) {
+                    const bool isMuzzle = (orient.sign < 0) ? (c <= loCut) : (c >= hiCut);
+                    const bool isStock = (orient.sign < 0) ? (c >= hiCut) : (c <= loCut);
+                    if (isMuzzle) {
                         v.color = {20u, 90u, 255u}; // Muzzle tip: blue
-                    } else if (pt.y >= stockCut) {
+                    } else if (isStock) {
                         v.color = {255u, 45u, 25u}; // Buttstock: red
                     } else {
                         v.color = {180u, 180u, 180u};
@@ -4817,10 +4841,11 @@ object WeatherElementRain:WeatherElement
                 }
             }
 
-            const ViewmodelBarrelOrientation orient =
-                inferViewmodelBarrelOrientation({&wBatch}, 0.58f);
-            check(orient.valid && orient.axis == 1 && orient.sign == -1,
-                  "corpus weapon WARP inferViewmodelBarrelOrientation detects -Y muzzle");
+            if (std::string_view(wName) == "rifle.SSM" ||
+                std::string_view(wName) == "shotgun.SSM") {
+                check(orient.axis == 1 && orient.sign == -1,
+                      "corpus rifle/shotgun WARP inferViewmodelBarrelOrientation detects -Y muzzle");
+            }
 
             // Verify every embedded file; texture resolves to Weapon category.
             for (const std::string& tex : model.textures) {
