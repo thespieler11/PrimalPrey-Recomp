@@ -35578,6 +35578,90 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(hooks.lastMenuInput().mouseLeftReleased);
     }
 
+    // 24. Holding LMB while firing in Playing and pausing via Escape (or external
+    //     Paused transition) must suppress the trailing mouseLeftReleased edge on
+    //     subsequent Paused frames so QuickQuitDialog buttons do not fire on release.
+    {
+        const CanvasPoint yesBtn = vp720.virtualToClient(258.0f, 282.0f);
+        const std::int32_t yx = static_cast<std::int32_t>(std::lround(yesBtn.x));
+        const std::int32_t yy = static_cast<std::int32_t>(std::lround(yesBtn.y));
+        FieldTickInput ti{};
+
+        // Escape pause toggle while LMB is held.
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+        CHECK(hooks.lastMenuInput().mouseLeftDown);
+
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1B /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused && ctx.paused);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1B /* VK_ESCAPE */, 0);
+
+        // Release held gameplay LMB on frame 2 of Paused: trailing release must be suppressed.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Fresh click on frame 3 of Paused works normally.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+
+        // External Playing -> Paused transition while LMB is held.
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Release LMB on frame 2 of externally entered Paused: still suppressed.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+        // Fresh click works normally.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(yx, yy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

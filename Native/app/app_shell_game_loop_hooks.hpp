@@ -491,6 +491,17 @@ public:
             controls_.syncHeldFromRaw(raw);
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
+                suppressMenuMouseRelease_ = lastMenuInput_.mouseLeftDown;
+            }
+        } else if (ctx.phase == GameLoopPhase::Paused ||
+                   (ctx.phase == GameLoopPhase::Playing && ctx.paused)) {
+            if (suppressMenuMouseRelease_) {
+                if (sameFrameLeftPress && sameFrameLeftRelease) {
+                    suppressMenuMouseRelease_ = false;
+                } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
+                    lastMenuInput_.mouseLeftReleased = false;
+                    suppressMenuMouseRelease_ = false;
+                }
             }
         } else if (ctx.phase == GameLoopPhase::Playing && !ctx.paused &&
                    (paused_ || prevPhase != GameLoopPhase::Playing)) {
@@ -498,6 +509,7 @@ public:
             const bool wasPaused = paused_;
             paused_ = false;
             pauseTogglePending_ = false;
+            suppressMenuMouseRelease_ = false;
             controls_.releaseAll();
             RawFrameInput latchRaw = raw;
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
@@ -595,6 +607,7 @@ public:
             // release that coincided with opening it.
             // Keep prevMenu* latched so held keys do not re-fire next frame.
             suppressMenuEdgesForFrame();
+            suppressMenuMouseRelease_ = paused_ && lastMenuInput_.mouseLeftDown;
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
