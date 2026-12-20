@@ -3392,8 +3392,12 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, buf, &size, sizeof(RAWINPUTHEADER)) == size) {
                         const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                         if (raw->header.dwType == RIM_TYPEMOUSE) {
-                            ++app->rawMouseEventsThisFrame;
-                            app->hasPlayMousePos = false;
+                            const bool isAbs =
+                                (raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0u;
+                            if (!isAbs) {
+                                ++app->rawMouseEventsThisFrame;
+                                app->hasPlayMousePos = false;
+                            }
                             app->walkDevice.onRawMouse(raw->data.mouse, false);
                         }
                     }
