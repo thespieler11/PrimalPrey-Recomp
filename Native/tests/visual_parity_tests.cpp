@@ -4947,6 +4947,274 @@ object WeatherElementRain:WeatherElement
                       std::abs(aMX - ccx) < std::abs(hMX - ccx),
                   "corpus weapon ADS pixels center muzzle upward toward crosshair");
         }
+
+        // Real corpus 9-species dinosaur SSM offscreen WARP pixel verification:
+        // Load every stock dinosaur model, assert its embedded file;*.stx skin
+        // textures route to DinoSkin and resolve via UprezTextureIndex::resolveDinoSkin
+        // to full-resolution Topaz PNG dimensions (never falling back to .stx),
+        // render through submitLiveVisualsFrame with dinoAnims, and verify by pixels
+        // that each dinosaur is visible in Idle and measurably moves in Run/Death.
+        {
+            const std::array<const char*, 9> corpusDinos{
+                "gastonia.SSM", "iguanadon.SSM", "lambeosaurus.SSM",
+                "quetzalcoatlus.SSM", "styrachosaurus.SSM", "t_rex.SSM",
+                "triceratops.SSM", "troodon.SSM", "utahraptor.SSM"};
+
+            auto writeMinimalPngHeader = [](const std::filesystem::path& path,
+                                            std::uint32_t w,
+                                            std::uint32_t h) {
+                std::error_code ec;
+                std::filesystem::create_directories(path.parent_path(), ec);
+                unsigned char hdr[24]{
+                    0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                    0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+                hdr[16] = static_cast<unsigned char>((w >> 24u) & 0xFFu);
+                hdr[17] = static_cast<unsigned char>((w >> 16u) & 0xFFu);
+                hdr[18] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+                hdr[19] = static_cast<unsigned char>(w & 0xFFu);
+                hdr[20] = static_cast<unsigned char>((h >> 24u) & 0xFFu);
+                hdr[21] = static_cast<unsigned char>((h >> 16u) & 0xFFu);
+                hdr[22] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+                hdr[23] = static_cast<unsigned char>(h & 0xFFu);
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            };
+
+            std::error_code tmpEc;
+            const std::filesystem::path tmpBase =
+                std::filesystem::temp_directory_path(tmpEc) / "pp_dino_uprez_warp_test";
+            std::filesystem::remove_all(tmpBase, tmpEc);
+            const std::filesystem::path homeDir = tmpBase / "home";
+            const std::filesystem::path topazDir = tmpBase / "topaz";
+
+            struct LoadedDino {
+                std::string name;
+                pp::Model model;
+                std::vector<std::string> cleanTexStems;
+            };
+            std::vector<LoadedDino> loadedDinos;
+            loadedDinos.reserve(corpusDinos.size());
+
+            for (const char* dName : corpusDinos) {
+                std::filesystem::path dPath;
+                for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+                    if (!entry.is_regular_file()) continue;
+                    if (pp::visuals::detail::toLowerAscii(entry.path().filename().string()) ==
+                        pp::visuals::detail::toLowerAscii(dName)) {
+                        dPath = entry.path();
+                        break;
+                    }
+                }
+                check(!dPath.empty(), "found corpus dinosaur SSM for WARP pixel test");
+                if (dPath.empty()) continue;
+
+                pp::Reader r(dPath);
+                LoadedDino ld{dName, pp::Model(r), {}};
+                check(!ld.model.frames.empty() && !ld.model.frames[0].empty() && !ld.model.faces.empty(),
+                      "corpus dinosaur SSM has vertices and faces for WARP pixel test");
+                if (ld.model.frames.empty() || ld.model.frames[0].empty() || ld.model.faces.empty()) {
+                    continue;
+                }
+
+                for (const std::string& tex : ld.model.textures) {
+                    const TextureVisualRoute tr = resolveTextureVisualRoute(tex);
+                    if (tr.category != TextureVisualCategory::DinoSkin) {
+                        std::fprintf(stderr, "  [diag] dino=%s tex=%s routed to %.*s\n",
+                                     dName, tex.c_str(),
+                                     static_cast<int>(textureVisualCategoryKey(tr.category).size()),
+                                     textureVisualCategoryKey(tr.category).data());
+                    }
+                    check(tr.category == TextureVisualCategory::DinoSkin,
+                          "corpus dinosaur embedded texture routes to DinoSkin");
+                    std::string clean = tex;
+                    if (clean.size() >= 5u &&
+                        pp::visuals::detail::toLowerAscii(clean.substr(0u, 5u)) == "file;") {
+                        clean = clean.substr(5u);
+                    }
+                    const std::string stem =
+                        pp::visuals::detail::stripExtensionLower(clean);
+                    // Write low-res .stx fallback and high-res 2048x2048 Topaz PNG.
+                    const std::filesystem::path stxPath =
+                        homeDir / "Models" / "Animals" / (stem + ".stx");
+                    std::filesystem::create_directories(stxPath.parent_path(), tmpEc);
+                    {
+                        std::ofstream stxOut(stxPath, std::ios::binary | std::ios::trunc);
+                        const char dummy[8]{'S', 'T', 'X', 0, 0, 0, 0, 0};
+                        stxOut.write(dummy, sizeof(dummy));
+                    }
+                    writeMinimalPngHeader(topazDir / (stem + ".png"), 2048u, 2048u);
+                    ld.cleanTexStems.push_back(tex);
+                }
+                loadedDinos.push_back(std::move(ld));
+            }
+
+            UprezTextureIndex dinoUprez{};
+            dinoUprez.buildFromDirectories(homeDir, topazDir);
+            for (const LoadedDino& ld : loadedDinos) {
+                for (const std::string& rawTex : ld.cleanTexStems) {
+                    const UprezTextureEntry* resolved = dinoUprez.resolveDinoSkin(rawTex);
+                    const bool uprezOk =
+                        resolved != nullptr &&
+                        resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                        resolved->isUprez() &&
+                        resolved->dimensions.valid &&
+                        resolved->dimensions.width == 2048u &&
+                        resolved->dimensions.height == 2048u;
+                    if (!uprezOk) {
+                        std::fprintf(stderr, "  [diag] dino=%s tex=%s uprez resolve failed\n",
+                                     ld.name.c_str(), rawTex.c_str());
+                    }
+                    check(uprezOk,
+                          "corpus dinosaur embedded skin resolves to 2048x2048 Topaz PNG (no .stx fallback)");
+                }
+            }
+            std::filesystem::remove_all(tmpBase, tmpEc);
+
+            // Render each loaded dinosaur through submitLiveVisualsFrame in Idle, Run, and Death.
+            for (std::size_t di = 0u; di < loadedDinos.size(); ++di) {
+                const LoadedDino& ld = loadedDinos[di];
+                const auto& pts = ld.model.frames[0];
+                float minX = pts[0].x, maxX = pts[0].x;
+                float minY = pts[0].y, maxY = pts[0].y;
+                float minZ = pts[0].z, maxZ = pts[0].z;
+                for (const pp::Point& pt : pts) {
+                    minX = std::min(minX, pt.x);
+                    maxX = std::max(maxX, pt.x);
+                    minY = std::min(minY, pt.y);
+                    maxY = std::max(maxY, pt.y);
+                    minZ = std::min(minZ, pt.z);
+                    maxZ = std::max(maxZ, pt.z);
+                }
+                const float extMax = std::max({maxX - minX, maxY - minY, maxZ - minZ, 0.001f});
+                const float invScale = 1.1f / extMax;
+                const float cx = 0.5f * (minX + maxX);
+                const float cy = 0.5f * (minY + maxY);
+                const float cz = 0.5f * (minZ + maxZ);
+
+                pp::DrawBatch dBatch{};
+                dBatch.source = pp::BatchSourceKind::Custom;
+                dBatch.world = pp::identityMatrix();
+                dBatch.state.cull = pp::CullMode::None;
+                dBatch.state.depth = pp::DepthMode::ReadWrite;
+                dBatch.fog.enabled = false;
+                dBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                dBatch.texture.id = 1u;
+                dBatch.texture.bound = true;
+                dBatch.texture.name = "dino";
+                dBatch.vertices.reserve(ld.model.faces.size() * 3u);
+                dBatch.indices.reserve(ld.model.faces.size() * 3u);
+                for (const pp::Face& f : ld.model.faces) {
+                    for (int k = 0; k < 3; ++k) {
+                        const std::size_t vi = static_cast<std::size_t>(f.idx[k]);
+                        if (vi >= pts.size()) continue;
+                        const pp::Point& pt = pts[vi];
+                        pp::SceneVertex v{};
+                        v.position = {(pt.x - cx) * invScale,
+                                      (pt.y - cy) * invScale,
+                                      (pt.z - cz) * invScale};
+                        v.u = f.uv[k * 2];
+                        v.v = f.uv[k * 2 + 1];
+                        v.color = {240u, 40u, 220u};
+                        v.alpha = 255u;
+                        dBatch.indices.push_back(static_cast<std::uint32_t>(dBatch.vertices.size()));
+                        dBatch.vertices.push_back(v);
+                    }
+                }
+
+                auto renderCorpusDino = [&](DinoAnimState state, float phaseSec,
+                                            double& outMeanY, std::size_t& outCount) {
+                    outMeanY = 0.0;
+                    outCount = 0u;
+                    const ActorId actorId = static_cast<ActorId>(500u + di);
+                    LiveDinoAnimInstance anim{};
+                    anim.actorId = actorId;
+                    anim.machine.current = state;
+                    anim.machine.clipTimeSec = phaseSec;
+                    std::unordered_map<ActorId, LiveDinoAnimInstance> dinoMap;
+                    dinoMap.emplace(actorId, anim);
+
+                    LiveDinoBatchEntry dEntry{};
+                    dEntry.actorId = actorId;
+                    dEntry.batch = &dBatch;
+                    dEntry.textureSrv = whiteSrv.get();
+                    dEntry.materialStem = "bark";
+                    const std::vector<LiveDinoBatchEntry> dEntries{dEntry};
+
+                    LiveVisualsFrameOutput dFrame{};
+                    dFrame.celestial.daylightFactor = 1.0f;
+                    dFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                    dFrame.fog.fogStart = 50.0f;
+                    dFrame.fog.fogEnd = 100.0f;
+                    dFrame.fog.farClip = 200.0f;
+                    VisualMaterialCache dMaterials{};
+
+                    pp::DrawBatch submitted = dBatch;
+                    submitted.viewProjection = pp::identityMatrix();
+                    dEntry.batch = &submitted;
+                    const std::vector<LiveDinoBatchEntry> subEntries{dEntry};
+
+                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                    context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+
+                    LiveVisualsFramePassInput passIn{};
+                    passIn.frame = &dFrame;
+                    passIn.materials = &dMaterials;
+                    passIn.viewProjection = pp::identityMatrix();
+                    passIn.dinoBatches = &subEntries;
+                    passIn.dinoAnims = &dinoMap;
+                    passIn.submitCloudPlane = false;
+
+                    const LiveVisualsFramePassResult res =
+                        submitLiveVisualsFrame(submitter, cTarget, passIn);
+                    check(res.succeeded() && res.dinoSubmitted == 1u,
+                          "corpus dinosaur WARP submitLiveVisualsFrame succeeded");
+
+                    context->CopyResource(sTex.get(), cTex.get());
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    if (FAILED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) ||
+                        mapped.pData == nullptr) {
+                        return;
+                    }
+                    double sumY = 0.0;
+                    std::size_t n = 0u;
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (UINT y = 0u; y < kCH; ++y) {
+                        const auto* row = base + y * mapped.RowPitch;
+                        for (UINT x = 0u; x < kCW; ++x) {
+                            const UINT r = row[x * 4u + 0u];
+                            const UINT g = row[x * 4u + 1u];
+                            const UINT b = row[x * 4u + 2u];
+                            if (r > 120u && b > 100u && g < 90u) {
+                                sumY += static_cast<double>(y);
+                                ++n;
+                            }
+                        }
+                    }
+                    context->Unmap(sTex.get(), 0u);
+                    outCount = n;
+                    if (n > 0u) {
+                        outMeanY = sumY / static_cast<double>(n);
+                    }
+                };
+
+                double idleY = 0.0, runY = 0.0, deathY = 0.0;
+                std::size_t idleN = 0u, runN = 0u, deathN = 0u;
+                renderCorpusDino(DinoAnimState::Idle, 0.0f, idleY, idleN);
+                renderCorpusDino(DinoAnimState::Run, 0.11f, runY, runN);
+                renderCorpusDino(DinoAnimState::Death, 2.0f, deathY, deathN);
+                const bool dinoOk = idleN >= 20u && runN >= 20u && deathN >= 20u &&
+                                    runY < idleY && deathY > idleY;
+                if (!dinoOk) {
+                    std::fprintf(stderr,
+                                 "  [diag] corpus dino %s idle=(n=%zu y=%.2f) run=(n=%zu y=%.2f) death=(n=%zu y=%.2f)\n",
+                                 ld.name.c_str(), idleN, idleY, runN, runY, deathN, deathY);
+                }
+                check(dinoOk,
+                      "corpus dinosaur WARP pixels visible in Idle and animated in Run/Death");
+            }
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
