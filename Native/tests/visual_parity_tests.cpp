@@ -2946,6 +2946,256 @@ object WeatherElementRain:WeatherElement
                         check(shadowLuma < groundLuma - 60.0,
                               "submitLiveVisualsFrame GroundShadow darkens ground cleanly above y = 0");
                     }
+
+                    // Verify unfogged StasisField and LensFlare bypass boundary fog past fogEnd.
+                    {
+                        pp::CameraPose fxPose{};
+                        fxPose.eye = {0.0f, 0.0f, 0.0f};
+                        fxPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        fxPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams fxPersp{};
+                        fxPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        fxPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        fxPersp.nearPlane = 0.1f;
+                        fxPersp.farPlane = 120.0f;
+                        const pp::CameraMatrices fxCam = pp::buildCameraMatrices(fxPose, fxPersp);
+
+                        auto countFogBypassPixels = [&](TransientFxKind kind, bool wantCyan) {
+                            LiveVisualsFrameOutput ff = snowFrame;
+                            ff.submission.celestialDraws.clear();
+                            ff.celestial.daylightFactor = 1.0f;
+                            ff.submission.uniforms.weather.lightningFlash = 0.0f;
+                            ff.weatherParticles.clear();
+                            ff.viewmodel.opticsOverlay.reset();
+
+                            TransientVisualFx fx{};
+                            fx.kind = kind;
+                            fx.position = {0.0f, 0.0f, 90.0f};
+                            fx.scale = 32.0f;
+                            fx.remainingLifeSec = 0.5f;
+                            fx.initialLifeSec = 0.5f;
+                            std::vector<TransientVisualFx> fxList{fx};
+
+                            LiveVisualsFramePassInput fi{};
+                            fi.frame = &ff;
+                            fi.materials = &windPipe.session().rig.materials;
+                            fi.viewProjection = fxCam.viewProjection;
+                            fi.cameraRight = {1.0f, 0.0f, 0.0f};
+                            fi.cameraUp = {0.0f, 1.0f, 0.0f};
+                            fi.transientFx = &fxList;
+                            fi.fxSrv = whiteSrv.get();
+                            fi.fxSrvIsFallbackWhite = true;
+
+                            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, fi);
+                            check(pr.succeeded() && pr.fxSubmitted == 1u,
+                                  "submitLiveVisualsFrame unfogged FX bypass succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map unfogged FX readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            std::size_t hits = 0u;
+                            for (UINT y = 0u; y < kH; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = 0u; x < kW; ++x) {
+                                    const std::uint8_t b = row[x * 4u + 0u];
+                                    const std::uint8_t g = row[x * 4u + 1u];
+                                    const std::uint8_t r = row[x * 4u + 2u];
+                                    if (wantCyan) {
+                                        if (r > 180u && g > 120u && b < 160u) {
+                                            ++hits;
+                                        }
+                                    } else {
+                                        if (r > 200u && g > 200u && b > 200u) {
+                                            ++hits;
+                                        }
+                                    }
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            return hits;
+                        };
+                        check(countFogBypassPixels(TransientFxKind::StasisField, true) > 200u,
+                              "submitLiveVisualsFrame StasisField renders unfogged cyan pixels past fogEnd");
+                        check(countFogBypassPixels(TransientFxKind::LensFlare, false) > 200u,
+                              "submitLiveVisualsFrame LensFlare renders unfogged bright pixels past fogEnd");
+                    }
+
+                    // Verify horizontal WaterRipple lifts +0.025m above an opaque y = 0 plane.
+                    {
+                        pp::CameraPose wpPose{};
+                        wpPose.eye = {0.0f, 3.0f, -3.0f};
+                        wpPose.lookDirection = {0.0f, -0.7071f, 0.7071f};
+                        wpPose.up = {0.0f, 0.7071f, 0.7071f};
+                        pp::PerspectiveParams wpPersp{};
+                        wpPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        wpPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        wpPersp.nearPlane = 0.1f;
+                        wpPersp.farPlane = 100.0f;
+                        const pp::CameraMatrices wpCam = pp::buildCameraMatrices(wpPose, wpPersp);
+
+                        pp::DrawBatch bed{};
+                        bed.source = pp::BatchSourceKind::Custom;
+                        bed.texture.bound = true;
+                        bed.world = pp::identityMatrix();
+                        bed.viewProjection = wpCam.viewProjection;
+                        bed.state.alpha = pp::AlphaMode::Opaque;
+                        bed.state.depth = pp::DepthMode::ReadWrite;
+                        bed.state.cull = pp::CullMode::None;
+                        bed.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                        bed.vertices = {
+                            pp::SceneVertex{{-6.0f, 0.0f, -6.0f}, 0.0f, 1.0f, {30u, 50u, 70u}, 255u},
+                            pp::SceneVertex{{ 6.0f, 0.0f, -6.0f}, 1.0f, 1.0f, {30u, 50u, 70u}, 255u},
+                            pp::SceneVertex{{ 6.0f, 0.0f,  6.0f}, 1.0f, 0.0f, {30u, 50u, 70u}, 255u},
+                            pp::SceneVertex{{-6.0f, 0.0f,  6.0f}, 0.0f, 0.0f, {30u, 50u, 70u}, 255u},
+                        };
+                        bed.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                        std::vector<LiveSceneBatchEntry> bEntries(1u);
+                        bEntries[0].batch = &bed;
+                        bEntries[0].textureSrv = whiteSrv.get();
+                        bEntries[0].item.materialStem = "no_fog";
+
+                        TransientVisualFx ripple{};
+                        ripple.kind = TransientFxKind::WaterRipple;
+                        ripple.position = {0.0f, 0.0f, 0.0f};
+                        ripple.scale = 3.0f;
+                        ripple.remainingLifeSec = 1.0f;
+                        ripple.initialLifeSec = 1.0f;
+                        std::vector<TransientVisualFx> rippleList{ripple};
+
+                        LiveVisualsFrameOutput rf = snowFrame;
+                        rf.submission.celestialDraws.clear();
+                        rf.celestial.daylightFactor = 1.0f;
+                        rf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        rf.weatherParticles.clear();
+                        rf.viewmodel.opticsOverlay.reset();
+
+                        auto renderRippleCheck = [&](bool withRipple, double& outLuma) {
+                            LiveVisualsFramePassInput ri{};
+                            ri.frame = &rf;
+                            ri.materials = &windPipe.session().rig.materials;
+                            ri.viewProjection = wpCam.viewProjection;
+                            ri.cameraRight = {1.0f, 0.0f, 0.0f};
+                            ri.cameraUp = {0.0f, 1.0f, 0.0f};
+                            ri.sceneBatches = &bEntries;
+                            ri.transientFx = withRipple ? &rippleList : nullptr;
+                            ri.fxSrv = whiteSrv.get();
+                            ri.fxSrvIsFallbackWhite = true;
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, ri);
+                            check(pr.succeeded() && pr.sceneSubmitted == 1u &&
+                                      pr.fxSubmitted == (withRipple ? 1u : 0u),
+                                  "submitLiveVisualsFrame WaterRipple check succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map WaterRipple readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double lumaSum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    lumaSum += (static_cast<double>(row[x * 4u + 0u]) +
+                                                static_cast<double>(row[x * 4u + 1u]) +
+                                                static_cast<double>(row[x * 4u + 2u])) / 3.0;
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outLuma = lumaSum / static_cast<double>(n);
+                        };
+                        double bedLuma = 0.0;
+                        double rippleLuma = 0.0;
+                        renderRippleCheck(false, bedLuma);
+                        renderRippleCheck(true, rippleLuma);
+                        check(rippleLuma > bedLuma + 60.0,
+                              "submitLiveVisualsFrame WaterRipple renders cleanly above y = 0");
+                    }
+
+                    // Verify fogged ImpactParticle (dirt) darkens at night relative to midday.
+                    {
+                        pp::CameraPose dPose{};
+                        dPose.eye = {0.0f, 0.0f, 0.0f};
+                        dPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        dPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams dPersp{};
+                        dPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        dPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        dPersp.nearPlane = 0.1f;
+                        dPersp.farPlane = 50.0f;
+                        const pp::CameraMatrices dCam = pp::buildCameraMatrices(dPose, dPersp);
+
+                        TransientVisualFx dirt{};
+                        dirt.kind = TransientFxKind::ImpactParticle;
+                        dirt.assetStem = "dirt";
+                        dirt.position = {0.0f, 0.0f, 2.0f};
+                        dirt.scale = 3.0f;
+                        dirt.remainingLifeSec = 1.0f;
+                        dirt.initialLifeSec = 1.0f;
+                        std::vector<TransientVisualFx> dirtList{dirt};
+
+                        auto measureDirtLuma = [&](float daylight) {
+                            LiveVisualsFrameOutput df = snowFrame;
+                            df.submission.celestialDraws.clear();
+                            df.celestial.daylightFactor = daylight;
+                            df.submission.uniforms.weather.lightningFlash = 0.0f;
+                            df.weatherParticles.clear();
+                            df.viewmodel.opticsOverlay.reset();
+
+                            LiveVisualsFramePassInput di{};
+                            di.frame = &df;
+                            di.materials = &windPipe.session().rig.materials;
+                            di.viewProjection = dCam.viewProjection;
+                            di.cameraRight = {1.0f, 0.0f, 0.0f};
+                            di.cameraUp = {0.0f, 1.0f, 0.0f};
+                            di.transientFx = &dirtList;
+                            di.fxSrv = whiteSrv.get();
+                            di.fxSrvIsFallbackWhite = true;
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, di);
+                            check(pr.succeeded() && pr.fxSubmitted == 1u,
+                                  "submitLiveVisualsFrame dirt ImpactParticle TOD check succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map dirt TOD readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double lumaSum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    lumaSum += (static_cast<double>(row[x * 4u + 0u]) +
+                                                static_cast<double>(row[x * 4u + 1u]) +
+                                                static_cast<double>(row[x * 4u + 2u])) / 3.0;
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            return lumaSum / static_cast<double>(n);
+                        };
+                        const double dayDirtLuma = measureDirtLuma(1.0f);
+                        const double nightDirtLuma = measureDirtLuma(0.0f);
+                        check(dayDirtLuma > nightDirtLuma + 50.0,
+                              "submitLiveVisualsFrame fogged dirt ImpactParticle darkens at night");
+                    }
                 }
             }
 
