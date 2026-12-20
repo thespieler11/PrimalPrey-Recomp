@@ -14356,6 +14356,139 @@ void testAudioHudGameLoopHook() {
                                       "UV-cropped health bar preserves left-half pixels (no horizontal squash)");
                             }
                         }
+
+                        // Verify full 640x480 authentic HUD composition in WARP pixels:
+                        // radar disc, top-center compass, two-line hud_wind beneath radar,
+                        // binoculars/scope info box beneath compass, callbox, and hud_time.
+                        {
+                            D3D11_TEXTURE2D_DESC td640{};
+                            td640.Width = 640u;
+                            td640.Height = 480u;
+                            td640.MipLevels = 1u;
+                            td640.ArraySize = 1u;
+                            td640.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                            td640.SampleDesc.Count = 1u;
+                            td640.Usage = D3D11_USAGE_DEFAULT;
+                            td640.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                            D3D11_TEXTURE2D_DESC sd640 = td640;
+                            sd640.Usage = D3D11_USAGE_STAGING;
+                            sd640.BindFlags = 0u;
+                            sd640.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                            pp::d3d11::ComRef<ID3D11Texture2D> rt640;
+                            pp::d3d11::ComRef<ID3D11Texture2D> stage640;
+                            pp::d3d11::ComRef<ID3D11RenderTargetView> rtv640;
+                            if (SUCCEEDED(device->CreateTexture2D(&td640, nullptr, rt640.put())) &&
+                                SUCCEEDED(device->CreateTexture2D(&sd640, nullptr, stage640.put())) &&
+                                SUCCEEDED(device->CreateRenderTargetView(rt640.get(), nullptr, rtv640.put()))) {
+                                pp::hud::HudConfig cfg640{};
+                                cfg640.viewportWidth = 640.0f;
+                                cfg640.viewportHeight = 480.0f;
+                                cfg640.clHud = true;
+                                cfg640.clShowWind = true;
+                                cfg640.clAmmoString = true;
+                                cfg640.showRadarDisc = true;
+
+                                pp::hud::HudSnapshot snap640{};
+                                snap640.viewerYawDeg = 35.0f;
+                                snap640.reticleMode = pp::hud::ReticleMode::Default;
+                                snap640.reticleColor = pp::hud::ReticleColor::Green;
+                                snap640.weapon.name = "RIFLE";
+                                snap640.weapon.ammoInMag = 12;
+                                snap640.weapon.ammoReserve = 48;
+                                snap640.vitals.health = 80.0f;
+                                snap640.vitals.maxHealth = 100.0f;
+                                snap640.vitals.stamina = 65.0f;
+                                snap640.vitals.maxStamina = 100.0f;
+                                snap640.vitals.windDirDeg = 225.0f;
+                                snap640.vitals.windSpeedMps = 4.5f;
+                                snap640.callboxActive = true;
+                                snap640.callboxText = "RAPTOR CALL";
+                                snap640.showHudTime = true;
+                                snap640.missionTimeSeconds = 125.0f;
+                                snap640.binocTarget.active = true;
+                                snap640.binocTarget.targetName = "T-REX";
+                                snap640.binocTarget.distanceMeters = 92.0f;
+                                snap640.binocTarget.bearingDeg = 35.0f;
+                                snap640.binocTarget.zoomFactor = 4.0f;
+
+                                const pp::hud::HudLayout lay640 = pp::hud::computeHudLayout(cfg640, snap640);
+                                pp::hud::HudFrameOutput frame640{};
+                                frame640.baseLayout = lay640;
+                                frame640.mergedSprites = lay640.sprites;
+                                frame640.mergedTexts = lay640.texts;
+                                const pp::hud::HudOverlayDrawList dl640 =
+                                    pp::hud::buildHudOverlayDrawList(frame640, 640.0f, 480.0f);
+
+                                const float bg640[4] = {32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f};
+                                warpContext->ClearRenderTargetView(rtv640.get(), bg640);
+                                const HRESULT hr640 =
+                                    cleanHook.overlay().draw(submitter, rtv640.get(), 640.0f, 480.0f, dl640);
+                                check(SUCCEEDED(hr640) && cleanHook.overlay().lastTexturedQuadCount() > 0u,
+                                      "Full 640x480 authentic HUD draws via ProductionD3D11Submitter");
+                                check(cleanHook.overlay().lastSkippedQuadCount() == 0u,
+                                      "Full 640x480 authentic HUD skips zero quads");
+
+                                warpContext->CopyResource(stage640.get(), rt640.get());
+                                D3D11_MAPPED_SUBRESOURCE map640{};
+                                if (SUCCEEDED(warpContext->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &map640))) {
+                                    const auto* base = static_cast<const std::uint8_t*>(map640.pData);
+                                    auto countChangedInRect = [&](float rx, float ry, float rw, float rh) -> std::size_t {
+                                        const UINT x0 = static_cast<UINT>(std::max(0.0f, std::floor(rx)));
+                                        const UINT y0 = static_cast<UINT>(std::max(0.0f, std::floor(ry)));
+                                        const UINT x1 = std::min(640u, static_cast<UINT>(std::ceil(rx + rw)));
+                                        const UINT y1 = std::min(480u, static_cast<UINT>(std::ceil(ry + rh)));
+                                        std::size_t changed = 0u;
+                                        for (UINT y = y0; y < y1; ++y) {
+                                            const auto* row = base + static_cast<std::size_t>(y) * map640.RowPitch;
+                                            for (UINT x = x0; x < x1; ++x) {
+                                                const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                                const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                                const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                                if (dr > 1 || dg > 1 || db > 1) {
+                                                    ++changed;
+                                                }
+                                            }
+                                        }
+                                        return changed;
+                                    };
+
+                                    std::size_t windLine0Changed = 0u;
+                                    std::size_t windLine1Changed = 0u;
+                                    for (const auto& tx : lay640.texts) {
+                                        if (tx.id == "hud_wind") {
+                                            windLine0Changed = countChangedInRect(tx.x, tx.y, 160.0f, 14.0f);
+                                            windLine1Changed = countChangedInRect(tx.x, tx.y + 14.0f, 160.0f, 14.0f);
+                                        }
+                                    }
+                                    const std::size_t binocChanged = countChangedInRect(
+                                        lay640.anchors.binocInfo.x,
+                                        lay640.anchors.binocInfo.y,
+                                        lay640.anchors.binocInfo.w,
+                                        lay640.anchors.binocInfo.h);
+                                    const std::size_t timeChanged = countChangedInRect(
+                                        lay640.anchors.hudTime.x,
+                                        lay640.anchors.hudTime.y,
+                                        lay640.anchors.hudTime.w,
+                                        lay640.anchors.hudTime.h);
+                                    warpContext->Unmap(stage640.get(), 0u);
+
+                                    std::cout << "HUD_640X480_PIXEL_CHECK windLine0=" << windLine0Changed
+                                              << " windLine1=" << windLine1Changed
+                                              << " binoc=" << binocChanged
+                                              << " time=" << timeChanged
+                                              << " skipped=" << cleanHook.overlay().lastSkippedQuadCount()
+                                              << "\n";
+                                    check(windLine0Changed > 20u && windLine1Changed > 20u,
+                                          "Two-line hud_wind renders readable pixels on both lines beneath radar at 640x480");
+                                    check(binocChanged > 200u,
+                                          "Binoculars/scope info box renders visible pixels beneath compass at 640x480");
+                                    check(timeChanged > 20u,
+                                          "Mission timer renders visible pixels in screens.scr:hudtime slot at 640x480");
+                                }
+                            }
+                        }
                     }
                 }
                 cleanHook.onShutdown();
