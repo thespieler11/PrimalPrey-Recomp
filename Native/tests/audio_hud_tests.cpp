@@ -13806,6 +13806,70 @@ void testAudioHudGameLoopHook() {
                               "AudioHudGameLoopHook::onRenderOverlay changes visible pixels over known background");
                     }
                 }
+
+                // Second pass: fresh AudioHudGameLoopHook with no hurtFlash or
+                // nightVision wash so we prove authentic HUD sprites
+                // (radar/compass/crosshair/bars) and TGA text glyphs paint
+                // visibly while leaving the scene background untouched elsewhere.
+                SoftwareAudioMixer cleanMixer(44100u);
+                AudioHudGameLoopHook cleanHook(cleanMixer, cfg);
+                if (hasHookHome) {
+                    cleanHook.setAuthenticAssetRoots(
+                        hookHome,
+                        hasHookUprez ? hookUprez : std::filesystem::path{});
+                }
+                pp::FieldTickResult cleanTick = tick;
+                cleanTick.sim.hurtFlash.active = false;
+                cleanTick.sim.hurtFlash.alpha = 0.0f;
+                cleanTick.sim.playerDamageTaken = 0.0f;
+                cleanTick.sim.audioCues.clear();
+                pp::GameLoopFrameContext cleanInitCtx = initCtx;
+                cleanInitCtx.d3dDevice = nullptr;
+                cleanHook.onInit(cleanInitCtx);
+                pp::GameLoopFrameContext cleanStepCtx = stepCtx;
+                cleanStepCtx.lastTick = &cleanTick;
+                cleanStepCtx.simDtSeconds = 1.0 / 60.0;
+                cleanStepCtx.simStepsThisFrame = 1u;
+                cleanHook.onAfterStep(cleanStepCtx);
+                check(!cleanHook.lastFrameResult().overlay.hurtFlashActive &&
+                          !cleanHook.lastFrameResult().overlay.nightVisionActive,
+                      "Clean AudioHudGameLoopHook pass has no hurtFlash or nightVision wash");
+                warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                cleanHook.onRenderOverlay(renderCtx);
+                warpContext->CopyResource(stageTex.get(), rtTex.get());
+                D3D11_MAPPED_SUBRESOURCE cleanMapped{};
+                if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &cleanMapped))) {
+                    std::size_t cleanChangedPixels = 0u;
+                    std::size_t cleanUnchangedBg = 0u;
+                    const auto* base = static_cast<const std::uint8_t*>(cleanMapped.pData);
+                    for (std::uint32_t y = 0u; y < 256u; ++y) {
+                        const auto* row = base + y * cleanMapped.RowPitch;
+                        for (std::uint32_t x = 0u; x < 256u; ++x) {
+                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                            if (dr > 1 || dg > 1 || db > 1) {
+                                ++cleanChangedPixels;
+                            } else {
+                                ++cleanUnchangedBg;
+                            }
+                        }
+                    }
+                    warpContext->Unmap(stageTex.get(), 0u);
+                    if (cleanHook.overlay().hasFontAtlas()) {
+                        std::cout << "HOOK_OVERLAY_CLEAN_PIXEL_CHECK font=" << cleanHook.overlay().loadedFontName()
+                                  << " changedPixels=" << cleanChangedPixels
+                                  << " unchangedBg=" << cleanUnchangedBg
+                                  << " glyphQuads=" << cleanHook.lastOverlayGlyphQuads()
+                                  << " submittedQuads=" << cleanHook.lastOverlaySubmittedQuads()
+                                  << "\n";
+                        check(cleanChangedPixels > 2000u,
+                              "Clean AudioHudGameLoopHook::onRenderOverlay draws visible HUD sprites/text without washes");
+                        check(cleanUnchangedBg > 10000u,
+                              "Clean AudioHudGameLoopHook::onRenderOverlay leaves background untouched outside HUD");
+                    }
+                }
+                cleanHook.onShutdown();
             }
         }
     }
