@@ -20277,6 +20277,23 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
         const MenuRasterBatch bgBatch = buildMenuRasterBatch(bgDl, kW, kH);
         pp::require(bgBatch.quadCount == 1u && bgBatch.textGlyphCount == 0u,
                     "fullscreen backdrop ImageQuad must not emit fallback label text");
+        pp::require(!bgBatch.vertices.empty() && bgBatch.vertices[0].a <= 0.30f,
+                    "fullscreen backdrop ImageQuad must remain translucent over 3D world");
+
+        // Fullscreen FilledRect backdrop must clamp alpha so live 3D world stays visible.
+        UiDrawList fillDl;
+        fillDl.viewportW = kW;
+        fillDl.viewportH = kH;
+        UiDrawPrimitive fillBg;
+        fillBg.kind = UiPrimitiveKind::FilledRect;
+        fillBg.rect = {0.0f, 0.0f, kW, kH};
+        fillBg.color = {16, 20, 22, 235};
+        fillBg.borderColor = {16, 20, 22, 235};
+        fillDl.primitives.push_back(fillBg);
+        const MenuRasterBatch fillBatch = buildMenuRasterBatch(fillDl, kW, kH);
+        pp::require(fillBatch.quadCount == 1u && !fillBatch.vertices.empty() &&
+                        fillBatch.vertices[0].a <= 0.60f,
+                    "fullscreen FilledRect backdrop must remain translucent without border");
     }
 
 #if defined(_WIN32) && defined(_WIN64)

@@ -385,8 +385,17 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
     for (const UiDrawPrimitive& p : drawList.primitives) {
         switch (p.kind) {
             case UiPrimitiveKind::FilledRect: {
-                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
-                if (p.borderColor.a > 0u) {
+                const bool isFullScreenBackdrop =
+                    p.rect.w >= batch.viewportW * 0.98f &&
+                    p.rect.h >= batch.viewportH * 0.98f;
+                UiColor fill = p.color;
+                if (isFullScreenBackdrop) {
+                    // Keep full-screen menu backdrop translucent so the live 3D world
+                    // stays visible behind the menu chrome (matching host parity).
+                    fill.a = std::min<std::uint8_t>(fill.a, 148u);
+                }
+                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, fill);
+                if (!isFullScreenBackdrop && p.borderColor.a > 0u) {
                     const float borderT = (p.focused || p.hovered || p.selected) ? 2.0f : 1.0f;
                     pushBorderRect(batch, p.rect, p.borderColor, borderT);
                 }
@@ -437,7 +446,7 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
             }
             case UiPrimitiveKind::ImageQuad: {
                 const bool isBackdrop = (p.itemId == "backdrop");
-                const UiColor cardBg = isBackdrop ? UiColor{18, 24, 28, 180} : UiColor{24, 34, 38, 225};
+                const UiColor cardBg = isBackdrop ? UiColor{18, 24, 28, 72} : UiColor{24, 34, 38, 225};
                 pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, cardBg);
                 if (!isBackdrop) {
                     const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : UiColor{120, 140, 130, 255};
