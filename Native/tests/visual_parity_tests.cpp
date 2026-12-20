@@ -1633,6 +1633,174 @@ object WeatherElementRain:WeatherElement
                         }
                     }
                 }
+
+                // Live submitLiveVisualsFrame animated 3D dinosaur visibility & pose motion
+                // via dinoBatches + dinoAnims map lookup (no explicit animInstance pointer).
+                {
+                    pp::DrawBatch dinoBatch =
+                        makeQuadBatch(0.0f, 0.0f, 0.0f, AlphaMode::Opaque, DepthMode::ReadWrite);
+                    dinoBatch.state.vertexColor = VertexColorMode::ModulateRgb;
+                    for (pp::SceneVertex& v : dinoBatch.vertices) {
+                        v.color = {40u, 220u, 80u};
+                    }
+                    dinoBatch.vertices[0].position = {-0.25f, -0.30f, 0.0f};
+                    dinoBatch.vertices[1].position = {0.25f, -0.30f, 0.0f};
+                    dinoBatch.vertices[2].position = {0.25f, 0.30f, 0.0f};
+                    dinoBatch.vertices[3].position = {-0.25f, 0.30f, 0.0f};
+                    dinoBatch.world = pp::identityMatrix();
+                    dinoBatch.viewProjection = pp::identityMatrix();
+
+                    auto renderDinoState = [&](ActorId id,
+                                               DinoAnimState state,
+                                               float clipTimeSec,
+                                               double& outMeanY,
+                                               std::size_t& outCount) {
+                        outMeanY = 0.0;
+                        outCount = 0u;
+                        LiveDinoAnimInstance inst{};
+                        inst.actorId = id;
+                        inst.machine.current = state;
+                        inst.machine.clipTimeSec = clipTimeSec;
+                        const std::unordered_map<ActorId, LiveDinoAnimInstance> animMap{
+                            {id, inst}};
+                        LiveDinoBatchEntry entry{};
+                        entry.actorId = id;
+                        entry.batch = &dinoBatch;
+                        entry.textureSrv = whiteSrv.get();
+                        entry.materialStem = "bark";
+                        entry.animInstance = nullptr; // Force lookup through passIn.dinoAnims.
+                        const std::vector<LiveDinoBatchEntry> entries{entry};
+
+                        LiveVisualsFramePassInput dinoIn{};
+                        dinoIn.frame = &snowFrame;
+                        dinoIn.materials = &windPipe.session().rig.materials;
+                        dinoIn.viewProjection = pp::identityMatrix();
+                        dinoIn.dinoBatches = &entries;
+                        dinoIn.dinoAnims = &animMap;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult res =
+                            submitLiveVisualsFrame(submitter, target, dinoIn);
+                        if (!res.succeeded() || res.dinoSubmitted != 1u) {
+                            return;
+                        }
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE dm{};
+                        if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &dm)) ||
+                            dm.pData == nullptr) {
+                            return;
+                        }
+                        double sumY = 0.0;
+                        std::size_t count = 0u;
+                        const auto* bytes = static_cast<const std::uint8_t*>(dm.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * dm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (g > 100u && g > r + 40u && g > b + 40u) {
+                                    sumY += static_cast<double>(y);
+                                    ++count;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outCount = count;
+                        if (count > 0u) {
+                            outMeanY = sumY / static_cast<double>(count);
+                        }
+                    };
+
+                    double idleY = 0.0, runY = 0.0, deathY = 0.0;
+                    std::size_t idleN = 0u, runN = 0u, deathN = 0u;
+                    renderDinoState(42u, DinoAnimState::Idle, 0.0f, idleY, idleN);
+                    renderDinoState(42u, DinoAnimState::Run, 0.11f, runY, runN);
+                    renderDinoState(42u, DinoAnimState::Death, 2.0f, deathY, deathN);
+                    const bool dinoPoseOk = idleN > 0u && runN > 0u && deathN > 0u &&
+                                            runY < idleY &&
+                                            deathY > idleY;
+                    if (!dinoPoseOk) {
+                        std::fprintf(stderr,
+                                     "  [diag] dino idle=(n=%zu y=%.2f) run=(n=%zu y=%.2f) death=(n=%zu y=%.2f)\n",
+                                     idleN, idleY, runN, runY, deathN, deathY);
+                    }
+                    check(dinoPoseOk,
+                          "submitLiveVisualsFrame animates 3D dino via dinoAnims lookup (run bobs up, death drops down)");
+                }
+
+                // Live submitLiveVisualsFrame transient FX pixels: MuzzleFlash (bright additive)
+                // and blood ImpactParticle (tinted red via fxSrvIsFallbackWhite = true).
+                {
+                    TransientVisualFx flashFx{};
+                    flashFx.kind = TransientFxKind::MuzzleFlash;
+                    flashFx.assetStem = "flash_rifle";
+                    flashFx.position = {-0.45f, 0.25f, 0.0f};
+                    flashFx.scale = 0.35f;
+                    flashFx.remainingLifeSec = 0.08f;
+                    flashFx.initialLifeSec = 0.08f;
+
+                    TransientVisualFx bloodFx{};
+                    bloodFx.kind = TransientFxKind::ImpactParticle;
+                    bloodFx.assetStem = "blood";
+                    bloodFx.position = {0.45f, -0.25f, 0.0f};
+                    bloodFx.scale = 0.35f;
+                    bloodFx.remainingLifeSec = 0.50f;
+                    bloodFx.initialLifeSec = 0.50f;
+
+                    const std::vector<TransientVisualFx> fxList{flashFx, bloodFx};
+                    LiveVisualsFramePassInput fxIn{};
+                    fxIn.frame = &snowFrame;
+                    fxIn.materials = &windPipe.session().rig.materials;
+                    fxIn.viewProjection = pp::identityMatrix();
+                    fxIn.cameraRight = {1.0f, 0.0f, 0.0f};
+                    fxIn.cameraUp = {0.0f, 1.0f, 0.0f};
+                    fxIn.transientFx = &fxList;
+                    fxIn.fxSrv = whiteSrv.get();
+                    fxIn.fxSrvIsFallbackWhite = true;
+
+                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    const LiveVisualsFramePassResult fxRes =
+                        submitLiveVisualsFrame(submitter, target, fxIn);
+                    check(fxRes.succeeded() && fxRes.fxSubmitted == 2u,
+                          "submitLiveVisualsFrame submits both muzzle flash and blood impact FX");
+                    if (fxRes.succeeded() && fxRes.fxSubmitted == 2u) {
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)) &&
+                            fm.pData != nullptr) {
+                            std::size_t flashCount = 0u;
+                            std::size_t bloodCount = 0u;
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            for (UINT y = 0u; y < kH; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = 0u; x < kW; ++x) {
+                                    const std::uint8_t r = row[x * 4u + 0u];
+                                    const std::uint8_t g = row[x * 4u + 1u];
+                                    const std::uint8_t b = row[x * 4u + 2u];
+                                    if (x < kW / 2u && r > 180u && g > 140u) {
+                                        ++flashCount;
+                                    } else if (x >= kW / 2u && r > 100u && g < 60u && b < 60u) {
+                                        ++bloodCount;
+                                    }
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            const bool fxPxOk = flashCount > 0u && bloodCount > 0u;
+                            if (!fxPxOk) {
+                                std::fprintf(stderr,
+                                             "  [diag] fx pixels flashCount=%zu bloodCount=%zu\n",
+                                             flashCount, bloodCount);
+                            }
+                            check(fxPxOk,
+                                  "submitLiveVisualsFrame renders bright muzzle flash and red blood FX pixels");
+                        }
+                    }
+                }
             }
 
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
