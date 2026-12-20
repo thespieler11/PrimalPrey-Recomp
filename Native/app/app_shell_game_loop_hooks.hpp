@@ -288,10 +288,15 @@ public:
 
     bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }
 
-    // Call from WM_SETCURSOR (when LOWORD(lParam) == HTCLIENT). Sets the
-    // authentic c_menu.bmp cursor when menus/pause are active and returns true.
+    // Call from WM_SETCURSOR (when LOWORD(lParam) == HTCLIENT).
+    // During active FPS gameplay (cursorClipped_), hides the OS cursor cleanly
+    // without ShowCursor refcount drift. In menus/pause, shows c_menu.bmp.
     bool handleSetCursor() const noexcept {
-        if (authenticCursor_ == nullptr || cursorClipped_) {
+        if (cursorClipped_) {
+            SetCursor(nullptr);
+            return true;
+        }
+        if (authenticCursor_ == nullptr) {
             return false;
         }
         SetCursor(authenticCursor_);
@@ -599,6 +604,10 @@ private:
             }
         } else {
             ClipCursor(nullptr);
+            if (wasClipped && authenticCursor_ != nullptr &&
+                windowPump_.accumulator().isFocused()) {
+                SetCursor(authenticCursor_);
+            }
         }
 #endif
     }

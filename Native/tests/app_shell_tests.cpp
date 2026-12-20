@@ -33582,6 +33582,40 @@ void testAuthenticUiLayoutHitTestingAndCursorBmp() {
     CHECK(!parseUncompressedBmpToRgba(bmpBytes.data(), 10u, parsed, BmpColorKey::Magenta));
     bmpBytes[0] = 'X';
     CHECK(!parseUncompressedBmpToRgba(bmpBytes.data(), bmpBytes.size(), parsed, BmpColorKey::Magenta));
+
+#ifdef _WIN32
+    // 5. During active FPS gameplay (cursorClipped_), handleSetCursor() hides the
+    // OS cursor cleanly (returns true via SetCursor(nullptr)) instead of letting
+    // DefWindowProcW show the default Windows arrow cursor.
+    {
+        AppShellGameLoopHooksConfig clipCfg{};
+        clipCfg.display.width = 1280;
+        clipCfg.display.height = 720;
+        clipCfg.enableCursorClip = true;
+        clipCfg.applyFramePacing = false;
+        AppShellGameLoopHooks clipHooks(clipCfg);
+        GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280;
+        ctx.viewportHeight = 720;
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.focused = true;
+        ctx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(clipHooks.onInit(ctx));
+        // Before gameplay step (menu/init), cursor is not clipped and no custom cursor is loaded.
+        CHECK(!clipHooks.isCursorClipped());
+        CHECK(!clipHooks.handleSetCursor());
+        // Active gameplay clips cursor and handleSetCursor() returns true to hide OS cursor.
+        FieldTickInput tickInput{};
+        clipHooks.onBeforeStep(ctx, tickInput);
+        CHECK(clipHooks.isCursorClipped());
+        CHECK(clipHooks.handleSetCursor());
+        // Focus loss releases clip and stops hiding the cursor.
+        clipHooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!clipHooks.isCursorClipped());
+        CHECK(!clipHooks.handleSetCursor());
+        clipHooks.onShutdown();
+    }
+#endif
 }
 
 int main(int argc, char** argv) {
