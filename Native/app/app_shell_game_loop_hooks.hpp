@@ -41,6 +41,29 @@ struct AppShellGameLoopHooksConfig {
     bool applyFramePacing = true; // Set false in headless tests to avoid Sleep/spin.
 };
 
+// Snapshot of keyboard/gamepad/mouse input routed to Menu and Paused screens.
+// Always populated in onBeforeStep() on focused frames (even when allowGameplay
+// is false) so menu hooks receive Up/Down/Left/Right/Enter/Escape and mouse
+// move/click edges with uniform 640x480 coordinates.
+struct MenuInputSnapshot {
+    bool focused = false;
+    bool upPressed = false;
+    bool downPressed = false;
+    bool leftPressed = false;
+    bool rightPressed = false;
+    bool confirmPressed = false;
+    bool cancelPressed = false;
+    bool mouseLeftDown = false;
+    bool mouseLeftPressed = false;
+    bool mouseLeftReleased = false;
+    bool hasCursorPos = false;
+    std::int32_t cursorX = 0;
+    std::int32_t cursorY = 0;
+    float virtualCursorX = 0.0f;
+    float virtualCursorY = 0.0f;
+    bool cursorInsideCanvas = false;
+};
+
 class AppShellGameLoopHooks final : public IGameLoopHooks {
 public:
     explicit AppShellGameLoopHooks(const AppShellGameLoopHooksConfig& config = {}) noexcept
@@ -94,16 +117,19 @@ public:
             quitRequested_ = true;
             windowPump_.clearTransientState();
             controls_.releaseAll();
+            resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
         }
         if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
             controls_.releaseAll();
+            resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
         }
         if (res.modalLoopEntered) {
             controls_.releaseAll();
+            resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
         }
@@ -237,6 +263,9 @@ public:
     const FrameLimiter& frameLimiter() const noexcept { return frameLimiter_; }
     const FramePaceDecision& lastPaceDecision() const noexcept { return lastPaceDecision_; }
     const FrameInputSnapshot& lastSnapshot() const noexcept { return lastSnapshot_; }
+    const MenuInputSnapshot& lastMenuInput() const noexcept { return lastMenuInput_; }
+    const RawFrameInput& lastRawInput() const noexcept { return lastRawInput_; }
+    float authenticCursorScale() const noexcept { return authenticCursorScale_; }
     ControlsState& controls() noexcept { return controls_; }
     const ControlsState& controls() const noexcept { return controls_; }
     Win32WindowPump& windowPump() noexcept { return windowPump_; }
@@ -279,10 +308,14 @@ public:
         }
     }
 
-    // Loads Interface\cursors\c_menu.bmp (11x19) from the given Home root.
+    // Loads Interface\cursors\c_menu.bmp (11x19) from the given Home root,
+    // scaled by the uniform 640x480 viewport scale factor (nearest-neighbor).
     bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
+        authenticCursorHomeRoot_ = homeRoot;
+        const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
         destroyWin32Cursor(authenticCursor_);
-        authenticCursor_ = loadAuthenticMenuCursor(homeRoot);
+        authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
+        authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
         return authenticCursor_ != nullptr;
     }
 
@@ -344,6 +377,16 @@ public:
         }
         windowPump_.resetCursorAnchor();
         updateCursorClip(false, false);
+#ifdef _WIN32
+        if (!authenticCursorHomeRoot_.empty()) {
+            const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
+            if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
+                destroyWin32Cursor(authenticCursor_);
+                authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
+                authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+            }
+        }
+#endif
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
@@ -362,6 +405,12 @@ public:
 
         const bool effectiveFocused = ctx.focused && raw.focused && !minimized_;
         raw.focused = effectiveFocused;
+        lastRawInput_ = raw;
+
+        // Populate MenuInputSnapshot on every frame before gameplay gating so
+        // Menu/Paused screens always receive Up/Down/Left/Right/Enter/Escape
+        // and mouse move/click edges in uniform 640x480 coordinates.
+        updateMenuInputSnapshot(raw, effectiveFocused);
 
         // If external caller changed phase directly, keep paused_ in sync.
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
@@ -514,6 +563,7 @@ public:
     void onShutdown() override {
         hasFrameStart_ = false;
         controls_.releaseAll();
+        resetMenuInputState();
         clearCarriedInput();
         windowPump_.clearTransientState();
         updateCursorClip(false, false);
@@ -621,6 +671,82 @@ private:
 #endif
     }
 
+    void resetMenuInputState() noexcept {
+        prevMenuUp_ = false;
+        prevMenuDown_ = false;
+        prevMenuLeft_ = false;
+        prevMenuRight_ = false;
+        prevMenuConfirm_ = false;
+        prevMenuCancel_ = false;
+        prevMenuMouseLeft_ = false;
+        lastMenuInput_ = MenuInputSnapshot{};
+    }
+
+    void updateMenuInputSnapshot(const RawFrameInput& raw, bool focused) noexcept {
+        MenuInputSnapshot out{};
+        out.focused = focused;
+        const bool hasPos = hasCursorPos();
+        out.hasCursorPos = hasPos;
+        if (hasPos) {
+            out.cursorX = cursorX();
+            out.cursorY = cursorY();
+            const CanvasViewport640x480 vp = canvasViewport();
+            const CanvasPoint virt = vp.clientToVirtual(
+                static_cast<float>(out.cursorX), static_cast<float>(out.cursorY));
+            out.virtualCursorX = virt.x;
+            out.virtualCursorY = virt.y;
+            out.cursorInsideCanvas = vp.isInsideCanvas(
+                static_cast<float>(out.cursorX), static_cast<float>(out.cursorY));
+        }
+
+        if (!focused) {
+            prevMenuUp_ = false;
+            prevMenuDown_ = false;
+            prevMenuLeft_ = false;
+            prevMenuRight_ = false;
+            prevMenuConfirm_ = false;
+            prevMenuCancel_ = false;
+            prevMenuMouseLeft_ = false;
+            lastMenuInput_ = out;
+            return;
+        }
+
+        const bool up = raw.hasKey(AppKey::Up) || raw.hasKey(AppKey::W) ||
+                        raw.hasPad(AppPadBtn::DPadUp) || (raw.padConnected && raw.moveStickY > 0.6f);
+        const bool down = raw.hasKey(AppKey::Down) || raw.hasKey(AppKey::S) ||
+                          raw.hasPad(AppPadBtn::DPadDown) || (raw.padConnected && raw.moveStickY < -0.6f);
+        const bool left = raw.hasKey(AppKey::Left) || raw.hasKey(AppKey::A) ||
+                          raw.hasPad(AppPadBtn::DPadLeft) || (raw.padConnected && raw.moveStickX < -0.6f);
+        const bool right = raw.hasKey(AppKey::Right) || raw.hasKey(AppKey::D) ||
+                           raw.hasPad(AppPadBtn::DPadRight) || (raw.padConnected && raw.moveStickX > 0.6f);
+        const bool confirm = controls_.actionHeld(raw, AppAction::Confirm) ||
+                             raw.hasKey(AppKey::Enter);
+        const bool cancel = controls_.actionHeld(raw, AppAction::Cancel) ||
+                            controls_.actionHeld(raw, AppAction::Pause) ||
+                            raw.hasKey(AppKey::Escape);
+        const bool mouseLeft = raw.hasMouse(AppMouseBtn::Left);
+
+        out.upPressed = up && !prevMenuUp_;
+        out.downPressed = down && !prevMenuDown_;
+        out.leftPressed = left && !prevMenuLeft_;
+        out.rightPressed = right && !prevMenuRight_;
+        out.confirmPressed = confirm && !prevMenuConfirm_;
+        out.cancelPressed = cancel && !prevMenuCancel_;
+        out.mouseLeftDown = mouseLeft;
+        out.mouseLeftPressed = mouseLeft && !prevMenuMouseLeft_;
+        out.mouseLeftReleased = !mouseLeft && prevMenuMouseLeft_;
+
+        prevMenuUp_ = up;
+        prevMenuDown_ = down;
+        prevMenuLeft_ = left;
+        prevMenuRight_ = right;
+        prevMenuConfirm_ = confirm;
+        prevMenuCancel_ = cancel;
+        prevMenuMouseLeft_ = mouseLeft;
+
+        lastMenuInput_ = out;
+    }
+
     void clearCarriedInput() noexcept {
         carriedLookYawRad_ = 0.0f;
         carriedLookPitchRad_ = 0.0f;
@@ -637,6 +763,16 @@ private:
     std::chrono::steady_clock::time_point frameStart_{};
     bool hasFrameStart_ = false;
     FrameInputSnapshot lastSnapshot_{};
+    RawFrameInput lastRawInput_{};
+    MenuInputSnapshot lastMenuInput_{};
+    bool prevMenuUp_ = false;
+    bool prevMenuDown_ = false;
+    bool prevMenuLeft_ = false;
+    bool prevMenuRight_ = false;
+    bool prevMenuConfirm_ = false;
+    bool prevMenuCancel_ = false;
+    bool prevMenuMouseLeft_ = false;
+    float authenticCursorScale_ = 1.0f;
     RawFrameInput rawInputOverride_{};
     bool hasRawInputOverride_ = false;
     float pendingZoomDelta_ = 0.0f;
@@ -657,6 +793,7 @@ private:
 #ifdef _WIN32
     HWND hwnd_ = nullptr;
     HCURSOR authenticCursor_ = nullptr;
+    std::filesystem::path authenticCursorHomeRoot_{};
 #endif
 };
 

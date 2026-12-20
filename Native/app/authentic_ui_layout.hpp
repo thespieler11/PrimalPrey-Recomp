@@ -457,6 +457,50 @@ inline std::filesystem::path authenticMenuCursorPath(const std::filesystem::path
     return homeRoot / "2d art" / "Interface" / "cursors" / "c_menu.bmp";
 }
 
+// Nearest-neighbor scaler for pixel-art RGBA bitmaps (e.g. c_menu.bmp).
+// Preserves crisp magenta-keyed transparency and black outlines with zero color bleed.
+inline RgbaBitmap scaleRgbaBitmapNearest(const RgbaBitmap& src, float scale) {
+    if (!src.valid()) {
+        return RgbaBitmap{};
+    }
+    const float clampedScale =
+        std::isfinite(scale) ? std::clamp(scale, 1.0f, 8.0f) : 1.0f;
+    if (clampedScale <= 1.001f) {
+        return src;
+    }
+    const std::int32_t dstW = std::max<std::int32_t>(
+        1, static_cast<std::int32_t>(std::lround(static_cast<float>(src.width) * clampedScale)));
+    const std::int32_t dstH = std::max<std::int32_t>(
+        1, static_cast<std::int32_t>(std::lround(static_cast<float>(src.height) * clampedScale)));
+
+    RgbaBitmap dst{};
+    dst.width = dstW;
+    dst.height = dstH;
+    dst.rgba.resize(static_cast<std::size_t>(dstW) * static_cast<std::size_t>(dstH) * 4u);
+
+    for (std::int32_t y = 0; y < dstH; ++y) {
+        const std::int32_t srcY = std::min(
+            src.height - 1,
+            static_cast<std::int32_t>((static_cast<std::int64_t>(y) * src.height) / dstH));
+        for (std::int32_t x = 0; x < dstW; ++x) {
+            const std::int32_t srcX = std::min(
+                src.width - 1,
+                static_cast<std::int32_t>((static_cast<std::int64_t>(x) * src.width) / dstW));
+            const std::size_t si =
+                (static_cast<std::size_t>(srcY) * static_cast<std::size_t>(src.width) +
+                 static_cast<std::size_t>(srcX)) * 4u;
+            const std::size_t di =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(dstW) +
+                 static_cast<std::size_t>(x)) * 4u;
+            dst.rgba[di + 0u] = src.rgba[si + 0u];
+            dst.rgba[di + 1u] = src.rgba[si + 1u];
+            dst.rgba[di + 2u] = src.rgba[si + 2u];
+            dst.rgba[di + 3u] = src.rgba[si + 3u];
+        }
+    }
+    return dst;
+}
+
 #ifdef _WIN32
 inline HCURSOR createWin32CursorFromRgba(const RgbaBitmap& bmp,
                                          std::uint32_t hotspotX = 0u,
@@ -518,10 +562,14 @@ inline HCURSOR createWin32CursorFromRgba(const RgbaBitmap& bmp,
     return cursor;
 }
 
-inline HCURSOR loadAuthenticMenuCursor(const std::filesystem::path& homeRoot) noexcept {
+inline HCURSOR loadAuthenticMenuCursor(const std::filesystem::path& homeRoot,
+                                       float scale = 1.0f) noexcept {
     RgbaBitmap bmp{};
     if (!loadUncompressedBmpFileToRgba(authenticMenuCursorPath(homeRoot), bmp, BmpColorKey::Magenta)) {
         return nullptr;
+    }
+    if (scale > 1.001f) {
+        bmp = scaleRgbaBitmapNearest(bmp, scale);
     }
     return createWin32CursorFromRgba(bmp, 0u, 0u);
 }
