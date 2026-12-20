@@ -12358,6 +12358,179 @@ void testHudD3D11OverlayWarp() {
         context->ClearRenderTargetView(rtv.get(), clearBlack);
         check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, binocDraw)),
               "HudD3D11Overlay draws authentic binoculars overlay cleanly");
+
+        // Regression test: submit authentic HUD sprites + TGA text through
+        // ProductionD3D11Submitter onto a 640x480 WARP target cleared to a
+        // known background color and verify by PIXELS (not counters alone).
+        if (prodSubmitter.isInitialized()) {
+            const UINT kW = 640u;
+            const UINT kH = 480u;
+            D3D11_TEXTURE2D_DESC rt640Desc{};
+            rt640Desc.Width = kW;
+            rt640Desc.Height = kH;
+            rt640Desc.MipLevels = 1u;
+            rt640Desc.ArraySize = 1u;
+            rt640Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            rt640Desc.SampleDesc.Count = 1u;
+            rt640Desc.Usage = D3D11_USAGE_DEFAULT;
+            rt640Desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+            pp::d3d11::ComRef<ID3D11Texture2D> rt640;
+            pp::d3d11::ComRef<ID3D11RenderTargetView> rtv640;
+            check(SUCCEEDED(device->CreateTexture2D(&rt640Desc, nullptr, rt640.put())) &&
+                      SUCCEEDED(device->CreateRenderTargetView(rt640.get(), nullptr, rtv640.put())),
+                  "640x480 offscreen RGBA8 RTV created for authentic HUD pixel check");
+
+            D3D11_TEXTURE2D_DESC stage640Desc = rt640Desc;
+            stage640Desc.Usage = D3D11_USAGE_STAGING;
+            stage640Desc.BindFlags = 0u;
+            stage640Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            pp::d3d11::ComRef<ID3D11Texture2D> stage640;
+            check(SUCCEEDED(device->CreateTexture2D(&stage640Desc, nullptr, stage640.put())),
+                  "640x480 staging texture created for authentic HUD pixel check");
+
+            auto countChangedPixels = [&](const std::uint8_t bg[3]) -> std::size_t {
+                std::size_t changed = 0u;
+                context->CopyResource(stage640.get(), rt640.get());
+                D3D11_MAPPED_SUBRESOURCE m{};
+                if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &m))) {
+                    const auto* base = static_cast<const std::uint8_t*>(m.pData);
+                    for (UINT y = 0u; y < kH; ++y) {
+                        const auto* row = base + y * m.RowPitch;
+                        for (UINT x = 0u; x < kW; ++x) {
+                            const int dr = static_cast<int>(row[x * 4u + 0u]) - bg[0];
+                            const int dg = static_cast<int>(row[x * 4u + 1u]) - bg[1];
+                            const int db = static_cast<int>(row[x * 4u + 2u]) - bg[2];
+                            if (std::abs(dr) > 2 || std::abs(dg) > 2 || std::abs(db) > 2) {
+                                ++changed;
+                            }
+                        }
+                    }
+                    context->Unmap(stage640.get(), 0u);
+                }
+                return changed;
+            };
+
+            const float kBgFloat[4] = {32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f};
+            const std::uint8_t kBgU8[3] = {32u, 64u, 96u};
+
+            // Full in-hunt HUD frame at 640x480 with authentic textures + TGA font.
+            pp::audio::LiveAudioHudConfig cfg640{};
+            cfg640.useWasapiIfAvailable = false;
+            cfg640.viewportWidth = static_cast<float>(kW);
+            cfg640.viewportHeight = static_cast<float>(kH);
+            pp::audio::LiveAudioHudIntegration live640(cfg640);
+            pp::FieldTickResult tick640{};
+            tick640.walk.cameraPose.eye = {5.0f, 1.8f, 10.0f};
+            tick640.walk.footPosition = {5.0f, 0.0f, 10.0f};
+            tick640.walk.flyPose.yaw = 0.5f;
+            tick640.ammoInMagazine = 5u;
+            tick640.magazineCapacity = 6u;
+            tick640.reserveAmmo = 18u;
+            tick640.sim.playerHealth = 1800.0f;
+            pp::FieldActorSyncState actor640{};
+            actor640.actorId = 3u;
+            actor640.actorName = "Raptor";
+            actor640.position = {18.0f, 0.0f, 28.0f};
+            pp::audio::LiveAudioHudFrameInputs in640{};
+            in640.weaponName = "Rifle";
+            in640.callboxActive = true;
+            in640.callboxText = "Raptor";
+            const auto frame640 = live640.updateFromFieldTick(tick640, {actor640}, in640);
+
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            overlay.setSkipUntexturedTextQuads(true);
+            overlay.setRenderTextGlyphs(true);
+            const HRESULT hudHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), frame640.overlay);
+            check(SUCCEEDED(hudHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted full authentic HUD overlay without rejection");
+            const std::size_t hudChanged = countChangedPixels(kBgU8);
+            check(hudChanged > 500u,
+                  "Authentic HUD overlay actually changed pixels on 640x480 WARP background");
+
+            // Authentic crosshair sprite quad submitted directly via ProductionD3D11Submitter.
+            pp::hud::HudOverlayDrawList singleCrosshair{};
+            singleCrosshair.viewportWidth = static_cast<float>(kW);
+            singleCrosshair.viewportHeight = static_cast<float>(kH);
+            pp::hud::HudOverlayQuad xq{};
+            xq.x = 256.0f;
+            xq.y = 176.0f;
+            xq.width = 128.0f;
+            xq.height = 128.0f;
+            xq.ndcMinX = -0.2f;
+            xq.ndcMaxX = 0.2f;
+            xq.ndcMinY = -0.266667f;
+            xq.ndcMaxY = 0.266667f;
+            xq.layer = 10;
+            xq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+            xq.category = pp::hud::HudOverlayCategory::Reticle;
+            xq.stem = "crosshair_green";
+            xq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+            xq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+            singleCrosshair.quads.push_back(xq);
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT xHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), singleCrosshair);
+            check(SUCCEEDED(xHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTexturedQuadCount() == 1u,
+                  "ProductionD3D11Submitter accepted authentic crosshair_green sprite quad");
+            const std::size_t xChanged = countChangedPixels(kBgU8);
+            check(xChanged > 50u,
+                  "Authentic crosshair_green sprite changed pixels over 640x480 background");
+
+            // Authentic f_info_14.tga text pixel check over known background.
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT tHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), textOnly);
+            check(SUCCEEDED(tHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTextGlyphQuadCount() == 5u,
+                  "ProductionD3D11Submitter accepted authentic f_info_14.tga text glyphs");
+            const std::size_t tChanged = countChangedPixels(kBgU8);
+            check(tChanged > 20u,
+                  "Authentic f_info_14.tga text changed pixels over 640x480 background");
+
+            // Authentic scope and binoculars pixel checks on 640x480 target.
+            pp::hud::HudFrameOutput opt640{};
+            opt640.mergedSprites = pp::hud::computeReticleLayout(
+                static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::ReticleMode::Scope, pp::hud::ReticleColor::Neutral).sprites;
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT sHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::buildHudOverlayDrawList(opt640, static_cast<float>(kW), static_cast<float>(kH)));
+            check(SUCCEEDED(sHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted authentic scope overlay");
+            const std::size_t sChanged = countChangedPixels(kBgU8);
+
+            opt640.mergedSprites = pp::hud::computeReticleLayout(
+                static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::ReticleMode::Binoculars, pp::hud::ReticleColor::Neutral).sprites;
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT bHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::buildHudOverlayDrawList(opt640, static_cast<float>(kW), static_cast<float>(kH)));
+            check(SUCCEEDED(bHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted authentic binoculars overlay");
+            const std::size_t bChanged = countChangedPixels(kBgU8);
+
+            check(overlay.loadedTextureWidth("scope") > 4u &&
+                      overlay.loadedTextureHeight("scope") > 4u &&
+                      overlay.loadedTextureWidth("binoculars") > 4u &&
+                      overlay.loadedTextureHeight("binoculars") > 4u,
+                  "Authentic scope/binoculars JPEGs replace 4x4 placeholder STX stubs");
+
+            std::cout << "HUD_PIXEL_CHECK font=" << overlay.loadedFontName()
+                      << " hudChanged=" << hudChanged
+                      << " crosshairChanged=" << xChanged
+                      << " textChanged=" << tChanged
+                      << " scopeDim=" << overlay.loadedTextureWidth("scope")
+                      << "x" << overlay.loadedTextureHeight("scope")
+                      << " scopeChanged=" << sChanged
+                      << " binocDim=" << overlay.loadedTextureWidth("binoculars")
+                      << "x" << overlay.loadedTextureHeight("binoculars")
+                      << " binocChanged=" << bChanged << "\n";
+        }
     } else {
         // Without authentic fonts on disk, labelled quads skip cleanly (no invented font).
         context->ClearRenderTargetView(rtv.get(), clearBlack);

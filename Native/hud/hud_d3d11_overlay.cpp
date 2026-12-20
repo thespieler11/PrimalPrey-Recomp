@@ -1015,7 +1015,11 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
         }
     }
 
-    // 5. Authentic equipment/radar JPEGs (only if not already loaded at higher resolution).
+    // 5. Authentic equipment/radar JPEGs. Rely on preserveHigherRes=true inside
+    // registerImageFile rather than skipping on hasTexture(stem): several
+    // equipment .stx files (scope.stx, binoculars.stx, night_vision.stx,
+    // thermal_optics.stx) are 4x4 placeholder stubs whose real art lives in the
+    // sibling .jpg, while full-res .stx / Topaz .png assets are preserved.
     static constexpr const char* kEquipmentImages[] = {
         "tsu_blip_player.jpg",
         "tsu_blip_dino.jpg",
@@ -1031,9 +1035,6 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
     if (!equipmentDir.empty() && std::filesystem::is_directory(equipmentDir, ec)) {
         for (const char* name : kEquipmentImages) {
             const std::string stem = HudSpriteCatalog::normalizeStxStem(name);
-            if (hasTexture(stem)) {
-                continue;
-            }
             const std::filesystem::path p = equipmentDir / name;
             if (std::filesystem::is_regular_file(p, ec)) {
                 if (registerImageFile(stem, p, {}, nullptr, true) == S_OK) {
