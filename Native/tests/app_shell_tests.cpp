@@ -35341,6 +35341,88 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         std::filesystem::remove_all(tmpRoot, ec);
     }
 
+    // 21. Clicking HUNT on ChooseEquipment with LMB held across Menu -> Playing
+    //     must NOT fire a spurious frame-1 gunshot, and WM_ACTIVATE(WA_INACTIVE)
+    //     during Playing/Menu must release cursor clip/hide, yield WM_SETCURSOR,
+    //     and clear MenuInputSnapshot edges until WA_ACTIVE restores focus.
+    {
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.onResize(1280u, 720u);
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        const CanvasPoint huntBtn = vp720.virtualToClient(566.0f, 435.0f);
+        const std::int32_t hx = static_cast<std::int32_t>(std::lround(huntBtn.x));
+        const std::int32_t hy = static_cast<std::int32_t>(std::lround(huntBtn.y));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(hx, hy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        const ScreenButtonRect* huntHit = hooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+        CHECK(huntHit != nullptr && huntHit->id == 175 && huntHit->name == "hunt");
+        CHECK(hooks.lastMenuInput().mouseLeftPressed && hooks.lastMenuInput().mouseLeftDown);
+
+        // Transition into Playing while LMB is still held from the HUNT click.
+        ctx.phase = GameLoopPhase::Playing;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+        CHECK(!ti.weapon.fireHeld);
+        CHECK(!hooks.lastSnapshot().primaryFire);
+
+        // Releasing and pressing LMB fresh in Playing fires normally.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(hx, hy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(hx, hy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+        CHECK(hooks.lastSnapshot().primaryFire);
+
+        // WM_ACTIVATE(WA_INACTIVE) in Playing releases clip/hide and yields cursor.
+        hooks.routeWindowMessage(win32_window_msg::kActivate, 0u /* WA_INACTIVE */, 0);
+        CHECK(!hooks.isCursorClipped());
+        CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+        CHECK(!hooks.handleSetCursor());
+#endif
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!ti.weapon.fireHeld);
+        CHECK(!hooks.lastMenuInput().focused);
+
+        // WM_ACTIVATE(WA_ACTIVE) restores focus and re-hides/clips cursor in Playing.
+        hooks.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+#ifdef _WIN32
+        CHECK(hooks.handleSetCursor());
+#endif
+
+        // WM_ACTIVATE(WA_INACTIVE) in Menu clears menu edges immediately.
+        ctx.phase = GameLoopPhase::Menu;
+        // Settle the Playing -> Menu transition frame (menu edges are suppressed on exit frame).
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().downPressed);
+        hooks.routeWindowMessage(win32_window_msg::kActivate, 0u /* WA_INACTIVE */, 0);
+        CHECK(!hooks.lastMenuInput().focused);
+        CHECK(!hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.isCursorHidden());
+        hooks.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

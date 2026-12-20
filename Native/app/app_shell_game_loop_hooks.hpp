@@ -118,6 +118,7 @@ public:
             effectiveFocused_ = false;
             windowPump_.clearTransientState();
             controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
@@ -125,6 +126,7 @@ public:
         if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
             effectiveFocused_ = false;
             controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
@@ -133,6 +135,7 @@ public:
         }
         if (res.modalLoopEntered) {
             controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
@@ -142,6 +145,7 @@ public:
                 minimized_ = true;
                 effectiveFocused_ = false;
                 controls_.releaseAll();
+                suppressFireUntilRelease_ = false;
                 resetMenuInputState();
                 clearCarriedInput();
                 updateCursorClip(false, false);
@@ -386,6 +390,7 @@ public:
         resetMenuInputState();
         clearCarriedInput();
         quitRequested_ = false;
+        suppressFireUntilRelease_ = false;
         hasFrameStart_ = false;
         controls_.releaseAll();
         return true;
@@ -451,6 +456,7 @@ public:
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
             }
+            suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
                 pauseTogglePending_ = false;
@@ -462,6 +468,7 @@ public:
             externalPhaseSync = true;
             paused_ = true;
             pauseTogglePending_ = false;
+            suppressFireUntilRelease_ = false;
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
             if (prevPhase == GameLoopPhase::Playing) {
@@ -477,6 +484,10 @@ public:
             RawFrameInput latchRaw = raw;
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
                 latchRaw.keyMask &= ~sameFrameKeyPressMask;
+            }
+            if (!wasPaused && !sameFrameLeftPress &&
+                controls_.actionHeld(raw, AppAction::PrimaryFire)) {
+                suppressFireUntilRelease_ = true;
             }
             controls_.syncHeldFromRaw(latchRaw);
         }
@@ -521,8 +532,15 @@ public:
             (std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
                 ? std::min(ctx.rawDtSeconds, 0.10)
                 : 0.0;
-        const FrameInputSnapshot snap = controls_.update(
+        FrameInputSnapshot snap = controls_.update(
             raw, lookDtSeconds, allowGameplay, externalZoomScale);
+        if (allowGameplay && suppressFireUntilRelease_) {
+            if (!controls_.actionHeld(raw, AppAction::PrimaryFire)) {
+                suppressFireUntilRelease_ = false;
+            } else {
+                snap.primaryFire = false;
+            }
+        }
         lastSnapshot_ = snap;
 
         // Escape / Start toggles pause on rising edge while focused, including
@@ -639,6 +657,7 @@ public:
     void onShutdown() override {
         hasFrameStart_ = false;
         effectiveFocused_ = false;
+        suppressFireUntilRelease_ = false;
         controls_.releaseAll();
         resetMenuInputState();
         clearCarriedInput();
@@ -938,6 +957,7 @@ private:
     std::int32_t savedWindowedWidth_ = 1280;
     std::int32_t savedWindowedHeight_ = 720;
     bool quitRequested_ = false;
+    bool suppressFireUntilRelease_ = false;
     bool cursorClipped_ = false;
     bool cursorHidden_ = false;
 #ifdef _WIN32
