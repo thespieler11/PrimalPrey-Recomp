@@ -6702,6 +6702,463 @@ object WeatherElementRain:WeatherElement
                       "flora wind sway displaces canopy pixels while keeping trunk anchored");
             }
         }
+
+        // 17. End-to-end WARP pixel test for:
+        //     - Multi-material viewmodel recoil/reload motion + muzzle flash at tip
+        //     - Depthless water UV scrolling + night darkening
+        //     - Transient FX (RailTrail no_fog at night, semantic blood decal, footprint decal)
+        {
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache fxMaterials{};
+            pp::TextureRef genericTex{};
+            genericTex.id = 17u;
+            genericTex.bound = true;
+
+            auto readbackRgba17 = [&]() -> std::vector<std::uint8_t> {
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check(SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                      "section 17 WARP staging readback map succeeded");
+                std::vector<std::uint8_t> out(static_cast<std::size_t>(kCW) * kCH * 4u, 0u);
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                for (UINT y = 0u; y < kCH; ++y) {
+                    std::memcpy(out.data() + static_cast<std::size_t>(y) * kCW * 4u,
+                                base + y * mapped.RowPitch,
+                                static_cast<std::size_t>(kCW) * 4u);
+                }
+                context->Unmap(sTex.get(), 0u);
+                return out;
+            };
+
+            // (a) Multi-material viewmodel recoil kick & reload dip + muzzle flash at tip.
+            {
+                auto makeBoxBatch = [&](float z0, float z1, float halfW,
+                                        std::array<std::uint8_t, 3> rgb) -> pp::DrawBatch {
+                    pp::DrawBatch b{};
+                    b.source = pp::BatchSourceKind::Custom;
+                    b.texture = genericTex;
+                    b.world = pp::identityMatrix();
+                    b.viewProjection = pp::identityMatrix();
+                    b.state.alpha = pp::AlphaMode::Opaque;
+                    b.state.depth = pp::DepthMode::ReadWrite;
+                    b.state.cull = pp::CullMode::None;
+                    b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                    b.fog.enabled = false;
+                    b.vertices = {
+                        pp::SceneVertex{{-halfW, -halfW, z0}, 0.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{ halfW, -halfW, z0}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{ halfW,  halfW, z0}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{-halfW,  halfW, z0}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{-halfW, -halfW, z1}, 0.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{ halfW, -halfW, z1}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{ halfW,  halfW, z1}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{-halfW,  halfW, z1}, 0.0f, 0.0f, rgb, 255u},
+                    };
+                    b.indices = {
+                        0u, 1u, 2u, 0u, 2u, 3u,
+                        4u, 5u, 6u, 4u, 6u, 7u,
+                        0u, 4u, 5u, 0u, 5u, 1u,
+                        2u, 6u, 7u, 2u, 7u, 3u,
+                        0u, 4u, 7u, 0u, 7u, 3u,
+                        1u, 5u, 6u, 1u, 6u, 2u,
+                    };
+                    return b;
+                };
+
+                pp::DrawBatch stockBatch = makeBoxBatch(-0.30f, 0.05f, 0.045f, {220u, 60u, 60u});
+                pp::DrawBatch barrelBatch = makeBoxBatch(0.05f, 0.45f, 0.032f, {40u, 120u, 240u});
+
+                ViewmodelCameraSpaceParams vp{};
+                vp.boundsCenter = pp::Point{0.0f, 0.0f, 0.075f};
+                vp.scale = 1.0f;
+                vp.barrelAxis = 2;
+                vp.barrelSign = 1;
+                vp.barrelHalfLength = 0.375f;
+                vp.aiming = false;
+                vp.hipOffset = {0.22f, -0.10f, 0.52f};
+                vp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+
+                pp::CameraPose vmPose{};
+                vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                pp::PerspectiveParams vmPersp{};
+                vmPersp.verticalFovRadians = vp.verticalFovRadians;
+                vmPersp.aspectRatio = vp.aspectRatio;
+                vmPersp.nearPlane = vp.nearPlane;
+                vmPersp.farPlane = vp.farPlane;
+                const pp::CameraMatrices vmCam = pp::buildCameraMatrices(vmPose, vmPersp);
+
+                auto renderVmState = [&](const LiveViewmodelState& vmState,
+                                         bool withFlash,
+                                         double& outBarrelY,
+                                         double& outStockY,
+                                         std::size_t& outFlashPixels) {
+                    const LiveViewmodelTransform vmXform = computeViewmodelTransform(vmState);
+                    const pp::Matrix mvp = buildViewmodelCameraSpaceMvp(vp, vmXform);
+                    pp::DrawBatch sb = stockBatch;
+                    pp::DrawBatch bb = barrelBatch;
+                    sb.viewProjection = mvp;
+                    bb.viewProjection = mvp;
+
+                    std::vector<LiveViewmodelBatchEntry> vmParts(2u);
+                    vmParts[0].batch = &sb;
+                    vmParts[0].textureSrv = whiteSrv.get();
+                    vmParts[0].applyFog = false;
+                    vmParts[0].applyTransform = false;
+                    vmParts[1].batch = &bb;
+                    vmParts[1].textureSrv = whiteSrv.get();
+                    vmParts[1].applyFog = false;
+                    vmParts[1].applyTransform = false;
+
+                    std::vector<TransientVisualFx> fxList;
+                    if (withFlash) {
+                        const std::array<float, 3> tip = computeViewmodelMuzzleTipCameraSpace(vp, vmXform);
+                        TransientVisualFx flash{};
+                        flash.kind = TransientFxKind::MuzzleFlash;
+                        flash.assetStem = "0252-flash_railgun";
+                        flash.position = tip;
+                        flash.scale = 0.22f;
+                        flash.remainingLifeSec = 0.08f;
+                        flash.initialLifeSec = 0.08f;
+                        fxList.push_back(flash);
+                    }
+
+                    LiveVisualsFrameOutput vf{};
+                    vf.celestial.daylightFactor = 1.0f;
+                    vf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                    vf.fog.fogStart = 50.0f;
+                    vf.fog.fogEnd = 100.0f;
+                    vf.fog.farClip = 200.0f;
+                    vf.viewmodel = vmState;
+
+                    LiveVisualsFramePassInput pass{};
+                    pass.frame = &vf;
+                    pass.materials = &fxMaterials;
+                    pass.viewProjection = vmCam.viewProjection;
+                    pass.cameraRight = {1.0f, 0.0f, 0.0f};
+                    pass.cameraUp = {0.0f, 1.0f, 0.0f};
+                    pass.viewmodelBatches = &vmParts;
+                    pass.viewmodelDepthClearContext = context.get();
+                    pass.transientFx = withFlash ? &fxList : nullptr;
+                    pass.fxSrv = whiteSrv.get();
+                    pass.fxTexture = genericTex;
+                    pass.submitCloudPlane = false;
+                    pass.submitOpticsOverlay = false;
+
+                    context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                    const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                    check(res.succeeded() && res.viewmodelSubmitted && res.viewmodelBatchCount == 2u,
+                          "multi-material viewmodel WARP submit succeeded");
+                    if (withFlash) {
+                        check(res.fxSubmitted == 1u,
+                              "muzzle flash FX submitted alongside multi-material viewmodel");
+                    }
+
+                    const std::vector<std::uint8_t> rgba = readbackRgba17();
+                    std::vector<std::uint8_t> baseRgba;
+                    if (withFlash) {
+                        pass.transientFx = nullptr;
+                        context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                        (void)submitLiveVisualsFrame(submitter, cTarget, pass);
+                        baseRgba = readbackRgba17();
+                    }
+                    double bY = 0.0, bN = 0.0, sY = 0.0, sN = 0.0;
+                    std::size_t flashN = 0u;
+                    for (UINT y = 0u; y < kCH; ++y) {
+                        for (UINT x = 0u; x < kCW; ++x) {
+                            const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                            const int r = rgba[o + 0u];
+                            const int g = rgba[o + 1u];
+                            const int b = rgba[o + 2u];
+                            if (b > 180 && b > r + 120 && b > g + 80) {
+                                bY += static_cast<double>(y);
+                                bN += 1.0;
+                            } else if (r > 180 && r > b + 120 && r > g + 120) {
+                                sY += static_cast<double>(y);
+                                sN += 1.0;
+                            }
+                            if (withFlash) {
+                                const int dr = r - static_cast<int>(baseRgba[o + 0u]);
+                                const int dg = g - static_cast<int>(baseRgba[o + 1u]);
+                                const int db = b - static_cast<int>(baseRgba[o + 2u]);
+                                if (dr > 30 && dg > 20 && dr + dg + db > 60) {
+                                    ++flashN;
+                                }
+                            }
+                        }
+                    }
+                    outBarrelY = (bN > 0.0) ? (bY / bN) : 0.0;
+                    outStockY = (sN > 0.0) ? (sY / sN) : 0.0;
+                    outFlashPixels = flashN;
+                };
+
+                LiveViewmodelState idleVm{};
+                idleVm.animState = WeaponAnimState::Idle;
+                LiveViewmodelState recoilVm = idleVm;
+                recoilVm.recoilPitchRad = 0.18f;
+                recoilVm.recoilOffsetZ = -0.15f;
+                LiveViewmodelState reloadVm = idleVm;
+                reloadVm.animState = WeaponAnimState::Load;
+                reloadVm.reloading = true;
+                reloadVm.reloadProgress01 = 0.20f;
+
+                double idleBY = 0.0, idleSY = 0.0;
+                double recBY = 0.0, recSY = 0.0;
+                double relBY = 0.0, relSY = 0.0;
+                std::size_t idleFlash = 0u, recFlash = 0u, relFlash = 0u;
+                renderVmState(idleVm, false, idleBY, idleSY, idleFlash);
+                renderVmState(recoilVm, true, recBY, recSY, recFlash);
+                renderVmState(reloadVm, false, relBY, relSY, relFlash);
+
+                check(idleBY > 0.0 && recBY > 0.0 && recBY < idleBY - 0.5,
+                      "viewmodel recoil kick lifts muzzle pixels upward relative to idle");
+                check(relBY > 0.0 && relBY > idleBY + 1.5 && (relSY == 0.0 || relSY > idleSY + 0.5),
+                      "viewmodel reload lowers weapon pixels downward relative to idle");
+                check(recFlash >= 10u,
+                      "muzzle flash renders warm pixels at computed muzzle tip");
+            }
+
+            // (b) Depthless water UV scrolling + night darkening fallback path.
+            {
+                constexpr UINT kWTexW = 8u;
+                constexpr UINT kWTexH = 4u;
+                std::vector<std::uint32_t> wPixels(kWTexW * kWTexH, 0u);
+                for (UINT y = 0u; y < kWTexH; ++y) {
+                    for (UINT x = 0u; x < kWTexW; ++x) {
+                        // Left half bright cyan stripe, right half deep dark blue.
+                        wPixels[y * kWTexW + x] = (x < kWTexW / 2u) ? 0xFFFFE040u : 0xFF401808u;
+                    }
+                }
+                D3D11_TEXTURE2D_DESC wtd{};
+                wtd.Width = kWTexW;
+                wtd.Height = kWTexH;
+                wtd.MipLevels = 1u;
+                wtd.ArraySize = 1u;
+                wtd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                wtd.SampleDesc.Count = 1u;
+                wtd.Usage = D3D11_USAGE_IMMUTABLE;
+                wtd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                D3D11_SUBRESOURCE_DATA wsd{wPixels.data(), kWTexW * 4u, 0u};
+                d3d11::ComRef<ID3D11Texture2D> wTex;
+                d3d11::ComRef<ID3D11ShaderResourceView> wSrv;
+                check(SUCCEEDED(device->CreateTexture2D(&wtd, &wsd, wTex.put())) &&
+                          SUCCEEDED(device->CreateShaderResourceView(wTex.get(), nullptr, wSrv.put())),
+                      "striped water test texture SRV created");
+
+                pp::DrawBatch waterBatch{};
+                waterBatch.source = pp::BatchSourceKind::Custom;
+                waterBatch.texture = genericTex;
+                waterBatch.world = pp::identityMatrix();
+                waterBatch.viewProjection = pp::identityMatrix();
+                waterBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+                waterBatch.state.depth = pp::DepthMode::ReadOnly;
+                waterBatch.state.cull = pp::CullMode::None;
+                waterBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                waterBatch.fog.enabled = false;
+                waterBatch.vertices = {
+                    pp::SceneVertex{{-0.8f, -0.6f, 0.5f}, 0.0f, 1.0f, {255u, 255u, 255u}, 255u},
+                    pp::SceneVertex{{ 0.8f, -0.6f, 0.5f}, 1.0f, 1.0f, {255u, 255u, 255u}, 255u},
+                    pp::SceneVertex{{ 0.8f,  0.6f, 0.5f}, 1.0f, 0.0f, {255u, 255u, 255u}, 255u},
+                    pp::SceneVertex{{-0.8f,  0.6f, 0.5f}, 0.0f, 0.0f, {255u, 255u, 255u}, 255u},
+                };
+                waterBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                auto renderWater = [&](float uOffset, float daylight, double& outBrightMeanX, double& outMeanLuma) {
+                    LiveVisualsFrameOutput wf{};
+                    wf.celestial.daylightFactor = daylight;
+                    wf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                    wf.fog.fogStart = 50.0f;
+                    wf.fog.fogEnd = 100.0f;
+                    wf.fog.farClip = 200.0f;
+                    wf.submission.uniforms.water.uvOffsetU = uOffset;
+                    wf.submission.uniforms.water.uvOffsetV = 0.0f;
+                    LiveVisualsFramePassInput pass{};
+                    pass.frame = &wf;
+                    pass.materials = &fxMaterials;
+                    pass.viewProjection = pp::identityMatrix();
+                    pass.waterBatch = &waterBatch;
+                    pass.waterSrv = wSrv.get();
+                    pass.sceneDepthSrv = nullptr; // live-frame depthless fallback path
+                    pass.submitCloudPlane = false;
+                    pass.submitOpticsOverlay = false;
+
+                    context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                    const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                    check(res.succeeded() && res.waterSubmitted,
+                          "depthless water WARP pass submitted");
+
+                    const std::vector<std::uint8_t> rgba = readbackRgba17();
+                    // Restrict sampling to the interior of the [-0.8..0.8] x [-0.6..0.6] water quad
+                    // so sky/horizon border pixels never bias the UV-scroll or night-luma metrics.
+                    const UINT x0 = static_cast<UINT>(kCW * 0.15f);
+                    const UINT x1 = static_cast<UINT>(kCW * 0.85f);
+                    const UINT y0 = static_cast<UINT>(kCH * 0.25f);
+                    const UINT y1 = static_cast<UINT>(kCH * 0.75f);
+                    double bx = 0.0, bn = 0.0, lSum = 0.0, lN = 0.0;
+                    for (UINT y = y0; y < y1; ++y) {
+                        for (UINT x = x0; x < x1; ++x) {
+                            const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                            const int r = rgba[o + 0u];
+                            const int g = rgba[o + 1u];
+                            const int b = rgba[o + 2u];
+                            const double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                            lSum += luma;
+                            lN += 1.0;
+                            if (b > 120 && g > 120) {
+                                bx += static_cast<double>(x);
+                                bn += 1.0;
+                            }
+                        }
+                    }
+                    outBrightMeanX = (bn > 0.0) ? (bx / bn) : 0.0;
+                    outMeanLuma = (lN > 0.0) ? (lSum / lN) : 0.0;
+                };
+
+                double wx0 = 0.0, wl0 = 0.0, wx1 = 0.0, wl1 = 0.0, wxN = 0.0, wlN = 0.0;
+                renderWater(0.0f, 1.0f, wx0, wl0);
+                renderWater(0.25f, 1.0f, wx1, wl1);
+                renderWater(0.0f, 0.0f, wxN, wlN);
+                check(std::abs(wx1 - wx0) > 10.0,
+                      "depthless water UV scroll shifts striped pixels horizontally");
+                check(wlN < wl0 * 0.55,
+                      "depthless water darkens realistically at night");
+            }
+
+            // (c) Transient FX: RailTrail (no_fog bright at night), semantic blood decal, footprint decal.
+            {
+                pp::CameraPose fxPose{};
+                fxPose.eye = pp::Point{0.0f, 1.2f, -3.5f};
+                fxPose.lookDirection = pp::Point{0.0f, -0.18f, 0.98f};
+                fxPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                pp::PerspectiveParams fxPersp{};
+                fxPersp.verticalFovRadians = 55.0f * (3.14159265358979323846f / 180.0f);
+                fxPersp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                fxPersp.nearPlane = 0.1f;
+                fxPersp.farPlane = 50.0f;
+                const pp::CameraMatrices fxCam = pp::buildCameraMatrices(fxPose, fxPersp);
+
+                pp::DrawBatch groundBatch{};
+                groundBatch.source = pp::BatchSourceKind::Custom;
+                groundBatch.texture = genericTex;
+                groundBatch.world = pp::identityMatrix();
+                groundBatch.viewProjection = fxCam.viewProjection;
+                groundBatch.state.alpha = pp::AlphaMode::Opaque;
+                groundBatch.state.depth = pp::DepthMode::ReadWrite;
+                groundBatch.state.cull = pp::CullMode::None;
+                groundBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                groundBatch.fog.enabled = false;
+                groundBatch.vertices = {
+                    pp::SceneVertex{{-4.0f, 0.0f, -1.0f}, 0.0f, 1.0f, {200u, 200u, 200u}, 255u},
+                    pp::SceneVertex{{ 4.0f, 0.0f, -1.0f}, 1.0f, 1.0f, {200u, 200u, 200u}, 255u},
+                    pp::SceneVertex{{ 4.0f, 0.0f,  5.0f}, 1.0f, 0.0f, {200u, 200u, 200u}, 255u},
+                    pp::SceneVertex{{-4.0f, 0.0f,  5.0f}, 0.0f, 0.0f, {200u, 200u, 200u}, 255u},
+                };
+                groundBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                std::vector<TransientVisualFx> fxList;
+                {
+                    TransientVisualFx rail{};
+                    rail.kind = TransientFxKind::RailTrail;
+                    rail.assetStem = "0260-rail_trail";
+                    rail.position = {0.0f, 1.15f, 1.5f};
+                    rail.scale = 1.0f;
+                    rail.remainingLifeSec = 0.8f;
+                    rail.initialLifeSec = 1.1f;
+                    fxList.push_back(rail);
+
+                    TransientVisualFx blood{};
+                    blood.kind = TransientFxKind::ImpactDecal;
+                    blood.assetStem = "0030-Blood";
+                    blood.position = {-1.0f, 0.0f, 0.8f};
+                    blood.scale = 1.1f;
+                    blood.remainingLifeSec = 1.0f;
+                    blood.initialLifeSec = 1.0f;
+                    fxList.push_back(blood);
+
+                    TransientVisualFx foot{};
+                    foot.kind = TransientFxKind::FootprintDecal;
+                    foot.assetStem = "0034-footprint_gastonia";
+                    foot.position = {1.0f, 0.0f, 0.8f};
+                    foot.scale = 1.1f;
+                    foot.remainingLifeSec = 1.0f;
+                    foot.initialLifeSec = 1.0f;
+                    fxList.push_back(foot);
+                }
+
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 0.0f; // night: verify RailTrail stays bright
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 5.0f;
+                ff.fog.fogEnd = 20.0f;
+                ff.fog.farClip = 30.0f;
+
+                LiveSceneBatchEntry gEntry{};
+                gEntry.batch = &groundBatch;
+                gEntry.textureSrv = whiteSrv.get();
+                gEntry.item.pass = VisualDrawPass::WorldOpaque;
+                gEntry.item.materialStem = "no_fog";
+                gEntry.item.fogEnabled = false;
+                std::vector<LiveSceneBatchEntry> gScene{gEntry};
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &fxMaterials;
+                pass.viewProjection = fxCam.viewProjection;
+                pass.cameraRight = {1.0f, 0.0f, 0.0f};
+                pass.cameraUp = {0.0f, 1.0f, 0.0f};
+                pass.sceneBatches = &gScene;
+                pass.transientFx = &fxList;
+                pass.fxSrv = whiteSrv.get();
+                pass.fxSrvIsFallbackWhite = true;
+                pass.fxTexture = genericTex;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = false;
+
+                // Render ground-only baseline so FX checks compare true added/changed pixels.
+                pass.transientFx = nullptr;
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult baseRes = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(baseRes.succeeded(), "transient FX baseline ground pass succeeded");
+                const std::vector<std::uint8_t> baseRgba = readbackRgba17();
+
+                pass.transientFx = &fxList;
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.fxSubmitted == 3u,
+                      "transient FX WARP pass submitted rail trail, blood decal, and footprint");
+
+                const std::vector<std::uint8_t> rgba = readbackRgba17();
+                std::size_t railN = 0u, bloodN = 0u, footN = 0u;
+                for (UINT y = 0u; y < kCH; ++y) {
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                        const int dr = static_cast<int>(rgba[o + 0u]) - static_cast<int>(baseRgba[o + 0u]);
+                        const int dg = static_cast<int>(rgba[o + 1u]) - static_cast<int>(baseRgba[o + 1u]);
+                        const int db = static_cast<int>(rgba[o + 2u]) - static_cast<int>(baseRgba[o + 2u]);
+                        if (db > 40 && dg > 30 && y < kCH * 2u / 3u) {
+                            ++railN;
+                        } else if ((dr - dg) > 8 && (dr - db) > 8 && x < kCW / 2u) {
+                            ++bloodN;
+                        } else if (dr < -15 && dg < -15 && db < -15 &&
+                                   x > kCW / 2u && y > kCH / 2u) {
+                            ++footN;
+                        }
+                    }
+                }
+                check(railN >= 10u,
+                      "RailTrail renders bright cyan pixels at night (no_fog bypass)");
+                check(bloodN >= 10u,
+                      "Blood ImpactDecal renders semantic red pixels with white fallback SRV");
+                check(footN >= 10u,
+                      "FootprintDecal renders lifted horizontal pixels over ground quad");
+            }
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
