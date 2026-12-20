@@ -12710,6 +12710,91 @@ void testHudD3D11OverlayWarp() {
                 "tsu_compass", 460.0f, 20.0f, 160.0f, 160.0f, pp::hud::HudOverlayCategory::Compass, 100u);
             const std::size_t tsuKeyChanged = verifySpritePixels(
                 "tsu_key", 360.0f, 240.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
+            const std::size_t hudIconBackChanged = verifySpritePixels(
+                "hud_icon_back", 430.0f, 380.0f, 32.0f, 32.0f, pp::hud::HudOverlayCategory::AmmoCounter, 40u);
+            const std::size_t crosshairBlackChanged = verifySpritePixels(
+                "crosshair_black", 256.0f, 176.0f, 128.0f, 128.0f, pp::hud::HudOverlayCategory::Reticle, 50u);
+            const std::size_t crosshairBlackSubChanged = verifySpritePixels(
+                "crosshair_black_sub", 256.0f, 176.0f, 128.0f, 128.0f, pp::hud::HudOverlayCategory::Reticle, 50u);
+
+            // Authentic Interface\fonts\*.tga directory loads all 5 preferred fonts.
+            check(overlay.loadedFontCount() == 5u,
+                  "All 5 preferred Interface/fonts TGA fonts loaded cleanly");
+
+            // Full-screen screen tint washes (hurt flash alpha blend + night vision additive blend)
+            // must be accepted by ProductionD3D11Submitter and visibly shift pixels.
+            auto verifyScreenWashPixels = [&](std::string_view stem,
+                                              pp::hud::HudOverlayCategory cat,
+                                              pp::hud::CrosshairBlendMode blend,
+                                              pp::hud::HudOverlayColor color,
+                                              int expectChannelIncrease) -> std::size_t {
+                pp::hud::HudOverlayDrawList dl{};
+                dl.viewportWidth = static_cast<float>(kW);
+                dl.viewportHeight = static_cast<float>(kH);
+                pp::hud::HudOverlayQuad q{};
+                q.x = 0.0f;
+                q.y = 0.0f;
+                q.width = static_cast<float>(kW);
+                q.height = static_cast<float>(kH);
+                q.ndcMinX = -1.0f;
+                q.ndcMaxX = 1.0f;
+                q.ndcMinY = -1.0f;
+                q.ndcMaxY = 1.0f;
+                q.layer = (cat == pp::hud::HudOverlayCategory::HurtFlash) ? 1000 : -100;
+                q.blendMode = blend;
+                q.category = cat;
+                q.stem = std::string(stem);
+                q.color = color;
+                q.spriteTint = color;
+                dl.quads.push_back(q);
+                context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+                const HRESULT hr = overlay.draw(
+                    prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), dl);
+                const std::string acceptMsg =
+                    "ProductionD3D11Submitter accepted " + std::string(stem) + " wash quad";
+                check(SUCCEEDED(hr) && prodSubmitter.lastError().empty() &&
+                          overlay.lastSubmittedQuadCount() == 1u,
+                      acceptMsg.c_str());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                context->CopyResource(stage640.get(), rt640.get());
+                std::size_t changed = 0u;
+                std::uint32_t sampleR = 0u, sampleG = 0u, sampleB = 0u;
+                if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (UINT y = 0; y < kH; ++y) {
+                        const std::uint8_t* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+                        for (UINT x = 0; x < kW; ++x) {
+                            const std::uint8_t* p = row + static_cast<std::size_t>(x) * 4u;
+                            if (p[0] != kBgU8[0] || p[1] != kBgU8[1] || p[2] != kBgU8[2]) {
+                                ++changed;
+                            }
+                        }
+                    }
+                    const std::uint8_t* center =
+                        base + static_cast<std::size_t>(kH / 2u) * mapped.RowPitch +
+                        static_cast<std::size_t>(kW / 2u) * 4u;
+                    sampleR = center[0];
+                    sampleG = center[1];
+                    sampleB = center[2];
+                    context->Unmap(stage640.get(), 0u);
+                }
+                const std::string pixelMsg =
+                    std::string(stem) + " wash visibly shifted pixels over 640x480 background";
+                check(changed == static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH),
+                      pixelMsg.c_str());
+                if (expectChannelIncrease == 0) {
+                    check(sampleR > kBgU8[0], "hud_hurt_flash increased red channel");
+                } else if (expectChannelIncrease == 1) {
+                    check(sampleG > kBgU8[1], "night_vision_overlay increased green channel");
+                }
+                return changed;
+            };
+            const std::size_t hurtFlashChanged = verifyScreenWashPixels(
+                "hud_hurt_flash", pp::hud::HudOverlayCategory::HurtFlash,
+                pp::hud::CrosshairBlendMode::AlphaBlend, {1.0f, 0.05f, 0.05f, 0.35f}, 0);
+            const std::size_t nvgWashChanged = verifyScreenWashPixels(
+                "night_vision_overlay", pp::hud::HudOverlayCategory::NightVision,
+                pp::hud::CrosshairBlendMode::Additive, {0.15f, 0.90f, 0.25f, 0.28f}, 1);
 
             // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
@@ -12787,6 +12872,12 @@ void testHudD3D11OverlayWarp() {
                       << " tsuBlipItemChanged=" << tsuBlipItemChanged
                       << " tsuCompassEqChanged=" << tsuCompassEqChanged
                       << " tsuKeyChanged=" << tsuKeyChanged
+                      << " hudIconBackChanged=" << hudIconBackChanged
+                      << " crosshairBlackChanged=" << crosshairBlackChanged
+                      << " crosshairBlackSubChanged=" << crosshairBlackSubChanged
+                      << " fontsLoaded=" << overlay.loadedFontCount()
+                      << " hurtFlashChanged=" << hurtFlashChanged
+                      << " nvgWashChanged=" << nvgWashChanged
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
