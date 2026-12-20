@@ -10128,6 +10128,90 @@ void testCorpusModelRouting(const std::filesystem::path& modelRoot) {
     check(total == 113u, "corpus model routing scanned all 113 SSM files");
     check(unmapped == 0u, "corpus model routing maps 100% of SSM files with zero Unknown");
     check(dinos == 9u, "corpus model routing classifies all 9 dinosaur species SSMs");
+
+    // Verify all 9 real corpus weapon SSMs:
+    //  1) Every embedded "file;*.stx" material texture routes cleanly to TextureVisualCategory::Weapon.
+    //  2) Frame-0 geometry has barrel axis Y (-Y forward, +Z up) so the viewmodel basis
+    //     maps the tapered muzzle tip forward (+Z) and above the buttstock (+Y), not sideways.
+    std::size_t weaponModelsChecked = 0u;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) continue;
+        const std::string low = detail::toLowerAscii(entry.path().filename().string());
+        const bool isWorldWeapon =
+            low == "rifle.ssm" || low == "shotgun.ssm" || low == "railgun.ssm" ||
+            low == "tranquilizer_rifle.ssm" || low == "tranquilizer_pistol.ssm" ||
+            low == "shock_rod.ssm" || low == "shrink_ray.ssm" ||
+            low == "sonic_gun.ssm" || low == "stasis_gun.ssm";
+        if (!isWorldWeapon) continue;
+        pp::Reader r(entry.path());
+        const pp::Model model(r);
+        for (const std::string& tex : model.textures) {
+            const TextureVisualRoute tr = resolveTextureVisualRoute(tex);
+            check(tr.category == TextureVisualCategory::Weapon,
+                  "corpus weapon SSM embedded file; texture routes to Weapon category");
+        }
+        check(!model.frames.empty() && !model.frames[0].empty(),
+              "corpus weapon SSM has non-empty frame 0 geometry");
+        if (!model.frames.empty() && !model.frames[0].empty()) {
+            const auto& pts = model.frames[0];
+            std::array<float, 3> mn{pts[0].x, pts[0].y, pts[0].z};
+            std::array<float, 3> mx = mn;
+            for (const pp::Point& pt : pts) {
+                mn[0] = std::min(mn[0], pt.x);
+                mn[1] = std::min(mn[1], pt.y);
+                mn[2] = std::min(mn[2], pt.z);
+                mx[0] = std::max(mx[0], pt.x);
+                mx[1] = std::max(mx[1], pt.y);
+                mx[2] = std::max(mx[2], pt.z);
+            }
+            const std::array<float, 3> ext{mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]};
+            int axis = 2;
+            if (ext[0] >= ext[1] && ext[0] >= ext[2]) axis = 0;
+            else if (ext[1] >= ext[0] && ext[1] >= ext[2]) axis = 1;
+            const int o0 = (axis == 0) ? 1 : 0;
+            const int o1 = (axis == 2) ? 1 : 2;
+            const float loCut = mn[static_cast<std::size_t>(axis)] + ext[static_cast<std::size_t>(axis)] * 0.25f;
+            const float hiCut = mx[static_cast<std::size_t>(axis)] - ext[static_cast<std::size_t>(axis)] * 0.25f;
+            std::array<float, 2> negMin{1e9f, 1e9f}, negMax{-1e9f, -1e9f};
+            std::array<float, 2> posMin{1e9f, 1e9f}, posMax{-1e9f, -1e9f};
+            double negZSum = 0.0, posZSum = 0.0;
+            std::size_t negN = 0u, posN = 0u;
+            for (const pp::Point& pt : pts) {
+                const float c[3]{pt.x, pt.y, pt.z};
+                if (c[axis] <= loCut) {
+                    negMin[0] = std::min(negMin[0], c[o0]);
+                    negMin[1] = std::min(negMin[1], c[o1]);
+                    negMax[0] = std::max(negMax[0], c[o0]);
+                    negMax[1] = std::max(negMax[1], c[o1]);
+                    negZSum += pt.z;
+                    ++negN;
+                }
+                if (c[axis] >= hiCut) {
+                    posMin[0] = std::min(posMin[0], c[o0]);
+                    posMin[1] = std::min(posMin[1], c[o1]);
+                    posMax[0] = std::max(posMax[0], c[o0]);
+                    posMax[1] = std::max(posMax[1], c[o1]);
+                    posZSum += pt.z;
+                    ++posN;
+                }
+            }
+            const float negSpread = (negMax[0] - negMin[0]) + (negMax[1] - negMin[1]);
+            const float posSpread = (posMax[0] - posMin[0]) + (posMax[1] - posMin[1]);
+            const int sign = (negSpread + 1e-4f < posSpread) ? -1 : 1;
+            check(axis == 1 && sign == -1 && negN > 0u && posN > 0u,
+                  "corpus weapon SSM barrel axis is -Y (forward) with tapered muzzle tip");
+            if (negN > 0u && posN > 0u && low != "shock_rod.ssm") {
+                const double muzzleUp = negZSum / static_cast<double>(negN);
+                const double stockUp = posZSum / static_cast<double>(posN);
+                // Under the -Y -> +Z, +Z -> +Y orthonormal basis, every ranged weapon's
+                // barrel/muzzle sits above its buttstock mean (shock_rod is a straight prod).
+                check(muzzleUp > stockUp,
+                      "corpus weapon SSM muzzle sits above buttstock mean under +Z-up basis");
+            }
+        }
+        ++weaponModelsChecked;
+    }
+    check(weaponModelsChecked == 9u, "corpus weapon orientation checked all 9 real weapon SSMs");
     check(mounts == 18u, "corpus model routing classifies all 18 trophy mount SSMs");
     check(signs == 9u, "corpus model routing classifies all 9 trophy sign SSMs");
     check(viewmodels >= 14u, "corpus model routing classifies all >=14 viewmodel SSMs");
@@ -18521,6 +18605,44 @@ static void testUprezTextureResolverSynthetic() {
                   vmRiflePick->dimensions.valid && vmRiflePick->dimensions.width == 1024u &&
                   vmRiflePick->dimensions.height == 1024u,
               "resolveWeaponOrViewmodel picks 1024x1024 Topaz rifle.png for v_rifle");
+
+        // Embedded .SSM material strings carry a "file;" prefix (e.g. "file;rifle.stx").
+        const UprezTextureEntry* fileRiflePick =
+            pipeIdx.resolveWeaponOrViewmodel("file;rifle.stx");
+        check(fileRiflePick != nullptr &&
+                  fileRiflePick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  fileRiflePick->category == TextureVisualCategory::Weapon &&
+                  fileRiflePick->dimensions.valid &&
+                  fileRiflePick->dimensions.width == 1024u &&
+                  fileRiflePick->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel strips file; prefix for 1024x1024 Topaz rifle.png");
+        const UprezTextureEntry* fileShotgunPick =
+            pipeIdx.resolveWeaponOrViewmodel("file;shotgun.stx");
+        check(fileShotgunPick != nullptr &&
+                  fileShotgunPick->tier == UprezTextureTier::HomeExternal &&
+                  fileShotgunPick->category == TextureVisualCategory::Weapon &&
+                  fileShotgunPick->dimensions.valid &&
+                  fileShotgunPick->dimensions.width == 1024u &&
+                  fileShotgunPick->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel strips file; prefix for 1024x1024 Home shotgun.bmp");
+        const UprezTextureEntry* fileDinoPick =
+            pipeIdx.resolveDinoSkin("file;Models/Animals/trex_m_body.stx");
+        check(fileDinoPick != nullptr &&
+                  fileDinoPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  fileDinoPick->category == TextureVisualCategory::DinoSkin &&
+                  fileDinoPick->dimensions.valid &&
+                  fileDinoPick->dimensions.width == 2048u &&
+                  fileDinoPick->dimensions.height == 2048u,
+              "resolveDinoSkin strips file; prefix for 2048x2048 Topaz T-Rex skin");
+        const UprezTextureEntry* fileWorldPick =
+            pipeIdx.resolveWorldTexture("file;2D Art/Ground Textures/0007-Dirt.stx");
+        check(fileWorldPick != nullptr &&
+                  fileWorldPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  fileWorldPick->category == TextureVisualCategory::Terrain &&
+                  fileWorldPick->dimensions.valid &&
+                  fileWorldPick->dimensions.width == 2048u &&
+                  fileWorldPick->dimensions.height == 2048u,
+              "resolveWorldTexture strips file; prefix for 2048x2048 Topaz Terrain Dirt");
 
         LiveVisualsPipeline pipeline;
         pipeline.attachUprezIndex(&pipeIdx);
