@@ -12546,8 +12546,9 @@ void testAudioHudGameLoopHook() {
     check(hook.overlayDrawsSubmitted() == hook.overlayDrawSuccesses() &&
               hook.overlayQuadsEmitted() == 0u &&
               hook.audioCuesDispatched() == 0u &&
-              hook.loadedHudTextures() == 0u,
-          "AudioHudGameLoopHook telemetry aliases start at zero");
+              hook.loadedHudTextures() == 0u &&
+              &hook.lastResult() == &hook.lastFrameResult(),
+          "AudioHudGameLoopHook telemetry and result aliases match");
 
     check(registry.forEachWhileTrue([&](pp::IGameLoopHooks& h) { return h.onInit(initCtx); }),
           "AudioHudGameLoopHook::onInit succeeds through GameLoopHookRegistry");

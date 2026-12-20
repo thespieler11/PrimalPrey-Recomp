@@ -100,6 +100,7 @@ public:
     const LiveAudioHudIntegration& integration() const noexcept { return integration_; }
     const AudioHudHookConfig& hookConfig() const noexcept { return config_; }
     const LiveAudioHudFrameResult& lastFrameResult() const noexcept { return lastFrame_; }
+    const LiveAudioHudFrameResult& lastResult() const noexcept { return lastFrame_; }
     bool hasLastFrameResult() const noexcept { return hasLastFrame_; }
     bool isInitialized() const noexcept { return initialized_; }
     std::uint64_t framesStepped() const noexcept { return integration_.stats().framesProcessed; }
