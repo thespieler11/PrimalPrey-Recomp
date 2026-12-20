@@ -235,6 +235,7 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     prevSecondaryAim_ = false;
     prevToggleEquip_ = false;
     prevToggleRadar_ = false;
+    hasPrevToggleState_ = false;
     opticsBinocActive_ = false;
     opticsScopeActive_ = false;
     pendingCallBoxTrigger_ = false;
@@ -658,21 +659,23 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
             }
             prevSecondaryAim_ = stepSnap.secondaryAim;
 
-            const bool equipEdge = stepSnap.equipmentActive && !prevToggleEquip_;
-            if (equipEdge) {
-                toggleOpticsBinoculars();
+            if (!hasPrevToggleState_) {
+                prevToggleEquip_ = stepSnap.equipmentActive;
+                prevToggleRadar_ = stepSnap.radarEnabled;
+                hasPrevToggleState_ = true;
+            } else {
+                if (stepSnap.equipmentActive != prevToggleEquip_) {
+                    toggleOpticsBinoculars();
+                    prevToggleEquip_ = stepSnap.equipmentActive;
+                }
+                if (stepSnap.radarEnabled != prevToggleRadar_) {
+                    triggerCallBox();
+                    prevToggleRadar_ = stepSnap.radarEnabled;
+                }
             }
-            prevToggleEquip_ = stepSnap.equipmentActive;
-
-            const bool radarEdge = stepSnap.radarEnabled && !prevToggleRadar_;
-            if (radarEdge) {
-                triggerCallBox();
-            }
-            prevToggleRadar_ = stepSnap.radarEnabled;
         } else {
             prevSecondaryAim_ = false;
-            prevToggleEquip_ = false;
-            prevToggleRadar_ = false;
+            hasPrevToggleState_ = false;
         }
 
         const float walkSens = zoneWalk_->controller().config().ground.mouseSensitivity;

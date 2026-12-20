@@ -308,6 +308,7 @@ private:
     bool prevSecondaryAim_ = false;
     bool prevToggleEquip_ = false;
     bool prevToggleRadar_ = false;
+    bool hasPrevToggleState_ = false;
     bool opticsBinocActive_ = false;
     bool opticsScopeActive_ = false;
     bool pendingCallBoxTrigger_ = false;

@@ -32944,6 +32944,104 @@ static void testAppShellGameLoopHooksHighRefreshCarry() {
     (void)noop;
 }
 
+static void testLiveGameHostEquipmentAndCallBoxEdges() {
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.loadAudioHudCorpus = false;
+    cfg.loadVisualAssetPack = false;
+    cfg.enableZoneVisuals = false;
+    cfg.persistSettingsOnShutdown = false;
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    // Drive straight into LiveHunt via synthetic contract entry.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "edge_hunt";
+    entry.selection.title = "Edge Hunt";
+    entry.selection.zoneFile = "edge.zon";
+    entry.selection.missionKey = "edge_hunt";
+    host.host().driver().controller().setCatalog({entry});
+    host.host().driver().controller().selectCatalogContractByIndex(0);
+    if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+        CHECK(host.host().driver().controller().shell().router().selectContract(
+                  entry.selection) == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+        CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::Loading);
+    host.host().driver().loader().begin(host.host().driver().controller(), "Loading zone");
+    host.host().driver().loader().setStageProgress(
+        host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+    CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    constexpr double dt = 1.0 / 60.0;
+    RawFrameInput idle{};
+    idle.focused = true;
+    // Consume one-shot Loading -> LiveHunt input-release frame, then first active frame.
+    const auto f0 = host.stepFrame(dt, 0.002, &idle);
+    CHECK(!f0.callBoxTriggered);
+    CHECK(!f0.opticsBinocActive);
+
+    const auto f1 = host.stepFrame(dt, 0.002, &idle);
+    CHECK(f1.fieldStepped);
+    CHECK(!f1.callBoxTriggered);
+    CHECK(!f1.opticsBinocActive);
+
+    // Pressing Q once toggles binoculars ON; releasing leaves ON; pressing Q again toggles OFF.
+    RawFrameInput qDown{};
+    qDown.focused = true;
+    qDown.setKey(AppKey::Q, true);
+    const auto q1 = host.stepFrame(dt, 0.002, &qDown);
+    CHECK(q1.opticsBinocActive);
+    const auto q1Rel = host.stepFrame(dt, 0.002, &idle);
+    CHECK(q1Rel.opticsBinocActive);
+    const auto q2 = host.stepFrame(dt, 0.002, &qDown);
+    CHECK(!q2.opticsBinocActive);
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    // Turn binoculars back ON, pause via Escape, resume, and lose/restore focus:
+    // neither binoculars nor callbox may spuriously toggle.
+    const auto q3 = host.stepFrame(dt, 0.002, &qDown);
+    CHECK(q3.opticsBinocActive);
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    RawFrameInput esc{};
+    esc.focused = true;
+    esc.setKey(AppKey::Escape, true);
+    const auto paused = host.stepFrame(dt, 0.002, &esc);
+    CHECK(paused.stateAfter == AppState::PauseMenu);
+    (void)host.stepFrame(dt, 0.002, &idle);
+    CHECK(host.host().driver().activateMenuItemId("resume"));
+    const auto resumed = host.stepFrame(dt, 0.002, &idle);
+    CHECK(resumed.stateAfter == AppState::LiveHunt);
+    CHECK(resumed.opticsBinocActive);
+    CHECK(!resumed.callBoxTriggered);
+
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    (void)host.stepFrame(dt, 0.002, &unfocused);
+    const auto refocused = host.stepFrame(dt, 0.002, &idle);
+    CHECK(refocused.opticsBinocActive);
+    CHECK(!refocused.callBoxTriggered);
+
+    // First press of M (radarEnabled true -> false) triggers callbox immediately.
+    RawFrameInput mDown{};
+    mDown.focused = true;
+    mDown.setKey(AppKey::M, true);
+    const auto m1 = host.stepFrame(dt, 0.002, &mDown);
+    CHECK(m1.callBoxTriggered);
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -33276,6 +33374,7 @@ int main(int argc, char** argv) {
             testAppShellGameLoopHooksWindowInputMenuAndHunt();
             testAppShellGameLoopHooksActivateAndAltEnter();
             testAppShellGameLoopHooksHighRefreshCarry();
+            testLiveGameHostEquipmentAndCallBoxEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
