@@ -81,6 +81,7 @@ struct GameLoopCliOptions {
     std::wstring homeOverride;
     std::wstring zoneName = L"cretaceous13.zon";
     std::wstring missionName;
+    std::wstring smokeCaptureDir;
     std::uint64_t huntSeed = 1u;
     std::uint32_t width = 1280u;
     std::uint32_t height = 720u;
@@ -116,6 +117,8 @@ inline GameLoopCliOptions parseGameLoopCli(const std::vector<std::wstring>& args
             out.zoneName = args[++i];
         } else if (arg == L"--mission" && i + 1u < args.size()) {
             out.missionName = args[++i];
+        } else if (arg == L"--smoke-capture-dir" && i + 1u < args.size()) {
+            out.smokeCaptureDir = args[++i];
         } else if (arg == L"--seed" && i + 1u < args.size()) {
             const unsigned long long val = std::wcstoull(args[++i].c_str(), nullptr, 10);
             out.huntSeed = static_cast<std::uint64_t>(val);

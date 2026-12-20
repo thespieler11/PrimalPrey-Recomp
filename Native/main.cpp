@@ -2707,6 +2707,96 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     }
 }
 
+bool readbackOffscreenBgra(ID3D11Device* device,
+                           ID3D11DeviceContext* context,
+                           ID3D11Texture2D* colorTex,
+                           std::vector<std::uint8_t>& outBgra,
+                           std::uint32_t& outW,
+                           std::uint32_t& outH) {
+    outBgra.clear();
+    outW = 0u;
+    outH = 0u;
+    if (!device || !context || !colorTex) return false;
+    D3D11_TEXTURE2D_DESC desc{};
+    colorTex->GetDesc(&desc);
+    if (desc.Width == 0u || desc.Height == 0u) return false;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0u;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0u;
+    desc.SampleDesc.Count = 1u;
+    desc.SampleDesc.Quality = 0u;
+    pp::d3d11::ComRef<ID3D11Texture2D> staging;
+    if (FAILED(device->CreateTexture2D(&desc, nullptr, staging.put())) || !staging) {
+        return false;
+    }
+    context->CopyResource(staging.get(), colorTex);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(context->Map(staging.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) || !mapped.pData) {
+        return false;
+    }
+    outW = desc.Width;
+    outH = desc.Height;
+    outBgra.resize(static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH) * 4u);
+    const auto* src = static_cast<const std::uint8_t*>(mapped.pData);
+    const std::size_t rowBytes = static_cast<std::size_t>(outW) * 4u;
+    for (std::uint32_t y = 0u; y < outH; ++y) {
+        std::memcpy(outBgra.data() + static_cast<std::size_t>(y) * rowBytes,
+                    src + static_cast<std::size_t>(y) * mapped.RowPitch,
+                    rowBytes);
+    }
+    context->Unmap(staging.get(), 0u);
+    return true;
+}
+
+bool saveBgraBmp(const fs::path& path,
+                 const std::vector<std::uint8_t>& bgra,
+                 std::uint32_t w,
+                 std::uint32_t h) {
+    if (w == 0u || h == 0u || bgra.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u) {
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary);
+    if (!out) return false;
+    const std::uint32_t imageSize = w * h * 4u;
+    const std::uint32_t fileSize = 54u + imageSize;
+    std::uint8_t hdr[54]{};
+    hdr[0] = 'B'; hdr[1] = 'M';
+    std::memcpy(hdr + 2, &fileSize, 4);
+    const std::uint32_t offset = 54u;
+    std::memcpy(hdr + 10, &offset, 4);
+    const std::uint32_t infoSize = 40u;
+    std::memcpy(hdr + 14, &infoSize, 4);
+    const std::int32_t biW = static_cast<std::int32_t>(w);
+    const std::int32_t biH = -static_cast<std::int32_t>(h); // top-down
+    std::memcpy(hdr + 18, &biW, 4);
+    std::memcpy(hdr + 22, &biH, 4);
+    const std::uint16_t planes = 1u;
+    const std::uint16_t bpp = 32u;
+    std::memcpy(hdr + 26, &planes, 2);
+    std::memcpy(hdr + 28, &bpp, 2);
+    std::memcpy(hdr + 34, &imageSize, 4);
+    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    out.write(reinterpret_cast<const char*>(bgra.data()), static_cast<std::streamsize>(imageSize));
+    return static_cast<bool>(out);
+}
+
+std::size_t countPixelDiff(const std::vector<std::uint8_t>& a,
+                           const std::vector<std::uint8_t>& b) {
+    const std::size_t n = std::min(a.size(), b.size()) / 4u;
+    std::size_t diff = 0u;
+    for (std::size_t i = 0u; i < n; ++i) {
+        const std::size_t p = i * 4u;
+        const int db = std::abs(int(a[p + 0]) - int(b[p + 0]));
+        const int dg = std::abs(int(a[p + 1]) - int(b[p + 1]));
+        const int dr = std::abs(int(a[p + 2]) - int(b[p + 2]));
+        if (db + dg + dr > 12) ++diff;
+    }
+    return diff;
+}
+
 int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& cli) {
     LiveGameApp app;
     const fs::path homePath = locateHomeDirectory(cli.homeOverride);
@@ -2731,11 +2821,33 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(app.visualsHook.isInitialized(), "visuals adapter missing");
             require(app.audioHudHook.isInitialized(), "audioHud adapter missing");
 
-            // Main Menu frame
+            // Main Menu frame (with cursor positioned over the Hunt button)
+            const fs::path smokeCapDir =
+                cli.smokeCaptureDir.empty() ? fs::path{} : fs::path(cli.smokeCaptureDir);
+            app.menusSavesHook.setMenuMousePos(
+                static_cast<float>(cli.width) * 0.5f,
+                static_cast<float>(cli.height) * 0.43f);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "main menu draw list empty");
             require(app.menusSavesHook.menuDrawsSubmitted() >= 1u,
                     "main menu D3D11 overlay did not draw");
+            require(app.menusSavesHook.menuDrawsRejected() == 0u,
+                    "main menu D3D11 overlay had rejected draw(s)");
+            require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                    "authentic UI rejected one or more quads during submitBatch");
+            if (app.menusSavesHook.isAuthenticUiReady()) {
+                require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
+                        "authentic UI submitted zero quads");
+            }
+            std::vector<std::uint8_t> mainMenuBgra;
+            std::uint32_t fbW = 0u, fbH = 0u;
+            require(readbackOffscreenBgra(
+                        app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                        mainMenuBgra, fbW, fbH),
+                    "main menu offscreen readback failed");
+            if (!smokeCapDir.empty()) {
+                (void)saveBgraBmp(smokeCapDir / "01_main_menu.bmp", mainMenuBgra, fbW, fbH);
+            }
 
             // Verify authentic screens.scr uniform-scaled hit-testing (640x480 -> 1280x720: scale=1.5, offsetX=160).
             {
@@ -2826,8 +2938,34 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(menu->openProfileSelect(), "openProfileSelect failed");
             require(menu->createAndSelectProfile("SmokeHunter"), "createAndSelectProfile failed");
             require(menu->openContractSelect(), "openContractSelect failed");
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                    "authentic UI rejected quads on Mission Select");
+            std::vector<std::uint8_t> missionSelectBgra;
+            if (readbackOffscreenBgra(
+                    app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                    missionSelectBgra, fbW, fbH)) {
+                require(countPixelDiff(mainMenuBgra, missionSelectBgra) > 1000u,
+                        "Mission Select frame pixels did not change from Main Menu");
+                if (!smokeCapDir.empty()) {
+                    (void)saveBgraBmp(smokeCapDir / "02_mission_select.bmp", missionSelectBgra, fbW, fbH);
+                }
+            }
             require(menu->selectContract("Hunt_TRex_01"), "selectContract failed");
             require(menu->openLoadoutStore(), "openLoadoutStore failed");
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                    "authentic UI rejected quads on Equipment");
+            std::vector<std::uint8_t> equipmentBgra;
+            if (readbackOffscreenBgra(
+                    app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                    equipmentBgra, fbW, fbH)) {
+                require(countPixelDiff(missionSelectBgra, equipmentBgra) > 1000u,
+                        "Equipment frame pixels did not change from Mission Select");
+                if (!smokeCapDir.empty()) {
+                    (void)saveBgraBmp(smokeCapDir / "03_equipment.bmp", equipmentBgra, fbW, fbH);
+                }
+            }
             require(menu->openHuntBriefing(), "openHuntBriefing failed");
             require(menu->beginHuntLoad(), "beginHuntLoad failed");
             require(menu->finishHuntLoad(), "finishHuntLoad failed");
@@ -2844,6 +2982,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.stepOneFrame(app.config.fixedDtSeconds);
             }
             app.appShellHook.clearExternalControllerInput();
+
+            if (!smokeCapDir.empty()) {
+                std::vector<std::uint8_t> huntBgra;
+                if (readbackOffscreenBgra(
+                        app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                        huntBgra, fbW, fbH)) {
+                    (void)saveBgraBmp(smokeCapDir / "04_hunt.bmp", huntBgra, fbW, fbH);
+                }
+            }
 
             require(app.visualsHook.hasBinding() && app.visualsHook.framesStepped() >= 1u &&
                         app.visualsHook.worldFrames() >= 1u,
@@ -3126,6 +3273,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                       << " authenticUiReady=" << (app.menusSavesHook.isAuthenticUiReady() ? 1 : 0)
                       << " authenticCursor=" << (app.menusSavesHook.hasAuthenticCursor() ? 1 : 0)
                       << " authenticUiTextures=" << app.menusSavesHook.authenticUiTextureCount()
+                      << " menuDrawsSubmitted=" << app.menusSavesHook.menuDrawsSubmitted()
+                      << " menuDrawsRejected=" << app.menusSavesHook.menuDrawsRejected()
+                      << " lastMenuQuadsSubmitted=" << app.menusSavesHook.lastAuthenticQuadsSubmitted()
+                      << " lastMenuQuadsRejected=" << app.menusSavesHook.lastAuthenticQuadsRejected()
                       << " hudTextures=" << app.audioHudHook.loadedHudTextures()
                       << " terrainSrvs=" << app.loadedRealTextures
                       << "/" << (app.zoneMap ? app.zoneMap->textures.size() : 0u)

@@ -1119,6 +1119,10 @@ public:
                    const pp::ui::CareerCatalog* catalog = nullptr) {
         if (!ready_ || !rtv || viewportW <= 0.0f || viewportH <= 0.0f) return E_UNEXPECTED;
 
+        lastSubmittedQuads_ = 0u;
+        lastRejectedQuads_ = 0u;
+        firstSubmitError_ = S_OK;
+
         const detail::VirtualScreenTransform vt =
             detail::VirtualScreenTransform::compute(viewportW, viewportH);
 
@@ -1139,6 +1143,8 @@ public:
             const float y1 = 1.0f - pxY * invH;
             const float y0 = 1.0f - (pxY + pxH) * invH;
             pp::DrawBatch batch{};
+            batch.source = pp::BatchSourceKind::Custom;
+            batch.texture.bound = true;
             batch.state.alpha = pp::AlphaMode::AlphaBlend;
             batch.state.depth = pp::DepthMode::Disabled;
             batch.state.cull = pp::CullMode::None;
@@ -1169,7 +1175,16 @@ public:
                 mkV(x0, y0, u0, v1),
             };
             batch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
-            (void)submitter.submitBatch(target, batch, srv, pp::d3d11::BlendMode::Standard);
+            const HRESULT hr =
+                submitter.submitBatch(target, batch, srv, pp::d3d11::BlendMode::Standard);
+            if (SUCCEEDED(hr)) {
+                ++lastSubmittedQuads_;
+            } else {
+                ++lastRejectedQuads_;
+                if (SUCCEEDED(firstSubmitError_)) {
+                    firstSubmitError_ = hr;
+                }
+            }
         };
 
         auto drawImg = [&](std::string_view key, float vx, float vy,
@@ -1889,8 +1904,22 @@ public:
                         cursorW_ * vt.scale, cursorH_ * vt.scale,
                         0.0f, 0.0f, 1.0f, 1.0f);
         }
+        if (lastRejectedQuads_ > 0u) {
+            if (!loggedSubmitFailure_) {
+                std::cerr << "[authentic_ui] submitBatch rejected " << lastRejectedQuads_
+                          << " quad(s) (submitted=" << lastSubmittedQuads_
+                          << ", firstHr=0x" << std::hex << static_cast<unsigned long>(firstSubmitError_)
+                          << std::dec << ")\n";
+                loggedSubmitFailure_ = true;
+            }
+            return FAILED(firstSubmitError_) ? firstSubmitError_ : E_FAIL;
+        }
         return S_OK;
     }
+
+    std::uint64_t lastSubmittedQuads() const noexcept { return lastSubmittedQuads_; }
+    std::uint64_t lastRejectedQuads() const noexcept { return lastRejectedQuads_; }
+    HRESULT lastSubmitError() const noexcept { return firstSubmitError_; }
 
 private:
     struct TexEntry {
@@ -1939,6 +1968,10 @@ private:
     AuthenticBitmapFont font11_;
     AuthenticBitmapFont fontAliased12_;
     bool ready_ = false;
+    std::uint64_t lastSubmittedQuads_ = 0u;
+    std::uint64_t lastRejectedQuads_ = 0u;
+    HRESULT firstSubmitError_ = S_OK;
+    bool loggedSubmitFailure_ = false;
 };
 
 #endif // _WIN32 && _WIN64 && PP_HUD_ENABLE_D3D11

@@ -519,6 +519,10 @@ public:
             const float h = ctx.viewportHeight > 0u ? static_cast<float>(ctx.viewportHeight) : 720.0f;
             lastDrawList_ = menu_->buildDrawList(w, h);
             menuDrawsSubmitted_ = 0u;
+            menuDrawsRejected_ = 0u;
+            lastAuthenticQuadsSubmitted_ = 0u;
+            lastAuthenticQuadsRejected_ = 0u;
+            lastAuthenticSubmitHr_ = S_OK;
             lastMenuQuadCount_ = 0u;
             initialized_ = true;
             return true;
@@ -573,16 +577,31 @@ public:
                     authenticUi_.setQuickExitDialogOpen(false);
                 }
                 // Render authentic original Primal Prey 640x480 screens.scr UI & fonts.
-                if (SUCCEEDED(authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_))) {
+                const HRESULT uiHr =
+                    authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_);
+                lastAuthenticQuadsSubmitted_ = authenticUi_.lastSubmittedQuads();
+                lastAuthenticQuadsRejected_ = authenticUi_.lastRejectedQuads();
+                lastAuthenticSubmitHr_ = uiHr;
+                if (SUCCEEDED(uiHr) && lastAuthenticQuadsSubmitted_ > 0u) {
                     ++menuDrawsSubmitted_;
-                    lastMenuQuadCount_ = lastDrawList_.primitives.size();
+                    lastMenuQuadCount_ = static_cast<std::size_t>(lastAuthenticQuadsSubmitted_);
+                } else {
+                    ++menuDrawsRejected_;
+                    lastMenuQuadCount_ = 0u;
+                    if (FAILED(uiHr)) {
+                        lastError_ = "authenticUi_.render failed";
+                    }
                 }
             } else if (menuOverlayInitialized_ && !lastDrawList_.primitives.empty()) {
                 const pp::hud::HudOverlayDrawList hudDl = detail::buildHudDrawListFromUi(lastDrawList_);
                 lastMenuQuadCount_ = hudDl.quads.size();
-                if (!hudDl.quads.empty() &&
-                    SUCCEEDED(menuOverlay_.draw(*submitter, rtv, w, h, hudDl))) {
-                    ++menuDrawsSubmitted_;
+                if (!hudDl.quads.empty()) {
+                    const HRESULT ovHr = menuOverlay_.draw(*submitter, rtv, w, h, hudDl);
+                    if (SUCCEEDED(ovHr)) {
+                        ++menuDrawsSubmitted_;
+                    } else {
+                        ++menuDrawsRejected_;
+                    }
                 }
             }
         }
@@ -747,6 +766,16 @@ public:
     }
     std::uint64_t overlayFrames() const noexcept { return overlayFrames_; }
     std::uint64_t menuDrawsSubmitted() const noexcept { return menuDrawsSubmitted_; }
+    std::uint64_t menuDrawsRejected() const noexcept { return menuDrawsRejected_; }
+    std::uint64_t lastAuthenticQuadsSubmitted() const noexcept { return lastAuthenticQuadsSubmitted_; }
+    std::uint64_t lastAuthenticQuadsRejected() const noexcept { return lastAuthenticQuadsRejected_; }
+    HRESULT lastAuthenticSubmitHr() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return lastAuthenticSubmitHr_;
+#else
+        return S_OK;
+#endif
+    }
     std::size_t lastPrimitiveCount() const noexcept { return lastPrimitiveCount_; }
     std::size_t lastMenuQuadCount() const noexcept { return lastMenuQuadCount_; }
     const std::string& lastError() const noexcept { return lastError_; }
@@ -772,6 +801,12 @@ private:
     bool initialized_ = false;
     std::uint64_t overlayFrames_ = 0u;
     std::uint64_t menuDrawsSubmitted_ = 0u;
+    std::uint64_t menuDrawsRejected_ = 0u;
+    std::uint64_t lastAuthenticQuadsSubmitted_ = 0u;
+    std::uint64_t lastAuthenticQuadsRejected_ = 0u;
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    HRESULT lastAuthenticSubmitHr_ = S_OK;
+#endif
     std::size_t lastPrimitiveCount_ = 0u;
     std::size_t lastMenuQuadCount_ = 0u;
     std::string lastError_;
