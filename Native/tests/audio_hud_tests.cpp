@@ -17753,6 +17753,144 @@ void testAudioHudGameLoopHook() {
                                             std::cout << "\n";
                                             check(SUCCEEDED(hrBeamAdd) && beamAddChg > 100u && beamAddPre > 1000u && allIconsOk,
                                                   "tsu_beam (Additive) preserves dark background, hud_icon_back draws solid backdrop, and 15 hud_icon_* STX sprites render ink + preserve transparent background at 1024x768");
+
+                                            // Verify authentic equipment optics JPEGs, radar blips, and wrapped
+                                            // hud_compass UV scrolling render authentic ink pixels at 1024x768.
+                                            auto checkSpriteUvPixels = [&](const char* stem,
+                                                                           float u0,
+                                                                           float u1,
+                                                                           pp::hud::CrosshairBlendMode mode,
+                                                                           std::uint32_t& outChanged,
+                                                                           std::uint32_t& outPreserved) -> HRESULT {
+                                                outChanged = 0u;
+                                                outPreserved = 0u;
+                                                pp::hud::HudOverlayDrawList singleDl{};
+                                                pp::hud::HudOverlayQuad q{};
+                                                q.category = pp::hud::HudOverlayCategory::Reticle;
+                                                q.stem = stem;
+                                                q.ndcMinX = -0.25f;
+                                                q.ndcMaxX = 0.25f;
+                                                q.ndcMinY = -0.25f;
+                                                q.ndcMaxY = 0.25f;
+                                                q.uvMinX = u0;
+                                                q.uvMinY = 0.0f;
+                                                q.uvMaxX = u1;
+                                                q.uvMaxY = 1.0f;
+                                                q.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.blendMode = mode;
+                                                singleDl.quads.push_back(q);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, singleDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapE{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapE))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapE.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapE.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            } else {
+                                                                ++outPreserved;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            const char* kEquipStems[] = {
+                                                "scope", "binoculars", "night_vision", "thermal_optics",
+                                                "tsu_blip_player", "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item"
+                                            };
+                                            bool equipOk = true;
+                                            std::cout << "EQUIPMENT_OPTICS_BLIPS_COMPASS_WRAP_1024_PIXEL_CHECK";
+                                            for (const char* eqStem : kEquipStems) {
+                                                std::uint32_t eChg = 0u, ePre = 0u;
+                                                const HRESULT hrE = checkSpriteUvPixels(
+                                                    eqStem, 0.0f, 1.0f, pp::hud::CrosshairBlendMode::AlphaBlend, eChg, ePre);
+                                                std::cout << " " << eqStem << "=(" << eChg << "," << ePre << ")";
+                                                if (FAILED(hrE) || eChg < 500u) {
+                                                    equipOk = false;
+                                                }
+                                            }
+                                            std::uint32_t compWrapChg = 0u, compWrapPre = 0u;
+                                            const HRESULT hrCompWrap = checkSpriteUvPixels(
+                                                "hud_compass", 0.85f, 1.15f, pp::hud::CrosshairBlendMode::AlphaBlend,
+                                                compWrapChg, compWrapPre);
+                                            std::cout << " hud_compass_wrap=(" << compWrapChg << "," << compWrapPre << ")\n";
+                                            check(equipOk && SUCCEEDED(hrCompWrap) && compWrapChg > 500u && compWrapPre > 1000u,
+                                                  "Authentic optics/blip textures and wrapped hud_compass scrolling render ink pixels at 1024x768");
+
+                                            // Verify authentic Interface/fonts TGA font renders glyph ink pixels
+                                            // with no dark pill backdrop (margin and gaps stay at background RGB).
+                                            pp::hud::HudOverlayDrawList fontDl{};
+                                            pp::hud::HudOverlayQuad tq{};
+                                            tq.category = pp::hud::HudOverlayCategory::HudText;
+                                            tq.label = "02:05";
+                                            tq.ndcMinX = -0.15f;
+                                            tq.ndcMaxX = 0.15f;
+                                            tq.ndcMinY = -0.05f;
+                                            tq.ndcMaxY = 0.05f;
+                                            tq.color = {1.0f, 1.0f, 0.9f, 1.0f};
+                                            tq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                            fontDl.quads.push_back(tq);
+                                            warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                            const HRESULT hrFont = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, fontDl);
+                                            std::uint32_t fontChg = 0u, fontPre = 0u, marginChg = 0u;
+                                            if (SUCCEEDED(hrFont)) {
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapF{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapF))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapF.pData);
+                                                    // Quad NDC [-0.15, 0.15] x [-0.05, 0.05] -> [435..589] x [365..403]
+                                                    for (std::uint32_t y = 365u; y < 403u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapF.RowPitch;
+                                                        for (std::uint32_t x = 435u; x < 589u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++fontChg;
+                                                            } else {
+                                                                ++fontPre;
+                                                            }
+                                                        }
+                                                    }
+                                                    // 4px margin above quad (y=360..363) must remain completely untouched (no dark pill).
+                                                    for (std::uint32_t y = 360u; y < 363u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapF.RowPitch;
+                                                        for (std::uint32_t x = 435u; x < 589u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++marginChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                            }
+                                            std::cout << "AUTHENTIC_TGA_FONT_NO_PILL_1024_PIXEL_CHECK"
+                                                      << " font=" << cleanHook.overlay().loadedFontName()
+                                                      << " glyphQuads=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                                      << " inkChanged=" << fontChg
+                                                      << " bgPreserved=" << fontPre
+                                                      << " marginChanged=" << marginChg << "\n";
+                                            check(SUCCEEDED(hrFont) &&
+                                                      !cleanHook.overlay().loadedFontName().empty() &&
+                                                      cleanHook.overlay().lastTextGlyphQuadCount() == 5u &&
+                                                      fontChg > 100u && fontPre > 1000u && marginChg == 0u,
+                                                  "Authentic Interface/fonts TGA font renders 5 glyph quads with ink, preserved background, and zero dark-pill margin bleed at 1024x768");
                                         }
                                     }
                                 }
