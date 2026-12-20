@@ -514,7 +514,6 @@ public:
             !externalPhaseSync &&
             (prevPhase == GameLoopPhase::Playing || prevPhase == GameLoopPhase::Paused) &&
             (sameFrameKeyPressMask != 0ULL) &&
-            !controls_.actionHeld(raw, AppAction::Pause) &&
             (keyTapped(AppKey::Escape) ||
              keyTapped(pauseBinding.primaryKey) ||
              keyTapped(pauseBinding.secondaryKey));
