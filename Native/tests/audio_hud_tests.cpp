@@ -12666,6 +12666,24 @@ void testHudD3D11OverlayWarp() {
                 "cover_scent", 280.0f, 0.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
             const std::size_t callBoxIconChanged = verifySpritePixels(
                 "call_box", 360.0f, 0.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::CallBox, 100u);
+            const std::size_t tsuMapChanged = verifySpritePixels(
+                "tsu_map", 460.0f, 20.0f, 160.0f, 160.0f, pp::hud::HudOverlayCategory::Radar, 100u);
+            const std::size_t barFullChanged = verifySpritePixels(
+                "hud_bar_full", 0.0f, 340.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::AmmoCounter, 100u);
+            const std::size_t barEmptyStxChanged = verifySpritePixels(
+                "hud_bar_empty", 0.0f, 370.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::AmmoCounter, 100u);
+            const std::size_t barUnavailChanged = verifySpritePixels(
+                "hud_bar_unavailable", 0.0f, 460.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::AmmoCounter, 100u);
+            const std::size_t tsuBlipPlayerChanged = verifySpritePixels(
+                "tsu_blip_player", 530.0f, 90.0f, 24.0f, 24.0f, pp::hud::HudOverlayCategory::Radar, 50u);
+            const std::size_t dinoBaitChanged = verifySpritePixels(
+                "dino_bait", 280.0f, 80.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
+            const std::size_t stasisMineChanged = verifySpritePixels(
+                "stasis_mine", 360.0f, 80.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
+            const std::size_t stasisEffectChanged = verifySpritePixels(
+                "stasis_effect", 280.0f, 160.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
+            const std::size_t stasisRingChanged = verifySpritePixels(
+                "stasis_effect_ring", 360.0f, 160.0f, 64.0f, 64.0f, pp::hud::HudOverlayCategory::Other, 100u);
 
             // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
@@ -12724,6 +12742,15 @@ void testHudD3D11OverlayWarp() {
                       << " thermalOpticsChanged=" << thermalOpticsChanged
                       << " coverScentChanged=" << coverScentChanged
                       << " callBoxIconChanged=" << callBoxIconChanged
+                      << " tsuMapChanged=" << tsuMapChanged
+                      << " barFullChanged=" << barFullChanged
+                      << " barEmptyStxChanged=" << barEmptyStxChanged
+                      << " barUnavailChanged=" << barUnavailChanged
+                      << " tsuBlipPlayerChanged=" << tsuBlipPlayerChanged
+                      << " dinoBaitChanged=" << dinoBaitChanged
+                      << " stasisMineChanged=" << stasisMineChanged
+                      << " stasisEffectChanged=" << stasisEffectChanged
+                      << " stasisRingChanged=" << stasisRingChanged
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
