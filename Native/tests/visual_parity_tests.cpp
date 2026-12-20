@@ -1033,11 +1033,12 @@ object WeatherElementRain:WeatherElement
             vmBakedIn.materials = &windPipe.session().rig.materials;
             vmBakedIn.viewProjection = pp::identityMatrix();
             vmBakedIn.viewmodelBatches = &vmBakedEntries;
+            vmBakedIn.viewmodelDepthClearContext = context.get();
             const LiveVisualsFramePassResult vmBakedRes =
                 submitLiveVisualsFrame(submitter, target, vmBakedIn);
             check(vmBakedRes.succeeded() && vmBakedRes.viewmodelSubmitted &&
                       vmBakedRes.viewmodelBatchCount == 1u,
-                  "submitLiveVisualsFrame accepts pre-baked viewmodel MVP with applyTransform=false");
+                  "submitLiveVisualsFrame accepts pre-baked viewmodel MVP with applyTransform=false and depth clear");
 
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
             // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
