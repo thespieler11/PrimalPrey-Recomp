@@ -15207,6 +15207,126 @@ void testAudioHudGameLoopHook() {
                                     check(SUCCEEDED(nvHr) && nvG > 90 && nvR >= 32 && nvB >= 96,
                                           "NightVision renders green additive screen wash over known background");
                                 }
+
+                                // Verify authentic optics reticle substitution (scope -> centered
+                                // crosshair_green, leaving outer viewport corners unobstructed) and
+                                // hud_wind TGA glyph readability/gap beneath TSU radar disc at 640x480.
+                                {
+                                    pp::hud::HudOverlayDrawList scopeDl{};
+                                    pp::hud::HudOverlayQuad scopeQuad{};
+                                    scopeQuad.stem = "scope";
+                                    scopeQuad.category = pp::hud::HudOverlayCategory::Optics;
+                                    scopeQuad.ndcMinX = -1.0f;
+                                    scopeQuad.ndcMinY = -1.0f;
+                                    scopeQuad.ndcMaxX = 1.0f;
+                                    scopeQuad.ndcMaxY = 1.0f;
+                                    scopeQuad.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                    scopeQuad.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                    scopeDl.quads.push_back(scopeQuad);
+                                    scopeDl.opticsQuadCount = 1u;
+                                    scopeDl.opticsActive = true;
+
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT scHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, scopeDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    std::uint32_t scopeCenterChanged = 0u;
+                                    std::uint32_t scopeCornerChanged = 0u;
+                                    D3D11_MAPPED_SUBRESOURCE scMap{};
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &scMap))) {
+                                        auto pxDiff = [&](std::uint32_t x, std::uint32_t y) -> bool {
+                                            const auto* px = static_cast<const std::uint8_t*>(scMap.pData) +
+                                                             static_cast<std::size_t>(y) * scMap.RowPitch +
+                                                             static_cast<std::size_t>(x) * 4u;
+                                            return px[0] != 32u || px[1] != 64u || px[2] != 96u;
+                                        };
+                                        for (std::uint32_t y = 140u; y < 340u; ++y) {
+                                            for (std::uint32_t x = 220u; x < 420u; ++x) {
+                                                if (pxDiff(x, y)) ++scopeCenterChanged;
+                                            }
+                                        }
+                                        const std::uint32_t corners[4][2] = {{4u, 4u}, {635u, 4u}, {4u, 475u}, {635u, 475u}};
+                                        for (const auto& c : corners) {
+                                            if (pxDiff(c[0], c[1])) ++scopeCornerChanged;
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+
+                                    pp::hud::HudSnapshot windSnap{};
+                                    windSnap.vitals.windDirDeg = 135.0f;
+                                    windSnap.vitals.windSpeedMps = 4.5f;
+                                    pp::hud::HudConfig windCfg = cbCfg;
+                                    windCfg.viewportWidth = 640.0f;
+                                    windCfg.viewportHeight = 480.0f;
+                                    windCfg.clHud = true;
+                                    windCfg.showRadarDisc = true;
+                                    windCfg.clShowWind = true;
+                                    const pp::hud::HudLayout windLay =
+                                        pp::hud::computeHudLayout(windCfg, windSnap);
+                                    const pp::hud::HudTextCommand* windCmd = nullptr;
+                                    for (const auto& t : windLay.texts) {
+                                        if (t.id == "hud_wind") {
+                                            windCmd = &t;
+                                            break;
+                                        }
+                                    }
+                                    float radarBottomPx = 0.0f;
+                                    for (const auto& s : windLay.sprites) {
+                                        if (s.id == "radar_disc_bg") {
+                                            radarBottomPx = std::max(radarBottomPx, s.rect.y + s.rect.h);
+                                        }
+                                    }
+                                    pp::hud::HudFrameOutput windFrame{};
+                                    windFrame.baseLayout = windLay;
+                                    windFrame.mergedSprites = windLay.sprites;
+                                    windFrame.mergedTexts = windLay.texts;
+                                    const pp::hud::HudOverlayDrawList windDl =
+                                        pp::hud::buildHudOverlayDrawList(windFrame, 640.0f, 480.0f);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT wHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, windDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    std::uint32_t windTextChanged = 0u;
+                                    std::uint32_t windGapChanged = 0u;
+                                    const std::uint32_t gapY0 = static_cast<std::uint32_t>(std::ceil(radarBottomPx)) + 1u;
+                                    const std::uint32_t gapY1 = windCmd ? static_cast<std::uint32_t>(std::floor(windCmd->y)) : 0u;
+                                    D3D11_MAPPED_SUBRESOURCE wMap{};
+                                    if (windCmd && SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &wMap))) {
+                                        auto pxDiff = [&](std::uint32_t x, std::uint32_t y) -> bool {
+                                            const auto* px = static_cast<const std::uint8_t*>(wMap.pData) +
+                                                             static_cast<std::size_t>(y) * wMap.RowPitch +
+                                                             static_cast<std::size_t>(x) * 4u;
+                                            return px[0] != 32u || px[1] != 64u || px[2] != 96u;
+                                        };
+                                        const std::uint32_t wx0 = static_cast<std::uint32_t>(std::max(0.0f, windCmd->x));
+                                        const std::uint32_t wy0 = static_cast<std::uint32_t>(std::max(0.0f, windCmd->y));
+                                        const std::uint32_t wx1 = std::min(640u, wx0 + 220u);
+                                        const std::uint32_t wy1 = std::min(480u, wy0 + 36u);
+                                        for (std::uint32_t y = wy0; y < wy1; ++y) {
+                                            for (std::uint32_t x = wx0; x < wx1; ++x) {
+                                                if (pxDiff(x, y)) ++windTextChanged;
+                                            }
+                                        }
+                                        if (gapY1 > gapY0) {
+                                            for (std::uint32_t y = gapY0; y < gapY1; ++y) {
+                                                for (std::uint32_t x = wx0; x < std::min(640u, wx0 + 160u); ++x) {
+                                                    if (pxDiff(x, y)) ++windGapChanged;
+                                                }
+                                            }
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+                                    std::cout << "OPTICS_WIND_640_PIXEL_CHECK scopeCenterChanged=" << scopeCenterChanged
+                                              << " scopeCornerChanged=" << scopeCornerChanged
+                                              << " windTextChanged=" << windTextChanged
+                                              << " windGapY=" << gapY0 << ".." << gapY1
+                                              << " windGapChanged=" << windGapChanged << "\n";
+                                    check(SUCCEEDED(scHr) && scopeCenterChanged > 50u && scopeCornerChanged == 0u,
+                                          "scope optics substitutes centered crosshair_green without obscuring corners");
+                                    check(SUCCEEDED(wHr) && windCmd != nullptr && windTextChanged > 50u &&
+                                              gapY1 > gapY0 && windGapChanged == 0u,
+                                          "hud_wind renders authentic glyphs clear of TSU radar disc at 640x480");
+                                }
                             }
                         }
                     }
