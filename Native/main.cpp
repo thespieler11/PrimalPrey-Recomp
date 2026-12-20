@@ -2248,6 +2248,32 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "audioHud adapter did not dispatch weapon audio cue on RT fire");
             }
 
+            // Assert controller LT engages aiming and West triggers reload after firing.
+            {
+                pp::app::RawFrameInput aimPad{};
+                aimPad.padConnected = true;
+                aimPad.setPad(pp::app::AppPadBtn::LT, true);
+                app.appShellHook.setExternalControllerInput(aimPad);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(app.fieldRuntime.session().weaponState().aiming &&
+                            app.visualsHook.lastOutput().viewmodel.aiming,
+                        "controller LT did not engage aiming");
+                app.appShellHook.clearExternalControllerInput();
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(!app.fieldRuntime.session().weaponState().aiming,
+                        "controller LT release did not disengage aiming");
+
+                pp::app::RawFrameInput reloadPad{};
+                reloadPad.padConnected = true;
+                reloadPad.setPad(pp::app::AppPadBtn::West, true);
+                app.appShellHook.setExternalControllerInput(reloadPad);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                app.appShellHook.clearExternalControllerInput();
+                require(app.fieldRuntime.session().weaponState().reloading,
+                        "controller West did not start weapon reload");
+                app.stepOneFrame(app.config.fixedDtSeconds);
+            }
+
             // Verify same-contract loadout change updates HUD weapon slot readout.
             {
                 pp::ui::HuntLaunchDescriptor loadoutLaunch{};
