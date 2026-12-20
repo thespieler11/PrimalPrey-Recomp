@@ -17559,6 +17559,90 @@ void testAudioHudGameLoopHook() {
                                             check(SUCCEEDED(hrT1) && SUCCEEDED(hrT2) &&
                                                       timeTickDelta > 20u && areaChg > 40u && equipChg > 15u,
                                                   "hud_time tick, hud_area_limits, and equipment text render authentic pixels at 1024x768");
+
+                                            // Verify alpha-mask transparency preservation on Clint's 24bpp Topaz PNGs at 1024x768:
+                                            // each sprite must BOTH draw authentic ink pixels AND preserve transparent background pixels
+                                            // matching the known (32, 64, 96) clear color (no opaque rectangular boxes over the 3D scene).
+                                            auto checkSpriteAlpha = [&](const char* stem,
+                                                                        std::uint32_t& outChanged,
+                                                                        std::uint32_t& outPreserved) -> HRESULT {
+                                                outChanged = 0u;
+                                                outPreserved = 0u;
+                                                pp::hud::HudOverlayDrawList singleDl{};
+                                                pp::hud::HudOverlayQuad q{};
+                                                q.category = pp::hud::HudOverlayCategory::Reticle;
+                                                q.stem = stem;
+                                                q.ndcMinX = -0.25f;
+                                                q.ndcMaxX = 0.25f;
+                                                q.ndcMinY = -0.25f;
+                                                q.ndcMaxY = 0.25f;
+                                                q.uvMinX = 0.0f;
+                                                q.uvMinY = 0.0f;
+                                                q.uvMaxX = 1.0f;
+                                                q.uvMaxY = 1.0f;
+                                                q.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                                                singleDl.quads.push_back(q);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, singleDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapA{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapA))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapA.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapA.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            } else {
+                                                                ++outPreserved;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t xgChg = 0u, xgPre = 0u;
+                                            std::uint32_t xrChg = 0u, xrPre = 0u;
+                                            std::uint32_t tsChg = 0u, tsPre = 0u;
+                                            std::uint32_t hcChg = 0u, hcPre = 0u;
+                                            std::uint32_t bfChg = 0u, bfPre = 0u;
+                                            std::uint32_t beChg = 0u, bePre = 0u;
+                                            std::uint32_t bsfChg = 0u, bsfPre = 0u;
+                                            const HRESULT hrXg = checkSpriteAlpha("crosshair_green", xgChg, xgPre);
+                                            const HRESULT hrXr = checkSpriteAlpha("crosshair_red", xrChg, xrPre);
+                                            const HRESULT hrTs = checkSpriteAlpha("tsu", tsChg, tsPre);
+                                            const HRESULT hrHc = checkSpriteAlpha("hud_compass", hcChg, hcPre);
+                                            const HRESULT hrBf = checkSpriteAlpha("hud_bar_full", bfChg, bfPre);
+                                            const HRESULT hrBe = checkSpriteAlpha("hud_bar_empty", beChg, bePre);
+                                            const HRESULT hrBsf = checkSpriteAlpha("hud_bar_solid_full", bsfChg, bsfPre);
+                                            std::cout << "TOPAZ_ALPHA_PRESERVE_1024_PIXEL_CHECK"
+                                                      << " xhairGreen=(" << xgChg << "," << xgPre << ")"
+                                                      << " xhairRed=(" << xrChg << "," << xrPre << ")"
+                                                      << " tsu=(" << tsChg << "," << tsPre << ")"
+                                                      << " compass=(" << hcChg << "," << hcPre << ")"
+                                                      << " barFull=(" << bfChg << "," << bfPre << ")"
+                                                      << " barEmpty=(" << beChg << "," << bePre << ")"
+                                                      << " barSolidFull=(" << bsfChg << "," << bsfPre << ")\n";
+                                            check(SUCCEEDED(hrXg) && SUCCEEDED(hrXr) && SUCCEEDED(hrTs) &&
+                                                      SUCCEEDED(hrHc) && SUCCEEDED(hrBf) && SUCCEEDED(hrBe) && SUCCEEDED(hrBsf) &&
+                                                      xgChg > 100u && xgPre > 1000u &&
+                                                      xrChg > 100u && xrPre > 1000u &&
+                                                      tsChg > 1000u &&
+                                                      hcChg > 500u && hcPre > 1000u &&
+                                                      bfChg > 500u && bfPre > 1000u &&
+                                                      beChg > 500u && bePre > 1000u &&
+                                                      bsfChg > 500u && bsfPre > 1000u,
+                                                  "Alpha-masked Topaz HUD sprites render ink AND preserve transparent background pixels at 1024x768");
                                         }
                                     }
                                 }
