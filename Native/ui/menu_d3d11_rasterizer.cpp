@@ -387,14 +387,14 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
             case UiPrimitiveKind::FilledRect: {
                 pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
                 if (p.borderColor.a > 0u) {
-                    const float borderT = (p.focused || p.selected) ? 2.0f : 1.0f;
+                    const float borderT = (p.focused || p.hovered || p.selected) ? 2.0f : 1.0f;
                     pushBorderRect(batch, p.rect, p.borderColor, borderT);
                 }
                 break;
             }
             case UiPrimitiveKind::StrokedRect: {
                 const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : p.color;
-                const float borderT = p.focused ? 2.0f : 1.0f;
+                const float borderT = (p.focused || p.hovered) ? 2.0f : 1.0f;
                 pushBorderRect(batch, p.rect, border, borderT);
                 break;
             }
@@ -441,7 +441,7 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
                 pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, cardBg);
                 if (!isBackdrop) {
                     const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : UiColor{120, 140, 130, 255};
-                    pushBorderRect(batch, p.rect, border, p.focused ? 2.0f : 1.0f);
+                    pushBorderRect(batch, p.rect, border, (p.focused || p.hovered) ? 2.0f : 1.0f);
                     if (!p.text.empty() && p.rect.w >= 28.0f && p.rect.h >= 16.0f) {
                         pushTextRun(batch, p.rect, p.text, border, 11.0f, true, true);
                     }

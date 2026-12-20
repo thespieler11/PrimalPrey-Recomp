@@ -542,23 +542,36 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
 
 void LiveMenuIntegration::syncNavigation(bool preserveFocus) {
     std::string prevId;
+    std::string prevHoverId;
     if (preserveFocus) {
         if (const auto* sel = nav_.selectedItem(); sel != nullptr) {
             prevId = sel->id;
         }
+        const auto& oldItems = nav_.items();
+        if (hoveredIndex_ >= 0 && static_cast<std::size_t>(hoveredIndex_) < oldItems.size()) {
+            prevHoverId = oldItems[static_cast<std::size_t>(hoveredIndex_)].id;
+        }
     }
     auto items = buildNavItemsForCurrentView();
     nav_.setItems(std::move(items));
-    if (preserveFocus && !prevId.empty()) {
+    int restoredHover = -1;
+    if (preserveFocus && (!prevId.empty() || !prevHoverId.empty())) {
         const auto& newItems = nav_.items();
         for (std::size_t i = 0; i < newItems.size(); ++i) {
-            if (newItems[i].enabled && newItems[i].id == prevId) {
+            if (!prevId.empty() && newItems[i].enabled && newItems[i].id == prevId) {
                 nav_.selectIndex(static_cast<int>(i));
+                prevId.clear();
+            }
+            if (!prevHoverId.empty() && newItems[i].enabled && newItems[i].id == prevHoverId) {
+                restoredHover = static_cast<int>(i);
+                prevHoverId.clear();
+            }
+            if (prevId.empty() && prevHoverId.empty()) {
                 break;
             }
         }
     }
-    hoveredIndex_ = -1;
+    hoveredIndex_ = restoredHover;
 }
 
 pp::app::ContractSelection LiveMenuIntegration::makeContractSelection(

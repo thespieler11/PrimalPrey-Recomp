@@ -20625,6 +20625,15 @@ void testBriefingWordWrapAndContractThumbnailsAndNoFlicker() {
                     hook.lastDrawList().screenId == ScreenId::ContractSelect &&
                     !hook.lastDrawList().primitives.empty(),
                 "ContractSelect click frame must not flicker/drop menu overlay");
+    bool keptHoverAfterClick = false;
+    for (const auto& p : hook.lastDrawList().primitives) {
+        if (p.itemId == targetId && p.kind == UiPrimitiveKind::FilledRect && p.hovered) {
+            keptHoverAfterClick = true;
+            break;
+        }
+    }
+    pp::require(keptHoverAfterClick,
+                "clicking a hovered contract card must preserve hovered state across syncNavigation");
     hook.onBeforeStep(ctx, tickInput);
     hook.onRenderOverlay(ctx);
     pp::require(hook.hasDrawList() &&
@@ -20674,6 +20683,33 @@ void testBriefingWordWrapAndContractThumbnailsAndNoFlicker() {
     }
     pp::require(batch.textGlyphCount >= 40u && (maxNdcY - minNdcY) > 0.15f,
                 "MenuRasterBatch must word-wrap long Text primitives across multiple rows");
+
+    // 5. Hovered borders use 2px thickness matching focused/selected cards.
+    auto borderTopThicknessPx = [](bool hovered) -> float {
+        UiDrawList dl{};
+        dl.viewportW = 640.0f;
+        dl.viewportH = 480.0f;
+        UiDrawPrimitive rp{};
+        rp.kind = UiPrimitiveKind::StrokedRect;
+        rp.rect = {20.0f, 20.0f, 100.0f, 40.0f};
+        rp.borderColor = {200, 220, 180, 255};
+        rp.hovered = hovered;
+        dl.primitives.push_back(rp);
+        const MenuRasterBatch b = buildMenuRasterBatch(dl, 640.0f, 480.0f);
+        pp::require(b.vertices.size() >= 6u, "StrokedRect must emit border quads");
+        float topYMax = -10.0f;
+        float topYMin = 10.0f;
+        for (std::size_t i = 0; i < 6u; ++i) {
+            topYMax = std::max(topYMax, b.vertices[i].y);
+            topYMin = std::min(topYMin, b.vertices[i].y);
+        }
+        return (topYMax - topYMin) * (480.0f * 0.5f);
+    };
+    const float idleBorderPx = borderTopThicknessPx(false);
+    const float hoverBorderPx = borderTopThicknessPx(true);
+    pp::require(std::abs(idleBorderPx - 1.0f) < 0.05f &&
+                    std::abs(hoverBorderPx - 2.0f) < 0.05f,
+                "MenuRasterBatch must thicken hovered StrokedRect border from 1px to 2px");
 
     hook.onShutdown();
     std::filesystem::remove_all(tempRoot, ec);
