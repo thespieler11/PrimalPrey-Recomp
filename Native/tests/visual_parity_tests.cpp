@@ -21396,6 +21396,17 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(deathPose.offsetLocal[1] < -0.1f && deathPose.rollRad > 0.5f,
           "computeDinoAnimPoseOffset slumps and rolls dying dinosaur");
 
+    dino.lastRollRad = 1.5707963f;
+    const LiveDinoPoseOffset deathPosePreRolled = computeDinoAnimPoseOffset(dino);
+    check(deathPosePreRolled.offsetLocal[1] < -0.1f && deathPosePreRolled.rollRad == 0.0f,
+          "computeDinoAnimPoseOffset avoids double-rolling Death when FieldRuntime already rolled actor");
+    dino.machine.transitionTo(DinoAnimState::Sleep);
+    dino.machine.step(0.5f);
+    const LiveDinoPoseOffset sleepPosePreRolled = computeDinoAnimPoseOffset(dino);
+    check(sleepPosePreRolled.offsetLocal[1] < -0.05f && sleepPosePreRolled.rollRad == 0.0f,
+          "computeDinoAnimPoseOffset avoids double-rolling Sleep when FieldRuntime already rolled actor");
+    dino.lastRollRad = 0.0f;
+
     // 3. Single IGameLoopHooks adapter (LiveVisualsHook) wired into GameLoopStepper.
     LiveVisualsHook hook{};
     int worldCalls = 0;

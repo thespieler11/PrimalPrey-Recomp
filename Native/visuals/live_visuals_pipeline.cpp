@@ -417,6 +417,7 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         inst.lastVitalStatus = isDead ? ActorVitalStatus::Defeated : actor.vitalStatus;
         inst.lastWorldPos = {actor.position.x, actor.position.y, actor.position.z};
         inst.lastYawRad = actor.yawRadians;
+        inst.lastRollRad = std::isfinite(actor.rollRadians) ? actor.rollRadians : 0.0f;
         inst.lastSpeedMps = speed;
         inst.lastShrinkScale =
             (std::isfinite(actor.shrinkScale) && actor.shrinkScale > 0.0f)
@@ -933,14 +934,16 @@ LiveDinoPoseOffset computeDinoAnimPoseOffset(
     case DinoAnimState::Sleep: {
         const float breath = std::sin(t * kTwoPi);
         out.offsetLocal[1] = -0.12f;
-        out.rollRad = 0.35f;
+        // FieldRuntime already rolls incapacitated dinos side-lying (~pi/2 rad);
+        // avoid double-rolling them onto their backs when lastRollRad is populated.
+        out.rollRad = (std::abs(inst.lastRollRad) > 0.5f) ? 0.0f : 0.35f;
         out.scaleY = 0.96f + 0.02f * breath;
         break;
     }
     case DinoAnimState::Death: {
         const float drop = std::min(1.0f, t * 1.4f);
         out.offsetLocal[1] = -0.35f * drop;
-        out.rollRad = 1.35f * drop;
+        out.rollRad = (std::abs(inst.lastRollRad) > 0.5f) ? 0.0f : (1.35f * drop);
         out.scaleY = 1.0f - 0.12f * drop;
         break;
     }

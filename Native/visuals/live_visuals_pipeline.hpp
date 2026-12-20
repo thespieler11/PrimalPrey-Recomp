@@ -118,6 +118,7 @@ struct LiveDinoAnimInstance {
     ActorVitalStatus lastVitalStatus = ActorVitalStatus::Awake;
     std::array<float, 3> lastWorldPos{0.0f, 0.0f, 0.0f};
     float lastYawRad = 0.0f;
+    float lastRollRad = 0.0f;
     float lastSpeedMps = 0.0f;
     float lastShrinkScale = 1.0f;
     bool transitionedThisFrame = false;
