@@ -18159,6 +18159,99 @@ void testAudioHudGameLoopHook() {
                                                       scopeSubChg > 100u && scopeCorners &&
                                                       binocSubChg > 100u && binocCorners,
                                                   "Optics scope and binoculars substitute centered crosshair_green keeping viewport corners intact at 1024x768");
+
+                                            // End-to-end full in-hunt frame through AudioHudGameLoopHook::onAfterStep
+                                            // -> onRenderOverlay at 1024x768 using authentic Home + Topaz assets.
+                                            {
+                                                cleanHook.onResize(1024u, 768u);
+                                                pp::FieldTickResult fullTick{};
+                                                fullTick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+                                                fullTick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+                                                fullTick.sim.playerHealth = 1800.0f;
+                                                fullTick.ammoInMagazine = 4u;
+                                                fullTick.magazineCapacity = 5u;
+                                                fullTick.reserveAmmo = 20u;
+
+                                                LiveAudioHudFrameInputs fullIn{};
+                                                fullIn.dtSec = 1.0 / 60.0;
+                                                fullIn.callboxActive = true;
+                                                fullIn.callboxText = "Raptor Call";
+                                                fullIn.windDirDeg = 45.0f;
+                                                fullIn.windSpeedMps = 3.0f;
+                                                fullIn.coverScentActive = true;
+                                                fullIn.coverScentRemaining = 0.75f;
+                                                cleanHook.setFrameInputs(fullIn);
+
+                                                pp::GameLoopFrameContext fullCtx{};
+                                                fullCtx.phase = pp::GameLoopPhase::Playing;
+                                                fullCtx.paused = false;
+                                                fullCtx.simStepsThisFrame = 1u;
+                                                fullCtx.simDtSeconds = 1.0 / 60.0;
+                                                fullCtx.rawDtSeconds = 1.0 / 60.0;
+                                                fullCtx.lastTick = &fullTick;
+                                                fullCtx.viewportWidth = 1024u;
+                                                fullCtx.viewportHeight = 768u;
+                                                fullCtx.d3dDevice = warpDevice.get();
+                                                fullCtx.rendererSubmitter = &submitter;
+                                                fullCtx.backBufferRtv = rtvS.get();
+
+                                                cleanHook.onAfterStep(fullCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(fullCtx);
+
+                                                std::uint32_t centerChg = 0u;
+                                                std::uint32_t compassChg = 0u;
+                                                std::uint32_t topLeftChg = 0u;
+                                                std::uint32_t topRightChg = 0u;
+                                                std::uint32_t botLeftChg = 0u;
+                                                std::uint32_t midRightChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapFull{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    auto countBox = [&](std::uint32_t x0, std::uint32_t y0,
+                                                                        std::uint32_t x1, std::uint32_t y1) -> std::uint32_t {
+                                                        std::uint32_t c = 0u;
+                                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                                            const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++c;
+                                                                }
+                                                            }
+                                                        }
+                                                        return c;
+                                                    };
+                                                    centerChg = countBox(448u, 320u, 576u, 448u);
+                                                    compassChg = countBox(360u, 0u, 664u, 112u);
+                                                    topLeftChg = countBox(0u, 0u, 220u, 220u);
+                                                    topRightChg = countBox(804u, 0u, 1024u, 220u);
+                                                    botLeftChg = countBox(0u, 650u, 260u, 768u);
+                                                    midRightChg = countBox(880u, 300u, 1000u, 460u);
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                const std::uint32_t radarCornerChg = std::max(topLeftChg, topRightChg);
+                                                std::cout << "FULL_IN_HUNT_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " font=" << cleanHook.overlay().loadedFontName()
+                                                          << " submitted=" << cleanHook.overlay().lastSubmittedQuadCount()
+                                                          << " glyphs=" << cleanHook.overlay().lastTextGlyphQuadCount()
+                                                          << " center=" << centerChg
+                                                          << " compass=" << compassChg
+                                                          << " radarCorner=" << radarCornerChg
+                                                          << " botLeft=" << botLeftChg
+                                                          << " midRightBg=" << midRightChg << "\n";
+                                                check(!cleanHook.overlay().loadedFontName().empty() &&
+                                                          cleanHook.overlay().lastTextGlyphQuadCount() > 0u &&
+                                                          centerChg >= 64u &&
+                                                          compassChg > 100u &&
+                                                          radarCornerChg > 1000u &&
+                                                          botLeftChg > 100u &&
+                                                          midRightChg == 0u,
+                                                      "Full in-hunt AudioHudGameLoopHook frame renders reticle, compass, TSU radar, bottom-left slot, and TGA text over preserved background at 1024x768");
+                                            }
                                         }
                                     }
                                 }
