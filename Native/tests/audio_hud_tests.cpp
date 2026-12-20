@@ -14269,6 +14269,79 @@ void testAudioHudGameLoopHook() {
                                       "tsu_beam rotates cleanly in WARP pixels between 0 deg and 90 deg");
                             }
                         }
+
+                        // Verify UV-cropped health/stamina bar fills in actual WARP pixels:
+                        // left half stays lit at 50% fill, right half clears to background.
+                        if (cleanHook.overlay().hasTexture("hud_bar_solid_full") &&
+                            cleanHook.overlay().hasTexture("hud_bar_full")) {
+                            auto renderHealthBar = [&](float fillFrac, std::vector<std::uint8_t>& outRgba) -> bool {
+                                pp::hud::HudFrameOutput hf{};
+                                pp::hud::HudSpriteCommand bg{};
+                                bg.id = "hud_health_bar_bg";
+                                bg.textureStem = "hud_bar_solid_empty";
+                                bg.rect = {28.0f, 100.0f, 200.0f, 32.0f};
+                                bg.layer = 2;
+                                hf.mergedSprites.push_back(bg);
+
+                                pp::hud::HudSpriteCommand fill{};
+                                fill.id = "hud_health_bar_fill";
+                                fill.textureStem = "hud_bar_solid_full";
+                                fill.rect = {28.0f, 100.0f, 200.0f * fillFrac, 32.0f};
+                                fill.uvOffsetU = 0.0f;
+                                fill.uvWidth = fillFrac;
+                                fill.fillFraction = fillFrac;
+                                fill.tint = {220, 64, 64, 255};
+                                fill.layer = 3;
+                                hf.mergedSprites.push_back(fill);
+
+                                const pp::hud::HudOverlayDrawList barDl =
+                                    pp::hud::buildHudOverlayDrawList(hf, 256.0f, 256.0f, false, 0.0f);
+                                warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                                if (FAILED(cleanHook.overlay().draw(submitter, rtv.get(), 256.0f, 256.0f, barDl))) {
+                                    return false;
+                                }
+                                warpContext->CopyResource(stageTex.get(), rtTex.get());
+                                D3D11_MAPPED_SUBRESOURCE mapped{};
+                                if (FAILED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                                    return false;
+                                }
+                                outRgba.resize(256u * 256u * 4u);
+                                for (UINT y = 0u; y < 256u; ++y) {
+                                    const auto* srcRow = static_cast<const std::uint8_t*>(mapped.pData) +
+                                                         static_cast<std::size_t>(y) * mapped.RowPitch;
+                                    std::memcpy(&outRgba[static_cast<std::size_t>(y) * 256u * 4u], srcRow, 256u * 4u);
+                                }
+                                warpContext->Unmap(stageTex.get(), 0u);
+                                return true;
+                            };
+                            std::vector<std::uint8_t> barFull, barHalf;
+                            if (renderHealthBar(1.0f, barFull) && renderHealthBar(0.5f, barHalf)) {
+                                std::size_t rightHalfDiff = 0u;
+                                std::size_t leftHalfDiff = 0u;
+                                for (UINT y = 100u; y < 132u; ++y) {
+                                    for (UINT x = 28u; x < 228u; ++x) {
+                                        const std::size_t idx = (static_cast<std::size_t>(y) * 256u + x) * 4u;
+                                        const bool changed =
+                                            std::abs(static_cast<int>(barFull[idx + 0u]) - static_cast<int>(barHalf[idx + 0u])) > 4 ||
+                                            std::abs(static_cast<int>(barFull[idx + 1u]) - static_cast<int>(barHalf[idx + 1u])) > 4 ||
+                                            std::abs(static_cast<int>(barFull[idx + 2u]) - static_cast<int>(barHalf[idx + 2u])) > 4;
+                                        if (changed) {
+                                            if (x >= 130u) {
+                                                ++rightHalfDiff;
+                                            } else if (x < 126u) {
+                                                ++leftHalfDiff;
+                                            }
+                                        }
+                                    }
+                                }
+                                std::cout << "BAR_UV_CROP_PIXEL_CHECK leftHalfDiff=" << leftHalfDiff
+                                          << " rightHalfDiff=" << rightHalfDiff << "\n";
+                                check(rightHalfDiff > 200u,
+                                      "UV-cropped health bar changes right-half pixels between 100% and 50% fill");
+                                check(leftHalfDiff < 50u,
+                                      "UV-cropped health bar preserves left-half pixels (no horizontal squash)");
+                            }
+                        }
                     }
                 }
                 cleanHook.onShutdown();
