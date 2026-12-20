@@ -18204,6 +18204,7 @@ void testAudioHudGameLoopHook() {
                                                 std::uint32_t topLeftChg = 0u;
                                                 std::uint32_t topRightChg = 0u;
                                                 std::uint32_t botLeftChg = 0u;
+                                                std::uint32_t botRightChg = 0u;
                                                 std::uint32_t midRightChg = 0u;
                                                 warpContext->CopyResource(stS.get(), rtS.get());
                                                 D3D11_MAPPED_SUBRESOURCE mapFull{};
@@ -18230,6 +18231,7 @@ void testAudioHudGameLoopHook() {
                                                     topLeftChg = countBox(0u, 0u, 220u, 220u);
                                                     topRightChg = countBox(804u, 0u, 1024u, 220u);
                                                     botLeftChg = countBox(0u, 650u, 260u, 768u);
+                                                    botRightChg = countBox(760u, 650u, 1024u, 768u);
                                                     midRightChg = countBox(880u, 300u, 1000u, 460u);
                                                     warpContext->Unmap(stS.get(), 0u);
                                                 }
@@ -18242,6 +18244,7 @@ void testAudioHudGameLoopHook() {
                                                           << " compass=" << compassChg
                                                           << " radarCorner=" << radarCornerChg
                                                           << " botLeft=" << botLeftChg
+                                                          << " botRight=" << botRightChg
                                                           << " midRightBg=" << midRightChg << "\n";
                                                 check(!cleanHook.overlay().loadedFontName().empty() &&
                                                           cleanHook.overlay().lastTextGlyphQuadCount() > 0u &&
@@ -18249,8 +18252,81 @@ void testAudioHudGameLoopHook() {
                                                           compassChg > 100u &&
                                                           radarCornerChg > 1000u &&
                                                           botLeftChg > 100u &&
+                                                          botRightChg > 100u &&
                                                           midRightChg == 0u,
-                                                      "Full in-hunt AudioHudGameLoopHook frame renders reticle, compass, TSU radar, bottom-left slot, and TGA text over preserved background at 1024x768");
+                                                      "Full in-hunt AudioHudGameLoopHook frame renders reticle, compass, TSU radar, bottom-left slot, bottom-right weapon/ammo, and TGA text over preserved background at 1024x768");
+
+                                                // Scoped frame through AudioHudGameLoopHook: verify
+                                                // SDECrosshair::vtable[2] hides bottom-right weapon/ammo
+                                                // while centered crosshair_green reticle stays visible.
+                                                fullIn.scopeActive = true;
+                                                fullIn.callboxActive = false;
+                                                cleanHook.setFrameInputs(fullIn);
+                                                cleanHook.onAfterStep(fullCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(fullCtx);
+
+                                                std::uint32_t scopeCenterChg = 0u;
+                                                std::uint32_t scopeBotRightChg = 0u;
+                                                std::uint32_t scopeMidRightChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    auto countBox = [&](std::uint32_t x0, std::uint32_t y0,
+                                                                        std::uint32_t x1, std::uint32_t y1) -> std::uint32_t {
+                                                        std::uint32_t c = 0u;
+                                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                                            const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++c;
+                                                                }
+                                                            }
+                                                        }
+                                                        return c;
+                                                    };
+                                                    scopeCenterChg = countBox(448u, 320u, 576u, 448u);
+                                                    scopeBotRightChg = countBox(760u, 650u, 1024u, 768u);
+                                                    scopeMidRightChg = countBox(880u, 300u, 1000u, 460u);
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "SCOPED_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " center=" << scopeCenterChg
+                                                          << " botRight=" << scopeBotRightChg
+                                                          << " midRightBg=" << scopeMidRightChg << "\n";
+                                                check(scopeCenterChg >= 64u &&
+                                                          scopeBotRightChg < botRightChg &&
+                                                          scopeMidRightChg == 0u,
+                                                      "Scoped AudioHudGameLoopHook frame keeps reticle visible, reduces/hides bottom-right weapon slot, and preserves open background at 1024x768");
+
+                                                // Hurt-flash frame through AudioHudGameLoopHook: verify
+                                                // damage wash raises red channel across mid-right open bg.
+                                                fullIn.scopeActive = false;
+                                                cleanHook.setFrameInputs(fullIn);
+                                                fullTick.sim.playerDamageTaken = 25.0f;
+                                                fullTick.sim.playerHealth = 1775.0f;
+                                                fullTick.sim.hurtFlash.active = true;
+                                                fullTick.sim.hurtFlash.alpha = 0.6f;
+                                                cleanHook.onAfterStep(fullCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(fullCtx);
+
+                                                int hurtRedDelta = 0;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    const std::uint8_t* row = srcBytes + static_cast<std::size_t>(384u) * mapFull.RowPitch;
+                                                    const std::size_t idx = static_cast<std::size_t>(940u) * 4u;
+                                                    hurtRedDelta = static_cast<int>(row[idx + 0]) - 32;
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "HURT_FLASH_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " hurtRedDelta=" << hurtRedDelta << "\n";
+                                                check(hurtRedDelta > 15,
+                                                      "Hurt-flash AudioHudGameLoopHook frame tints open background pixels red at 1024x768");
                                             }
                                         }
                                     }
