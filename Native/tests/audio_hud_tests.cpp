@@ -17463,6 +17463,102 @@ void testAudioHudGameLoopHook() {
                                                   "hud_health_icon and cover_scent render authentic pixels at 1024x768");
                                             check(SUCCEEDED(hrReload) && ammoTextDelta > 40u,
                                                   "Weapon reload state visibly changes hud_ammo_text pixels at 1024x768");
+
+                                            // Verify remaining Topaz/equipment/ammo-icon textures are full-res (no 4x4 stubs).
+                                            const std::uint32_t barEmptyW = cleanHook.overlay().loadedTextureWidth("hud_bar_empty");
+                                            const std::uint32_t barUnavailW = cleanHook.overlay().loadedTextureWidth("hud_bar_unavailable");
+                                            const std::uint32_t barSolidFullW = cleanHook.overlay().loadedTextureWidth("hud_bar_solid_full");
+                                            const std::uint32_t barSolidEmptyW = cleanHook.overlay().loadedTextureWidth("hud_bar_solid_empty");
+                                            const std::uint32_t barSolidUnavailW = cleanHook.overlay().loadedTextureWidth("hud_bar_solid_unavailable");
+                                            const std::uint32_t xhairRedW = cleanHook.overlay().loadedTextureWidth("crosshair_red");
+                                            const std::uint32_t scopeW = cleanHook.overlay().loadedTextureWidth("scope");
+                                            const std::uint32_t binocW = cleanHook.overlay().loadedTextureWidth("binoculars");
+                                            const std::uint32_t nvgW = cleanHook.overlay().loadedTextureWidth("night_vision");
+                                            const std::uint32_t thermalW = cleanHook.overlay().loadedTextureWidth("thermal_optics");
+                                            const std::uint32_t blipPlayerW = cleanHook.overlay().loadedTextureWidth("tsu_blip_player");
+                                            const std::uint32_t blipDinoW = cleanHook.overlay().loadedTextureWidth("tsu_blip_dino");
+                                            const std::uint32_t blipGoalW = cleanHook.overlay().loadedTextureWidth("tsu_blip_goal");
+                                            const std::uint32_t blipItemW = cleanHook.overlay().loadedTextureWidth("tsu_blip_item");
+                                            const std::uint32_t iconBulletW = cleanHook.overlay().loadedTextureWidth("hud_icon_bullet");
+                                            const std::uint32_t iconShellW = cleanHook.overlay().loadedTextureWidth("hud_icon_shell");
+                                            const std::uint32_t iconTranqW = cleanHook.overlay().loadedTextureWidth("hud_icon_tranq");
+                                            const std::uint32_t iconBatW = cleanHook.overlay().loadedTextureWidth("hud_icon_battery");
+                                            std::cout << "AUTH_HUD_RES_CHECK_EXTRA barEmpty=" << barEmptyW
+                                                      << " barUnavail=" << barUnavailW
+                                                      << " barSolidFull=" << barSolidFullW
+                                                      << " barSolidEmpty=" << barSolidEmptyW
+                                                      << " barSolidUnavail=" << barSolidUnavailW
+                                                      << " xhairRed=" << xhairRedW
+                                                      << " scope=" << scopeW
+                                                      << " binoc=" << binocW
+                                                      << " nvg=" << nvgW
+                                                      << " thermal=" << thermalW
+                                                      << " blips=(" << blipPlayerW << "," << blipDinoW << "," << blipGoalW << "," << blipItemW << ")"
+                                                      << " ammoIcons=(" << iconBulletW << "," << iconShellW << "," << iconTranqW << "," << iconBatW << ")\n";
+                                            check(barEmptyW >= 1024u && barUnavailW >= 1024u &&
+                                                      barSolidFullW >= 1024u && barSolidEmptyW >= 1024u &&
+                                                      barSolidUnavailW >= 1024u && xhairRedW >= 512u &&
+                                                      scopeW > 4u && binocW > 4u && nvgW > 4u && thermalW > 4u &&
+                                                      blipPlayerW > 4u && blipDinoW > 4u && blipGoalW > 4u && blipItemW > 4u &&
+                                                      iconBulletW > 4u && iconShellW > 4u && iconTranqW > 4u && iconBatW > 4u,
+                                                  "All remaining Topaz, optics, blip, and ammo icon textures loaded above 4x4 stub size");
+
+                                            // Verify hud_time tick delta, hud_area_limits, and equipment text pixels at 1024x768.
+                                            pp::hud::HudSnapshot t1Snap = readySnap;
+                                            t1Snap.showHudTime = true;
+                                            t1Snap.missionTimeSeconds = 125.0f; // 02:05
+                                            t1Snap.areaLimitations.valid = true;
+                                            t1Snap.areaLimitations.visionPct = 80.0f;
+                                            t1Snap.areaLimitations.scentPct = 60.0f;
+                                            t1Snap.areaLimitations.soundPct = 40.0f;
+                                            t1Snap.equipment.clear();
+                                            t1Snap.equipment.push_back({1, "CALL", true, true, 1.0f});
+
+                                            pp::hud::HudSnapshot t2Snap = t1Snap;
+                                            t2Snap.missionTimeSeconds = 197.0f; // 03:17
+
+                                            pp::hud::HudLayout t1Lay{}, t2Lay{};
+                                            std::vector<std::uint8_t> t1Buf, t2Buf;
+                                            const HRESULT hrT1 = render1024(t1Snap, t1Lay, t1Buf);
+                                            const HRESULT hrT2 = render1024(t2Snap, t2Lay, t2Buf);
+
+                                            pp::hud::HudRect rTime = t1Lay.anchors.hudTime;
+                                            pp::hud::HudRect rArea{}, rEquip{};
+                                            for (const auto& tx : t1Lay.texts) {
+                                                const float tw = sCfg.font.measureTextWidth(tx.text);
+                                                const float th = sCfg.font.glyphHeight;
+                                                if (tx.id == "hud_area_limits") {
+                                                    rArea = {tx.x, tx.y, tw, th};
+                                                } else if (tx.id.find("hud_equip_") == 0u) {
+                                                    rEquip = {tx.x, tx.y, tw, th};
+                                                }
+                                            }
+                                            const std::uint32_t areaChg = countBgChanged(t1Buf, rArea);
+                                            const std::uint32_t equipChg = countBgChanged(t1Buf, rEquip);
+                                            std::uint32_t timeTickDelta = 0u;
+                                            if (t1Buf.size() >= 1024u * 768u * 4u && t2Buf.size() >= 1024u * 768u * 4u &&
+                                                rTime.w > 0.0f && rTime.h > 0.0f) {
+                                                const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(rTime.x)));
+                                                const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(rTime.y)));
+                                                const std::uint32_t x1 = std::min(1024u, static_cast<std::uint32_t>(std::ceil(rTime.x + rTime.w)));
+                                                const std::uint32_t y1 = std::min(768u, static_cast<std::uint32_t>(std::ceil(rTime.y + rTime.h)));
+                                                for (std::uint32_t y = y0; y < y1; ++y) {
+                                                    for (std::uint32_t x = x0; x < x1; ++x) {
+                                                        const std::size_t idx = (static_cast<std::size_t>(y) * 1024u + x) * 4u;
+                                                        if (std::abs(static_cast<int>(t1Buf[idx + 0]) - static_cast<int>(t2Buf[idx + 0])) > 4 ||
+                                                            std::abs(static_cast<int>(t1Buf[idx + 1]) - static_cast<int>(t2Buf[idx + 1])) > 4 ||
+                                                            std::abs(static_cast<int>(t1Buf[idx + 2]) - static_cast<int>(t2Buf[idx + 2])) > 4) {
+                                                            ++timeTickDelta;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            std::cout << "TIME_AREA_EQUIP_1024_PIXEL_CHECK timeTickDelta=" << timeTickDelta
+                                                      << " areaLimits=" << areaChg
+                                                      << " equip=" << equipChg << "\n";
+                                            check(SUCCEEDED(hrT1) && SUCCEEDED(hrT2) &&
+                                                      timeTickDelta > 20u && areaChg > 40u && equipChg > 15u,
+                                                  "hud_time tick, hud_area_limits, and equipment text render authentic pixels at 1024x768");
                                         }
                                     }
                                 }
