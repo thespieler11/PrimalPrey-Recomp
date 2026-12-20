@@ -2540,6 +2540,7 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
                 sb.itemIndex = idx;
                 dl.primitives.push_back(std::move(sb));
                 pushHitRegion(dl, rect640(t, 320.0f, ry, 240.0f, rowStep), items[i].id, idx, items[i].enabled, true);
+                pushHitRegion(dl, rect640(t, 48.0f, ry, 272.0f, rowStep), items[i].id, idx, items[i].enabled, false);
             } else {
                 pushHitRegion(dl, rect640(t, 48.0f, ry, 520.0f, rowStep), items[i].id, idx, items[i].enabled, false);
             }

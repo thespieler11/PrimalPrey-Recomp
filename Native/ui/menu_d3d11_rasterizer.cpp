@@ -832,6 +832,26 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
 
     if (assetCache_.hasInterfaceRoot()) {
         const ScreenTransform640 t = computeScreenTransform640(viewportWidth, viewportHeight);
+        auto appendFallbackPrimitive = [&](const UiDrawPrimitive& prim) {
+            if (!atlasSrv_) {
+                return;
+            }
+            UiDrawList singleDl;
+            singleDl.viewportW = viewportWidth;
+            singleDl.viewportH = viewportHeight;
+            singleDl.primitives.push_back(prim);
+            const MenuRasterBatch fb = buildMenuRasterBatch(singleDl, viewportWidth, viewportHeight);
+            if (fb.vertices.empty()) {
+                return;
+            }
+            if (spans.empty() || spans.back().srv != atlasSrv_ || spans.back().sampler != samplerState_) {
+                spans.push_back(DrawSpan{atlasSrv_, samplerState_, authVertices.size(), 0u});
+            }
+            authVertices.insert(authVertices.end(), fb.vertices.begin(), fb.vertices.end());
+            spans.back().vertexCount += fb.vertices.size();
+            quadCount += fb.quadCount;
+            glyphCount += fb.textGlyphCount;
+        };
         authVertices.reserve(drawList.primitives.size() * 24u);
         for (const UiDrawPrimitive& p : drawList.primitives) {
             if (p.kind == UiPrimitiveKind::ImageQuad && !p.assetKey.empty()) {
@@ -844,6 +864,8 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                                    false);
                     continue;
                 }
+                appendFallbackPrimitive(p);
+                continue;
             } else if (p.kind == UiPrimitiveKind::Text && !p.text.empty()) {
                 const AuthenticBitmapFont* font = assetCache_.getFont(
                     p.fontAlias.empty() ? std::string_view("font:f_info_14") : std::string_view(p.fontAlias));
@@ -965,6 +987,7 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                         continue;
                     }
                 }
+                appendFallbackPrimitive(p);
             } else if (p.kind == UiPrimitiveKind::StrokedRect) {
                 const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : p.color;
                 const float bt = std::min({(p.focused || p.hovered) ? 2.0f : 1.0f,
@@ -1019,6 +1042,7 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                             p.focused ? UiColor{255, 224, 130, 255} : UiColor{235, 240, 242, 255});
                 appendBorder(p.rect, p.borderColor, p.focused ? 2.0f : 1.0f);
                 if (!p.text.empty()) {
+                    bool renderedAuthText = false;
                     const AuthenticBitmapFont* font = assetCache_.getFont(
                         p.fontAlias.empty() ? std::string_view("font:f_11") : std::string_view(p.fontAlias));
                     if (font && font->valid()) {
@@ -1050,7 +1074,17 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                                                textColor, true);
                                 cx += g.advance * fitScale;
                             }
+                            renderedAuthText = true;
                         }
+                    }
+                    if (!renderedAuthText) {
+                        UiDrawPrimitive txt = p;
+                        txt.kind = UiPrimitiveKind::Text;
+                        txt.color = UiColor{240, 244, 246, 255};
+                        txt.fontSize = std::max(10.0f, p.fontSize - 2.0f);
+                        txt.centerHoriz = true;
+                        txt.centerVert = true;
+                        appendFallbackPrimitive(txt);
                     }
                 }
             } else if (p.kind == UiPrimitiveKind::Badge) {
@@ -1068,6 +1102,7 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                     appendSolid(p.rect.x + p.rect.w - bt, p.rect.y + bt, bt, p.rect.h - 2.0f * bt, fg);
                 }
                 if (!p.text.empty()) {
+                    bool renderedAuthText = false;
                     const AuthenticBitmapFont* font = assetCache_.getFont(
                         p.fontAlias.empty() ? std::string_view("font:f_11") : std::string_view(p.fontAlias));
                     if (font && font->valid()) {
@@ -1098,7 +1133,16 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                                                fg, true);
                                 cx += g.advance * fitScale;
                             }
+                            renderedAuthText = true;
                         }
+                    }
+                    if (!renderedAuthText) {
+                        UiDrawPrimitive txt = p;
+                        txt.kind = UiPrimitiveKind::Text;
+                        txt.color = fg;
+                        txt.centerHoriz = true;
+                        txt.centerVert = true;
+                        appendFallbackPrimitive(txt);
                     }
                 }
             }
