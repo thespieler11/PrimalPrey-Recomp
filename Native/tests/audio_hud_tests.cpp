@@ -12522,6 +12522,75 @@ void testHudD3D11OverlayWarp() {
                   "ProductionD3D11Submitter accepted authentic binoculars overlay");
             const std::size_t bChanged = countChangedPixels(kBgU8);
 
+            check(sChanged > 1000u && bChanged > 1000u,
+                  "Authentic scope and binoculars overlays changed pixels over 640x480 background");
+
+            // Authentic TSU radar disc pixel check on 640x480 target.
+            pp::hud::RadarDiscConfig discCfg{};
+            discCfg.centerX = 96.0f;
+            discCfg.centerY = 96.0f;
+            discCfg.diameter = 148.0f;
+            pp::hud::ProjectedBlip dinoBlip{};
+            dinoBlip.id = "raptor_1";
+            dinoBlip.kind = pp::hud::CompassBlipKind::Dino;
+            dinoBlip.radarX = 0.25f;
+            dinoBlip.radarY = -0.30f;
+            pp::hud::HudFrameOutput radar640{};
+            radar640.mergedSprites = pp::hud::computeRadarDiscLayout(discCfg, 0.0f, {dinoBlip});
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT rHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                pp::hud::buildHudOverlayDrawList(radar640, static_cast<float>(kW), static_cast<float>(kH)));
+            check(SUCCEEDED(rHr) && prodSubmitter.lastError().empty(),
+                  "ProductionD3D11Submitter accepted authentic TSU radar disc");
+            const std::size_t rChanged = countChangedPixels(kBgU8);
+            check(rChanged > 500u,
+                  "Authentic TSU radar disc changed pixels over 640x480 background");
+
+            // Authentic compass strip pixel check on 640x480 target.
+            pp::hud::HudOverlayDrawList compassOnly{};
+            compassOnly.viewportWidth = static_cast<float>(kW);
+            compassOnly.viewportHeight = static_cast<float>(kH);
+            pp::hud::HudOverlayQuad cq{};
+            cq.x = 160.0f;
+            cq.y = 16.0f;
+            cq.width = 320.0f;
+            cq.height = 28.0f;
+            cq.ndcMinX = -0.5f;
+            cq.ndcMaxX = 0.5f;
+            cq.ndcMinY = 1.0f - (44.0f / static_cast<float>(kH)) * 2.0f;
+            cq.ndcMaxY = 1.0f - (16.0f / static_cast<float>(kH)) * 2.0f;
+            cq.layer = 2;
+            cq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+            cq.category = pp::hud::HudOverlayCategory::Compass;
+            cq.stem = "hud_compass";
+            cq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+            cq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+            compassOnly.quads.push_back(cq);
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT cHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), compassOnly);
+            check(SUCCEEDED(cHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTexturedQuadCount() == 1u,
+                  "ProductionD3D11Submitter accepted authentic hud_compass sprite quad");
+            const std::size_t cChanged = countChangedPixels(kBgU8);
+            check(cChanged > 100u,
+                  "Authentic hud_compass strip changed pixels over 640x480 background");
+
+            // Authentic Topaz uprez HUD textures must remain loaded at full resolution (>256px).
+            check(overlay.loadedTextureWidth("tsu") > 256u &&
+                      overlay.loadedTextureHeight("tsu") > 256u &&
+                      overlay.loadedTextureWidth("tsu_beam") > 256u &&
+                      overlay.loadedTextureHeight("tsu_beam") > 256u &&
+                      overlay.loadedTextureWidth("tsu_map") > 256u &&
+                      overlay.loadedTextureHeight("tsu_map") > 256u &&
+                      overlay.loadedTextureWidth("hud_compass") > 256u &&
+                      overlay.loadedTextureWidth("crosshair_green") > 256u &&
+                      overlay.loadedTextureWidth("crosshair_red") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_solid_full") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_solid_empty") > 256u,
+                  "Authentic Topaz HUD/TSU/compass/crosshair/bar PNGs loaded at full resolution");
+
             check(overlay.loadedTextureWidth("scope") > 4u &&
                       overlay.loadedTextureHeight("scope") > 4u &&
                       overlay.loadedTextureWidth("binoculars") > 4u &&
@@ -12548,6 +12617,18 @@ void testHudD3D11OverlayWarp() {
                       << " hudChanged=" << hudChanged
                       << " crosshairChanged=" << xChanged
                       << " textChanged=" << tChanged
+                      << " radarChanged=" << rChanged
+                      << " compassChanged=" << cChanged
+                      << " tsuDim=" << overlay.loadedTextureWidth("tsu")
+                      << "x" << overlay.loadedTextureHeight("tsu")
+                      << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
+                      << "x" << overlay.loadedTextureHeight("tsu_map")
+                      << " compassDim=" << overlay.loadedTextureWidth("hud_compass")
+                      << "x" << overlay.loadedTextureHeight("hud_compass")
+                      << " crosshairGreenDim=" << overlay.loadedTextureWidth("crosshair_green")
+                      << "x" << overlay.loadedTextureHeight("crosshair_green")
+                      << " barSolidFullDim=" << overlay.loadedTextureWidth("hud_bar_solid_full")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_solid_full")
                       << " scopeDim=" << overlay.loadedTextureWidth("scope")
                       << "x" << overlay.loadedTextureHeight("scope")
                       << " scopeChanged=" << sChanged
