@@ -2051,6 +2051,11 @@ void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
         const std::string tex = mainMenuButtonTexture(a.id, focused, hovered, bx, by);
         if (!tex.empty()) {
             pushAuthImage(dl, t, bx, by, 263.0f, 32.0f, tex, a.id, idx);
+            if (!a.enabled) {
+                auto& img = dl.primitives.back();
+                img.color = UiColor{135, 135, 135, 220};
+                img.disabled = true;
+            }
             pushHitRegion(dl, rect640(t, bx, by, 263.0f, 32.0f), a.id, idx, a.enabled);
         } else {
             // Secondary actions (e.g. Dinopedia, Credits, Loadout) placed along the bottom rail
@@ -2260,15 +2265,16 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         const int navIdx = static_cast<int>(i);
         const std::size_t slot = i - win.first;
         const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
         const float ry = 180.0f + static_cast<float>(slot) * 24.0f;
-        const std::string_view barTex = focused ? "choose_equipment:equip_focused"
+        const std::string_view barTex = (focused || hovered) ? "choose_equipment:equip_focused"
             : (row.selected ? "choose_equipment:equip_select" : "choose_equipment:equip_bars_bg");
         pushAuthImage(dl, t, 33.0f, ry, 219.0f, 22.0f, barTex, row.id, navIdx);
         pushAuthText(dl, t, 42.0f, ry + 1.0f, 202.0f, 20.0f,
                      row.title, "font:f_12",
                      row.locked ? UiColor{150, 145, 140, 255}
-                                : (focused || row.selected ? UiColor{255, 240, 175, 255}
-                                                           : UiColor{230, 232, 220, 255}),
+                                : (focused || hovered || row.selected ? UiColor{255, 240, 175, 255}
+                                                                      : UiColor{230, 232, 220, 255}),
                      false, true, row.id, navIdx, 11.0f);
         if (focused) {
             focusedRow = &row;
@@ -2667,14 +2673,16 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     }
     if (inspectedSpecies_.has_value()) {
         const std::string previewKey = dinopediaPreviewAssetKey(inspectedSpecies_->speciesName);
+        float dy = 180.0f;
         if (!previewKey.empty()) {
             pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 138.0f,
                           previewKey, "dino_detail_image");
+            dy = 322.0f;
         }
-        pushAuthText(dl, t, 290.0f, 322.0f, 291.0f, 20.0f,
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
                      inspectedSpecies_->speciesName, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "dino_detail_title", -1, 13.0f);
-        float dy = 344.0f;
+        dy += 22.0f;
         pushAuthText(dl, t, 290.0f, dy, 291.0f, 16.0f,
                      inspectedSpecies_->isCarnivore ? "Diet: Carnivore" : "Diet: Herbivore",
                      "font:f_11", UiColor{228, 228, 216, 255}, false, true, "dino_detail_diet", -1, 10.0f);
