@@ -33267,6 +33267,25 @@ static void testLiveGameHostScopeResetOnPauseAndResume() {
     CHECK(resumed.fieldStepped);
     CHECK(resumed.opticsScopeActive);
 
+    // While holding RMB (scope), mouse wheel must route to zoomDelta instead of
+    // cycling away from the active weapon slot.
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 1);
+    RawFrameInput aimWheelUp = aimDown;
+    aimWheelUp.setMouse(AppMouseBtn::WheelUp, true);
+    const auto scopedWheel = host.stepFrame(dt, 0.002, &aimWheelUp);
+    CHECK(scopedWheel.stateAfter == AppState::LiveHunt);
+    CHECK(scopedWheel.fieldStepped);
+    CHECK(scopedWheel.opticsScopeActive);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 1);
+
+    // When RMB is released, mouse wheel cycles weapon slots normally.
+    RawFrameInput wheelUpNoAim{};
+    wheelUpNoAim.focused = true;
+    wheelUpNoAim.setMouse(AppMouseBtn::WheelUp, true);
+    const auto unscopedWheel = host.stepFrame(dt, 0.002, &wheelUpNoAim);
+    CHECK(unscopedWheel.stateAfter == AppState::LiveHunt);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
+
     host.shutdown(false);
 }
 

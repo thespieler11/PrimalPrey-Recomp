@@ -621,6 +621,24 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     out.focused = combinedInput.focused;
     out.controllerConnected = combinedInput.padConnected;
 
+    // While holding SecondaryAim (RMB scope/aim) during active LiveHunt gameplay,
+    // route mouse-wheel notches to scope zoom instead of accidentally cycling weapons.
+    float effectiveZoomDelta = std::isfinite(zoomDelta) ? zoomDelta : 0.0f;
+    auto& controls = host_.driver().controller().shell().controls();
+    if (combinedInput.focused &&
+        out.stateBefore == AppState::LiveHunt &&
+        !host_.driver().controller().isSettingsOpen() &&
+        controls.actionHeld(combinedInput, AppAction::SecondaryAim)) {
+        if (combinedInput.hasMouse(AppMouseBtn::WheelUp)) {
+            effectiveZoomDelta += 1.0f;
+            combinedInput.setMouse(AppMouseBtn::WheelUp, false);
+        }
+        if (combinedInput.hasMouse(AppMouseBtn::WheelDown)) {
+            effectiveZoomDelta -= 1.0f;
+            combinedInput.setMouse(AppMouseBtn::WheelDown, false);
+        }
+    }
+
     const bool canDriveField = fieldRuntime_ != nullptr && fieldRuntime_->hasSession() && zoneWalk_ != nullptr;
     float zoomFactor = 1.0f;
     float extSensScale = 1.0f;
@@ -643,7 +661,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
             return;
         }
         FrameInputSnapshot stepSnap = snap;
-        float stepZoomDelta = zoomDelta;
+        float stepZoomDelta = effectiveZoomDelta;
         if (consumedLook || !combinedInput.focused || snap.released) {
             stepSnap.lookYawDeltaRad = 0.0f;
             stepSnap.lookPitchDeltaRad = 0.0f;
