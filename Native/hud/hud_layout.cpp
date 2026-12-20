@@ -422,7 +422,7 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
     compass.id = "radar_disc_compass";
     compass.textureStem = "tsu_compass";
     compass.rect = {left, top, d, d};
-    compass.uvOffsetU = normalizeAngleDeg(viewerYawDeg) / 360.0f;
+    compass.rotationRad = -normalizeAngleDeg(viewerYawDeg) * kDegToRad;
     compass.layer = 2;
     out.push_back(std::move(compass));
 
@@ -431,7 +431,7 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
         beam.id = "radar_disc_beam";
         beam.textureStem = "tsu_beam";
         beam.rect = {left, top, d, d};
-        beam.uvOffsetU = normalizeAngleDeg(disc.beamAngleDeg) / 360.0f;
+        beam.rotationRad = normalizeAngleDeg(disc.beamAngleDeg) * kDegToRad;
         beam.blend = CrosshairBlendMode::Additive;
         beam.layer = 2;
         out.push_back(std::move(beam));

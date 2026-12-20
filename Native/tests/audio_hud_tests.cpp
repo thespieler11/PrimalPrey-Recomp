@@ -14068,6 +14068,79 @@ void testAudioHudGameLoopHook() {
                                   "Cover scent SCENT text badge renders visible authentic font glyphs");
                         }
                     }
+
+                    // Radar disc rotation regression: circular tsu_compass / tsu_beam
+                    // must rotate via rotationRad around the disc center rather than
+                    // slicing the circle with horizontal UV scrolling (uvOffsetU).
+                    {
+                        pp::hud::RadarDiscConfig rCfg{};
+                        rCfg.centerX = 128.0f;
+                        rCfg.centerY = 128.0f;
+                        rCfg.diameter = 160.0f;
+                        rCfg.beamAngleDeg = 90.0f;
+                        rCfg.showBeamLayer = true;
+                        const auto rSprites = pp::hud::computeRadarDiscLayout(rCfg, 45.0f, {});
+                        bool sawCompassRot = false;
+                        bool sawBeamRot = false;
+                        for (const auto& sp : rSprites) {
+                            if (sp.id == "radar_disc_compass") {
+                                sawCompassRot = (sp.uvOffsetU == 0.0f && sp.uvWidth == 1.0f &&
+                                                 std::fabs(sp.rotationRad) > 0.5f);
+                            }
+                            if (sp.id == "radar_disc_beam") {
+                                sawBeamRot = (sp.uvOffsetU == 0.0f && sp.uvWidth == 1.0f &&
+                                              std::fabs(sp.rotationRad) > 1.0f);
+                            }
+                        }
+                        check(sawCompassRot && sawBeamRot,
+                              "computeRadarDiscLayout rotates circular tsu_compass/tsu_beam via rotationRad without UV slicing");
+
+                        if (cleanHook.overlay().hasTexture("tsu_beam")) {
+                            auto renderBeam = [&](float angleDeg, std::vector<std::uint8_t>& outRgba) -> bool {
+                                pp::hud::HudFrameOutput bFrame{};
+                                pp::hud::HudSpriteCommand bSp{};
+                                bSp.id = "radar_disc_beam";
+                                bSp.textureStem = "tsu_beam";
+                                bSp.rect = {48.0f, 48.0f, 160.0f, 160.0f};
+                                bSp.blend = pp::hud::CrosshairBlendMode::Additive;
+                                bSp.rotationRad = angleDeg * 0.01745329251994329577f;
+                                bFrame.mergedSprites.push_back(bSp);
+                                const pp::hud::HudOverlayDrawList bDraw =
+                                    pp::hud::buildHudOverlayDrawList(bFrame, 256.0f, 256.0f);
+                                warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                                if (FAILED(cleanHook.overlay().draw(submitter, rtv.get(), 256.0f, 256.0f, bDraw))) {
+                                    return false;
+                                }
+                                warpContext->CopyResource(stageTex.get(), rtTex.get());
+                                D3D11_MAPPED_SUBRESOURCE mapped{};
+                                if (FAILED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                                    return false;
+                                }
+                                outRgba.resize(256u * 256u * 4u);
+                                for (std::uint32_t y = 0u; y < 256u; ++y) {
+                                    const auto* srcRow = static_cast<const std::uint8_t*>(mapped.pData) +
+                                                         static_cast<std::size_t>(y) * mapped.RowPitch;
+                                    std::memcpy(&outRgba[static_cast<std::size_t>(y) * 256u * 4u], srcRow, 256u * 4u);
+                                }
+                                warpContext->Unmap(stageTex.get(), 0u);
+                                return true;
+                            };
+                            std::vector<std::uint8_t> img0, img90;
+                            if (renderBeam(0.0f, img0) && renderBeam(90.0f, img90)) {
+                                std::size_t rotDiffPixels = 0u;
+                                for (std::size_t i = 0u; i < img0.size(); i += 4u) {
+                                    if (std::abs(static_cast<int>(img0[i + 0u]) - static_cast<int>(img90[i + 0u])) > 2 ||
+                                        std::abs(static_cast<int>(img0[i + 1u]) - static_cast<int>(img90[i + 1u])) > 2 ||
+                                        std::abs(static_cast<int>(img0[i + 2u]) - static_cast<int>(img90[i + 2u])) > 2) {
+                                        ++rotDiffPixels;
+                                    }
+                                }
+                                std::cout << "RADAR_ROTATION_PIXEL_CHECK diffPixels=" << rotDiffPixels << "\n";
+                                check(rotDiffPixels > 500u,
+                                      "tsu_beam rotates cleanly in WARP pixels between 0 deg and 90 deg");
+                            }
+                        }
+                    }
                 }
                 cleanHook.onShutdown();
             }
