@@ -38359,6 +38359,129 @@ void testGameLoopStepperMenuFlowAndCursorLifecycle() {
     std::filesystem::remove_all(tmpRoot, ec);
 }
 
+void testAuthenticUiViewportEdgesAndMenuEscapeAltEnterIsolation() {
+    using namespace pp::app;
+
+    // 1. Exact 1px pillarbox boundary at 1280x720 (scale=1.5, offsetX=160, scaledWidth=960 -> [160, 1120)).
+    const CanvasViewport640x480 vpPillar = computeCanvasViewport640x480(1280, 720);
+    CHECK(vpPillar.isPillarboxed());
+    CHECK(!vpPillar.isLetterboxed());
+    CHECK(approxEq(vpPillar.scale, 1.5f, 1e-4));
+    CHECK(approxEq(vpPillar.offsetX, 160.0f, 1e-4));
+    CHECK(approxEq(vpPillar.offsetY, 0.0f, 1e-4));
+    CHECK(!vpPillar.isInsideCanvas(159.0f, 360.0f));
+    CHECK(vpPillar.isInsideCanvas(160.0f, 360.0f));
+    CHECK(vpPillar.isInsideCanvas(1119.0f, 360.0f));
+    CHECK(!vpPillar.isInsideCanvas(1120.0f, 360.0f));
+
+    // screens.scr ChooseMission "back" button (id 151: x=33..111, y=425..446) inside 1280x720 pillarbox.
+    const CanvasPoint backCenter = vpPillar.virtualToClient(72.0f, 435.0f);
+    const ScreenButtonRect* hitBack = hitTestScreenButtons(
+        AuthenticScreen::ChooseMission, backCenter.x, backCenter.y, vpPillar);
+    CHECK(hitBack != nullptr && hitBack->id == 151);
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseMission, 159.0f, backCenter.y, vpPillar) == nullptr);
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseMission, 1120.0f, backCenter.y, vpPillar) == nullptr);
+
+    // 2. Exact 1px letterbox boundary at 720x1280 (scale=1.125, offsetY=370, scaledHeight=540 -> [370, 910)).
+    const CanvasViewport640x480 vpLetter = computeCanvasViewport640x480(720, 1280);
+    CHECK(!vpLetter.isPillarboxed());
+    CHECK(vpLetter.isLetterboxed());
+    CHECK(approxEq(vpLetter.scale, 1.125f, 1e-4));
+    CHECK(approxEq(vpLetter.offsetX, 0.0f, 1e-4));
+    CHECK(approxEq(vpLetter.offsetY, 370.0f, 1e-4));
+    CHECK(!vpLetter.isInsideCanvas(360.0f, 369.0f));
+    CHECK(vpLetter.isInsideCanvas(360.0f, 370.0f));
+    CHECK(vpLetter.isInsideCanvas(360.0f, 909.0f));
+    CHECK(!vpLetter.isInsideCanvas(360.0f, 910.0f));
+
+    // MainMenu "hunt" button (id 500: x=189..452, y=190..222) at 720x1280 letterbox.
+    const CanvasPoint huntCenter = vpLetter.virtualToClient(320.0f, 206.0f);
+    const ScreenButtonRect* hitHunt = hitTestScreenButtons(
+        AuthenticScreen::MainMenu, huntCenter.x, huntCenter.y, vpLetter);
+    CHECK(hitHunt != nullptr && hitHunt->id == 500);
+    CHECK(hitTestScreenButtons(AuthenticScreen::MainMenu, huntCenter.x, 369.0f, vpLetter) == nullptr);
+    CHECK(hitTestScreenButtons(AuthenticScreen::MainMenu, huntCenter.x, 910.0f, vpLetter) == nullptr);
+
+    // 3. GameLoopStepper + AppShellGameLoopHooks Alt+Enter non-leakage and WA_INACTIVE/minimize cursor lifecycle.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks appShell(cfg);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(stepper.phase() == GameLoopPhase::Menu);
+
+    auto noop = [](const GameLoopFrameContext&) {};
+    const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
+    const std::intptr_t repeatBit = static_cast<std::intptr_t>(1) << 30;
+
+    // Alt+Enter toggles Windowed -> BorderlessFullscreen without leaking confirmPressed.
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    const WindowPumpResult altEnterRes = appShell.routeWindowMessage(
+        win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altBit);
+    CHECK(altEnterRes.handled);
+    CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(appShell.consumeFullscreenToggle());
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+    CHECK(!appShell.consumePauseToggle());
+
+    // Key-repeat Alt+Enter must be ignored (stay BorderlessFullscreen).
+    appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altBit | repeatBit);
+    CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(!appShell.consumeFullscreenToggle());
+
+    // Second Alt+Enter returns cleanly to Windowed 1280x720.
+    appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altBit);
+    CHECK(appShell.display().mode == DisplayMode::Windowed);
+    CHECK(appShell.display().width == 1280 && appShell.display().height == 720);
+    CHECK(appShell.consumeFullscreenToggle());
+
+    // WA_INACTIVE clears menu focus and restores OS cursor (handleSetCursor returns false).
+    appShell.routeWindowMessage(win32_window_msg::kActivate, 0u /* WA_INACTIVE */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().focused);
+    CHECK(!appShell.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!appShell.handleSetCursor());
+#endif
+
+    // Reactivate (non-minimized) then minimize -> focus lost again and OS cursor restored.
+    appShell.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().focused);
+
+    appShell.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isMinimized());
+    CHECK(!appShell.lastMenuInput().focused);
+#ifdef _WIN32
+    CHECK(!appShell.handleSetCursor());
+#endif
+
+    // Restore window size (1280x720) -> focus and uniform viewport return cleanly.
+    const std::intptr_t lp1280x720 = (static_cast<std::intptr_t>(720) << 16) | 1280;
+    appShell.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp1280x720);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.isMinimized());
+    CHECK(appShell.lastMenuInput().focused);
+    CHECK(approxEq(appShell.canvasViewport().offsetX, 160.0f, 1e-4));
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -38697,6 +38820,7 @@ int main(int argc, char** argv) {
             testAuthenticUiLayoutHitTestingAndCursorBmp();
             testMenuInputRoutingAuthenticCursorAndFlow();
             testGameLoopStepperMenuFlowAndCursorLifecycle();
+            testAuthenticUiViewportEdgesAndMenuEscapeAltEnterIsolation();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
