@@ -21193,6 +21193,8 @@ void testMenusSavesHookOwningMode() {
         const auto res = menu->completeHuntFromFieldRuntime(field, trophy);
         require(res.handled && menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
                 "host completion with trophy routes to PostHuntSummary");
+        require(hook.desiredPhase() == pp::GameLoopPhase::Summary,
+                "desiredPhase() immediately reflects host-driven hunt completion");
         const auto& active = menu->flow().activeProfile();
         require(active.has_value() && active->trophies.size() == 1u &&
                     active->trophies.front().species == "Tyrannosaurus",

@@ -381,7 +381,11 @@ public:
     const UiDrawList& lastDrawList() const noexcept { return lastDrawList_; }
 
     // Phase and diagnostics for W1 (e.g. stepper.setPhase(hook.desiredPhase())).
-    pp::GameLoopPhase desiredPhase() const noexcept { return desiredPhase_; }
+    // Computed live when attached so direct menu()->... calls (such as host-driven
+    // completeHuntFromFieldRuntime()) are reflected immediately before the next step.
+    pp::GameLoopPhase desiredPhase() const noexcept {
+        return integration_ ? computeDesiredPhase() : desiredPhase_;
+    }
     bool isInitialized() const noexcept { return initialized_; }
     std::uint32_t viewportWidth() const noexcept { return viewportWidth_; }
     std::uint32_t viewportHeight() const noexcept { return viewportHeight_; }
