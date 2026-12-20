@@ -2088,6 +2088,9 @@ struct LiveGameApp {
         std::array<std::uint8_t, 4> afterRgba{};
         int changedPixels3x3 = 0;
         std::array<std::uint8_t, 4> beforePatch[9]{};
+        bool hasBounds = false;
+        float boundsMinY = 0.0f;
+        float boundsMaxY = 0.0f;
     };
 
     bool readBackBufferPatch3x3(int cx, int cy, std::array<std::uint8_t, 4> outPatch[9]) const {
@@ -2187,6 +2190,27 @@ struct LiveGameApp {
                         maxB.y = std::max(maxB.y, ab.worldBounds.max.y);
                         maxB.z = std::max(maxB.z, ab.worldBounds.max.z);
                     }
+                } else if (!ab.pmb.batch.vertices.empty()) {
+                    // applyActorBatchTransform clears hasWorldBounds; compute live transformed
+                    // bounds directly so the probe still hits the actor body center.
+                    for (const auto& v : ab.pmb.batch.vertices) {
+                        const Point wp = transformPoint(v.position, ab.pmb.batch.world);
+                        if (!std::isfinite(wp.x) || !std::isfinite(wp.y) || !std::isfinite(wp.z)) {
+                            continue;
+                        }
+                        if (!hasCombinedBounds) {
+                            minB = wp;
+                            maxB = wp;
+                            hasCombinedBounds = true;
+                        } else {
+                            minB.x = std::min(minB.x, wp.x);
+                            minB.y = std::min(minB.y, wp.y);
+                            minB.z = std::min(minB.z, wp.z);
+                            maxB.x = std::max(maxB.x, wp.x);
+                            maxB.y = std::max(maxB.y, wp.y);
+                            maxB.z = std::max(maxB.z, wp.z);
+                        }
+                    }
                 }
                 anySub = true;
             }
@@ -2220,6 +2244,9 @@ struct LiveGameApp {
                 probe.actorIndex = ai;
                 probe.px = px;
                 probe.py = py;
+                probe.hasBounds = hasCombinedBounds;
+                probe.boundsMinY = hasCombinedBounds ? minB.y : 0.0f;
+                probe.boundsMaxY = hasCombinedBounds ? maxB.y : 0.0f;
             }
         }
         return probe;
@@ -2299,8 +2326,8 @@ struct LiveGameApp {
                     " fogE=" + std::to_string(b.fog.end) +
                     " v0rgba=(" + std::to_string(v0r) + "," + std::to_string(v0g) + "," +
                     std::to_string(v0b) + "," + std::to_string(v0a) + ")" +
-                    " yBounds=(" + std::to_string(ab.worldBounds.min.y) + ".." +
-                    std::to_string(ab.worldBounds.max.y) + ")" +
+                    " yBounds=(" + std::to_string(probe->hasBounds ? probe->boundsMinY : ab.worldBounds.min.y) + ".." +
+                    std::to_string(probe->hasBounds ? probe->boundsMaxY : ab.worldBounds.max.y) + ")" +
                     " pass=" + std::to_string(static_cast<int>(ab.pmb.pass));
             }
             outText.push_back('\n');
