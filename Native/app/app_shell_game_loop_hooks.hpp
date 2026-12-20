@@ -185,7 +185,6 @@ public:
         }
         if (res.displayChanged) {
             const bool keepHidden =
-                (display_.mode == DisplayMode::Windowed) &&
                 (lastSeenPhase_ == GameLoopPhase::Playing) &&
                 !paused_ && effectiveFocused_ && !minimized_;
             if (keepHidden) {

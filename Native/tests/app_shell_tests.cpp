@@ -41775,6 +41775,99 @@ static void testMidHuntAltEnterKeepsCursorHiddenWithoutFlashing() {
     stepper.shutdown();
 }
 
+static void testMidHuntFullscreenDisplayChangeKeepsCursorHidden() {
+    auto packPos = [](int x, int y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+    const std::intptr_t kAltDownLParam = static_cast<std::intptr_t>(1) << 29;
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = true;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks appShell(cfg);
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.fixedDtSeconds = 1.0 / 60.0;
+    loopCfg.maxFrameDtSeconds = 0.1;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    // Alt+Enter in Menu switches to BorderlessFullscreen without leaking Enter.
+    const auto altEnter = appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+    CHECK(altEnter.handled);
+    CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(appShell.consumeFullscreenToggle());
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+    CHECK(!appShell.isCursorHidden());
+
+    // Enter Playing: cursor hidden and clipped.
+    stepper.setPhase(pp::GameLoopPhase::Playing);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    // WM_DISPLAYCHANGE mid-hunt in BorderlessFullscreen must release stale clip
+    // and update display size WITHOUT flashing the OS/menu cursor mid-hunt.
+    const auto dispRes = appShell.routeWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, packPos(1920, 1080));
+    CHECK(dispRes.displayChanged);
+    CHECK(appShell.display().width == 1920);
+    CHECK(appShell.display().height == 1080);
+    CHECK(appShell.consumeFullscreenToggle());
+    CHECK(!appShell.isCursorClipped());
+    CHECK(appShell.isCursorHidden());
+#ifdef _WIN32
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    // Next active Playing frame re-engages ClipCursor.
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    // Escape opens Pause (unhides/unclips cursor); WM_DISPLAYCHANGE while paused
+    // keeps cursor visible.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.paused());
+    stepper.setPaused(appShell.paused());
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+
+    const auto pausedDisp = appShell.routeWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, packPos(1280, 720));
+    CHECK(pausedDisp.displayChanged);
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+
+    // Focus loss while paused restores OS cursor.
+    appShell.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+#ifdef _WIN32
+    CHECK(!appShell.handleSetCursor());
+#endif
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -42134,6 +42227,7 @@ int main(int argc, char** argv) {
             testMenuNavAllKeysBoundariesOptionsAnd24BitCursorLifecycle();
             testMenuPostResizeDirectClickAnd32BitTopDownCursor();
             testMidHuntAltEnterKeepsCursorHiddenWithoutFlashing();
+            testMidHuntFullscreenDisplayChangeKeepsCursorHidden();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
