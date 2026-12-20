@@ -213,10 +213,13 @@ bool LiveGameHost::bindWin32Window(HWND hwnd) noexcept {
 
 void LiveGameHost::unbindWin32Window() noexcept {
     authenticMenuCursor_ = nullptr;
-    if (cursorClipped_) {
-        ClipCursor(nullptr);
+    if (cursorClipped_ || cursorHidden_) {
+        if (cursorClipped_) {
+            ClipCursor(nullptr);
+        }
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         cursorClipped_ = false;
+        cursorHidden_ = false;
     }
     if (hwnd_ != nullptr) {
         host_.windowPump().detachRawMouse();
@@ -243,6 +246,7 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     opticsScopeActive_ = false;
     pendingCallBoxTrigger_ = false;
     cursorClipped_ = false;
+    cursorHidden_ = false;
     hasExternalControllerInput_ = false;
     externalControllerInput_ = RawFrameInput{};
     windState_ = config_.initialWind.sanitized();
@@ -500,19 +504,25 @@ bool LiveGameHost::toggleOpticsScope() noexcept {
     return opticsScopeActive_;
 }
 
-bool LiveGameHost::shouldCaptureCursor(bool focused) const noexcept {
-    if (!config_.enableCursorClip || !focused || host_.isMinimized()) {
+bool LiveGameHost::shouldHideCursor(bool focused) const noexcept {
+    if (!focused || host_.isMinimized()) {
         return false;
     }
     const AppState state = host_.driver().controller().shell().router().state();
     return state == AppState::LiveHunt && !host_.driver().controller().isSettingsOpen();
 }
 
+bool LiveGameHost::shouldCaptureCursor(bool focused) const noexcept {
+    return config_.enableCursorClip && shouldHideCursor(focused);
+}
+
 void LiveGameHost::updateCursorClipState(bool focused) noexcept {
-    const bool wantClip = shouldCaptureCursor(focused);
-    const bool wasClipped = cursorClipped_;
+    const bool wantHide = shouldHideCursor(focused);
+    const bool wantClip = config_.enableCursorClip && wantHide;
+    const bool wasHidden = cursorHidden_;
+    cursorHidden_ = wantHide;
     cursorClipped_ = wantClip;
-    if (wantClip && !wasClipped) {
+    if (wantHide && !wasHidden) {
         // Drop any stale menu/pause WM_MOUSEMOVE anchor so entering LiveHunt never jumps.
         host_.windowPump().resetCursorAnchor();
     }
@@ -530,13 +540,14 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             ClientToScreen(hwnd_, &br);
             RECT clip{tl.x, tl.y, br.x, br.y};
             ClipCursor(&clip);
-            if (!wasClipped) {
+            if (!wasHidden) {
                 SetCursor(nullptr);
             }
         } else {
             cursorClipped_ = false;
+            cursorHidden_ = false;
             ClipCursor(nullptr);
-            if (wasClipped && focused && !host_.isMinimized() &&
+            if (wasHidden && focused && !host_.isMinimized() &&
                 host_.windowPump().accumulator().isFocused()) {
                 SetCursor(authenticMenuCursor_ != nullptr
                               ? authenticMenuCursor_
@@ -545,8 +556,10 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         }
     } else {
         ClipCursor(nullptr);
-        if (wasClipped && focused && !host_.isMinimized() &&
-            host_.windowPump().accumulator().isFocused()) {
+        if (wantHide && !wasHidden) {
+            SetCursor(nullptr);
+        } else if (!wantHide && wasHidden && focused && !host_.isMinimized() &&
+                   host_.windowPump().accumulator().isFocused()) {
             SetCursor(authenticMenuCursor_ != nullptr
                           ? authenticMenuCursor_
                           : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));

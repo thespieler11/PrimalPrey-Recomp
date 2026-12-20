@@ -36794,6 +36794,91 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         jHooks.onShutdown();
     }
 
+    // 36. Regression: LiveGameHost hides OS cursor and resets stale menu WM_MOUSEMOVE
+    //     anchor when entering LiveHunt even when enableCursorClip == false, and
+    //     restores cursor on PauseMenu / WM_KILLFOCUS focus loss.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.displayModeOverride = DisplayMode::Windowed;
+        cfg.enableCursorClip = false;
+        cfg.persistSettingsOnShutdown = false;
+
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+        CHECK(!host.shouldHideCursor(true));
+        CHECK(!host.shouldCaptureCursor(true));
+        CHECK(!host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+
+        ContractCatalogEntry contract{};
+        contract.selection.contractId = "cursor_unclipped_01";
+        contract.selection.title = "Cursor Unclipped Regression";
+        contract.selection.zoneFile = "flat_field.zon";
+        host.host().driver().controller().setCatalog({contract});
+        CHECK(host.host().driver().controller().selectCatalogContractByIndex(0));
+
+        // Seed a stale menu cursor position before entering LiveHunt.
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        host.dispatchWindowMessage(win32_msg::kMouseMove, 0, packClientPos(1180, 680));
+        CHECK(host.host().windowPump().accumulator().hasCursorPos());
+
+        if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+            CHECK(host.host().driver().controller().shell().router().selectContract(
+                      contract.selection) == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+            CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        host.host().driver().loader().begin(host.host().driver().controller(), "Loading");
+        host.host().driver().loader().setStageProgress(
+            host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+        CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+        CHECK(host.shouldHideCursor(true));
+        CHECK(!host.shouldCaptureCursor(true));
+
+        // Step once into LiveHunt: cursor is hidden (not clipped) and stale anchor cleared.
+        const LiveGameHostFrameResult liveRes = host.stepFrame(1.0 / 60.0, 0.002);
+        CHECK(liveRes.stateAfter == AppState::LiveHunt);
+        CHECK(!liveRes.cursorClipped);
+        CHECK(host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+        CHECK(!host.host().windowPump().accumulator().hasCursorPos());
+
+        // First WM_MOUSEMOVE in LiveHunt produces zero look jump.
+        const float yawBefore = host.zoneWalk()->controller().state().yaw;
+        host.dispatchWindowMessage(win32_msg::kMouseMove, 0, packClientPos(640, 360));
+        (void)host.stepFrame(1.0 / 60.0, 0.002);
+        CHECK(host.zoneWalk()->controller().state().yaw == yawBefore);
+
+        // PauseMenu restores cursor (isCursorHidden() == false).
+        CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+        const LiveGameHostFrameResult pauseRes = host.stepFrame(1.0 / 60.0, 0.002);
+        CHECK(pauseRes.stateAfter == AppState::PauseMenu);
+        CHECK(!host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+
+        // Resume to LiveHunt, then Alt-Tab / WM_KILLFOCUS restores cursor.
+        CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+        (void)host.stepFrame(1.0 / 60.0, 0.002);
+        CHECK(host.isCursorHidden());
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        const LiveGameHostFrameResult blurRes = host.stepFrame(1.0 / 60.0, 0.002);
+        CHECK(!blurRes.cursorClipped);
+        CHECK(!host.isCursorHidden());
+        CHECK(!host.isCursorClipped());
+
+        (void)host.shutdown(false);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
