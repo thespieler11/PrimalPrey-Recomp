@@ -1003,8 +1003,10 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                     appendSolid(p.rect.x + p.rect.w - bt, p.rect.y + bt, bt, p.rect.h - 2.0f * bt);
                 }
             } else if (p.kind == UiPrimitiveKind::FilledRect) {
-                // Only draw explicit matte backdrops (letterbox / pause dim) — never invented dark boxes.
-                if (p.itemId == "letterbox_bg" || p.itemId == "pause_dim") {
+                // Only draw explicit matte backdrops (letterbox / pause dim) and the active
+                // Loadout tab underline — never invented dark boxes.
+                if (p.itemId == "letterbox_bg" || p.itemId == "pause_dim" ||
+                    p.itemId == "loadout_tab_underline") {
                     appendSpanQuad(atlasSrv_, samplerState_,
                                    p.rect.x, p.rect.y, p.rect.w, p.rect.h,
                                    kSolidU, kSolidV, kSolidU, kSolidV,
