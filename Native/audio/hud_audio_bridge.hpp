@@ -126,6 +126,7 @@ struct HudAudioTriggers {
     bool tsuOn = false;
     bool tsuOff = false;
     bool suppressHealthDropCues = false;
+    bool suppressCallboxClickCue = false;
 };
 
 struct HudAudioEvent {

@@ -13168,6 +13168,46 @@ static void testCombatBannersAndOpticsToggle() {
     (void)bridge.updateFromFieldTick(tick, {raptor}, in);
     check(bridge.session().hud().optics().mode() == OpticsMode::None,
           "Turning binoculars off clears OpticsMode::None");
+
+    // 10. Transient combat banners suppress spurious UiClick callbox cue.
+    {
+        HudAudioDispatcher disp;
+        HudSnapshot sBase{};
+        sBase.vitals.health = 100.0f;
+        sBase.vitals.maxHealth = 100.0f;
+        sBase.weapon.name = "Rifle";
+        (void)disp.diff(sBase);
+
+        HudSnapshot sBanner = sBase;
+        sBanner.callboxActive = true;
+        sBanner.callboxText = "WOUND: UTAHRAPTOR";
+        HudAudioTriggers sup{};
+        sup.suppressCallboxClickCue = true;
+        const auto suppressedEvents = disp.diff(sBanner, sup);
+        bool sawSuppressedClick = false;
+        for (const auto& ev : suppressedEvents) {
+            if (ev.category == AudioCueCategory::UiClick) {
+                sawSuppressedClick = true;
+            }
+        }
+        check(!sawSuppressedClick,
+              "Combat banner with suppressCallboxClickCue does not emit spurious UiClick");
+
+        disp.reset();
+        (void)disp.diff(sBase);
+        HudSnapshot sRadio = sBase;
+        sRadio.callboxActive = true;
+        sRadio.callboxText = "RADIO CALL";
+        const auto normalEvents = disp.diff(sRadio);
+        bool sawNormalClick = false;
+        for (const auto& ev : normalEvents) {
+            if (ev.category == AudioCueCategory::UiClick) {
+                sawNormalClick = true;
+            }
+        }
+        check(sawNormalClick,
+              "Explicit caller callbox activation still emits UiClick");
+    }
 }
 
 int main(int argc, char** argv) {

@@ -724,6 +724,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     if (!inputs.callboxActive && combatBannerRemainingSec_ > 0.0 && !combatBannerText_.empty()) {
         out.snapshot.callboxActive = true;
         out.snapshot.callboxText = combatBannerText_;
+        triggers.suppressCallboxClickCue = true;
     }
 
     // Sync live input optics toggles (RMB scope / binoculars / night vision) into

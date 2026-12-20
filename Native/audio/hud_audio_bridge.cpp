@@ -277,7 +277,8 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                     });
                 }
             }
-            if (current.callboxActive && !previous_.callboxActive) {
+            if (!triggers.suppressCallboxClickCue &&
+                current.callboxActive && !previous_.callboxActive) {
                 events.push_back(HudAudioEvent{
                     AudioCueCategory::UiClick,
                     audioCueCategoryName(AudioCueCategory::UiClick),
