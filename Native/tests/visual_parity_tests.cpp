@@ -4205,6 +4205,388 @@ object WeatherElementRain:WeatherElement
                                 check(fN >= 4.0 && fY < hbY && std::fabs(fY - rbY) < 12.0,
                                       "recoiling +Z muzzle flash aligns at lifted barrel tip in pixels");
                             }
+
+                            // 13) Shotgun-shaped +Z multi-material viewmodel orientation, ADS
+                            //     centering, and Standard-blend night/lightning TOD lighting pixels
+                            //     with viewmodelApplyFog = false.
+                            {
+                                pp::DrawBatch sgStock =
+                                    makeAxisBox(2, -0.60f, -0.05f, 0.14f, {220u, 80u, 80u});
+                                pp::DrawBatch sgBarrel =
+                                    makeAxisBox(2, -0.05f, 0.72f, 0.055f, {200u, 200u, 210u});
+                                const ViewmodelBarrelOrientation sgOri =
+                                    inferViewmodelBarrelOrientation({&sgStock, &sgBarrel}, 0.62f);
+                                check(sgOri.valid && sgOri.axis == 2 && sgOri.sign == 1,
+                                      "shotgun viewmodel orientation infers +Z barrel axis and sign");
+
+                                ViewmodelCameraSpaceParams vpSg{};
+                                vpSg.boundsCenter = sgOri.center;
+                                vpSg.scale = sgOri.normScale;
+                                vpSg.barrelAxis = sgOri.axis;
+                                vpSg.barrelSign = sgOri.sign;
+                                vpSg.barrelHalfLength = sgOri.barrelHalfLength;
+                                vpSg.hipOffset = {0.22f, -0.16f, 0.56f};
+                                vpSg.adsOffset = {0.0f, -0.16f, 0.68f};
+                                vpSg.aspectRatio = 1.0f;
+
+                                // Capture sky-only baseline so TOD pixel averages include only
+                                // actual shotgun geometry pixels, never sky gradient background.
+                                std::vector<std::array<UINT, 3>> skyBg(
+                                    static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH));
+                                {
+                                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                    context->ClearDepthStencilView(
+                                        dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                    LiveVisualsFramePassInput bgIn{};
+                                    bgIn.frame = &vfZ;
+                                    bgIn.materials = &windPipe.session().rig.materials;
+                                    bgIn.viewProjection = pp::identityMatrix();
+                                    bgIn.submitCloudPlane = false;
+                                    const LiveVisualsFramePassResult bgRes =
+                                        submitLiveVisualsFrame(submitter, target, bgIn);
+                                    check(bgRes.succeeded(),
+                                          "submitLiveVisualsFrame sky-only baseline for shotgun test");
+                                    context->CopyResource(stagingTex.get(), colorTex.get());
+                                    D3D11_MAPPED_SUBRESOURCE bgMap{};
+                                    check(SUCCEEDED(context->Map(
+                                              stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &bgMap)),
+                                          "map shotgun sky baseline readback succeeded");
+                                    const auto* bgBase =
+                                        static_cast<const std::uint8_t*>(bgMap.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = bgBase + y * bgMap.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            skyBg[static_cast<std::size_t>(y) * kW + x] = {
+                                                row[x * 4u + 0u],
+                                                row[x * 4u + 1u],
+                                                row[x * 4u + 2u],
+                                            };
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                }
+
+                                double sgHSX = 0.0, sgHSY = 0.0, sgHSN = 0.0;
+                                double sgHBX = 0.0, sgHBY = 0.0, sgHBN = 0.0;
+                                auto renderShotgun = [&](bool aiming,
+                                                         float daylight,
+                                                         float lightning,
+                                                         double& outMeanR,
+                                                         double& outMeanG,
+                                                         double& outMeanB,
+                                                         double& outCount,
+                                                         double& outBX,
+                                                         double& outBY,
+                                                         double& outBN) {
+                                    ViewmodelCameraSpaceParams vp = vpSg;
+                                    vp.aiming = aiming;
+                                    const pp::Matrix mvp =
+                                        buildViewmodelCameraSpaceMvp(vp, idleTx);
+                                    pp::DrawBatch st = sgStock;
+                                    pp::DrawBatch br = sgBarrel;
+                                    st.viewProjection = mvp;
+                                    br.viewProjection = mvp;
+                                    st.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    br.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    for (auto& v : st.vertices) {
+                                        v.color = {220u, 80u, 80u};
+                                    }
+                                    for (auto& v : br.vertices) {
+                                        v.color = {200u, 200u, 210u};
+                                    }
+
+                                    LiveVisualsFrameOutput vf = vfZ;
+                                    vf.celestial.daylightFactor = daylight;
+                                    vf.submission.uniforms.weather.lightningFlash = lightning;
+
+                                    const std::vector<LiveViewmodelBatchEntry> vmList{
+                                        LiveViewmodelBatchEntry{
+                                            &st, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                        LiveViewmodelBatchEntry{
+                                            &br, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                    };
+
+                                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                    context->ClearDepthStencilView(
+                                        dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+
+                                    LiveVisualsFramePassInput passIn{};
+                                    passIn.frame = &vf;
+                                    passIn.materials = &windPipe.session().rig.materials;
+                                    passIn.viewProjection = pp::identityMatrix();
+                                    passIn.viewmodelBatches = &vmList;
+                                    passIn.submitCloudPlane = false;
+
+                                    const LiveVisualsFramePassResult res =
+                                        submitLiveVisualsFrame(submitter, target, passIn);
+                                    check(res.succeeded() && res.viewmodelBatchCount == 2u,
+                                          "submitLiveVisualsFrame submitted multi-material shotgun");
+
+                                    context->CopyResource(stagingTex.get(), colorTex.get());
+                                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                                    check(SUCCEEDED(context->Map(
+                                              stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                                          "map shotgun readback succeeded");
+                                    double sumR = 0.0, sumG = 0.0, sumB = 0.0, cnt = 0.0;
+                                    double bSumR = 0.0, bSumB = 0.0;
+                                    double bx = 0.0, by = 0.0, bn = 0.0;
+                                    double sx = 0.0, sy = 0.0, sn = 0.0;
+                                    const auto* base =
+                                        static_cast<const std::uint8_t*>(mapped.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = base + y * mapped.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            const UINT r = row[x * 4u + 0u];
+                                            const UINT g = row[x * 4u + 1u];
+                                            const UINT b = row[x * 4u + 2u];
+                                            const auto& bg =
+                                                skyBg[static_cast<std::size_t>(y) * kW + x];
+                                            if (r != bg[0] || g != bg[1] || b != bg[2]) {
+                                                sumR += static_cast<double>(r);
+                                                sumG += static_cast<double>(g);
+                                                sumB += static_cast<double>(b);
+                                                cnt += 1.0;
+                                                if (r > g + 15u) {
+                                                    sx += static_cast<double>(x);
+                                                    sy += static_cast<double>(y);
+                                                    sn += 1.0;
+                                                } else if (b + 4u >= r) {
+                                                    bSumR += static_cast<double>(r);
+                                                    bSumB += static_cast<double>(b);
+                                                    bx += static_cast<double>(x);
+                                                    by += static_cast<double>(y);
+                                                    bn += 1.0;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                    outMeanR = (bn > 0.0) ? (bSumR / bn) : (sumR / std::max(1.0, cnt));
+                                    outMeanG = sumG / std::max(1.0, cnt);
+                                    outMeanB = (bn > 0.0) ? (bSumB / bn) : (sumB / std::max(1.0, cnt));
+                                    outCount = cnt;
+                                    outBX = bx / std::max(1.0, bn);
+                                    outBY = by / std::max(1.0, bn);
+                                    outBN = bn;
+                                    if (!aiming && daylight == 1.0f && lightning == 0.0f) {
+                                        sgHSX = sx / std::max(1.0, sn);
+                                        sgHSY = sy / std::max(1.0, sn);
+                                        sgHSN = sn;
+                                        sgHBX = outBX;
+                                        sgHBY = outBY;
+                                        sgHBN = outBN;
+                                    }
+                                };
+
+                                double dR = 0.0, dG = 0.0, dB = 0.0, dN = 0.0;
+                                double dbX = 0.0, dbY = 0.0, dbN = 0.0;
+                                renderShotgun(false, 1.0f, 0.0f, dR, dG, dB, dN, dbX, dbY, dbN);
+                                check(sgHSN >= 6.0 && sgHBN >= 4.0 && sgHBY < sgHSY,
+                                      "shotgun hip-fire barrel points upward/forward in pixels");
+
+                                double aR = 0.0, aG = 0.0, aB = 0.0, aN = 0.0;
+                                double abX = 0.0, abY = 0.0, abN = 0.0;
+                                renderShotgun(true, 1.0f, 0.0f, aR, aG, aB, aN, abX, abY, abN);
+                                check(abN >= 4.0 &&
+                                          std::abs(abX - cx) < std::abs(sgHBX - cx),
+                                      "shotgun ADS centers barrel toward crosshair in pixels");
+
+                                double nR = 0.0, nG = 0.0, nB = 0.0, nN = 0.0;
+                                double nbX = 0.0, nbY = 0.0, nbN = 0.0;
+                                renderShotgun(false, 0.0f, 0.0f, nR, nG, nB, nN, nbX, nbY, nbN);
+                                check(nbN >= 4.0 && nR < dR * 0.65 && nR > 25.0,
+                                      "shotgun viewmodel darkens at night to readable ambient floor");
+
+                                double lR = 0.0, lG = 0.0, lB = 0.0, lN = 0.0;
+                                double lbX = 0.0, lbY = 0.0, lbN = 0.0;
+                                renderShotgun(false, 0.0f, 1.0f, lR, lG, lB, lN, lbX, lbY, lbN);
+                                check(lbN >= 4.0 && lB > nB && lB > lR,
+                                      "shotgun viewmodel flashes cool blue-white on night lightning");
+
+                                // Reload dip lowers the shotgun barrel visibly below hip-fire.
+                                {
+                                    LiveViewmodelState reloadVmState{};
+                                    reloadVmState.reloading = true;
+                                    reloadVmState.reloadProgress01 = 0.25f;
+                                    const LiveViewmodelTransform reloadTx =
+                                        computeViewmodelTransform(reloadVmState);
+                                    const pp::Matrix mvpRel =
+                                        buildViewmodelCameraSpaceMvp(vpSg, reloadTx);
+                                    pp::DrawBatch st = sgStock;
+                                    pp::DrawBatch br = sgBarrel;
+                                    st.viewProjection = mvpRel;
+                                    br.viewProjection = mvpRel;
+                                    st.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    br.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    for (auto& v : st.vertices) {
+                                        v.color = {220u, 80u, 80u};
+                                    }
+                                    for (auto& v : br.vertices) {
+                                        v.color = {200u, 200u, 210u};
+                                    }
+                                    const std::vector<LiveViewmodelBatchEntry> vmList{
+                                        LiveViewmodelBatchEntry{
+                                            &st, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                        LiveViewmodelBatchEntry{
+                                            &br, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                    };
+                                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                    context->ClearDepthStencilView(
+                                        dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                    LiveVisualsFramePassInput passIn{};
+                                    passIn.frame = &vfZ;
+                                    passIn.materials = &windPipe.session().rig.materials;
+                                    passIn.viewProjection = pp::identityMatrix();
+                                    passIn.viewmodelBatches = &vmList;
+                                    passIn.submitCloudPlane = false;
+                                    check(submitLiveVisualsFrame(submitter, target, passIn)
+                                              .succeeded(),
+                                          "submitLiveVisualsFrame submitted reloading shotgun");
+                                    context->CopyResource(stagingTex.get(), colorTex.get());
+                                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                                    check(SUCCEEDED(context->Map(
+                                              stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                                          "map reloading shotgun readback succeeded");
+                                    double rlBY = 0.0, rlBN = 0.0;
+                                    const auto* base =
+                                        static_cast<const std::uint8_t*>(mapped.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = base + y * mapped.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            const UINT r = row[x * 4u + 0u];
+                                            const UINT g = row[x * 4u + 1u];
+                                            const UINT b = row[x * 4u + 2u];
+                                            const auto& bg =
+                                                skyBg[static_cast<std::size_t>(y) * kW + x];
+                                            if ((r != bg[0] || g != bg[1] || b != bg[2]) &&
+                                                !(r > g + 15u) && b + 4u >= r) {
+                                                rlBY += static_cast<double>(y);
+                                                rlBN += 1.0;
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                    rlBY /= std::max(1.0, rlBN);
+                                    check(rlBN >= 4.0 && rlBY > sgHBY,
+                                          "shotgun reload dip lowers barrel below hip-fire in pixels");
+                                }
+
+                                // Recoiling shotgun lifts barrel tip and keeps muzzle flash aligned.
+                                {
+                                    LiveViewmodelState recoilVmState{};
+                                    recoilVmState.recoilPitchRad = 0.22f;
+                                    recoilVmState.recoilOffsetZ = -0.10f;
+                                    const LiveViewmodelTransform recoilTx =
+                                        computeViewmodelTransform(recoilVmState);
+                                    const pp::Matrix mvpRec =
+                                        buildViewmodelCameraSpaceMvp(vpSg, recoilTx);
+                                    const std::array<float, 3> tip =
+                                        computeViewmodelMuzzleTipCameraSpace(vpSg, recoilTx);
+
+                                    pp::DrawBatch st = sgStock;
+                                    pp::DrawBatch br = sgBarrel;
+                                    st.viewProjection = mvpRec;
+                                    br.viewProjection = mvpRec;
+                                    st.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    br.state.vertexColor = VertexColorMode::ModulateRgb;
+                                    for (auto& v : st.vertices) {
+                                        v.color = {220u, 80u, 80u};
+                                    }
+                                    for (auto& v : br.vertices) {
+                                        v.color = {200u, 200u, 210u};
+                                    }
+                                    const std::vector<LiveViewmodelBatchEntry> vmList{
+                                        LiveViewmodelBatchEntry{
+                                            &st, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                        LiveViewmodelBatchEntry{
+                                            &br, whiteSrv.get(), false,
+                                            d3d11::BlendMode::Standard, false},
+                                    };
+
+                                    pp::CameraPose vmPose{};
+                                    vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                                    vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                                    vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                                    pp::PerspectiveParams vmPersp{};
+                                    vmPersp.verticalFovRadians = vpSg.verticalFovRadians;
+                                    vmPersp.aspectRatio = vpSg.aspectRatio;
+                                    vmPersp.nearPlane = vpSg.nearPlane;
+                                    vmPersp.farPlane = vpSg.farPlane;
+                                    const pp::CameraMatrices vmCam =
+                                        pp::buildCameraMatrices(vmPose, vmPersp);
+
+                                    TransientVisualFx flash{};
+                                    flash.kind = TransientFxKind::MuzzleFlash;
+                                    flash.assetStem = "0256-flash_shotgun";
+                                    flash.position = tip;
+                                    flash.scale = 0.22f;
+                                    flash.remainingLifeSec = 0.08f;
+                                    flash.initialLifeSec = 0.08f;
+                                    const std::vector<TransientVisualFx> fxList{flash};
+
+                                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                    context->ClearDepthStencilView(
+                                        dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                    LiveVisualsFramePassInput passIn{};
+                                    passIn.frame = &vfZ;
+                                    passIn.materials = &windPipe.session().rig.materials;
+                                    passIn.viewProjection = vmCam.viewProjection;
+                                    passIn.cameraPos = {0.0f, 0.0f, 0.0f};
+                                    passIn.cameraRight = {1.0f, 0.0f, 0.0f};
+                                    passIn.cameraUp = {0.0f, 1.0f, 0.0f};
+                                    passIn.transientFx = &fxList;
+                                    passIn.fxSrv = whiteSrv.get();
+                                    passIn.viewmodelBatches = &vmList;
+                                    passIn.submitCloudPlane = false;
+                                    check(submitLiveVisualsFrame(submitter, target, passIn)
+                                              .succeeded(),
+                                          "submitLiveVisualsFrame submitted recoiling shotgun with flash");
+
+                                    context->CopyResource(stagingTex.get(), colorTex.get());
+                                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                                    check(SUCCEEDED(context->Map(
+                                              stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                                          "map recoiling shotgun readback succeeded");
+                                    double rbY = 0.0, rbN = 0.0;
+                                    double fY = 0.0, fN = 0.0;
+                                    const auto* base =
+                                        static_cast<const std::uint8_t*>(mapped.pData);
+                                    for (UINT y = 0u; y < kH; ++y) {
+                                        const auto* row = base + y * mapped.RowPitch;
+                                        for (UINT x = 0u; x < kW; ++x) {
+                                            const UINT r = row[x * 4u + 0u];
+                                            const UINT g = row[x * 4u + 1u];
+                                            const UINT b = row[x * 4u + 2u];
+                                            const auto& bg =
+                                                skyBg[static_cast<std::size_t>(y) * kW + x];
+                                            if (r != bg[0] || g != bg[1] || b != bg[2]) {
+                                                if (r > 235u && g > 205u && b > 140u) {
+                                                    fY += static_cast<double>(y);
+                                                    fN += 1.0;
+                                                } else if (!(r > g + 15u) && b + 4u >= r) {
+                                                    rbY += static_cast<double>(y);
+                                                    rbN += 1.0;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stagingTex.get(), 0u);
+                                    rbY /= std::max(1.0, rbN);
+                                    fY /= std::max(1.0, fN);
+                                    check(rbN >= 4.0 && rbY < sgHBY && fN >= 4.0 &&
+                                              fY < sgHBY && std::fabs(fY - rbY) < 14.0,
+                                          "recoiling shotgun muzzle flash aligns at lifted barrel tip in pixels");
+                                }
+                            }
                         }
                     }
                 }
@@ -18056,6 +18438,112 @@ static void testUprezTextureResolverSynthetic() {
                   decalStx->tier == UprezTextureTier::EmbeddedStxFallback &&
                   decalStx->category == TextureVisualCategory::ImpactDecal,
               "uprez .stx fallback prefers matching-category nested 0030-Blood over flat 0047-Blood");
+
+        // Category-aware helpers + LiveVisualsPipeline integration:
+        // live dino skins, weapons, and viewmodels resolve directly through
+        // UprezTextureIndex to full-res Topaz/Home images with exact dimensions.
+        const fs::path pipeHome = tempRoot / "pipe_home";
+        const fs::path pipeTopaz = tempRoot / "pipe_topaz";
+        touch(pipeHome / "Models/Animals/trex_m_body.stx");
+        touch(pipeHome / "Models/Weapons/0273-rifle.stx");
+        touch(pipeHome / "Models/Weapons/0276-shotgun.stx");
+        touch(pipeHome / "2D Art/Ground Textures/0007-Dirt.stx");
+
+        writeFakePng(pipeTopaz / "Models/Animals/trex_m_body.png", 2048u, 2048u);
+        writeFakePng(pipeTopaz / "Models/Weapons/rifle.png", 1024u, 1024u);
+        writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
+        writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
+
+        UprezTextureIndex pipeIdx;
+        pipeIdx.buildFromDirectories(pipeHome, pipeTopaz);
+
+        const UprezTextureEntry* pipeWorldPick = pipeIdx.resolveWorldTexture("0007-Dirt.stx");
+        check(pipeWorldPick != nullptr && pipeWorldPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeWorldPick->category == TextureVisualCategory::Terrain &&
+                  pipeWorldPick->dimensions.valid && pipeWorldPick->dimensions.width == 2048u &&
+                  pipeWorldPick->dimensions.height == 2048u,
+              "resolveWorldTexture picks 2048x2048 Topaz Terrain Dirt over 4096x4096 Particle Dirt");
+
+        const UprezTextureEntry* pipeDinoPick = pipeIdx.resolveDinoSkin("trex_m_body");
+        check(pipeDinoPick != nullptr && pipeDinoPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeDinoPick->category == TextureVisualCategory::DinoSkin &&
+                  pipeDinoPick->dimensions.valid && pipeDinoPick->dimensions.width == 2048u &&
+                  pipeDinoPick->dimensions.height == 2048u,
+              "resolveDinoSkin picks 2048x2048 Topaz T-Rex skin");
+
+        const UprezTextureEntry* vmRiflePick = pipeIdx.resolveWeaponOrViewmodel("v_rifle");
+        check(vmRiflePick != nullptr && vmRiflePick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vmRiflePick->category == TextureVisualCategory::Weapon &&
+                  vmRiflePick->dimensions.valid && vmRiflePick->dimensions.width == 1024u &&
+                  vmRiflePick->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel picks 1024x1024 Topaz rifle.png for v_rifle");
+
+        LiveVisualsPipeline pipeline;
+        pipeline.attachUprezIndex(&pipeIdx);
+        pp::FieldActorSyncState trex{};
+        trex.actorId = 7u;
+        trex.speciesName = "T_Rex";
+        std::vector<pp::FieldActorSyncState> actors{trex};
+        LiveVisualsFrameInput fin{};
+        fin.weaponKey = "Rifle";
+        const LiveVisualsFrameOutput outRifle = pipeline.stepFrame(fin, nullptr, &actors);
+        check(outRifle.viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  outRifle.viewmodel.uprezTextureDimensions.valid &&
+                  outRifle.viewmodel.uprezTextureDimensions.width == 1024u &&
+                  outRifle.viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsPipeline resolves rifle viewmodel to 1024x1024 Topaz PNG");
+        const auto dinoIt = pipeline.dinoAnims().find(7u);
+        check(dinoIt != pipeline.dinoAnims().end() &&
+                  dinoIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoIt->second.uprezSkinDimensions.valid &&
+                  dinoIt->second.uprezSkinDimensions.width == 2048u &&
+                  dinoIt->second.uprezSkinDimensions.height == 2048u,
+              "LiveVisualsPipeline resolves live T-Rex skin to 2048x2048 Topaz PNG");
+
+        fin.weaponKey = "Shotgun";
+        const LiveVisualsFrameOutput outShotgun = pipeline.stepFrame(fin, nullptr, &actors);
+        check(outShotgun.viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  outShotgun.viewmodel.uprezTextureDimensions.valid &&
+                  outShotgun.viewmodel.uprezTextureDimensions.width == 1024u &&
+                  outShotgun.viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsPipeline resolves shotgun viewmodel to 1024x1024 Home BMP");
+
+        pipeline.attachUprezIndex(nullptr);
+        check(pipeline.viewmodel().uprezTextureTier == UprezTextureTier::None &&
+                  pipeline.dinoAnims().at(7u).uprezSkinTier == UprezTextureTier::None,
+              "LiveVisualsPipeline::attachUprezIndex(nullptr) clears cached uprez metadata");
+        pipeline.attachUprezIndex(&pipeIdx);
+        check(pipeline.viewmodel().uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  pipeline.viewmodel().uprezTextureDimensions.width == 1024u &&
+                  pipeline.dinoAnims().at(7u).uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  pipeline.dinoAnims().at(7u).uprezSkinDimensions.width == 2048u,
+              "LiveVisualsPipeline::attachUprezIndex re-resolves existing dino and viewmodel");
+
+        LiveVisualsHook hook{};
+        hook.attachUprezIndex(&pipeIdx);
+        check(hook.uprezIndex() == &pipeIdx && hook.pipeline().uprezIndex() == &pipeIdx,
+              "LiveVisualsHook::attachUprezIndex forwards to pipeline");
+        hook.setWeaponKey("Rifle");
+        pp::GameLoopFrameContext hookCtx{};
+        hookCtx.simDtSeconds = 1.0 / 60.0;
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep resolves rifle viewmodel to 1024x1024 Topaz PNG");
+        hook.setWeaponKey("Shotgun");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep refreshes uprez on weapon switch to Shotgun");
+        hook.attachUprezIndex(nullptr);
+        check(hook.uprezIndex() == nullptr &&
+                  hook.pipeline().viewmodel().uprezTextureTier == UprezTextureTier::None,
+              "LiveVisualsHook::attachUprezIndex(nullptr) clears cached uprez metadata");
     }
 
     fs::remove_all(tempRoot, ec);

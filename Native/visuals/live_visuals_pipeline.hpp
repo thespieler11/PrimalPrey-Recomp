@@ -19,6 +19,7 @@
 #include "model_routing.hpp"
 #include "surface_flora.hpp"
 #include "texture_routing.hpp"
+#include "uprez_resolver.hpp"
 #include "water_anim.hpp"
 #include "weather_sky.hpp"
 #include "zone_visuals.hpp"
@@ -94,6 +95,9 @@ struct LiveViewmodelState {
     std::array<float, 2> swayOffsetXZ{0.0f, 0.0f};
     bool nightVisionActive = false;
     std::optional<OpticsOverlayDrawDesc> opticsOverlay{};
+    std::string uprezTexturePath;
+    UprezTextureTier uprezTextureTier = UprezTextureTier::None;
+    UprezImageDimensions uprezTextureDimensions{};
 };
 
 // Per-dinosaur animation & routing state tracked across gameplay frames.
@@ -104,6 +108,9 @@ struct LiveDinoAnimInstance {
     std::string skinStem;
     ModelVisualRoute modelRoute{};
     TextureVisualRoute skinRoute{};
+    std::string uprezSkinPath;
+    UprezTextureTier uprezSkinTier = UprezTextureTier::None;
+    UprezImageDimensions uprezSkinDimensions{};
     DinoAnimClipTable clipTable{};
     bool hasCustomClipTable = false;
     DinoAnimMachine machine{};
@@ -261,6 +268,8 @@ public:
     explicit LiveVisualsPipeline(ZoneVisualSession* externalSession);
 
     void attachSession(ZoneVisualSession* externalSession) noexcept;
+    void attachUprezIndex(const UprezTextureIndex* uprezIndex) noexcept;
+    [[nodiscard]] const UprezTextureIndex* uprezIndex() const noexcept { return uprezIndex_; }
     void configure(const LiveVisualsConfig& config);
     const LiveVisualsConfig& config() const noexcept { return config_; }
 
@@ -326,6 +335,7 @@ private:
     LiveVisualsConfig config_{};
     ZoneVisualSession ownedSession_{};
     ZoneVisualSession* activeSession_ = nullptr;
+    const UprezTextureIndex* uprezIndex_ = nullptr;
     std::unordered_map<ActorId, LiveDinoAnimInstance> dinoAnims_{};
     LiveViewmodelState viewmodel_{};
     LiveVisualsFrameOutput lastOutput_{};

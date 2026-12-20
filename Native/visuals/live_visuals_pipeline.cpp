@@ -117,6 +117,41 @@ inline std::string resolveDinoModelStem(std::string_view speciesName) {
     return low.empty() ? std::string("t_rex") : low;
 }
 
+inline void applyUprezToViewmodel(LiveViewmodelState& vm,
+                                   const UprezTextureIndex* index) noexcept {
+    vm.uprezTexturePath.clear();
+    vm.uprezTextureTier = UprezTextureTier::None;
+    vm.uprezTextureDimensions = UprezImageDimensions{};
+    if (index == nullptr) {
+        return;
+    }
+    const UprezTextureEntry* entry =
+        index->resolveWeaponOrViewmodel(vm.modelStem);
+    if (entry == nullptr && !vm.weaponKey.empty()) {
+        entry = index->resolveWeaponOrViewmodel(vm.weaponKey);
+    }
+    if (entry != nullptr) {
+        vm.uprezTexturePath = entry->path.generic_string();
+        vm.uprezTextureTier = entry->tier;
+        vm.uprezTextureDimensions = entry->dimensions;
+    }
+}
+
+inline void applyUprezToDino(LiveDinoAnimInstance& inst,
+                             const UprezTextureIndex* index) noexcept {
+    inst.uprezSkinPath.clear();
+    inst.uprezSkinTier = UprezTextureTier::None;
+    inst.uprezSkinDimensions = UprezImageDimensions{};
+    if (index == nullptr || inst.skinStem.empty()) {
+        return;
+    }
+    if (const UprezTextureEntry* entry = index->resolveDinoSkin(inst.skinStem)) {
+        inst.uprezSkinPath = entry->path.generic_string();
+        inst.uprezSkinTier = entry->tier;
+        inst.uprezSkinDimensions = entry->dimensions;
+    }
+}
+
 } // namespace
 
 LiveVisualsPipeline::LiveVisualsPipeline()
@@ -138,6 +173,14 @@ void LiveVisualsPipeline::attachSession(ZoneVisualSession* externalSession) noex
     activeSession_ = externalSession ? externalSession : &ownedSession_;
 }
 
+void LiveVisualsPipeline::attachUprezIndex(const UprezTextureIndex* uprezIndex) noexcept {
+    uprezIndex_ = uprezIndex;
+    applyUprezToViewmodel(viewmodel_, uprezIndex_);
+    for (auto& kv : dinoAnims_) {
+        applyUprezToDino(kv.second, uprezIndex_);
+    }
+}
+
 void LiveVisualsPipeline::configure(const LiveVisualsConfig& config) {
     config_ = config;
     ZoneVisualSession& sess = session();
@@ -146,6 +189,7 @@ void LiveVisualsPipeline::configure(const LiveVisualsConfig& config) {
         viewmodel_.weaponKey = config_.defaultWeaponKey;
         viewmodel_.modelStem = resolveViewmodelStem(config_.defaultWeaponKey);
         viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        applyUprezToViewmodel(viewmodel_, uprezIndex_);
     }
 }
 
@@ -249,6 +293,7 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                 sess, actor.speciesName, DinoSkinVariant::Male, DinoSkinPart::Primary);
             if (!inst.skinStem.empty()) {
                 inst.skinRoute = resolveTextureVisualRoute(inst.skinStem);
+                applyUprezToDino(inst, uprezIndex_);
             }
             if (sess.dinoProfiles && !sess.dinoProfiles->empty()) {
                 if (const DinoAnimProfile* prof =
@@ -461,6 +506,7 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
         viewmodel_.weaponKey = std::string(reqKey);
         viewmodel_.modelStem = resolveViewmodelStem(reqKey);
         viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        applyUprezToViewmodel(viewmodel_, uprezIndex_);
         (void)raiseSessionWeapon(sess);
     }
 
@@ -590,6 +636,7 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
         viewmodel_.weaponKey = std::string(reqWeaponKey);
         viewmodel_.modelStem = resolveViewmodelStem(reqWeaponKey);
         viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        applyUprezToViewmodel(viewmodel_, uprezIndex_);
         (void)raiseSessionWeapon(sess);
     }
 
@@ -675,6 +722,7 @@ void LiveVisualsPipeline::reset() {
     viewmodel_.weaponKey = config_.defaultWeaponKey;
     viewmodel_.modelStem = resolveViewmodelStem(config_.defaultWeaponKey);
     viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+    applyUprezToViewmodel(viewmodel_, uprezIndex_);
     lastOutput_ = LiveVisualsFrameOutput{};
 }
 
