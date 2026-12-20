@@ -36879,6 +36879,119 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         (void)host.shutdown(false);
     }
 
+    // 37. Regression: Win32WindowAdapter cursor policy (ShowAuthenticMenu / HideCursor /
+    //     UseOsDefault) and 1280x720 pillarbox hit-testing routed through routeMessage()
+    //     with enableCursorClip == false.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.displayModeOverride = DisplayMode::Windowed;
+        cfg.enableCursorClip = false;
+        cfg.persistSettingsOnShutdown = false;
+
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+
+        Win32WindowAdapter adapter;
+        DisplayConfig initDisp{};
+        initDisp.mode = DisplayMode::Windowed;
+        initDisp.width = 1280;
+        initDisp.height = 720;
+        initDisp.refreshHz = 60;
+        initDisp.vsync = true;
+        adapter.attachHost(host);
+        CHECK(adapter.applyDisplayMode(initDisp));
+
+        // Focused MainMenu shows authentic menu cursor.
+        adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+        // 1280x720 pillarbox margin click is rejected; centered MainMenu "hunt" hits id 500.
+        const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
+        CHECK(vp720.isPillarboxed());
+        adapter.routeMessage(win32_msg::kMouseMove, 0, packClientPos(40, 360));
+        CHECK(host.host().windowPump().accumulator().hasCursorPos());
+        CHECK(hitTestScreenButtons(AuthenticScreen::MainMenu,
+                                   host.host().windowPump().accumulator().cursorX(),
+                                   host.host().windowPump().accumulator().cursorY(),
+                                   vp720) == nullptr);
+        const ScreenButtonRect* huntBtn = findButtonById(AuthenticScreen::MainMenu, 500);
+        CHECK(huntBtn != nullptr);
+        const CanvasPoint huntClient = vp720.virtualToClient(
+            huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+            huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+        adapter.routeMessage(win32_msg::kMouseMove, 0,
+                             packClientPos(static_cast<std::int32_t>(huntClient.x),
+                                           static_cast<std::int32_t>(huntClient.y)));
+        const ScreenButtonRect* hitHunt = hitTestScreenButtons(
+            AuthenticScreen::MainMenu,
+            host.host().windowPump().accumulator().cursorX(),
+            host.host().windowPump().accumulator().cursorY(),
+            vp720);
+        CHECK(hitHunt != nullptr && hitHunt->id == 500);
+
+        // Advance into LiveHunt -> HideCursor even with enableCursorClip == false.
+        ContractCatalogEntry contract{};
+        contract.selection.contractId = "adapter_cursor_01";
+        contract.selection.title = "Adapter Cursor Regression";
+        contract.selection.zoneFile = "flat_field.zon";
+        host.host().driver().controller().setCatalog({contract});
+        CHECK(host.host().driver().controller().selectCatalogContractByIndex(0));
+        if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+            CHECK(host.host().driver().controller().shell().router().selectContract(
+                      contract.selection) == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+            CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        host.host().driver().loader().begin(host.host().driver().controller(), "Loading");
+        host.host().driver().loader().setStageProgress(
+            host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+        CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+        CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+        // PauseMenu (and PauseMenu settings overlay) shows authentic menu cursor.
+        CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        CHECK(host.host().driver().openSettings());
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        host.host().driver().controller().closeSettings();
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+        // Resume to LiveHunt, then minimize / restore / WA_INACTIVE / WA_ACTIVE transitions.
+        CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+        CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packClientPos(1280, 720));
+        CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+        adapter.routeMessage(win32_window_msg::kActivate, win32_window_msg::kActivateInactive, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+        // Minimized active message (HIWORD(wParam) != 0) must keep OS default cursor.
+        adapter.routeMessage(win32_window_msg::kActivate,
+                             static_cast<std::uintptr_t>((1u << 16) | 1u), 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+        adapter.routeMessage(win32_window_msg::kActivate, 1u, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+        adapter.destroy();
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+        (void)host.shutdown(false);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
