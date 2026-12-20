@@ -568,6 +568,10 @@ public:
                     authenticUi_.isConfirmDeleteHunterOpen()) {
                     authenticUi_.setConfirmDeleteHunterOpen(false);
                 }
+                if (menu_->currentScreen() != pp::ui::ScreenId::MainMenu &&
+                    authenticUi_.isQuickExitDialogOpen()) {
+                    authenticUi_.setQuickExitDialogOpen(false);
+                }
                 // Render authentic original Primal Prey 640x480 screens.scr UI & fonts.
                 if (SUCCEEDED(authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_))) {
                     ++menuDrawsSubmitted_;
@@ -683,6 +687,20 @@ public:
         return false;
 #endif
     }
+    void setQuickExitDialogOpen(bool open) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setQuickExitDialogOpen(open);
+#else
+        (void)open;
+#endif
+    }
+    bool isQuickExitDialogOpen() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.isQuickExitDialogOpen();
+#else
+        return false;
+#endif
+    }
     bool confirmDeleteActiveHunter() {
         setConfirmDeleteHunterOpen(false);
         if (!store_ || !menu_) return false;
@@ -707,7 +725,9 @@ public:
         if (!menu_ || !authenticUi_.isReady()) return false;
         return pp::authentic::AuthenticUiRenderer::hitTestButton(
             menu_->currentScreen(), menu_->isPauseMenuOpen(), menu_->isSettingsOpen(),
-            px, py, vw, vh, outId, outIndex, authenticUi_.isConfirmDeleteHunterOpen());
+            px, py, vw, vh, outId, outIndex,
+            authenticUi_.isConfirmDeleteHunterOpen(),
+            authenticUi_.isQuickExitDialogOpen());
 #else
         (void)px;
         (void)py;

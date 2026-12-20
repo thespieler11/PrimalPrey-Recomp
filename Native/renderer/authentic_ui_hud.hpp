@@ -966,20 +966,35 @@ public:
 
     bool isConfirmDeleteHunterOpen() const noexcept { return confirmDeleteHunterOpen_; }
 
+    void setQuickExitDialogOpen(bool open) noexcept {
+        quickExitDialogOpen_ = open;
+    }
+
+    bool isQuickExitDialogOpen() const noexcept { return quickExitDialogOpen_; }
+
     // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
     static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
                                                         bool pauseOpen,
                                                         bool settingsOpen,
-                                                        bool confirmDeleteHunterOpen = false) {
+                                                        bool confirmDeleteHunterOpen = false,
+                                                        bool quickExitDialogOpen = false) {
         std::vector<ButtonRect> out;
         if (pauseOpen && !settingsOpen) {
             out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "resume", 0});
             out.push_back({320.0f + 25.0f, 240.0f + 32.0f, 76.0f, 24.0f, "exit_hunt", 1});
+            // Exact screens.scr:quickquitdialog PPOptImg Options button.
+            out.push_back({320.0f - 38.0f, 240.0f + 66.0f, 76.0f, 24.0f, "pause_options", 2});
             return out;
         }
         if (settingsOpen) {
             out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
             out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
+            return out;
+        }
+        if (quickExitDialogOpen && screen == pp::ui::ScreenId::MainMenu) {
+            // Exact screens.scr:quickexitdialog coordinates.
+            out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "confirm_exit_yes", 0});
+            out.push_back({320.0f + 25.0f, 240.0f + 32.0f, 76.0f, 24.0f, "confirm_exit_no", 1});
             return out;
         }
         if (confirmDeleteHunterOpen && screen == pp::ui::ScreenId::ProfileSelect) {
@@ -1045,13 +1060,15 @@ public:
                               float vh,
                               std::string& outId,
                               int& outIndex,
-                              bool confirmDeleteHunterOpen = false) {
+                              bool confirmDeleteHunterOpen = false,
+                              bool quickExitDialogOpen = false) {
         outId.clear();
         outIndex = -1;
         const detail::VirtualScreenTransform vt = detail::VirtualScreenTransform::compute(vw, vh);
         const float vx = vt.toVirtualX(px);
         const float vy = vt.toVirtualY(py);
-        const auto rects = buttonRectsForScreen(screen, pauseOpen, settingsOpen, confirmDeleteHunterOpen);
+        const auto rects = buttonRectsForScreen(
+            screen, pauseOpen, settingsOpen, confirmDeleteHunterOpen, quickExitDialogOpen);
         for (const auto& br : rects) {
             if (vx >= br.x && vx <= br.x + br.w && vy >= br.y && vy <= br.y + br.h) {
                 outId = br.itemId;
@@ -1179,13 +1196,17 @@ public:
             drawText(fDlg, "Resume or Exit Hunt?", 320.0f, 240.0f - 18.0f, true);
 
             const bool focusResume = (menu.focusedIndex() == 0);
-            const bool focusExit = (menu.focusedIndex() >= 1);
+            const bool focusExit = (menu.focusedIndex() == 1);
+            const bool focusOpts = (menu.focusedIndex() >= 2);
             drawImg(focusResume ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 100.0f, 240.0f + 32.0f);
             drawText(fDlg, "Resume", 320.0f - 62.0f, 240.0f + 35.0f, true);
             drawImg(focusExit ? "in_game:button_down" : "in_game:button_up",
                     320.0f + 25.0f, 240.0f + 32.0f);
             drawText(fDlg, "Exit", 320.0f + 63.0f, 240.0f + 35.0f, true);
+            drawImg(focusOpts ? "in_game:button_down" : "in_game:button_up",
+                    320.0f - 38.0f, 240.0f + 66.0f);
+            drawText(fDlg, "Options", 320.0f, 240.0f + 69.0f, true);
             if (hasMousePos_ && cursorSrv_) {
                 drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
                             cursorW_ * vt.scale, cursorH_ * vt.scale,
@@ -1242,9 +1263,25 @@ public:
                 static constexpr std::array<float, 5> kBtnY = {190.0f, 235.0f, 280.0f, 325.0f, 370.0f};
                 // Map LiveMenuIntegration button order (Hunt/Contracts -> New Hunter -> Trophy -> Options -> Quit).
                 for (std::size_t i = 0u; i < 5u; ++i) {
-                    const bool hi = (focused == static_cast<int>(i)) || (hovered == static_cast<int>(i));
+                    const bool hi = !quickExitDialogOpen_ &&
+                                    ((focused == static_cast<int>(i)) || (hovered == static_cast<int>(i)));
                     const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
                     drawImg(key, kBtns[i].second, kBtnY[i]);
+                }
+                if (quickExitDialogOpen_) {
+                    // Exact screens.scr:quickexitdialog modal overlay.
+                    drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.45f);
+                    drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
+                    drawText(fDlg, "Quit Game Confirmation", 320.0f + 2.0f, 240.0f - 55.0f, true);
+                    drawText(fDlg, "Quit Primal Prey?", 320.0f, 240.0f - 12.0f, true);
+                    const bool hiYes = (focused == 0);
+                    drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
+                            320.0f - 100.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
+                    drawImg(!hiYes ? "in_game:button_down" : "in_game:button_up",
+                            320.0f + 25.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
                 }
                 break;
             }
@@ -1579,6 +1616,7 @@ private:
     bool hasMousePos_ = false;
     int activeLoadoutTab_ = 0;
     bool confirmDeleteHunterOpen_ = false;
+    bool quickExitDialogOpen_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
     AuthenticBitmapFont font16_;

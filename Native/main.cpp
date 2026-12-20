@@ -2462,7 +2462,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         hitIdx >= 0 && hitIdx != menu->focusedIndex() &&
                         hitId != "episode" && hitId != "tab_weapons" && hitId != "tab_equip" &&
                         hitId != "delete_hunter" && hitId != "confirm_delete_yes" &&
-                        hitId != "confirm_delete_no") {
+                        hitId != "confirm_delete_no" && hitId != "confirm_exit_yes" &&
+                        hitId != "confirm_exit_no" && hitId != "pause_options") {
                         const int cur = menu->focusedIndex();
                         const int delta = hitIdx - cur;
                         const int steps = std::min(12, delta < 0 ? -delta : delta);
@@ -2504,7 +2505,11 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         } else if (hitId == "options") {
                             (void)menu->openSettings();
                         } else if (hitId == "quit") {
+                            app->menusSavesHook.setQuickExitDialogOpen(true);
+                        } else if (hitId == "confirm_exit_yes") {
                             res.exitedApp = true;
+                        } else if (hitId == "confirm_exit_no") {
+                            app->menusSavesHook.setQuickExitDialogOpen(false);
                         } else if (hitId == "back") {
                             pp::ui::LiveMenuInputEvent cancel{};
                             cancel.cancel = true;
@@ -2520,6 +2525,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         } else if (hitId == "exit_hunt") {
                             (void)menu->returnToMainMenu();
                             res.returnedToMenu = true;
+                        } else if (hitId == "pause_options") {
+                            (void)menu->openSettings();
                         } else if (hitId == "episode" && hitIdx >= 0 && hitIdx < 4) {
                             const int targetEp = hitIdx + 1;
                             const auto& cat = app->menusSavesHook.catalog();
@@ -2617,6 +2624,10 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (isDown && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
                     if (wParam == VK_ESCAPE && app->menusSavesHook.isConfirmDeleteHunterOpen()) {
                         app->menusSavesHook.setConfirmDeleteHunterOpen(false);
+                        return 0;
+                    }
+                    if (wParam == VK_ESCAPE && app->menusSavesHook.isQuickExitDialogOpen()) {
+                        app->menusSavesHook.setQuickExitDialogOpen(false);
                         return 0;
                     }
                     if (auto* menu = app->menusSavesHook.menu()) {
@@ -2761,6 +2772,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             160.0f + 383.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx, true) &&
                             hitId == "confirm_delete_no" && hitIdx == 1,
                         "screens.scr confirmdeletehunter No hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, false,
+                            160.0f + 258.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx, false, true) &&
+                            hitId == "confirm_exit_yes" && hitIdx == 0,
+                        "screens.scr quickexitdialog Yes hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, false,
+                            160.0f + 383.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx, false, true) &&
+                            hitId == "confirm_exit_no" && hitIdx == 1,
+                        "screens.scr quickexitdialog No hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::InHunt, true, false,
+                            160.0f + 320.0f * 1.5f, 318.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "pause_options" && hitIdx == 2,
+                        "screens.scr quickquitdialog Options hit-test mismatch");
             }
 
             // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt
