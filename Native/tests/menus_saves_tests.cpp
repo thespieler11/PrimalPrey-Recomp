@@ -21138,6 +21138,70 @@ void testMenusSavesHookOwningMode() {
                 "owning hook onShutdown() must clean up auto temp sandbox");
     }
 
+    // Verify setAutoCompleteHunt(false) defers mission completion to the host
+    // so Native/main.cpp can persist the TrophyRecord without double-completing.
+    {
+        pp::ui::MenusSavesGameLoopHook hook;
+        hook.setAutoRenderD3D11(false);
+        hook.setAutoCompleteHunt(false);
+        require(!hook.autoCompleteHunt(), "autoCompleteHunt getter reflects false");
+        pp::GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        ctx.phase = pp::GameLoopPhase::Menu;
+        require(hook.onInit(ctx), "deferred-complete hook onInit succeeded");
+        auto* menu = hook.menu();
+        require(menu != nullptr && menu->openProfileSelect() &&
+                    menu->createAndSelectProfile("HostCompleteHunter") &&
+                    menu->openContractSelect() &&
+                    menu->selectContract("Hunt_TRex_01") &&
+                    menu->openHuntBriefing() &&
+                    menu->beginHuntLoad() &&
+                    menu->finishHuntLoad(),
+                "deferred-complete hook reached InHunt");
+        int completeCallbacks = 0;
+        hook.setHuntCompleteCallback([&](const pp::ui::LiveMenuStepResult&,
+                                         const pp::GameLoopFrameContext&) {
+            ++completeCallbacks;
+        });
+
+        pp::Reader zoneReader(std::filesystem::path(
+            "H:/PP-scratch/native/verify-1215/corpus/zones/cretaceous13.zon"));
+        pp::ZoneMap zm(zoneReader);
+        pp::WalkRuntimeConfig walkCfg{};
+        pp::WalkRuntime walk = pp::WalkRuntime::create(zm, walkCfg);
+        pp::FieldRuntime field = pp::FieldRuntime::create(walk);
+        pp::FieldTickInput extractInput{};
+        extractInput.focused = true;
+        extractInput.requestExtract = true;
+        (void)field.step(walk, extractInput, 1.0f / 60.0f);
+        require(field.missionStatus() != pp::MissionStatus::Active,
+                "field reached terminal mission status");
+
+        ctx.phase = pp::GameLoopPhase::Playing;
+        ctx.field = &field;
+        hook.onAfterStep(ctx);
+        require(completeCallbacks == 0,
+                "setAutoCompleteHunt(false) must not fire auto-complete callback");
+        require(menu->isInLiveHunt(),
+                "setAutoCompleteHunt(false) must leave host in charge of completing hunt");
+
+        pp::ui::TrophyRecord trophy{};
+        trophy.species = "Tyrannosaurus";
+        trophy.sex = "male";
+        trophy.weight = 6200;
+        trophy.mapName = "cretaceous13.zon";
+        trophy.missionName = "Hunt_TRex_01";
+        const auto res = menu->completeHuntFromFieldRuntime(field, trophy);
+        require(res.handled && menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
+                "host completion with trophy routes to PostHuntSummary");
+        const auto& active = menu->flow().activeProfile();
+        require(active.has_value() && active->trophies.size() == 1u &&
+                    active->trophies.front().species == "Tyrannosaurus",
+                "host completion preserves the TrophyRecord");
+        hook.onShutdown();
+    }
+
     std::filesystem::remove_all(tempRoot, ec);
 }
 

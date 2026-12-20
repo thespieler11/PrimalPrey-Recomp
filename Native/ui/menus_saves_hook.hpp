@@ -197,6 +197,11 @@ public:
     void setHuntLaunchCallback(HuntLaunchCallback cb) { onHuntLaunch_ = std::move(cb); }
     void setHuntCompleteCallback(HuntCompleteCallback cb) { onHuntComplete_ = std::move(cb); }
     void setSettingsAppliedCallback(SettingsAppliedCallback cb) { onSettingsApplied_ = std::move(cb); }
+    // When false, onAfterStep() will not auto-call completeHuntFromFieldRuntime()
+    // without a TrophyRecord, allowing hosts (e.g. Native/main.cpp) to call
+    // completeHuntFromFieldRuntime(fieldRuntime, buildHuntTrophyRecord(...)) once.
+    void setAutoCompleteHunt(bool enabled) noexcept { autoCompleteHunt_ = enabled; }
+    bool autoCompleteHunt() const noexcept { return autoCompleteHunt_; }
     void setAutoRenderD3D11(bool enabled) noexcept { autoRenderD3D11_ = enabled; }
     bool autoRenderD3D11() const noexcept { return autoRenderD3D11_; }
     bool isRasterizerInitialized() const noexcept {
@@ -538,7 +543,8 @@ public:
         if (!integration_) {
             return;
         }
-        if (integration_->isInLiveHunt() &&
+        if (autoCompleteHunt_ &&
+            integration_->isInLiveHunt() &&
             !activeHuntCompleted_ &&
             ctx.field != nullptr &&
             ctx.field->missionStatus() != pp::MissionStatus::Active) {
@@ -753,6 +759,7 @@ private:
     std::uint64_t inputEventsProcessed_ = 0u;
     std::uint64_t lastSettingsApplyCount_ = 0u;
     bool suppressMenuWhenDirectPlay_ = false;
+    bool autoCompleteHunt_ = true;
     bool autoRenderD3D11_ = true;
     bool rasterizerInitAttempted_ = false;
     std::size_t lastRasterDrawCallCount_ = 0u;
