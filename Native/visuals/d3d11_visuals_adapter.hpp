@@ -1135,7 +1135,17 @@ inline HRESULT submitCloudPlaneWithVisualFrame(
 // Applies procedural dinosaur animation pose offset and shrink scale onto a DrawBatch's world matrix.
 inline void applyDinoAnimTransformToBatch(pp::DrawBatch& batch,
                                           const LiveDinoAnimInstance& inst) noexcept {
-    const LiveDinoPoseOffset pose = computeDinoAnimPoseOffset(inst);
+    LiveDinoPoseOffset pose = computeDinoAnimPoseOffset(inst);
+    float worldSlumpY = 0.0f;
+    // When FieldRuntime has already rolled an incapacitated dino onto its side,
+    // batch.world maps local Y horizontally. Apply slump along world Y instead so
+    // sleeping/dying dinosaurs settle downward instead of sliding sideways.
+    if (std::abs(inst.lastRollRad) > 0.5f &&
+        (inst.machine.current == DinoAnimState::Sleep ||
+         inst.machine.current == DinoAnimState::Death)) {
+        worldSlumpY = pose.offsetLocal[1];
+        pose.offsetLocal[1] = 0.0f;
+    }
     pp::Matrix local = composeDinoPoseLocalMatrix(pose);
     if (std::isfinite(inst.lastShrinkScale) && inst.lastShrinkScale > 0.0f &&
         inst.lastShrinkScale < 0.9999f) {
@@ -1145,8 +1155,10 @@ inline void applyDinoAnimTransformToBatch(pp::DrawBatch& batch,
         shrinkM[1][1] = s;
         shrinkM[2][2] = s;
         local = multiplyRowMajor(shrinkM, local);
+        worldSlumpY *= s;
     }
     batch.world = multiplyRowMajor(local, batch.world);
+    batch.world[3][1] += worldSlumpY;
 }
 
 // Submits a single 3D dinosaur DrawBatch with frame fog and optional procedural animation pose.

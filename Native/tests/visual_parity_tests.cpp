@@ -8119,6 +8119,49 @@ object WeatherElementRain:WeatherElement
                   "section 22 found and verified all 9 corpus v_*.SSM animation rigs");
         }
     }
+
+    // Section 23: Pre-rolled Sleep/Death dino slump applies along world Y (not sideways).
+    {
+        auto makeSideLyingBatch = []() {
+            DrawBatch b{};
+            b.world = identityMatrix();
+            // 90-degree roll around Z in row-vector convention: local +Y -> world +X.
+            b.world[0][0] = 0.0f;
+            b.world[0][1] = 1.0f;
+            b.world[1][0] = -1.0f;
+            b.world[1][1] = 0.0f;
+            b.world[3][0] = 10.0f;
+            b.world[3][1] = 2.0f;
+            b.world[3][2] = 5.0f;
+            return b;
+        };
+
+        LiveDinoAnimInstance inst{};
+        inst.actorId = 42u;
+        inst.lastRollRad = 1.5707963f;
+        inst.machine.transitionTo(DinoAnimState::Death);
+        inst.machine.step(2.0f);
+
+        DrawBatch deathBatch = makeSideLyingBatch();
+        applyDinoAnimTransformToBatch(deathBatch, inst);
+        check(deathBatch.world[3][1] < 1.75f &&
+                  std::abs(deathBatch.world[3][0] - 10.0f) < 1e-4f &&
+                  std::abs(deathBatch.world[3][2] - 5.0f) < 1e-4f,
+              "section 23 pre-rolled Death dino slumps downward in world Y without sideways slide");
+
+        LiveDinoAnimInstance sleepInst{};
+        sleepInst.actorId = 43u;
+        sleepInst.lastRollRad = 1.5707963f;
+        sleepInst.machine.transitionTo(DinoAnimState::Sleep);
+        sleepInst.machine.step(0.5f);
+        sleepInst.lastShrinkScale = 0.5f;
+        DrawBatch sleepBatch = makeSideLyingBatch();
+        applyDinoAnimTransformToBatch(sleepBatch, sleepInst);
+        check(sleepBatch.world[3][1] < 1.98f && sleepBatch.world[3][1] > 1.90f &&
+                  std::abs(sleepBatch.world[3][0] - 10.0f) < 1e-4f &&
+                  std::abs(sleepBatch.world[3][2] - 5.0f) < 1e-4f,
+              "section 23 pre-rolled shrunken Sleep dino slumps proportionally in world Y");
+    }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
         std::fflush(stderr);
