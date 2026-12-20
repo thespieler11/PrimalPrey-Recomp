@@ -2947,9 +2947,19 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "screens.scr ContractSelect E2 episode tab hit-test mismatch");
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::LoadoutStore, false, false,
+                            160.0f + 70.0f * 1.5f, 164.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "tab_weapons" && hitIdx == 0,
+                        "screens.scr LoadoutStore weapons tab hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::LoadoutStore, false, false,
                             160.0f + 138.0f * 1.5f, 164.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "tab_equip" && hitIdx == 1,
                         "screens.scr LoadoutStore equip tab hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::LoadoutStore, false, false,
+                            160.0f + 100.0f * 1.5f, 190.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "equip_row" && hitIdx == 0,
+                        "screens.scr LoadoutStore equip_row 0 hit-test mismatch");
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::ProfileSelect, false, false,
                             160.0f + 500.0f * 1.5f, 408.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx, false) &&
@@ -3021,6 +3031,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             }
             require(menu->selectContract("Hunt_TRex_01"), "selectContract failed");
             require(menu->openLoadoutStore(), "openLoadoutStore failed");
+            app.menusSavesHook.setLoadoutTab(0);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
                     "authentic UI rejected quads on Equipment");
@@ -3034,6 +3045,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)saveBgraBmp(smokeCapDir / "03_equipment.bmp", equipmentBgra, fbW, fbH);
                 }
             }
+            app.menusSavesHook.setLoadoutTab(1);
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                    "authentic UI rejected quads on Equipment tab 1");
+            std::vector<std::uint8_t> equipmentTab1Bgra;
+            if (readbackOffscreenBgra(
+                    app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                    equipmentTab1Bgra, fbW, fbH)) {
+                require(countPixelDiff(equipmentBgra, equipmentTab1Bgra) > 50u,
+                        "Equipment tab 1 frame pixels did not change from Weapons tab");
+                if (!smokeCapDir.empty()) {
+                    (void)saveBgraBmp(smokeCapDir / "03b_equipment_tab.bmp", equipmentTab1Bgra, fbW, fbH);
+                }
+            }
+            app.menusSavesHook.setLoadoutTab(0);
             require(menu->openHuntBriefing(), "openHuntBriefing failed");
             require(menu->beginHuntLoad(), "beginHuntLoad failed");
             require(menu->finishHuntLoad(), "finishHuntLoad failed");
