@@ -33080,6 +33080,84 @@ static void testAppShellGameLoopHooksHighRefreshCarry() {
     ctx3.simStepsThisFrame = 1u;
     hook.onAfterStep(ctx3);
 
+    // Multi-notch WM_MOUSEWHEEL accumulation while holding RMB must forward all notches
+    // to scope zoomDelta instead of dropping extra notches on fast wheel flicks.
+    hook.clearRawInputOverride();
+    hook.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hook.routeWindowMessage(win32_msg::kRButtonDown, 0, 0);
+    const std::uintptr_t wUp2 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(240)) << 16;
+    const std::uintptr_t wUp1 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(120)) << 16;
+    const std::uintptr_t wDown1 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(-120))) << 16;
+    const std::uintptr_t wDown2 = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(-240))) << 16;
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp2, 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inWheelMultiUp{};
+    hook.onBeforeStep(ctx3, inWheelMultiUp);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(inWheelMultiUp.weapon.aimHeld);
+    CHECK(std::fabs(inWheelMultiUp.weapon.zoomDelta - 3.0f) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    // Opposing notches within the same frame cancel to zero instead of leaving a stale pulse.
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wDown1, 0);
+    FieldTickInput inWheelCancel{};
+    hook.onBeforeStep(ctx3, inWheelCancel);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(std::fabs(inWheelCancel.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    // WM_CAPTURECHANGED clears queued wheel notches cleanly.
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wDown2, 0);
+    hook.routeWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+    FieldTickInput inWheelCleared{};
+    hook.onBeforeStep(ctx3, inWheelCleared);
+    CHECK(std::fabs(inWheelCleared.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    // Without RMB held, back-to-back single-notch and multi-notch WM_MOUSEWHEEL
+    // frames must advance weapon slots by the full notch count with wrap-around
+    // instead of dropping consecutive WheelUp/WheelDown frames.
+    hook.routeWindowMessage(win32_msg::kRButtonUp, 0, 0);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inCycle1{};
+    hook.onBeforeStep(ctx3, inCycle1);
+    CHECK(hook.controls().activeWeaponSlot() == 3);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inCycle2{};
+    hook.onBeforeStep(ctx3, inCycle2);
+    CHECK(hook.controls().activeWeaponSlot() == 4);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp2, 0);
+    FieldTickInput inCycleMultiUp{};
+    hook.onBeforeStep(ctx3, inCycleMultiUp);
+    CHECK(hook.controls().activeWeaponSlot() == 6);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inCycleWrapUp{};
+    hook.onBeforeStep(ctx3, inCycleWrapUp);
+    CHECK(hook.controls().activeWeaponSlot() == 1);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wDown2, 0);
+    FieldTickInput inCycleWrapDown{};
+    hook.onBeforeStep(ctx3, inCycleWrapDown);
+    CHECK(hook.controls().activeWeaponSlot() == 5);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
     stepper.shutdown();
     (void)noop;
 }
@@ -33349,6 +33427,195 @@ static void testLiveGameHostScopeResetOnPauseAndResume() {
     }
 
     host.shutdown(false);
+}
+
+void testAuthenticUiLayoutHitTestingAndCursorBmp() {
+    using namespace pp::app;
+
+    // 1. Uniform 640x480 viewport scaling: 4:3, 16:9 pillarbox, 21:9 pillarbox,
+    // tall letterbox, and degenerate dimensions.
+    const auto vp43 = computeCanvasViewport640x480(1024, 768);
+    CHECK(approxEq(vp43.scale, 1.6f, 1e-4));
+    CHECK(approxEq(vp43.offsetX, 0.0f, 1e-4));
+    CHECK(approxEq(vp43.offsetY, 0.0f, 1e-4));
+    CHECK(!vp43.isPillarboxed() && !vp43.isLetterboxed());
+
+    const auto vp1080 = computeCanvasViewport640x480(1920, 1080);
+    CHECK(approxEq(vp1080.scale, 2.25f, 1e-4)); // 1080 / 480 == 2.25
+    CHECK(approxEq(vp1080.scaledWidth, 1440.0f, 1e-3));
+    CHECK(approxEq(vp1080.scaledHeight, 1080.0f, 1e-3));
+    CHECK(approxEq(vp1080.offsetX, 240.0f, 1e-3));
+    CHECK(approxEq(vp1080.offsetY, 0.0f, 1e-3));
+    CHECK(vp1080.isPillarboxed() && !vp1080.isLetterboxed());
+
+    const auto vp219 = computeCanvasViewport640x480(2560, 1080);
+    CHECK(approxEq(vp219.scale, 2.25f, 1e-4));
+    CHECK(approxEq(vp219.offsetX, 560.0f, 1e-3));
+    CHECK(vp219.isPillarboxed());
+
+    const auto vpTall = computeCanvasViewport640x480(640, 960);
+    CHECK(approxEq(vpTall.scale, 1.0f, 1e-4));
+    CHECK(approxEq(vpTall.offsetX, 0.0f, 1e-4));
+    CHECK(approxEq(vpTall.offsetY, 240.0f, 1e-3));
+    CHECK(!vpTall.isPillarboxed() && vpTall.isLetterboxed());
+
+    const auto vpZero = computeCanvasViewport640x480(0, 0);
+    CHECK(vpZero.scale == 1.0f && vpZero.offsetX == 0.0f && vpZero.offsetY == 0.0f);
+
+    // Round-trip virtual <-> client transform.
+    const CanvasPoint cPt = vp1080.virtualToClient(189.0f, 190.0f);
+    const CanvasPoint vPt = vp1080.clientToVirtual(cPt.x, cPt.y);
+    CHECK(approxEq(vPt.x, 189.0f, 1e-3));
+    CHECK(approxEq(vPt.y, 190.0f, 1e-3));
+
+    // 2. Authentic screens.scr button hit-testing (native 640x480 and 1920x1080 pillarboxed).
+    const auto* hunt640 = hitTestScreenButtons(AuthenticScreen::MainMenu, 250, 200, 640, 480);
+    CHECK(hunt640 != nullptr && hunt640->id == 500 && hunt640->name == "hunt");
+
+    const auto* newHunter640 = hitTestScreenButtons(AuthenticScreen::MainMenu, 185, 245, 640, 480);
+    CHECK(newHunter640 != nullptr && newHunter640->id == 501 && newHunter640->name == "new_hunter");
+
+    const auto* trophy640 = hitTestScreenButtons(AuthenticScreen::MainMenu, 250, 290, 640, 480);
+    CHECK(trophy640 != nullptr && trophy640->id == 502 && trophy640->name == "trophy_room");
+
+    const auto* options640 = hitTestScreenButtons(AuthenticScreen::MainMenu, 250, 335, 640, 480);
+    CHECK(options640 != nullptr && options640->id == 503 && options640->name == "options");
+
+    const auto* quit640 = hitTestScreenButtons(AuthenticScreen::MainMenu, 250, 380, 640, 480);
+    CHECK(quit640 != nullptr && quit640->id == 504 && quit640->name == "quit");
+
+    // Click inside 1920x1080 left pillarbox margin misses.
+    CHECK(hitTestScreenButtons(AuthenticScreen::MainMenu, 100, 500, 1920, 1080) == nullptr);
+
+    // Click on Hunt button center in 1920x1080 hits id 500.
+    const CanvasPoint huntCenter1080 = vp1080.virtualToClient(320.0f, 206.0f);
+    const auto* hunt1080 = hitTestScreenButtons(
+        AuthenticScreen::MainMenu, huntCenter1080.x, huntCenter1080.y, vp1080);
+    CHECK(hunt1080 != nullptr && hunt1080->id == 500);
+
+    // ChooseMission, ChooseEquipment, CreateHunter, Options, QuickQuit/QuickExit checks.
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseMission, 550, 435, 640, 480)->id == 150);
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseMission, 60, 435, 640, 480)->id == 151);
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseMission, 80, 190, 640, 480)->id == 100);
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseMission, 120, 160, 640, 480)->id == 200);
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseEquipment, 550, 435, 640, 480)->id == 175);
+    CHECK(hitTestScreenButtons(AuthenticScreen::ChooseEquipment, 520, 395, 640, 480)->id == 380);
+    CHECK(hitTestScreenButtons(AuthenticScreen::CreateHunter, 550, 435, 640, 480)->id == 185);
+    CHECK(hitTestScreenButtons(AuthenticScreen::CreateHunter, 470, 405, 640, 480)->id == 450);
+    CHECK(hitTestScreenButtons(AuthenticScreen::Options, 550, 435, 640, 480)->id == 150);
+    CHECK(hitTestScreenButtons(AuthenticScreen::Options, 300, 435, 640, 480)->name == "settings");
+    CHECK(hitTestScreenButtons(AuthenticScreen::QuickQuitDialog, 250, 280, 640, 480)->name == "yes");
+    CHECK(hitTestScreenButtons(AuthenticScreen::QuickQuitDialog, 370, 280, 640, 480)->name == "no");
+    CHECK(hitTestScreenButtons(AuthenticScreen::QuickQuitDialog, 310, 315, 640, 480)->name == "options");
+    CHECK(hitTestScreenButtons(AuthenticScreen::QuickExitDialog, 250, 280, 640, 480)->id == 600);
+    CHECK(hitTestScreenButtons(AuthenticScreen::QuickExitDialog, 370, 280, 640, 480)->id == 601);
+
+    // 3. AppShellGameLoopHooks exposes uniform viewport + cursor hit-testing.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1920;
+    cfg.display.height = 1080;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+    CHECK(approxEq(hooks.canvasViewport().scale, 2.25f, 1e-4));
+    CHECK(hooks.canvasViewport().isPillarboxed());
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    const std::intptr_t lParamHunt =
+        (static_cast<std::intptr_t>(static_cast<std::int32_t>(huntCenter1080.y)) << 16) |
+        (static_cast<std::int32_t>(huntCenter1080.x) & 0xFFFF);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, lParamHunt);
+    const auto* cursorHit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(cursorHit != nullptr && cursorHit->id == 500);
+
+    // 4. Synthetic 11x19 24-bit uncompressed BMP cursor parser check (bottom-up + magenta colorkey,
+    // matching Interface\cursors\c_menu.bmp where black outline stays opaque).
+    const std::size_t rowStride = ((11u * 3u) + 3u) & ~static_cast<std::size_t>(3u); // 36 bytes
+    const std::size_t pixelBytes = rowStride * 19u;
+    const std::size_t fileSize = 54u + pixelBytes;
+    std::vector<std::uint8_t> bmpBytes(fileSize, 0u);
+    auto writeU16 = [&](std::size_t off, std::uint16_t v) {
+        bmpBytes[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmpBytes[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto writeU32 = [&](std::size_t off, std::uint32_t v) {
+        bmpBytes[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmpBytes[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        bmpBytes[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        bmpBytes[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    bmpBytes[0] = 'B';
+    bmpBytes[1] = 'M';
+    writeU32(2, static_cast<std::uint32_t>(fileSize));
+    writeU32(10, 54u);
+    writeU32(14, 40u);
+    writeU32(18, static_cast<std::uint32_t>(kAuthenticCursorWidth));
+    writeU32(22, static_cast<std::uint32_t>(kAuthenticCursorHeight));
+    writeU16(26, 1u);
+    writeU16(28, 24u);
+    writeU32(30, 0u);
+    // Set top-left pixel (row 18 in bottom-up BMP, x=0) to black outline (0, 0, 0) -> opaque.
+    const std::size_t topLeftOff = 54u + 18u * rowStride;
+    bmpBytes[topLeftOff + 0] = 0u;
+    bmpBytes[topLeftOff + 1] = 0u;
+    bmpBytes[topLeftOff + 2] = 0u;
+    // Set adjacent pixel (x=1, y=0) to magenta background (R=255, G=0, B=255) -> transparent.
+    bmpBytes[topLeftOff + 3] = 255u;
+    bmpBytes[topLeftOff + 4] = 0u;
+    bmpBytes[topLeftOff + 5] = 255u;
+    // Set (x=2, y=0) to green fill (R=0, G=255, B=0) -> opaque.
+    bmpBytes[topLeftOff + 6] = 0u;
+    bmpBytes[topLeftOff + 7] = 255u;
+    bmpBytes[topLeftOff + 8] = 0u;
+
+    RgbaBitmap parsed{};
+    CHECK(parseUncompressedBmpToRgba(bmpBytes.data(), bmpBytes.size(), parsed, BmpColorKey::Magenta));
+    CHECK(parsed.valid());
+    CHECK(parsed.width == kAuthenticCursorWidth);
+    CHECK(parsed.height == kAuthenticCursorHeight);
+    CHECK(parsed.rgba[0] == 0u && parsed.rgba[1] == 0u && parsed.rgba[2] == 0u && parsed.rgba[3] == 255u);
+    CHECK(parsed.rgba[4 + 3] == 0u);
+    CHECK(parsed.rgba[8 + 0] == 0u && parsed.rgba[8 + 1] == 255u && parsed.rgba[8 + 2] == 0u && parsed.rgba[8 + 3] == 255u);
+    // Explicit black color-key mode turns (0,0,0) transparent and keeps magenta opaque.
+    CHECK(parseUncompressedBmpToRgba(bmpBytes.data(), bmpBytes.size(), parsed, BmpColorKey::Black));
+    CHECK(parsed.rgba[3] == 0u && parsed.rgba[4 + 3] == 255u);
+    // Reject truncated / invalid magic buffers.
+    CHECK(!parseUncompressedBmpToRgba(bmpBytes.data(), 10u, parsed, BmpColorKey::Magenta));
+    bmpBytes[0] = 'X';
+    CHECK(!parseUncompressedBmpToRgba(bmpBytes.data(), bmpBytes.size(), parsed, BmpColorKey::Magenta));
+
+#ifdef _WIN32
+    // 5. During active FPS gameplay (cursorClipped_), handleSetCursor() hides the
+    // OS cursor cleanly (returns true via SetCursor(nullptr)) instead of letting
+    // DefWindowProcW show the default Windows arrow cursor.
+    {
+        AppShellGameLoopHooksConfig clipCfg{};
+        clipCfg.display.width = 1280;
+        clipCfg.display.height = 720;
+        clipCfg.enableCursorClip = true;
+        clipCfg.applyFramePacing = false;
+        AppShellGameLoopHooks clipHooks(clipCfg);
+        GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280;
+        ctx.viewportHeight = 720;
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.focused = true;
+        ctx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(clipHooks.onInit(ctx));
+        // Before gameplay step (menu/init), cursor is not clipped and no custom cursor is loaded.
+        CHECK(!clipHooks.isCursorClipped());
+        CHECK(!clipHooks.handleSetCursor());
+        // Active gameplay clips cursor and handleSetCursor() returns true to hide OS cursor.
+        FieldTickInput tickInput{};
+        clipHooks.onBeforeStep(ctx, tickInput);
+        CHECK(clipHooks.isCursorClipped());
+        CHECK(clipHooks.handleSetCursor());
+        // Focus loss releases clip and stops hiding the cursor.
+        clipHooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!clipHooks.isCursorClipped());
+        CHECK(!clipHooks.handleSetCursor());
+        clipHooks.onShutdown();
+    }
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -33686,6 +33953,7 @@ int main(int argc, char** argv) {
             testLiveGameHostEquipmentAndCallBoxEdges();
             testWin32SetFocusClearsStaleUnfocusedInput();
             testLiveGameHostScopeResetOnPauseAndResume();
+            testAuthenticUiLayoutHitTestingAndCursorBmp();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

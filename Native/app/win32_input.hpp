@@ -174,14 +174,12 @@ public:
                     wheelDeltaAccum_ = 0;
                 }
                 wheelDeltaAccum_ += static_cast<std::int32_t>(delta);
-                if (wheelDeltaAccum_ >= win32_msg::kWheelDelta) {
-                    state_.setMouse(AppMouseBtn::WheelUp, true);
-                    state_.setMouse(AppMouseBtn::WheelDown, false);
+                const std::int32_t notches = wheelDeltaAccum_ / win32_msg::kWheelDelta;
+                if (notches != 0) {
                     wheelDeltaAccum_ %= win32_msg::kWheelDelta;
-                } else if (wheelDeltaAccum_ <= -win32_msg::kWheelDelta) {
-                    state_.setMouse(AppMouseBtn::WheelDown, true);
-                    state_.setMouse(AppMouseBtn::WheelUp, false);
-                    wheelDeltaAccum_ %= win32_msg::kWheelDelta;
+                    wheelNotches_ += notches;
+                    state_.setMouse(AppMouseBtn::WheelUp, wheelNotches_ > 0);
+                    state_.setMouse(AppMouseBtn::WheelDown, wheelNotches_ < 0);
                 }
             }
             return true;
@@ -297,7 +295,9 @@ public:
         state_.mouseMask = 0;
         state_.mouseDeltaX = 0.0f;
         state_.mouseDeltaY = 0.0f;
+        state_.wheelNotches = 0;
         wheelDeltaAccum_ = 0;
+        wheelNotches_ = 0;
         hasLastCursor_ = false;
     }
 
@@ -321,8 +321,11 @@ public:
     // per-frame mouse deltas and wheel pulses.
     RawFrameInput consumeFrameInput() noexcept {
         RawFrameInput out = state_;
+        out.wheelNotches = wheelNotches_;
         state_.mouseDeltaX = 0.0f;
         state_.mouseDeltaY = 0.0f;
+        state_.wheelNotches = 0;
+        wheelNotches_ = 0;
         state_.setMouse(AppMouseBtn::WheelUp, false);
         state_.setMouse(AppMouseBtn::WheelDown, false);
         return out;
@@ -332,6 +335,7 @@ private:
     RawFrameInput state_{};
     float rawMouseScale_ = 1.0f;
     std::int32_t wheelDeltaAccum_ = 0;
+    std::int32_t wheelNotches_ = 0;
     std::int16_t lastCursorX_ = 0;
     std::int16_t lastCursorY_ = 0;
     bool hasLastCursor_ = false;

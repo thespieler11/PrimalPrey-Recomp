@@ -214,6 +214,7 @@ bool LiveGameHost::bindWin32Window(HWND hwnd) noexcept {
 void LiveGameHost::unbindWin32Window() noexcept {
     if (cursorClipped_) {
         ClipCursor(nullptr);
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         cursorClipped_ = false;
     }
     if (hwnd_ != nullptr) {
@@ -528,12 +529,21 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             ClientToScreen(hwnd_, &br);
             RECT clip{tl.x, tl.y, br.x, br.y};
             ClipCursor(&clip);
+            if (!wasClipped) {
+                SetCursor(nullptr);
+            }
         } else {
             cursorClipped_ = false;
             ClipCursor(nullptr);
+            if (wasClipped && host_.windowPump().accumulator().isFocused()) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
         }
     } else {
         ClipCursor(nullptr);
+        if (wasClipped && host_.windowPump().accumulator().isFocused()) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
     }
 #endif
 }
@@ -636,13 +646,20 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         out.stateBefore == AppState::LiveHunt &&
         !host_.driver().controller().isSettingsOpen() &&
         controls.actionHeld(combinedInput, AppAction::SecondaryAim)) {
-        if (combinedInput.hasMouse(AppMouseBtn::WheelUp)) {
-            frameZoomDelta += 1.0f;
+        if (combinedInput.wheelNotches != 0) {
+            frameZoomDelta += static_cast<float>(combinedInput.wheelNotches);
+            combinedInput.wheelNotches = 0;
             combinedInput.setMouse(AppMouseBtn::WheelUp, false);
-        }
-        if (combinedInput.hasMouse(AppMouseBtn::WheelDown)) {
-            frameZoomDelta -= 1.0f;
             combinedInput.setMouse(AppMouseBtn::WheelDown, false);
+        } else {
+            if (combinedInput.hasMouse(AppMouseBtn::WheelUp)) {
+                frameZoomDelta += 1.0f;
+                combinedInput.setMouse(AppMouseBtn::WheelUp, false);
+            }
+            if (combinedInput.hasMouse(AppMouseBtn::WheelDown)) {
+                frameZoomDelta -= 1.0f;
+                combinedInput.setMouse(AppMouseBtn::WheelDown, false);
+            }
         }
     }
     if (combinedInput.focused &&
