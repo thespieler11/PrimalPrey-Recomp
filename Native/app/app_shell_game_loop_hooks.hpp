@@ -15,6 +15,7 @@
 // identically without launching any visible window or executable.
 
 #include "app/app_shell_win32_host.hpp"
+#include "app/authentic_ui_layout.hpp"
 #include "app/display_timing.hpp"
 #include "app/field_session_bridge.hpp"
 #include "app/frame_limiter.hpp"
@@ -218,6 +219,20 @@ public:
     bool hasCursorPos() const noexcept { return windowPump_.accumulator().hasCursorPos(); }
     std::int32_t cursorX() const noexcept { return windowPump_.accumulator().cursorX(); }
     std::int32_t cursorY() const noexcept { return windowPump_.accumulator().cursorY(); }
+    CanvasViewport640x480 canvasViewport() const noexcept {
+        return computeCanvasViewport640x480(display_.width, display_.height);
+    }
+    const ScreenButtonRect* hitTestScreenPoint(AuthenticScreen screen,
+                                               std::int32_t clientX,
+                                               std::int32_t clientY) const noexcept {
+        return hitTestScreenButtons(screen, clientX, clientY, display_.width, display_.height);
+    }
+    const ScreenButtonRect* hitTestCursorOnScreen(AuthenticScreen screen) const noexcept {
+        if (!hasCursorPos()) {
+            return nullptr;
+        }
+        return hitTestScreenButtons(screen, cursorX(), cursorY(), display_.width, display_.height);
+    }
     const DisplayConfig& display() const noexcept { return display_; }
     const FrameLimiter& frameLimiter() const noexcept { return frameLimiter_; }
     const FramePaceDecision& lastPaceDecision() const noexcept { return lastPaceDecision_; }
@@ -257,10 +272,30 @@ public:
 
     void detachWindow() noexcept {
         updateCursorClip(false, false);
+        destroyWin32Cursor(authenticCursor_);
         if (hwnd_ != nullptr) {
             windowPump_.detachRawMouse();
             hwnd_ = nullptr;
         }
+    }
+
+    // Loads Interface\cursors\c_menu.bmp (11x19) from the given Home root.
+    bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
+        destroyWin32Cursor(authenticCursor_);
+        authenticCursor_ = loadAuthenticMenuCursor(homeRoot);
+        return authenticCursor_ != nullptr;
+    }
+
+    bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }
+
+    // Call from WM_SETCURSOR (when LOWORD(lParam) == HTCLIENT). Sets the
+    // authentic c_menu.bmp cursor when menus/pause are active and returns true.
+    bool handleSetCursor() const noexcept {
+        if (authenticCursor_ == nullptr || cursorClipped_) {
+            return false;
+        }
+        SetCursor(authenticCursor_);
+        return true;
     }
 #endif
 
@@ -603,6 +638,7 @@ private:
     bool cursorClipped_ = false;
 #ifdef _WIN32
     HWND hwnd_ = nullptr;
+    HCURSOR authenticCursor_ = nullptr;
 #endif
 };
 
