@@ -848,12 +848,12 @@ private:
         const bool mouseLeftReclick =
             sameFrameLeftPress && sameFrameLeftRelease && prevMenuMouseLeft_;
 
-        out.upPressed = (up || upTap) && !prevMenuUp_;
-        out.downPressed = (down || downTap) && !prevMenuDown_;
-        out.leftPressed = (left || leftTap) && !prevMenuLeft_;
-        out.rightPressed = (right || rightTap) && !prevMenuRight_;
-        out.confirmPressed = (confirm || confirmTap) && !prevMenuConfirm_;
-        out.cancelPressed = (cancel || cancelTap) && !prevMenuCancel_;
+        out.upPressed = (up && !prevMenuUp_) || upTap;
+        out.downPressed = (down && !prevMenuDown_) || downTap;
+        out.leftPressed = (left && !prevMenuLeft_) || leftTap;
+        out.rightPressed = (right && !prevMenuRight_) || rightTap;
+        out.confirmPressed = (confirm && !prevMenuConfirm_) || confirmTap;
+        out.cancelPressed = (cancel && !prevMenuCancel_) || cancelTap;
         out.mouseLeftDown = mouseLeft;
         out.mouseLeftPressed =
             ((mouseLeft || sameFrameLeftPress) && !prevMenuMouseLeft_) || mouseLeftReclick;

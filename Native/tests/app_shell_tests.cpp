@@ -34771,6 +34771,53 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.windowPump().accumulator().lastConsumedLeftRelease());
     }
 
+    // 15. Rapid same-frame release+re-press while holding a menu navigation key
+    //     must emit a fresh rising edge, while OS key-repeat stays suppressed.
+    {
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        auto checkRapidRepress = [&](std::uintptr_t vk,
+                                     bool MenuInputSnapshot::* field) {
+            // Frame 1: initial press emits edge.
+            hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            CHECK(hooks.lastMenuInput().*field);
+
+            // Frame 2: OS key-repeat (WM_KEYDOWN while held) must NOT re-emit.
+            hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            CHECK(!(hooks.lastMenuInput().*field));
+
+            // Frame 3: rapid same-frame WM_KEYUP + WM_KEYDOWN must re-emit.
+            hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+            hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            CHECK(hooks.lastMenuInput().*field);
+
+            // Frame 4: release cleanly.
+            hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+            hooks.onBeforeStep(ctx, ti);
+            hooks.onAfterStep(ctx);
+            CHECK(!(hooks.lastMenuInput().*field));
+        };
+
+        checkRapidRepress(0x28u /* VK_DOWN */,   &MenuInputSnapshot::downPressed);
+        checkRapidRepress(0x26u /* VK_UP */,     &MenuInputSnapshot::upPressed);
+        checkRapidRepress(0x25u /* VK_LEFT */,   &MenuInputSnapshot::leftPressed);
+        checkRapidRepress(0x27u /* VK_RIGHT */,  &MenuInputSnapshot::rightPressed);
+        checkRapidRepress(0x0Du /* VK_RETURN */, &MenuInputSnapshot::confirmPressed);
+        checkRapidRepress(0x1Bu /* VK_ESCAPE */, &MenuInputSnapshot::cancelPressed);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
