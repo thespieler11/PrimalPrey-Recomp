@@ -125,6 +125,7 @@ struct HudAudioTriggers {
     bool vortexClaim = false;
     bool tsuOn = false;
     bool tsuOff = false;
+    bool suppressHealthDropCues = false;
 };
 
 struct HudAudioEvent {

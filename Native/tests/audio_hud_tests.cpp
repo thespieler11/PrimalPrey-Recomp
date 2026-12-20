@@ -11715,6 +11715,62 @@ void testLiveAudioHudIntegration() {
               "live bridge reset preserves software fallback state while clearing voices and frame stats");
     }
 
+    // Non-lethal damage edge:
+    //  1. Must not duplicate player_pain via HudAudioDispatcher::diff on the same tick.
+    //  2. When post-damage playerHealth < playerDamageTaken (e.g. 15 -> 5 from 10 dmg),
+    //     must stay alive and play pain + hurt flash instead of falsely triggering death.
+    {
+        pp::audio::SoftwareAudioMixer hurtMixer(44100u);
+        pp::audio::LiveAudioHudConfig hurtCfg{};
+        hurtCfg.useWasapiIfAvailable = false;
+        hurtCfg.enableAmbientLoop = false;
+        hurtCfg.enableWeatherAudio = false;
+        pp::audio::LiveAudioHudIntegration hurtBridge(hurtMixer, hurtCfg);
+        hurtBridge.session().sound().bank().addClip(
+            makeToneClip("player-pain01", 260.0f, pp::audio::AudioCueCategory::Unknown));
+        hurtBridge.session().sound().bank().addClip(
+            makeToneClip("player-death", 110.0f, pp::audio::AudioCueCategory::Unknown));
+        hurtBridge.session().sound().cues().bind(pp::audio::kPlayerCuePain, "player-pain01");
+        hurtBridge.session().sound().cues().bind(pp::audio::kPlayerCueDeath, "player-death");
+
+        pp::FieldTickResult tBase{};
+        tBase.walk.cameraPose.eye = {0.0f, 1.8f, 0.0f};
+        tBase.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        tBase.sim.playerHealth = 100.0f;
+        pp::audio::LiveAudioHudFrameInputs hIn{};
+        hIn.dtSec = 1.0 / 60.0;
+        (void)hurtBridge.updateFromFieldTick(tBase, {}, hIn);
+        hurtMixer.stopAll();
+
+        pp::FieldTickResult tHit1 = tBase;
+        tHit1.sim.playerHealth = 90.0f;
+        tHit1.sim.playerDamageTaken = 10.0f;
+        const auto rHit1 = hurtBridge.updateFromFieldTick(tHit1, {}, hIn);
+        check(rHit1.sessionStep.playerAlive &&
+                  rHit1.hurtFlashActive &&
+                  hurtMixer.activeStemCount("player-pain01") == 1u &&
+                  hurtMixer.activeStemCount("player-death") == 0u &&
+                  rHit1.sessionStep.soundEvents.empty(),
+              "non-lethal damage plays exactly one pain cue without HudAudioDispatcher duplication");
+
+        hurtMixer.stopAll();
+        pp::FieldTickResult tLow = tBase;
+        tLow.sim.playerHealth = 15.0f;
+        (void)hurtBridge.updateFromFieldTick(tLow, {}, hIn);
+        hurtMixer.stopAll();
+
+        pp::FieldTickResult tHit2 = tBase;
+        tHit2.sim.playerHealth = 5.0f;
+        tHit2.sim.playerDamageTaken = 10.0f;
+        const auto rHit2 = hurtBridge.updateFromFieldTick(tHit2, {}, hIn);
+        check(rHit2.sessionStep.playerAlive &&
+                  !hurtBridge.session().isPlayerDead() &&
+                  rHit2.hurtFlashActive &&
+                  hurtMixer.activeStemCount("player-pain01") == 1u &&
+                  hurtMixer.activeStemCount("player-death") == 0u,
+              "non-lethal hit with post-damage health < damage stays alive with pain and hurt flash");
+    }
+
     // Degenerate viewport fallback in buildHudOverlayDrawList.
     const auto safeList = pp::hud::buildHudOverlayDrawList(
         r1.sessionStep, 0.0f, -50.0f, true);

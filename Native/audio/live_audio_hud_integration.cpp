@@ -564,10 +564,18 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     bool skipHurtCueThisFrame = false;
     bool skipDeathCueThisFrame = false;
     if (newDamageTaken || (tick.sim.hurtFlash.active && !prevHurtFlashActive_)) {
+        const float postHealth =
+            std::isfinite(tick.sim.playerHealth) ? std::max(0.0f, tick.sim.playerHealth) : 0.0f;
+        const float hitDamage = newDamageTaken ? tick.sim.playerDamageTaken : 10.0f;
+        // FieldSession reports post-damage playerHealth. Reconstruct pre-hit health so
+        // non-lethal hits where remaining health < damage (e.g. 15 HP -> 5 HP from 10 dmg)
+        // trigger hurt flash + pain rather than a false death state.
+        const float preHitHealth =
+            (newDamageTaken || postHealth > 0.0f) ? (postHealth + hitDamage) : 0.0f;
         const auto hitRes = session_->applyPlayerProjectileHit(
-            tick.sim.playerHealth,
+            preHitHealth,
             false,
-            newDamageTaken ? tick.sim.playerDamageTaken : 10.0f,
+            hitDamage,
             0,
             true,
             0,
@@ -575,6 +583,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         if (!hitRes.soundEvents.empty()) {
             skipHurtCueThisFrame = !hitRes.damage.triggeredDeath;
             skipDeathCueThisFrame = hitRes.damage.triggeredDeath;
+            triggers.suppressHealthDropCues = true;
         }
     }
     prevHurtFlashActive_ = fieldHurtNow;
