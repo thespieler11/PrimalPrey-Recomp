@@ -13004,6 +13004,126 @@ void testAudioHudGameLoopHook() {
     owningHook.onShutdown();
 }
 
+static void testCombatBannersAndOpticsToggle() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100u);
+    LiveAudioHudConfig cfg{};
+    cfg.emitOverlayDrawList = true;
+    cfg.enableAmbientLoop = false;
+    cfg.enableWeatherAudio = false;
+    LiveAudioHudIntegration bridge(mixer, cfg);
+
+    pp::FieldTickResult tick{};
+    tick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+    tick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+    tick.sim.playerHealth = 2000.0f;
+    tick.ammoInMagazine = 4u;
+    tick.magazineCapacity = 5u;
+    tick.reserveAmmo = 20u;
+
+    pp::FieldActorSyncState raptor{};
+    raptor.actorId = 101u;
+    raptor.actorName = "raptor_1";
+    raptor.speciesName = "Utahraptor";
+    raptor.position = {10.0f, 0.0f, 20.0f};
+    raptor.hitThisTick = true;
+
+    // 1. Wound / hit-confirm banner appears and reticle turns Red.
+    tick.sim.shotHitAnimal = true;
+    tick.sim.hitAnimalId = 101u;
+    LiveAudioHudFrameInputs in{};
+    in.dtSec = 0.05;
+    auto rHit = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              bridge.combatBannerText() == "WOUND: UTAHRAPTOR" &&
+              rHit.snapshot.callboxActive &&
+              rHit.snapshot.callboxText == "WOUND: UTAHRAPTOR" &&
+              rHit.snapshot.reticleColor == ReticleColor::Red &&
+              rHit.overlay.callBoxActive,
+          "Shot hit triggers WOUND banner, callbox overlay, and red reticle hit-confirm");
+
+    // 2. Hit-confirm reticle flash holds briefly after shot tick ends, then reverts.
+    tick.sim.shotHitAnimal = false;
+    raptor.hitThisTick = false;
+    in.dtSec = 0.10;
+    auto rHold = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              rHold.snapshot.reticleColor == ReticleColor::Red,
+          "Wound banner and red hit-confirm reticle persist briefly across subsequent frames");
+
+    // 3. Trophy down overrides wound banner with longer duration.
+    raptor.incapacitatedThisTick = true;
+    raptor.defeated = true;
+    tick.sim.shotHitAnimal = true;
+    in.dtSec = 0.05;
+    auto rTrophy = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              bridge.combatBannerText() == "TROPHY DOWN: UTAHRAPTOR" &&
+              rTrophy.snapshot.callboxText == "TROPHY DOWN: UTAHRAPTOR",
+          "Defeated target triggers TROPHY DOWN banner over wound banner");
+
+    // 4. Sedated target shows TARGET SEDATED banner.
+    raptor.defeated = false;
+    raptor.asleep = true;
+    raptor.incapacitatedThisTick = true;
+    auto rSedated = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerActive() &&
+              bridge.combatBannerText() == "TARGET SEDATED: UTAHRAPTOR" &&
+              rSedated.snapshot.callboxText == "TARGET SEDATED: UTAHRAPTOR",
+          "Sedated target triggers TARGET SEDATED banner");
+
+    // 5. Explicit caller callbox takes precedence over combat banner.
+    tick.sim.shotHitAnimal = false;
+    raptor.incapacitatedThisTick = false;
+    in.callboxActive = true;
+    in.callboxText = "RADIO CALL";
+    auto rCaller = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(rCaller.snapshot.callboxActive &&
+              rCaller.snapshot.callboxText == "RADIO CALL",
+          "Explicit caller callbox text takes precedence over combat banner");
+
+    // 6. Combat banner decays cleanly to inactive after timeout.
+    in.callboxActive = false;
+    in.callboxText.clear();
+    in.dtSec = 3.5;
+    auto rExpired = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(!bridge.combatBannerActive() &&
+              !rExpired.snapshot.callboxActive &&
+              rExpired.snapshot.reticleColor == ReticleColor::Neutral,
+          "Combat banner and hit-confirm reticle expire cleanly after duration");
+
+    // 7. Already-defeated corpse hit does not falsely re-emit TROPHY DOWN.
+    raptor.defeated = true;
+    raptor.asleep = false;
+    raptor.incapacitatedThisTick = false;
+    tick.sim.shotHitAnimal = true;
+    in.dtSec = 0.05;
+    auto rCorpse = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(bridge.combatBannerText() == "WOUND: UTAHRAPTOR" &&
+              rCorpse.snapshot.callboxText == "WOUND: UTAHRAPTOR",
+          "Hitting already-defeated actor does not falsely re-emit TROPHY DOWN");
+
+    // 8. RMB scope & binoculars reticle overlay show when active and hide when un-aiming.
+    tick.sim.shotHitAnimal = false;
+    in.dtSec = 0.5;
+    in.scopeActive = true;
+    auto rScope = bridge.updateFromFieldTick(tick, {raptor}, in);
+    in.scopeActive = false;
+    in.binocularsActive = true;
+    auto rBinoc = bridge.updateFromFieldTick(tick, {raptor}, in);
+    in.binocularsActive = false;
+    auto rClear = bridge.updateFromFieldTick(tick, {raptor}, in);
+    check(rScope.snapshot.reticleMode == ReticleMode::Scope &&
+              rScope.overlay.opticsActive &&
+              rBinoc.snapshot.reticleMode == ReticleMode::Binoculars &&
+              rBinoc.overlay.opticsActive &&
+              rClear.snapshot.reticleMode == ReticleMode::Default &&
+              !rClear.overlay.opticsActive,
+          "Scope and binoculars optics overlays activate cleanly and hide when un-aiming");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -13058,6 +13178,7 @@ int main(int argc, char** argv) {
         testNonFiniteAndParseHardening();
         testLiveAudioHudIntegration();
         testAudioHudGameLoopHook();
+        testCombatBannersAndOpticsToggle();
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         testHudD3D11OverlayWarp();
 #endif

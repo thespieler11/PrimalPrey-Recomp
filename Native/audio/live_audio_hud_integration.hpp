@@ -148,6 +148,8 @@ public:
         return stats_.usingSoftwareFallback;
     }
     const std::string& backendStatus() const noexcept { return backendStatus_; }
+    bool combatBannerActive() const noexcept { return combatBannerRemainingSec_ > 0.0; }
+    const std::string& combatBannerText() const noexcept { return combatBannerText_; }
 
 private:
     class BackendProxy;
@@ -171,6 +173,11 @@ private:
     VoiceHandle ambientLoopVoice_ = kInvalidVoice;
     float ambientLoopGain_ = -1.0f;
     bool prevHurtFlashActive_ = false;
+    bool prevInputScopeActive_ = false;
+    bool prevInputBinocActive_ = false;
+    std::string combatBannerText_;
+    double combatBannerRemainingSec_ = 0.0;
+    double reticleHitConfirmRemainingSec_ = 0.0;
 };
 
 } // namespace pp::audio

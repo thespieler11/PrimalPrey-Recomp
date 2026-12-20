@@ -58,14 +58,14 @@ inline HudOverlayColor defaultColorForCategory(HudOverlayCategory cat,
 }
 
 inline HudOverlayCategory classifySpriteStem(std::string_view stem) noexcept {
-    if (stem.find("reticle") != std::string_view::npos ||
-        stem.find("crosshair") != std::string_view::npos) {
-        return HudOverlayCategory::Reticle;
-    }
     if (stem.find("scope") != std::string_view::npos ||
         stem.find("binoc") != std::string_view::npos ||
         stem.find("optics") != std::string_view::npos) {
         return HudOverlayCategory::Optics;
+    }
+    if (stem.find("reticle") != std::string_view::npos ||
+        stem.find("crosshair") != std::string_view::npos) {
+        return HudOverlayCategory::Reticle;
     }
     if (stem.find("tsu") != std::string_view::npos ||
         stem.find("radar") != std::string_view::npos ||
@@ -212,6 +212,11 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         q.layer = sp.layer;
         q.blendMode = sp.blend;
         q.category = classifySpriteStem(sp.textureStem);
+        if (sp.id == "reticle_primary" &&
+            (frame.baseLayout.reticle.mode == ReticleMode::Scope ||
+             frame.baseLayout.reticle.mode == ReticleMode::Binoculars)) {
+            q.category = HudOverlayCategory::Optics;
+        }
         q.color = defaultColorForCategory(q.category, sp.textureStem);
         q.spriteTint.r = clamp01(static_cast<float>(sp.tint.r) / 255.0f);
         q.spriteTint.g = clamp01(static_cast<float>(sp.tint.g) / 255.0f);
