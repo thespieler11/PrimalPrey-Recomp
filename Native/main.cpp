@@ -1369,18 +1369,70 @@ struct LiveGameApp {
             return;
         }
         const auto stxIndex = indexStxFiles(homePath);
-        if (stxIndex.empty()) {
+        if (modelStxCorpus.entries.empty() && stxIndex.empty()) {
             return;
         }
+#if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+        std::optional<WicImageDecoderSession> wicSession;
+        auto getSharedWicFactory = [&]() -> IWICImagingFactory* {
+            if (!wicSession.has_value()) {
+                wicSession.emplace();
+            }
+            return wicSession->ok() ? wicSession->factory() : nullptr;
+        };
+#endif
+        auto resolveStxPath = [&](const std::string& rawName) -> fs::path {
+            if (!modelStxCorpus.entries.empty()) {
+                MaterialResolveOptions opts{};
+                opts.allowUniqueBasename = true;
+                opts.allowUnqualifiedStxExtension = true;
+                const MaterialResolution res = modelStxCorpus.index.resolve(rawName, opts);
+                if (res.resolved() && res.textureId.has_value()) {
+                    const auto idxIt = modelStxCorpus.idToEntry.find(*res.textureId);
+                    if (idxIt != modelStxCorpus.idToEntry.end() &&
+                        idxIt->second < modelStxCorpus.entries.size()) {
+                        return modelStxCorpus.entries[idxIt->second].filePath;
+                    }
+                }
+            }
+            auto tryLookup = [&](const std::string& candidate) -> fs::path {
+                const auto it = stxIndex.find(toLowerAscii(candidate));
+                return (it != stxIndex.end()) ? it->second : fs::path{};
+            };
+            if (fs::path hit = tryLookup(rawName); !hit.empty()) {
+                return hit;
+            }
+            // Strip any directory prefix and retry exact basename and .stx extension variants.
+            std::string base = rawName;
+            const std::size_t sep = base.find_last_of("/\\");
+            if (sep != std::string::npos) {
+                base = base.substr(sep + 1u);
+            }
+            if (fs::path hit = tryLookup(base); !hit.empty()) {
+                return hit;
+            }
+            const std::string baseLower = toLowerAscii(base);
+            if (baseLower.size() <= 4u ||
+                baseLower.compare(baseLower.size() - 4u, 4u, ".stx") != 0) {
+                const std::size_t dot = base.find_last_of('.');
+                const std::string stem = (dot != std::string::npos) ? base.substr(0u, dot) : base;
+                if (!stem.empty()) {
+                    if (fs::path hit = tryLookup(stem + ".stx"); !hit.empty()) {
+                        return hit;
+                    }
+                }
+            }
+            return {};
+        };
         auto loadSrvByKey = [&](const std::string& rawName,
+                                bool allowAlpha,
                                 d3d11::ComRef<ID3D11ShaderResourceView>& outSrv) -> bool {
-            const std::string key = toLowerAscii(rawName);
-            auto it = stxIndex.find(key);
-            if (it == stxIndex.end()) {
+            const fs::path stxPath = resolveStxPath(rawName);
+            if (stxPath.empty()) {
                 return false;
             }
             try {
-                Reader r(it->second);
+                Reader r(stxPath);
                 const StexTexture stex(r);
 #if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
                 const auto isExternalizedStub = [&]() -> bool {
@@ -1415,13 +1467,14 @@ struct LiveGameApp {
                     };
                     scanTags(stex.descriptorTags);
                     scanTags(stex.headerTags);
-                    const std::string leafName = it->second.filename().string();
+                    const std::string leafName = stxPath.filename().string();
+                    const bool wantAlpha = allowAlpha && stex.hasAlphaMask();
                     const ExternalImageMatchResult match = resolveExternalImagesForStex(
                         externalImageCorpus,
                         leafName,
-                        stex.hasAlphaMask(),
+                        wantAlpha,
                         false,
-                        {},
+                        rawName,
                         alphaHint,
                         rgbHint);
                     if ((match.status == ExternalImageMatchStatus::BoundRgbOnly ||
@@ -1436,7 +1489,7 @@ struct LiveGameApp {
                         ExternalMipGenOptions extOpts{};
                         extOpts.hasAlpha = (alphaPtr != nullptr);
                         if (tryBuildExternalImageUploadPlanWic(
-                                match.rgbPath, alphaPtr, extOpts, extPlan)) {
+                                match.rgbPath, alphaPtr, extOpts, extPlan, nullptr, getSharedWicFactory())) {
                             d3d11::ComRef<ID3D11ShaderResourceView> srv;
                             if (SUCCEEDED(d3d11::createTexture2DSrv(device.get(), extPlan, srv)) && srv) {
                                 outSrv = std::move(srv);
@@ -1466,7 +1519,7 @@ struct LiveGameApp {
         };
 
         for (std::size_t i = 0u; i < zoneMap->textures.size(); ++i) {
-            if (loadSrvByKey(zoneMap->textures[i], terrainTextureSrvs[i])) {
+            if (loadSrvByKey(zoneMap->textures[i], true, terrainTextureSrvs[i])) {
                 ++loadedRealTextures;
             }
         }
@@ -1475,7 +1528,7 @@ struct LiveGameApp {
         if (!skyboxStem.empty()) {
             for (std::size_t i = 0u; i < kSkyFaceCount; ++i) {
                 const std::string faceFile = makeStockSkyFaceFilename(skyboxStem, kStockSkyLoadOrder[i]);
-                if (loadSrvByKey(faceFile, skyboxFaceSrvs[i])) {
+                if (loadSrvByKey(faceFile, false, skyboxFaceSrvs[i])) {
                     ++loadedSkyboxFaces;
                 }
             }
