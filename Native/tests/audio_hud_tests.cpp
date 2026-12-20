@@ -15158,6 +15158,55 @@ void testAudioHudGameLoopHook() {
                                               "lowresbinoc and hud_area_limits render cleanly with zero overlap at 640x480");
                                     }
                                 }
+
+                                // Verify HurtFlash (red alpha blend) and NightVision (green additive)
+                                // screen tint washes actually alter pixels via ProductionD3D11Submitter.
+                                {
+                                    pp::hud::HudFrameOutput tintFrame{};
+                                    const pp::hud::HudOverlayDrawList hfDl =
+                                        pp::hud::buildHudOverlayDrawList(
+                                            tintFrame, 640.0f, 480.0f, false, 0.5f, nullptr);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT hfHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, hfDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    D3D11_MAPPED_SUBRESOURCE hfMap{};
+                                    int hfR = 0, hfG = 0, hfB = 0;
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &hfMap))) {
+                                        const auto* px = static_cast<const std::uint8_t*>(hfMap.pData) +
+                                                         static_cast<std::size_t>(240u) * hfMap.RowPitch +
+                                                         static_cast<std::size_t>(320u) * 4u;
+                                        hfR = px[0];
+                                        hfG = px[1];
+                                        hfB = px[2];
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+
+                                    const pp::hud::HudOverlayDrawList nvDl =
+                                        pp::hud::buildHudOverlayDrawList(
+                                            tintFrame, 640.0f, 480.0f, true, 0.0f, nullptr);
+                                    warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                    const HRESULT nvHr =
+                                        cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, nvDl);
+                                    warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                    D3D11_MAPPED_SUBRESOURCE nvMap{};
+                                    int nvR = 0, nvG = 0, nvB = 0;
+                                    if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &nvMap))) {
+                                        const auto* px = static_cast<const std::uint8_t*>(nvMap.pData) +
+                                                         static_cast<std::size_t>(240u) * nvMap.RowPitch +
+                                                         static_cast<std::size_t>(320u) * 4u;
+                                        nvR = px[0];
+                                        nvG = px[1];
+                                        nvB = px[2];
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                    }
+                                    std::cout << "SCREEN_TINT_PIXEL_CHECK hurtRGB=(" << hfR << "," << hfG << "," << hfB
+                                              << ") nvRGB=(" << nvR << "," << nvG << "," << nvB << ")\n";
+                                    check(SUCCEEDED(hfHr) && hfR > 100 && hfG < 50 && hfB < 70,
+                                          "HurtFlash renders red alpha-blend screen wash over known background");
+                                    check(SUCCEEDED(nvHr) && nvG > 90 && nvR >= 32 && nvB >= 96,
+                                          "NightVision renders green additive screen wash over known background");
+                                }
                             }
                         }
                     }
