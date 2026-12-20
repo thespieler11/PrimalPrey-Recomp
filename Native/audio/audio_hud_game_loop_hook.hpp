@@ -89,6 +89,7 @@ private:
     std::vector<std::string> lastLoadErrors_;
     bool corpusLoaded_ = false;
     bool hasLastFrame_ = false;
+    bool voicesPaused_ = false;
     std::uint64_t overlayDrawAttempts_ = 0u;
     std::uint64_t overlayDrawSuccesses_ = 0u;
     std::uint64_t lastOverlaySubmittedQuads_ = 0u;

@@ -12565,6 +12565,10 @@ void testAudioHudGameLoopHook() {
     sr.setSoundEnabled(true);
     sr.buses().setBusGain(AudioBus::Sfx, 1.0f);
 
+    // Step one active Playing frame after unmuting so looping weather + SFX voices
+    // are active before testing zero-step, pause, and resume behavior.
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(sfxCtx); });
+
     // Sub-step (0 sim steps at >60 FPS) and paused frames must NOT replay the
     // previous tick's one-shot weapon/footstep/hurt/thunder cues.
     const std::uint64_t cuesBeforeIdle = hook.integration().stats().fieldAudioCuesDispatched;
@@ -12581,11 +12585,44 @@ void testAudioHudGameLoopHook() {
     pp::GameLoopFrameContext pausedCtx = substepIdleCtx;
     pausedCtx.phase = pp::GameLoopPhase::Paused;
     pausedCtx.paused = true;
+    const std::size_t activeVoicesBeforePause = mixer.activeVoiceCount();
     registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(pausedCtx); });
+    const auto pausedSnaps = mixer.activeVoiceSnapshots();
+    bool allPaused = !pausedSnaps.empty();
+    for (const auto& vs : pausedSnaps) {
+        if (!vs.paused) {
+            allPaused = false;
+        }
+    }
+    std::vector<float> pausedMix(256u * 2u, 0.0f);
+    mixer.mixFloat(256u, pausedMix);
+    float pausedPeak = 0.0f;
+    for (float s : pausedMix) {
+        const float a = std::fabs(s);
+        if (a > pausedPeak) pausedPeak = a;
+    }
     check(hook.integration().stats().fieldAudioCuesDispatched == cuesBeforeIdle &&
               hook.integration().stats().framesProcessed == framesBeforeIdle &&
               hook.hasLastFrameResult(),
           "Paused frame does not replay stale FieldTick audio cues while keeping HUD frame state");
+    check(activeVoicesBeforePause > 0u && allPaused && pausedPeak == 0.0f,
+          "Paused frame pauses active audio voices and outputs silence");
+
+    pp::GameLoopFrameContext resumeCtx = sfxCtx;
+    resumeCtx.phase = pp::GameLoopPhase::Playing;
+    resumeCtx.paused = false;
+    resumeCtx.simStepsThisFrame = 1u;
+    resumeCtx.simDtSeconds = 1.0 / 60.0;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(resumeCtx); });
+    const auto resumedSnaps = mixer.activeVoiceSnapshots();
+    bool anyPausedAfterResume = false;
+    for (const auto& vs : resumedSnaps) {
+        if (vs.paused) {
+            anyPausedAfterResume = true;
+        }
+    }
+    check(!resumedSnaps.empty() && !anyPausedAfterResume,
+          "Resuming from pause unpauses active audio voices");
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;

@@ -113,11 +113,27 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         return;
     }
 
+    // Pause active audio voices while the game loop is paused, and resume them
+    // cleanly when unpaused so ambient/weather/SFX loops do not keep playing
+    // behind the pause menu.
+    if (ctx.paused) {
+        if (!voicesPaused_) {
+            integration_.backend().setAllVoicesPaused(true);
+            voicesPaused_ = true;
+        }
+        if (hasLastFrame_) {
+            return;
+        }
+    } else if (voicesPaused_) {
+        integration_.backend().setAllVoicesPaused(false);
+        voicesPaused_ = false;
+    }
+
     // Do not replay a stale FieldTickResult's one-shot audio cues, damage hits,
-    // dry-fire clicks, or thunder triggers while paused or on sub-step frames
-    // where GameLoopStepper did not advance simulation (e.g. >60 FPS displays).
+    // dry-fire clicks, or thunder triggers on sub-step frames where
+    // GameLoopStepper did not advance simulation (e.g. >60 FPS displays).
     if (hasLastFrame_ &&
-        (ctx.paused || (ctx.simStepsThisFrame == 0u && !(ctx.simDtSeconds > 0.0)))) {
+        (ctx.simStepsThisFrame == 0u && !(ctx.simDtSeconds > 0.0))) {
         return;
     }
 
@@ -190,6 +206,7 @@ void AudioHudGameLoopHook::onShutdown() {
 #endif
     integration_.shutdownOutput();
     hasLastFrame_ = false;
+    voicesPaused_ = false;
 }
 
 } // namespace pp::audio
