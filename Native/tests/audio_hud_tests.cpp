@@ -13869,6 +13869,79 @@ void testAudioHudGameLoopHook() {
                               "Clean AudioHudGameLoopHook::onRenderOverlay leaves background untouched outside HUD");
                     }
                 }
+                // Regression: CallBoxState::buildLayout must emit authentic
+                // hud_bar_solid_empty / hud_bar_solid_full stems (not missing
+                // hud_bar_back / hud_bar_fill) so HudD3D11Overlay renders them
+                // instead of silently skipping them.
+                {
+                    pp::hud::CallBoxState cb;
+                    cb.setTargets({{"raptor", "As-Raptor-roar", pp::hud::kCallBoxDefaultRangeMeters, false}});
+                    cb.equip();
+                    cb.triggerCall();
+                    cb.update(0.25);
+                    pp::hud::HudConfig cbCfg{};
+                    cbCfg.viewportWidth = 256.0f;
+                    cbCfg.viewportHeight = 256.0f;
+                    cbCfg.clHud = true;
+                    const pp::hud::HudScreenAnchors cbAnchors =
+                        pp::hud::computeHudScreenAnchors(256.0f, 256.0f);
+                    const pp::hud::CallBoxLayout cbLayout = cb.buildLayout(cbCfg, cbAnchors);
+                    bool sawSolidEmpty = false;
+                    bool sawSolidFull = false;
+                    for (const auto& sp : cbLayout.sprites) {
+                        if (sp.id == "callbox_panel_bg" &&
+                            sp.textureStem == "hud_bar_solid_empty") {
+                            sawSolidEmpty = true;
+                        }
+                        if (sp.id == "callbox_progress" &&
+                            sp.textureStem == "hud_bar_solid_full") {
+                            sawSolidFull = true;
+                        }
+                    }
+                    check(sawSolidEmpty && sawSolidFull,
+                          "CallBoxState::buildLayout uses authentic hud_bar_solid_empty/full stems");
+
+                    if (cleanHook.overlay().hasTexture("hud_bar_solid_empty") &&
+                        cleanHook.overlay().hasTexture("hud_bar_solid_full")) {
+                        pp::hud::HudFrameOutput cbFrame{};
+                        cbFrame.mergedSprites = cbLayout.sprites;
+                        cbFrame.mergedTexts = cbLayout.texts;
+                        const pp::hud::HudOverlayDrawList cbDrawList =
+                            pp::hud::buildHudOverlayDrawList(cbFrame, 256.0f, 256.0f);
+                        warpContext->ClearRenderTargetView(rtv.get(), clearBg);
+                        const HRESULT cbHr =
+                            cleanHook.overlay().draw(submitter, rtv.get(), 256.0f, 256.0f, cbDrawList);
+                        check(SUCCEEDED(cbHr) && cleanHook.overlay().lastTexturedQuadCount() >= 2u,
+                              "Callbox authentic bar sprites render without being skipped");
+                        check(cleanHook.overlay().lastSkippedQuadCount() == 0u,
+                              "Callbox overlay skips zero quads when authentic assets are loaded");
+
+                        warpContext->CopyResource(stageTex.get(), rtTex.get());
+                        D3D11_MAPPED_SUBRESOURCE cbMapped{};
+                        if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &cbMapped))) {
+                            std::size_t cbChangedPixels = 0u;
+                            const auto* base = static_cast<const std::uint8_t*>(cbMapped.pData);
+                            for (std::uint32_t y = 176u; y < 196u; ++y) {
+                                const auto* row = base + y * cbMapped.RowPitch;
+                                for (std::uint32_t x = 0u; x < 200u; ++x) {
+                                    const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                    const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                    const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                    if (dr > 1 || dg > 1 || db > 1) {
+                                        ++cbChangedPixels;
+                                    }
+                                }
+                            }
+                            warpContext->Unmap(stageTex.get(), 0u);
+                            std::cout << "CALLBOX_BAR_PIXEL_CHECK changedPixels=" << cbChangedPixels
+                                      << " texturedQuads=" << cleanHook.overlay().lastTexturedQuadCount()
+                                      << " skippedQuads=" << cleanHook.overlay().lastSkippedQuadCount()
+                                      << "\n";
+                            check(cbChangedPixels > 500u,
+                                  "Callbox authentic bars change visible pixels in screens.scr:hudcallbox region");
+                        }
+                    }
+                }
                 cleanHook.onShutdown();
             }
         }
