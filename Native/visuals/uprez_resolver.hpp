@@ -119,6 +119,7 @@ struct UprezImageDimensions {
         return out;
     }
     if (n >= 4 && header[0] == 0xFF && header[1] == 0xD8) {
+        in.clear();
         in.seekg(2, std::ios::beg);
         while (in.good()) {
             int b = in.get();
@@ -306,6 +307,28 @@ inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
         const bool curCat = (current.category == preferredCategory);
         if (candCat != curCat) {
             return candCat;
+        }
+    }
+    const bool candUprez = cand.isUprez();
+    const bool curUprez = current.isUprez();
+    if (candUprez != curUprez) {
+        return candUprez;
+    }
+    if (candUprez && curUprez) {
+        try {
+            const UprezImageDimensions candDims = readUprezImageDimensions(cand.path);
+            const UprezImageDimensions curDims = readUprezImageDimensions(current.path);
+            if (candDims.valid && curDims.valid) {
+                const std::uint64_t candArea =
+                    static_cast<std::uint64_t>(candDims.width) * static_cast<std::uint64_t>(candDims.height);
+                const std::uint64_t curArea =
+                    static_cast<std::uint64_t>(curDims.width) * static_cast<std::uint64_t>(curDims.height);
+                if (candArea != curArea) {
+                    return candArea > curArea;
+                }
+            }
+        } catch (...) {
+            // Fall through to tier/extension ordering if headers cannot be read.
         }
     }
     if (cand.tier != current.tier) {

@@ -1259,6 +1259,73 @@ object WeatherElementRain:WeatherElement
                         }
                     }
                 }
+
+                // ADS aiming mode: verify offscreen pixel muzzle sits centered near crosshair X
+                // and strictly above the buttstock.
+                {
+                    pp::DrawBatch adsRifle = baseRifle;
+                    const ViewmodelBarrelOrientation adsOrient =
+                        inferViewmodelBarrelOrientation({&adsRifle}, 0.58f);
+                    ViewmodelCameraSpaceParams adsParams{};
+                    adsParams.boundsCenter = adsOrient.center;
+                    adsParams.scale = adsOrient.normScale;
+                    adsParams.barrelAxis = adsOrient.axis;
+                    adsParams.barrelSign = adsOrient.sign;
+                    adsParams.barrelHalfLength = adsOrient.barrelHalfLength;
+                    adsParams.aiming = true;
+                    adsParams.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                    adsRifle.viewProjection = buildViewmodelCameraSpaceMvp(adsParams);
+
+                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    d3d11::OffscreenPassTarget vmTarget = target;
+                    vmTarget.boundaryFog = nullptr;
+                    vmTarget.boundaryFogRangePolicy =
+                        d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+                    const HRESULT subHr = submitViewmodelBatchWithVisualFrame(
+                        submitter, vmTarget, D3D11VisualFrameBinding{}, adsRifle, whiteSrv.get(),
+                        /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                    check(SUCCEEDED(subHr), "offscreen ADS rifle render succeeded");
+
+                    context->CopyResource(stagingTex.get(), colorTex.get());
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    const HRESULT mapHr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                    check(SUCCEEDED(mapHr) && m.pData != nullptr, "map ADS rifle orientation readback");
+                    if (SUCCEEDED(mapHr) && m.pData != nullptr) {
+                        double blueY = 0.0, redX = 0.0, redY = 0.0;
+                        std::size_t blueCount = 0u, redCount = 0u;
+                        const auto* baseBytes = static_cast<const std::uint8_t*>(m.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = baseBytes + static_cast<std::size_t>(y) * m.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > 120u && r < 80u && g < 120u) {
+                                    blueY += static_cast<double>(y);
+                                    ++blueCount;
+                                } else if (r > 120u && b < 80u && g < 120u) {
+                                    redX += static_cast<double>(x);
+                                    redY += static_cast<double>(y);
+                                    ++redCount;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(blueCount > 0u && redCount > 0u,
+                              "offscreen ADS rifle pixels show both stock and muzzle");
+                        if (blueCount > 0u && redCount > 0u) {
+                            const double stockMeanY = blueY / static_cast<double>(blueCount);
+                            const double muzzleMeanX = redX / static_cast<double>(redCount);
+                            const double muzzleMeanY = redY / static_cast<double>(redCount);
+                            const double centerX = static_cast<double>(kW) * 0.5;
+                            check(muzzleMeanY < stockMeanY &&
+                                      std::fabs(muzzleMeanX - centerX) <= 3.0,
+                                  "offscreen ADS rifle barrel points straight up/forward at crosshair");
+                        }
+                    }
+                }
             }
 
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
@@ -14849,6 +14916,29 @@ static void testUprezTextureResolverSynthetic() {
         writeFakeBmp(dimHome / "2d art" / "Ground textures" / "Dirt.bmp", 256u, 256u);
         writeFakePng(dimTopaz / "2d art" / "Ground textures" / "Dirt.png", 1024u, 1024u);
 
+        // Downscaled PNG must NEVER beat a higher-resolution Home JPEG for the same asset.
+        auto writeFakeJpeg = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            const unsigned char bytes[13]{
+                0xFF, 0xD8, // SOI
+                0xFF, 0xC0, // SOF0
+                0x00, 0x0B, // segment length = 11
+                0x08,       // precision
+                static_cast<unsigned char>((h >> 8u) & 0xFFu),
+                static_cast<unsigned char>(h & 0xFFu),
+                static_cast<unsigned char>((w >> 8u) & 0xFFu),
+                static_cast<unsigned char>(w & 0xFFu),
+                0x03,       // components
+                0x00,
+            };
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
+        touch(dimHome / "models" / "weapons" / "0279-shotgun.stx");
+        writeFakePng(dimTopaz / "models" / "weapons" / "shotgun.png", 256u, 256u);
+        writeFakeJpeg(dimHome / "models" / "weapons" / "shotgun.jpg", 1024u, 1024u);
+
         // Dinosaur skin: low-res .stx + 1024x1024 Topaz PNG.
         touch(dimHome / "models" / "animals" / "t_rex" / "0101-trex_m.stx");
         writeFakePng(dimTopaz / "models" / "animals" / "t_rex" / "trex_m.png", 1024u, 1024u);
@@ -14889,6 +14979,14 @@ static void testUprezTextureResolverSynthetic() {
         check(vmPick != nullptr && vmPick->isUprez() &&
                   vmDims.valid && vmDims.width == 512u && vmDims.height == 512u,
               "uprez viewmodel v_rifle resolves to 512x512 rifle.bmp");
+
+        const UprezTextureEntry* shotgunPick = dimIdx.resolve("v_shotgun");
+        const UprezImageDimensions shotgunDims =
+            shotgunPick ? readUprezImageDimensions(shotgunPick->path) : UprezImageDimensions{};
+        check(shotgunPick != nullptr && shotgunPick->isUprez() &&
+                  shotgunPick->extension == ".jpg" &&
+                  shotgunDims.valid && shotgunDims.width == 1024u && shotgunDims.height == 1024u,
+              "uprez viewmodel v_shotgun selects 1024x1024 shotgun.jpg over downscaled 256x256 png");
     }
 
     fs::remove_all(tempRoot, ec);
