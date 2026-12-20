@@ -14522,6 +14522,182 @@ void testAudioHudGameLoopHook() {
                                 }
                             }
                         }
+                        {
+                            // Full authentic HUD pixel verification at 1024x768
+                            // (screens.scr:hiresbinoc path, binocHighRes == true).
+                            D3D11_TEXTURE2D_DESC td1024{};
+                            td1024.Width = 1024u;
+                            td1024.Height = 768u;
+                            td1024.MipLevels = 1u;
+                            td1024.ArraySize = 1u;
+                            td1024.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                            td1024.SampleDesc.Count = 1u;
+                            td1024.Usage = D3D11_USAGE_DEFAULT;
+                            td1024.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                            D3D11_TEXTURE2D_DESC sd1024 = td1024;
+                            sd1024.Usage = D3D11_USAGE_STAGING;
+                            sd1024.BindFlags = 0u;
+                            sd1024.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                            pp::d3d11::ComRef<ID3D11Texture2D> rt1024;
+                            pp::d3d11::ComRef<ID3D11Texture2D> stage1024;
+                            pp::d3d11::ComRef<ID3D11RenderTargetView> rtv1024;
+                            if (SUCCEEDED(device->CreateTexture2D(&td1024, nullptr, rt1024.put())) &&
+                                SUCCEEDED(device->CreateTexture2D(&sd1024, nullptr, stage1024.put())) &&
+                                SUCCEEDED(device->CreateRenderTargetView(rt1024.get(), nullptr, rtv1024.put()))) {
+                                pp::hud::HudConfig cfg1024{};
+                                cfg1024.viewportWidth = 1024.0f;
+                                cfg1024.viewportHeight = 768.0f;
+                                cfg1024.clHud = true;
+                                cfg1024.clShowWind = true;
+                                cfg1024.clAmmoString = true;
+                                cfg1024.showRadarDisc = true;
+
+                                pp::hud::HudSnapshot snap1024{};
+                                snap1024.viewerYawDeg = 120.0f;
+                                snap1024.reticleMode = pp::hud::ReticleMode::Default;
+                                snap1024.reticleColor = pp::hud::ReticleColor::Green;
+                                snap1024.weapon.name = "RIFLE";
+                                snap1024.weapon.ammoInMag = 12;
+                                snap1024.weapon.ammoReserve = 48;
+                                snap1024.vitals.health = 80.0f;
+                                snap1024.vitals.maxHealth = 100.0f;
+                                snap1024.vitals.stamina = 65.0f;
+                                snap1024.vitals.maxStamina = 100.0f;
+                                snap1024.vitals.windDirDeg = 225.0f;
+                                snap1024.vitals.windSpeedMps = 4.5f;
+                                snap1024.callboxActive = true;
+                                snap1024.callboxText = "RAPTOR CALL";
+                                snap1024.showHudTime = true;
+                                snap1024.missionTimeSeconds = 125.0f;
+                                snap1024.binocTarget.active = true;
+                                snap1024.binocTarget.targetName = "T-REX";
+                                snap1024.binocTarget.distanceMeters = 92.0f;
+                                snap1024.binocTarget.bearingDeg = 35.0f;
+                                snap1024.binocTarget.zoomFactor = 4.0f;
+
+                                const pp::hud::HudLayout lay1024 = pp::hud::computeHudLayout(cfg1024, snap1024);
+                                check(lay1024.anchors.binocHighRes,
+                                      "1024x768 HUD selects screens.scr:hiresbinoc layout");
+                                pp::hud::HudFrameOutput frame1024{};
+                                frame1024.baseLayout = lay1024;
+                                frame1024.mergedSprites = lay1024.sprites;
+                                frame1024.mergedTexts = lay1024.texts;
+                                const pp::hud::HudOverlayDrawList dl1024 =
+                                    pp::hud::buildHudOverlayDrawList(frame1024, 1024.0f, 768.0f);
+
+                                const float bg1024[4] = {32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f};
+                                warpContext->ClearRenderTargetView(rtv1024.get(), bg1024);
+                                const HRESULT hr1024 =
+                                    cleanHook.overlay().draw(submitter, rtv1024.get(), 1024.0f, 768.0f, dl1024);
+                                check(SUCCEEDED(hr1024) && cleanHook.overlay().lastTexturedQuadCount() > 0u,
+                                      "Full 1024x768 authentic HUD draws via ProductionD3D11Submitter");
+                                check(cleanHook.overlay().lastSkippedQuadCount() == 0u,
+                                      "Full 1024x768 authentic HUD skips zero quads");
+
+                                warpContext->CopyResource(stage1024.get(), rt1024.get());
+                                D3D11_MAPPED_SUBRESOURCE map1024{};
+                                if (SUCCEEDED(warpContext->Map(stage1024.get(), 0u, D3D11_MAP_READ, 0u, &map1024))) {
+                                    const auto* base = static_cast<const std::uint8_t*>(map1024.pData);
+                                    auto countChangedInRect = [&](float rx, float ry, float rw, float rh) -> std::size_t {
+                                        const UINT x0 = static_cast<UINT>(std::max(0.0f, std::floor(rx)));
+                                        const UINT y0 = static_cast<UINT>(std::max(0.0f, std::floor(ry)));
+                                        const UINT x1 = std::min(1024u, static_cast<UINT>(std::ceil(rx + rw)));
+                                        const UINT y1 = std::min(768u, static_cast<UINT>(std::ceil(ry + rh)));
+                                        std::size_t changed = 0u;
+                                        for (UINT y = y0; y < y1; ++y) {
+                                            const auto* row = base + static_cast<std::size_t>(y) * map1024.RowPitch;
+                                            for (UINT x = x0; x < x1; ++x) {
+                                                const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                                const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                                const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                                if (dr > 1 || dg > 1 || db > 1) {
+                                                    ++changed;
+                                                }
+                                            }
+                                        }
+                                        return changed;
+                                    };
+
+                                    std::size_t windLine0Changed = 0u;
+                                    std::size_t windLine1Changed = 0u;
+                                    std::size_t ammoTextChanged = 0u;
+                                    float windRight = 0.0f;
+                                    for (const auto& tx : lay1024.texts) {
+                                        if (tx.id == "hud_wind") {
+                                            windLine0Changed = countChangedInRect(tx.x, tx.y, 160.0f, 14.0f);
+                                            windLine1Changed = countChangedInRect(tx.x, tx.y + 14.0f, 160.0f, 14.0f);
+                                            windRight = tx.x + 160.0f;
+                                        } else if (tx.id == "hud_ammo_text") {
+                                            ammoTextChanged = countChangedInRect(tx.x - 4.0f, tx.y, 140.0f, 16.0f);
+                                        }
+                                    }
+                                    const std::size_t binocChanged = countChangedInRect(
+                                        lay1024.anchors.binocInfo.x,
+                                        lay1024.anchors.binocInfo.y,
+                                        lay1024.anchors.binocInfo.w,
+                                        lay1024.anchors.binocInfo.h);
+                                    const std::size_t timeChanged = countChangedInRect(
+                                        lay1024.anchors.hudTime.x,
+                                        lay1024.anchors.hudTime.y,
+                                        lay1024.anchors.hudTime.w,
+                                        lay1024.anchors.hudTime.h);
+                                    const std::size_t radarChanged =
+                                        countChangedInRect(16.0f, 16.0f, 148.0f, 148.0f);
+                                    const std::size_t compassChanged =
+                                        countChangedInRect(476.0f, 16.0f, 72.0f, 72.0f);
+                                    const std::size_t reticleChanged =
+                                        countChangedInRect(496.0f, 368.0f, 32.0f, 32.0f);
+                                    const std::size_t vitalsChanged =
+                                        countChangedInRect(16.0f, 648.0f, 160.0f, 32.0f);
+                                    const std::size_t callboxChanged = countChangedInRect(
+                                        lay1024.anchors.hudCallbox.x,
+                                        lay1024.anchors.hudCallbox.y,
+                                        lay1024.anchors.hudCallbox.w,
+                                        lay1024.anchors.hudCallbox.h);
+                                    const std::size_t ammoChanged =
+                                        countChangedInRect(940.0f, 728.0f, 68.0f, 24.0f);
+                                    warpContext->Unmap(stage1024.get(), 0u);
+
+                                    std::cout << "HUD_1024X768_PIXEL_CHECK windLine0=" << windLine0Changed
+                                              << " windLine1=" << windLine1Changed
+                                              << " binoc=" << binocChanged
+                                              << " time=" << timeChanged
+                                              << " radar=" << radarChanged
+                                              << " compass=" << compassChanged
+                                              << " reticle=" << reticleChanged
+                                              << " vitals=" << vitalsChanged
+                                              << " callbox=" << callboxChanged
+                                              << " ammo=" << ammoChanged
+                                              << " ammoText=" << ammoTextChanged
+                                              << " skipped=" << cleanHook.overlay().lastSkippedQuadCount()
+                                              << "\n";
+                                    check(windRight < lay1024.anchors.binocInfo.x,
+                                          "Two-line hud_wind clears hiresbinoc box horizontally at 1024x768");
+                                    check(windLine0Changed > 20u && windLine1Changed > 20u,
+                                          "Two-line hud_wind renders readable pixels on both lines beneath radar at 1024x768");
+                                    check(binocChanged > 200u,
+                                          "Binoculars/scope info box renders visible pixels beneath compass at 1024x768");
+                                    check(timeChanged > 20u,
+                                          "Mission timer renders visible pixels in screens.scr:hudtime slot at 1024x768");
+                                    check(radarChanged > 500u,
+                                          "TSU radar disc renders visible pixels at top-left on 1024x768");
+                                    check(compassChanged > 200u,
+                                          "Top-center circular hud_compass dial renders visible pixels on 1024x768");
+                                    check(reticleChanged > 50u,
+                                          "Center crosshair reticle renders visible pixels on 1024x768");
+                                    check(vitalsChanged > 500u,
+                                          "Bottom-left health/stamina bars render visible pixels on 1024x768");
+                                    check(callboxChanged > 200u,
+                                          "Callbox renders visible pixels in screens.scr:hudcallbox slot on 1024x768");
+                                    check(ammoChanged > 100u,
+                                          "Right-aligned ammo digits and icon render visible pixels on 1024x768");
+                                    check(ammoTextChanged > 20u,
+                                          "Weapon/ammo text string renders visible pixels above ammo digits on 1024x768");
+                                }
+                            }
+                        }
                     }
                 }
                 cleanHook.onShutdown();
