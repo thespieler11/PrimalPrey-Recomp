@@ -22547,6 +22547,35 @@ static void testUprezTextureResolverSynthetic() {
                   hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
                   hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
               "LiveVisualsHook::onAfterStep strips .jpg extension from weapon key without falling back to v_rifle");
+        hook.setWeaponKey("v_sdwshotgun");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep canonicalizes v_-prefixed weapon class alias v_sdwshotgun to v_shotgun");
+        hook.setWeaponKey("v_tranq_rifle");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_tranquilizer_rifle",
+              "LiveVisualsHook::onAfterStep canonicalizes v_tranq_rifle to v_tranquilizer_rifle");
+        hook.setWeaponKey("v_tranq");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_tranquilizer_pistol",
+              "LiveVisualsHook::onAfterStep canonicalizes v_tranq to v_tranquilizer_pistol");
+        hook.setWeaponKey("v_callbox");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_call_box",
+              "LiveVisualsHook::onAfterStep canonicalizes v_callbox to v_call_box");
+        hook.setWeaponKey("shock");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shock_rod",
+              "LiveVisualsHook::onAfterStep canonicalizes shock to v_shock_rod");
+        hook.setWeaponKey("sdwstasis");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_stasis_gun",
+              "LiveVisualsHook::onAfterStep canonicalizes sdwstasis to v_stasis_gun");
         hook.attachUprezIndex(nullptr);
         check(hook.uprezIndex() == nullptr &&
                   hook.resolveWorldTexture("0007-Dirt.stx") == nullptr &&

@@ -62,16 +62,16 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
             low.resize(dot);
         }
     }
-    if (low.rfind("v_", 0) == 0) {
-        return low;
-    }
-    const std::string key = stripSeparatorsLower(low);
+    const bool hadVPrefix = (low.rfind("v_", 0) == 0);
+    const std::string_view matchInput =
+        hadVPrefix ? std::string_view(low).substr(2u) : std::string_view(low);
+    const std::string key = stripSeparatorsLower(matchInput);
     if (key == "tranquilizerrifle" || key == "tranqrifle" || key == "sdwtranqr" ||
         key == "trankrifleproj") {
         return "v_tranquilizer_rifle";
     }
-    if (key == "tranquilizerpistol" || key == "tranqpistol" || key == "sdwtranq" ||
-        key == "trankproj") {
+    if (key == "tranquilizerpistol" || key == "tranqpistol" || key == "tranq" ||
+        key == "sdwtranq" || key == "trankproj") {
         return "v_tranquilizer_pistol";
     }
     if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
@@ -80,7 +80,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "railgun" || key == "rail" || key == "sdwrail" || key == "railproj") {
         return "v_railgun";
     }
-    if (key == "shockrod" || key == "electro" || key == "electroproj") {
+    if (key == "shockrod" || key == "shock" || key == "electro" || key == "electroproj") {
         return "v_shock_rod";
     }
     if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" || key == "shrinkproj") {
@@ -89,7 +89,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
         return "v_sonic_gun";
     }
-    if (key == "stasisgun" || key == "stasis" || key == "stasisproj") {
+    if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" || key == "stasisproj") {
         return "v_stasis_gun";
     }
     if (key == "callbox" || key == "sdecallbox") {
@@ -103,6 +103,9 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     }
     if (key == "tsu" || key == "mappingdevice") {
         return "v_tsu";
+    }
+    if (hadVPrefix) {
+        return low;
     }
     return "v_rifle";
 }
