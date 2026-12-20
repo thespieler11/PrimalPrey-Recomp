@@ -341,7 +341,7 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
 
     HudSpriteCommand bg;
     bg.id = "callbox_panel_bg";
-    bg.textureStem = "hud_bar_back";
+    bg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
     bg.layer = 10;
     bg.rect = r;
     bg.blend = CrosshairBlendMode::AlphaBlend;
@@ -396,7 +396,7 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
             std::isfinite(ratio) ? static_cast<float>(std::clamp(ratio, 0.0, 1.0)) : 0.0f;
         HudSpriteCommand bar;
         bar.id = "callbox_progress";
-        bar.textureStem = "hud_bar_fill";
+        bar.textureStem = hudBarSpriteStem(HudBarState::Full, true);
         bar.layer = 11;
         bar.rect.x = clampToFloat(rx + padX);
         bar.rect.y = clampToFloat(ry + rh - 6.0);
