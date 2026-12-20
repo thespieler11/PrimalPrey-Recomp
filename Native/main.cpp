@@ -1291,6 +1291,8 @@ struct LiveGameApp {
             vmOpts.externalImages = &externalImageCorpus;
         }
 
+        PlacedModelScene fallbackScene{};
+        std::string fallbackModelName;
         for (const std::string& cand : candidates) {
             PlacedModelSpec spec{};
             spec.model = cand;
@@ -1303,12 +1305,28 @@ struct LiveGameApp {
             std::vector<PlacedModelSpec> one{spec};
             PlacedModelScene scene = assemblePlacedModels(
                 one, modelCorpus, modelStxCorpus, vmOpts, dinoCatalog.get(), nullptr);
-            if (!scene.batches.empty()) {
+            if (scene.batches.empty()) {
+                continue;
+            }
+            // Prefer candidates with real (non-diagnostic) textures over untextured v_* rig stubs
+            // (e.g. v_shotgun.ssm has no embedded texture name, while shotgun.ssm embeds shotgun.stx).
+            const bool hasRealTexture =
+                scene.stats.uniqueTextureRequests > scene.stats.diagnosticTextureRequests;
+            if (hasRealTexture) {
                 weaponViewmodelScene = std::move(scene);
                 applyUprezEmbeddedOverrides(weaponViewmodelScene);
                 weaponModelName = cand;
                 break;
             }
+            if (fallbackScene.batches.empty()) {
+                fallbackScene = std::move(scene);
+                fallbackModelName = cand;
+            }
+        }
+        if (weaponViewmodelScene.batches.empty() && !fallbackScene.batches.empty()) {
+            weaponViewmodelScene = std::move(fallbackScene);
+            applyUprezEmbeddedOverrides(weaponViewmodelScene);
+            weaponModelName = std::move(fallbackModelName);
         }
         if (weaponViewmodelScene.batches.empty()) {
             return;
