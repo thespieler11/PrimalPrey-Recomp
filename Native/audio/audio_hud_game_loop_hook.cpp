@@ -252,10 +252,13 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
             resizedFrame.callBoxLayout = {};
         }
 
-        if (!resizedFrame.tsuKeyLegend.sprites.empty() ||
-            !resizedFrame.tsuKeyLegend.texts.empty()) {
+        if (hud.config().clHud &&
+            (!resizedFrame.tsuKeyLegend.sprites.empty() ||
+             !resizedFrame.tsuKeyLegend.texts.empty())) {
             appendSprites(resizedFrame.mergedSprites, resizedFrame.tsuKeyLegend.sprites);
             appendTexts(resizedFrame.mergedTexts, resizedFrame.tsuKeyLegend.texts);
+        } else {
+            resizedFrame.tsuKeyLegend = {};
         }
 
         if (resizedFrame.hasDialogPanel) {
@@ -281,9 +284,21 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
 
         pp::hud::sortHudSpritesByLayer(resizedFrame.mergedSprites);
 
-        const float hurtAlpha = lastFrame_.hurtFlashActive
-                                    ? lastFrame_.sessionStep.hurtFlashAlpha
-                                    : 0.0f;
+        float hurtAlpha = lastFrame_.hurtFlashActive
+                              ? lastFrame_.sessionStep.hurtFlashAlpha
+                              : 0.0f;
+        if (lastFrame_.hurtFlashActive && !lastFrame_.sessionStep.hasHurtFlashOverlay &&
+            !(hurtAlpha > 0.0f)) {
+            for (const auto& q : lastFrame_.overlay.quads) {
+                if (q.category == pp::hud::HudOverlayCategory::HurtFlash && q.color.a > 0.0f) {
+                    hurtAlpha = q.color.a;
+                    break;
+                }
+            }
+        }
+        if (lastFrame_.sessionStep.hasHurtFlashOverlay) {
+            lastFrame_.sessionStep.hurtFlashOverlay.rect = {0.0f, 0.0f, w, h};
+        }
         lastFrame_.sessionStep.hudFrame = resizedFrame;
         lastFrame_.overlay = pp::hud::buildHudOverlayDrawList(
             resizedFrame,
