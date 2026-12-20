@@ -437,8 +437,24 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
     return items;
 }
 
-void LiveMenuIntegration::syncNavigation() {
-    nav_.setItems(buildNavItemsForCurrentView());
+void LiveMenuIntegration::syncNavigation(bool preserveFocus) {
+    std::string prevId;
+    if (preserveFocus) {
+        if (const auto* sel = nav_.selectedItem(); sel != nullptr) {
+            prevId = sel->id;
+        }
+    }
+    auto items = buildNavItemsForCurrentView();
+    nav_.setItems(std::move(items));
+    if (preserveFocus && !prevId.empty()) {
+        const auto& newItems = nav_.items();
+        for (std::size_t i = 0; i < newItems.size(); ++i) {
+            if (newItems[i].enabled && newItems[i].id == prevId) {
+                nav_.selectIndex(static_cast<int>(i));
+                break;
+            }
+        }
+    }
     hoveredIndex_ = -1;
 }
 
@@ -545,7 +561,7 @@ bool LiveMenuIntegration::selectProfile(std::string_view hunterName) {
     const auto res = menu_.selectHunter(hunterName);
     lastStatus_ = menu_.lastStatusMessage();
     if (res.ok) {
-        syncNavigation();
+        syncNavigation(true);
     }
     return res.ok;
 }
@@ -570,7 +586,7 @@ bool LiveMenuIntegration::selectContract(std::string_view contractObjectName) {
     if (!res.ok) {
         return false;
     }
-    syncNavigation();
+    syncNavigation(true);
     return true;
 }
 
@@ -810,7 +826,15 @@ bool LiveMenuIntegration::returnToMainMenu() {
     settingsOpen_ = false;
     inspectedTrophy_.reset();
     inspectedSpecies_.reset();
-    menu_.flow().transitionTo(ScreenId::MainMenu);
+    if (menu_.currentScreen() == ScreenId::Loading ||
+        menu_.currentScreen() == ScreenId::HuntBriefing) {
+        (void)menu_.flow().transitionTo(ScreenId::ContractSelect);
+    }
+    const auto tr = menu_.flow().transitionTo(ScreenId::MainMenu);
+    if (!tr.ok) {
+        lastStatus_ = tr.error;
+        return false;
+    }
     syncRouterToScreen(ScreenId::MainMenu);
     lastStatus_ = "Main Menu";
     syncNavigation();
@@ -1019,6 +1043,29 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         out.message = lastStatus_;
         return out;
     }
+    if (screen == ScreenId::ProfileSelect && itemId == "create") {
+        std::vector<std::string> existing;
+        try {
+            existing = store_.listProfiles();
+        } catch (...) {
+        }
+        auto nameExists = [&](std::string_view candidate) noexcept {
+            for (const auto& name : existing) {
+                if (pp::detail::hunt::iequalsAscii(name, candidate)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        std::string defaultName = "Hunter";
+        for (int n = 2; nameExists(defaultName) && n < 1000; ++n) {
+            defaultName = "Hunter " + std::to_string(n);
+        }
+        out.handled = createAndSelectProfile(defaultName);
+        out.stateChanged = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
     if (screen == ScreenId::InHunt && itemId == "pause") {
         out.handled = openPauseMenu();
         out.stateChanged = out.handled;
@@ -1096,7 +1143,7 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                     out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
                     lastStatus_ = out.message;
                     if (tr.ok) {
-                        syncNavigation();
+                        syncNavigation(true);
                     }
                     return out;
                 }
@@ -1175,6 +1222,17 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
             out.returnedToMenu = true;
         }
         syncNavigation();
+        if (screen == ScreenId::ProfileSelect &&
+            menu_.currentScreen() == ScreenId::ProfileSelect &&
+            menu_.isConfirmingDeleteHunter()) {
+            const auto& items = nav_.items();
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (items[i].enabled && items[i].id == "cancel_delete") {
+                    nav_.selectIndex(static_cast<int>(i));
+                    break;
+                }
+            }
+        }
     }
     return out;
 }
@@ -1224,10 +1282,31 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
         if (menu_.currentScreen() == ScreenId::Loading) {
             return activateItem("cancel");
         }
-        if (menu_.currentScreen() != ScreenId::MainMenu &&
-            menu_.currentScreen() != ScreenId::InHunt) {
+        if (menu_.currentScreen() == ScreenId::InHunt ||
+            shell_->router().state() == pp::app::AppState::LiveHunt) {
+            out.handled = openPauseMenu();
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (menu_.currentScreen() == ScreenId::ProfileSelect &&
+            menu_.isConfirmingDeleteHunter()) {
+            return activateItem("cancel_delete");
+        }
+        if (menu_.currentScreen() == ScreenId::PostHuntSummary ||
+            menu_.currentScreen() == ScreenId::TrophyRoom ||
+            menu_.currentScreen() == ScreenId::Dinopedia) {
+            return activateItem("main_menu");
+        }
+        if (menu_.currentScreen() != ScreenId::MainMenu) {
             return activateItem("back");
         }
+    }
+
+    // Never let gameplay keys, clicks, or stick input navigate the hidden InHunt screen
+    // or accidentally activate its abort ("main_menu") action during an active hunt.
+    if (isInLiveHunt()) {
+        return out;
     }
 
     // Settings slider left/right adjustment.

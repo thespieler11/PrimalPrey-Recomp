@@ -199,7 +199,7 @@ public:
     void setFlowTrace(ScreenFlowTrace* trace) noexcept { menu_.setFlowTrace(trace); }
 
     // Synchronize GameStateRouter and MenuNavigator with current screen/overlay state.
-    void syncNavigation();
+    void syncNavigation(bool preserveFocus = false);
 
     // Direct screen/workflow helpers.
     bool openProfileSelect();

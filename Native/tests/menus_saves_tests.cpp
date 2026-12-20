@@ -12,6 +12,7 @@
 #include "ui/dinopedia.hpp"
 #include "ui/live_menu_integration.hpp"
 #include "ui/menu_controller.hpp"
+#include "ui/menu_d3d11_rasterizer.hpp"
 #include "ui/menus_saves_hook.hpp"
 #include "ui/screen_models.hpp"
 #include "ui/session_bridge.hpp"
@@ -19778,18 +19779,66 @@ void testMenusSavesGameLoopHook() {
     pp::require(hook.lastDrawList().viewportW == 800.0f && hook.lastDrawList().viewportH == 600.0f,
                 "resized draw list dimensions must match viewport");
 
-    // Create profile, select contract, enter briefing, and launch via hook.
+    // Fresh player clicking/confirming "Create Hunter" on ProfileSelect with empty sandbox
+    // must create and select unique default hunter profiles ("Hunter", "Hunter 2").
+    {
+        pp::require(live.openProfileSelect(), "openProfileSelect failed");
+        const auto c1 = live.activateItem("create");
+        pp::require(c1.handled && live.flow().activeProfile().has_value() &&
+                        live.flow().activeProfile()->name == "Hunter",
+                    "Create Hunter on empty sandbox must create and select 'Hunter'");
+        const auto c2 = live.activateItem("create");
+        pp::require(c2.handled && live.flow().activeProfile().has_value() &&
+                        live.flow().activeProfile()->name == "Hunter 2",
+                    "Second Create Hunter must create and select unique 'Hunter 2'");
+        pp::require(live.returnToMainMenu(), "returnToMainMenu after default hunter creation failed");
+    }
+
+    // Create profile, verify Escape/cancel on TrophyRoom/Dinopedia returns to MainMenu,
+    // then select contract, enter briefing, and test cancel from Loading clears launch.
     pp::require(live.createAndSelectProfile("HookHunter"), "create HookHunter failed");
+    {
+        pp::require(live.openTrophyRoom(), "openTrophyRoom failed");
+        LiveMenuInputEvent escCancel{};
+        escCancel.cancel = true;
+        hook.enqueueInput(escCancel);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        stepper.setPhase(hook.desiredPhase());
+        pp::require(live.currentScreen() == ScreenId::MainMenu,
+                    "Escape/cancel on TrophyRoom must return to MainMenu");
+
+        pp::require(live.openDinopedia(), "openDinopedia failed");
+        hook.enqueueInput(escCancel);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        stepper.setPhase(hook.desiredPhase());
+        pp::require(live.currentScreen() == ScreenId::MainMenu,
+                    "Escape/cancel on Dinopedia must return to MainMenu");
+    }
     pp::require(live.openContractSelect(), "openContractSelect failed");
     pp::require(live.selectContract("E1M1_HookHunt"), "selectContract failed");
     pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
     pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
 
     stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(hook.hasPendingHuntLaunch(), "hook must expose pending hunt launch");
+    LiveMenuInputEvent cancelLoad{};
+    cancelLoad.cancel = true;
+    hook.enqueueInput(cancelLoad);
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(!hook.hasPendingHuntLaunch(),
+                "cancelling Loading must clear stale pending hunt launch");
+    pp::require(live.currentScreen() == ScreenId::ContractSelect,
+                "cancelling Loading must return to ContractSelect");
+
+    // Re-enter briefing and launch via hook.
+    pp::require(live.openHuntBriefing(), "re-openHuntBriefing failed");
+    pp::require(live.beginHuntLoad(), "re-beginHuntLoad failed");
+
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
     pp::require(hook.desiredPhase() == pp::GameLoopPhase::Loading,
                 "desired phase must be Loading after beginHuntLoad");
     pp::require(hook.hasPendingHuntLaunch(), "hook must expose pending hunt launch");
-    pp::require(launchCallbacks == 1, "hunt launch callback must fire once");
+    pp::require(launchCallbacks == 2, "hunt launch callback must fire for second launch");
 
     const auto launchReq = hook.consumePendingHuntLaunch();
     pp::require(launchReq.has_value(), "consumePendingHuntLaunch must return descriptor/config");
@@ -19805,6 +19854,24 @@ void testMenusSavesGameLoopHook() {
     const auto fPlay = stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
     pp::require(fPlay.simStepsThisFrame == 1u, "FieldRuntime must step during LiveHunt");
     pp::require(!hook.hasDrawList(), "menu draw list must be cleared during LiveHunt");
+
+    // Gameplay inputs (confirm, move, mouse click) during active InHunt must be ignored
+    // and never activate the hidden InHunt view's abort ("main_menu") action.
+    {
+        LiveMenuInputEvent gameplayConfirm{};
+        gameplayConfirm.confirm = true;
+        gameplayConfirm.moveDown = true;
+        gameplayConfirm.hasMousePos = true;
+        gameplayConfirm.mouseClick = true;
+        gameplayConfirm.mouseX = 640.0f;
+        gameplayConfirm.mouseY = 360.0f;
+        hook.enqueueInput(gameplayConfirm);
+        const auto fGameplay =
+            stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+        pp::require(live.isInLiveHunt() && fGameplay.phase == pp::GameLoopPhase::Playing &&
+                        fGameplay.simStepsThisFrame == 1u,
+                    "gameplay confirm/move/click during LiveHunt must not navigate or abort hunt");
+    }
 
     // Pause toggle via queued input -> Paused phase, PauseMenu draw list.
     hook.enqueuePauseToggle();
@@ -19824,6 +19891,61 @@ void testMenusSavesGameLoopHook() {
     stepper.setPhase(hook.desiredPhase());
     pp::require(stepper.phase() == pp::GameLoopPhase::Playing, "confirm on PauseMenu must resume");
 
+    // Host-driven pause/resume (e.g. stepper.setPaused(true/false) from WM_KEYDOWN 'P' or smoke test).
+    stepper.setPaused(true);
+    const auto fHostPause = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+    pp::require(fHostPause.phase == pp::GameLoopPhase::Paused && fHostPause.paused,
+                "host stepper.setPaused(true) must pause through hook");
+    pp::require(fHostPause.simStepsThisFrame == 0u,
+                "FieldRuntime must not step during host-driven pause");
+    pp::require(live.isPauseMenuOpen() && hook.hasDrawList() && hook.lastDrawList().pauseMenuOpen,
+                "host stepper.setPaused(true) must open and render PauseMenu");
+
+    stepper.setPaused(false);
+    const auto fHostResume = stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(fHostResume.phase == pp::GameLoopPhase::Playing && !fHostResume.paused,
+                "host stepper.setPaused(false) must resume through hook");
+    pp::require(!live.isPauseMenuOpen() && !hook.hasDrawList(),
+                "host stepper.setPaused(false) must close PauseMenu and clear overlay");
+    pp::require(fHostResume.simStepsThisFrame == 1u,
+                "FieldRuntime must resume stepping after host-driven unpause");
+
+    // Escape (cancel) during active InHunt must open PauseMenu, and a second Escape resumes.
+    LiveMenuInputEvent escPause{};
+    escPause.cancel = true;
+    hook.enqueueInput(escPause);
+    const auto fEscPause = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+    pp::require(fEscPause.phase == pp::GameLoopPhase::Paused && fEscPause.paused && live.isPauseMenuOpen(),
+                "Escape during active hunt must open PauseMenu");
+    pp::require(fEscPause.simStepsThisFrame == 0u,
+                "FieldRuntime must not step while paused via Escape");
+    hook.enqueueInput(escPause);
+    const auto fEscResume = stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(fEscResume.phase == pp::GameLoopPhase::Playing && !fEscResume.paused && !live.isPauseMenuOpen(),
+                "second Escape on PauseMenu must resume active hunt");
+    pp::require(fEscResume.simStepsThisFrame == 1u,
+                "FieldRuntime must resume stepping after Escape unpause");
+
+    // Verify queued pause toggle stays paused even if the host lags in syncing
+    // stepper.setPhase(hook.desiredPhase()), while an explicit host Paused->Playing
+    // transition still resumes the hunt.
+    hook.enqueuePauseToggle();
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(live.isPauseMenuOpen() && hook.desiredPhase() == pp::GameLoopPhase::Paused,
+                "enqueuePauseToggle must open PauseMenu");
+    // Intentionally do NOT call stepper.setPhase(hook.desiredPhase()) on the next frame.
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(live.isPauseMenuOpen() && hook.desiredPhase() == pp::GameLoopPhase::Paused,
+                "PauseMenu must remain open when host ctx.phase lags at Playing");
+    // Now host syncs to Paused and subsequently resumes via setPaused(false).
+    stepper.setPhase(pp::GameLoopPhase::Paused);
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(live.isPauseMenuOpen(), "syncing host phase to Paused keeps PauseMenu open");
+    stepper.setPaused(false);
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(!live.isPauseMenuOpen() && live.isInLiveHunt(),
+                "explicit host Paused->Playing transition must resume hunt");
+
     pp::FieldTickInput extractInput{};
     extractInput.focused = true;
     extractInput.requestExtract = true;
@@ -19839,25 +19961,582 @@ void testMenusSavesGameLoopHook() {
     const auto saved = loadProfileState(store, "HookHunter");
     pp::require(saved.has_value(), "HookHunter must be persisted in sandbox store");
 
-    // Return to Main Menu via queued cancel/back? Activate main_menu button explicitly via mouse click.
+    // Return to Main Menu via Escape/cancel on PostHuntSummary (which exposes main_menu, not back).
     const auto mainBtn = hook.lastDrawList().findHitById("main_menu");
-    if (mainBtn != nullptr) {
-        LiveMenuInputEvent clickMain{};
-        clickMain.hasMousePos = true;
-        clickMain.mouseClick = true;
-        clickMain.mouseX = mainBtn->rect.x + mainBtn->rect.w * 0.5f;
-        clickMain.mouseY = mainBtn->rect.y + mainBtn->rect.h * 0.5f;
-        hook.enqueueInput(clickMain);
+    pp::require(mainBtn != nullptr, "PostHuntSummary draw list must expose main_menu hit region");
+    {
+        LiveMenuInputEvent escSummary{};
+        escSummary.cancel = true;
+        hook.enqueueInput(escSummary);
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
         stepper.setPhase(hook.desiredPhase());
         pp::require(live.currentScreen() == ScreenId::MainMenu,
-                    "clicking main_menu on PostHuntSummary must return to MainMenu");
+                    "Escape/cancel on PostHuntSummary must return to MainMenu");
         pp::require(stepper.phase() == pp::GameLoopPhase::Menu,
                     "phase must return to Menu after leaving PostHuntSummary");
     }
 
+    // Held gamepad/keyboard RawFrameInput polled per frame must edge-trigger
+    // instead of spamming navigation across menus.
+    {
+        pp::app::ActionBindingTable bindings{};
+        pp::app::RawFrameInput padDown{};
+        padDown.focused = true;
+        padDown.padConnected = true;
+        padDown.setPad(pp::app::AppPadBtn::DPadDown, true);
+        pp::app::RawFrameInput padIdle{};
+        padIdle.focused = true;
+        padIdle.padConnected = true;
+
+        const int startIdx = live.focusedIndex();
+        hook.enqueueRawFrameInput(padDown, bindings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const int afterFirstPress = live.focusedIndex();
+        pp::require(afterFirstPress == startIdx + 1,
+                    "first DPadDown frame must advance MainMenu focus by 1");
+
+        // Second consecutive held frame must NOT advance focus again.
+        hook.enqueueRawFrameInput(padDown, bindings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.focusedIndex() == afterFirstPress,
+                    "held DPadDown frame must not repeat menu navigation");
+
+        // Release then press again must advance by 1.
+        hook.enqueueRawFrameInput(padIdle, bindings);
+        hook.enqueueRawFrameInput(padDown, bindings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.focusedIndex() == afterFirstPress + 1,
+                    "re-pressing DPadDown after release must advance focus by 1");
+
+        // Release so prevRawNav_ is clean for subsequent assertions.
+        hook.enqueueRawFrameInput(padIdle, bindings);
+
+        // Stationary polled mouse cursor must not overwrite keyboard/gamepad focus,
+        // and held mouseClick must edge-trigger once.
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* firstHit = hook.lastDrawList().findHitById("profiles");
+        pp::require(firstHit != nullptr, "MainMenu must expose profiles hit region for mouse test");
+        const float mx = firstHit->rect.x + firstHit->rect.w * 0.5f;
+        const float my = firstHit->rect.y + firstHit->rect.h * 0.5f;
+        hook.enqueueRawFrameInput(padIdle, bindings, mx, my, true, false);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const int hoveredIdx = live.focusedIndex();
+
+        // Advance with DPadDown while the mouse stays stationary at (mx, my).
+        hook.enqueueRawFrameInput(padDown, bindings, mx, my, true, false);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const int steppedIdx = live.focusedIndex();
+        pp::require(steppedIdx != hoveredIdx,
+                    "DPadDown must advance focus even when stationary mouse cursor is polled");
+
+        // Another polled frame at the exact same (mx, my) must NOT snap focus back.
+        hook.enqueueRawFrameInput(padIdle, bindings, mx, my, true, false);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.focusedIndex() == steppedIdx,
+                    "stationary polled mouse position must not steal focus back from gamepad/keyboard");
+
+        // Held mouseClick must trigger only on the rising edge.
+        const auto* dinopediaHit = hook.lastDrawList().findHitById("dinopedia");
+        pp::require(dinopediaHit != nullptr, "MainMenu must expose dinopedia hit region");
+        const float dx = dinopediaHit->rect.x + dinopediaHit->rect.w * 0.5f;
+        const float dy = dinopediaHit->rect.y + dinopediaHit->rect.h * 0.5f;
+        hook.enqueueRawFrameInput(padIdle, bindings, dx, dy, true, true);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.currentScreen() == pp::ui::ScreenId::Dinopedia,
+                    "rising-edge mouseClick on dinopedia must open Dinopedia");
+        const std::uint64_t processedAfterClick = hook.inputEventsProcessed();
+        hook.enqueueRawFrameInput(padIdle, bindings, dx, dy, true, true);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(hook.inputEventsProcessed() == processedAfterClick,
+                    "held stationary mouseClick must not enqueue duplicate click events");
+        pp::require(live.returnToMainMenu(), "returnToMainMenu after mouse edge-trigger test failed");
+        stepper.setPhase(hook.desiredPhase());
+        // Release mouse state so prevRawNav_ is clean for subsequent assertions.
+        hook.enqueueRawFrameInput(padIdle, bindings, 0.0f, 0.0f, false, false);
+    }
+
+    // Re-launching a second hunt with a fresh active FieldRuntime must not falsely
+    // auto-complete on a zero-step frame due to GameLoopStepper's stale lastMission_.
+    {
+        pp::require(live.openContractSelect(), "re-launch openContractSelect failed");
+        pp::require(live.selectContract("E1M1_HookHunt"), "re-launch selectContract failed");
+        pp::require(live.openHuntBriefing(), "re-launch openHuntBriefing failed");
+        pp::require(live.beginHuntLoad(), "re-launch beginHuntLoad failed");
+        pp::FieldRuntime field2 = pp::FieldRuntime::create(walk);
+        stepper.setFieldRuntime(&field2);
+        hook.markHuntStarted();
+        stepper.setPhase(hook.desiredPhase());
+        const auto fRelaunch =
+            stepper.runFrame(0.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(fRelaunch.simStepsThisFrame == 0u,
+                    "zero-dt re-launch frame must exercise stale ctx.mission path");
+        pp::require(completeCallbacks == 1,
+                    "fresh active FieldRuntime must not auto-complete from stale stepper mission snapshot");
+        pp::require(live.isInLiveHunt() && stepper.phase() == pp::GameLoopPhase::Playing,
+                    "re-launched hunt must stay in LiveHunt/Playing");
+        stepper.setFieldRuntime(&field);
+        pp::require(live.returnToMainMenu(), "returnToMainMenu after re-launch check failed");
+        stepper.setPhase(hook.desiredPhase());
+    }
+
+    // MainMenu must expose clickable Settings and Exit Game buttons in the live loop.
+    {
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* settingsHit = hook.lastDrawList().findHitById("settings");
+        const auto* exitHit = hook.lastDrawList().findHitById("exit");
+        pp::require(settingsHit != nullptr && settingsHit->enabled,
+                    "MainMenu draw list must expose enabled settings hit region");
+        pp::require(exitHit != nullptr && exitHit->enabled,
+                    "MainMenu draw list must expose enabled exit hit region");
+
+        LiveMenuInputEvent clickSettings{};
+        clickSettings.hasMousePos = true;
+        clickSettings.mouseClick = true;
+        clickSettings.mouseX = settingsHit->rect.x + settingsHit->rect.w * 0.5f;
+        clickSettings.mouseY = settingsHit->rect.y + settingsHit->rect.h * 0.5f;
+        hook.enqueueInput(clickSettings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.isSettingsOpen(), "clicking Settings on MainMenu must open Settings overlay");
+
+        LiveMenuInputEvent escSettings{};
+        escSettings.cancel = true;
+        hook.enqueueInput(escSettings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!live.isSettingsOpen() && live.currentScreen() == ScreenId::MainMenu,
+                    "Escape from MainMenu Settings must return to MainMenu");
+
+        // Verify two-step hunter delete confirmation exposes Confirm Delete / Cancel
+        // hit regions on ProfileSelect and Escape cancels confirmation without leaving.
+        pp::require(live.openProfileSelect(), "openProfileSelect must succeed");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* deleteHit = hook.lastDrawList().findHitById("delete");
+        pp::require(deleteHit != nullptr && deleteHit->enabled,
+                    "ProfileSelect must expose enabled delete hit region for active hunter");
+        LiveMenuInputEvent clickDelete{};
+        clickDelete.hasMousePos = true;
+        clickDelete.mouseClick = true;
+        clickDelete.mouseX = deleteHit->rect.x + deleteHit->rect.w * 0.5f;
+        clickDelete.mouseY = deleteHit->rect.y + deleteHit->rect.h * 0.5f;
+        hook.enqueueInput(clickDelete);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.menu().isConfirmingDeleteHunter(),
+                    "clicking delete must arm delete confirmation");
+        pp::require(live.navigator().selectedItem() != nullptr &&
+                        live.navigator().selectedItem()->id == "cancel_delete",
+                    "arming delete confirmation must focus cancel_delete as safe default");
+        pp::require(hook.lastDrawList().findHitById("confirm_delete") != nullptr &&
+                        hook.lastDrawList().findHitById("cancel_delete") != nullptr,
+                    "confirm delete state must expose confirm_delete and cancel_delete hit regions");
+
+        LiveMenuInputEvent escCancelDelete{};
+        escCancelDelete.cancel = true;
+        hook.enqueueInput(escCancelDelete);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!live.menu().isConfirmingDeleteHunter() &&
+                        live.currentScreen() == ScreenId::ProfileSelect,
+                    "Escape during delete confirmation must cancel delete and stay on ProfileSelect");
+
+        // Re-arm and confirm deletion via mouse click.
+        const auto* deleteHit2 = hook.lastDrawList().findHitById("delete");
+        pp::require(deleteHit2 != nullptr && deleteHit2->enabled,
+                    "ProfileSelect must re-expose delete hit region after cancel");
+        LiveMenuInputEvent clickDelete2{};
+        clickDelete2.hasMousePos = true;
+        clickDelete2.mouseClick = true;
+        clickDelete2.mouseX = deleteHit2->rect.x + deleteHit2->rect.w * 0.5f;
+        clickDelete2.mouseY = deleteHit2->rect.y + deleteHit2->rect.h * 0.5f;
+        hook.enqueueInput(clickDelete2);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* confirmHit = hook.lastDrawList().findHitById("confirm_delete");
+        pp::require(confirmHit != nullptr && confirmHit->enabled,
+                    "confirm_delete hit region must be enabled");
+        LiveMenuInputEvent clickConfirm{};
+        clickConfirm.hasMousePos = true;
+        clickConfirm.mouseClick = true;
+        clickConfirm.mouseX = confirmHit->rect.x + confirmHit->rect.w * 0.5f;
+        clickConfirm.mouseY = confirmHit->rect.y + confirmHit->rect.h * 0.5f;
+        hook.enqueueInput(clickConfirm);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!live.menu().isConfirmingDeleteHunter() &&
+                        !loadProfileState(store, "HookHunter").has_value(),
+                    "confirm_delete click must delete HookHunter from sandbox store");
+
+        // Fresh/no-profile state: Dinopedia must disable Trophy Room shortcut instead of failing.
+        pp::require(!live.flow().activeProfile().has_value(),
+                    "no active profile should be loaded after deleting HookHunter");
+        pp::require(live.returnToMainMenu(), "returnToMainMenu before Dinopedia check");
+        pp::require(live.openDinopedia(), "openDinopedia without active profile must succeed");
+        const auto dinoNoProfileVm = live.menu().buildCurrentView();
+        const auto* dinoTrophyAction = dinoNoProfileVm.findAction("trophy_room");
+        pp::require(dinoTrophyAction != nullptr && !dinoTrophyAction->enabled,
+                    "Dinopedia trophy_room action must be disabled when no profile is active");
+
+        // Verify returnToMainMenu() cleanly routes out of HuntBriefing and Loading without desync.
+        pp::require(live.returnToMainMenu(), "returnToMainMenu before briefing/loading check");
+        pp::require(live.openProfileSelect(), "openProfileSelect for briefing/loading check");
+        pp::require(live.createAndSelectProfile("ReturnHunter"), "create ReturnHunter");
+        pp::require(live.openContractSelect(), "openContractSelect for briefing/loading check");
+        pp::require(live.selectContract("E1M1_HookHunt"), "select E1M1_HookHunt for briefing/loading check");
+        pp::require(live.openHuntBriefing(), "openHuntBriefing for return check");
+        pp::require(live.returnToMainMenu() &&
+                        live.currentScreen() == ScreenId::MainMenu &&
+                        live.currentAppState() == pp::app::AppState::MainMenu,
+                    "returnToMainMenu from HuntBriefing must sync both screen and router");
+
+        pp::require(live.openContractSelect(), "openContractSelect for loading return check");
+        pp::require(live.selectContract("E1M1_HookHunt"), "select E1M1_HookHunt for loading return check");
+        pp::require(live.openHuntBriefing(), "openHuntBriefing for loading return check");
+        pp::require(live.beginHuntLoad(), "beginHuntLoad for loading return check");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(hook.hasPendingHuntLaunch(), "hook must capture launch request on Loading");
+        pp::require(live.returnToMainMenu() &&
+                        live.currentScreen() == ScreenId::MainMenu &&
+                        live.currentAppState() == pp::app::AppState::MainMenu,
+                    "returnToMainMenu from Loading must sync both screen and router");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!hook.hasPendingHuntLaunch(),
+                    "returning to MainMenu from Loading must clear pending hunt launch");
+
+        pp::require(live.returnToMainMenu(), "returnToMainMenu must succeed");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* exitHit2 = hook.lastDrawList().findHitById("exit");
+        pp::require(exitHit2 != nullptr && exitHit2->enabled,
+                    "MainMenu must re-expose enabled exit hit region");
+
+        LiveMenuInputEvent clickExit{};
+        clickExit.hasMousePos = true;
+        clickExit.mouseClick = true;
+        clickExit.mouseX = exitHit2->rect.x + exitHit2->rect.w * 0.5f;
+        clickExit.mouseY = exitHit2->rect.y + exitHit2->rect.h * 0.5f;
+        hook.enqueueInput(clickExit);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        stepper.setPhase(hook.desiredPhase());
+        pp::require(stepper.phase() == pp::GameLoopPhase::Exiting,
+                    "clicking Exit Game on MainMenu must transition phase to Exiting");
+    }
+
     stepper.shutdown();
     pp::require(!hook.isInitialized(), "hook must clear initialized flag on shutdown");
+}
+
+void testMenuD3D11RasterizerAndNavigationPixels() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) Portable atlas & batch checks.
+    const auto atlas = buildMenuAtlasRgba8();
+    pp::require(atlas.size() ==
+                    static_cast<std::size_t>(kMenuAtlasWidth) * kMenuAtlasHeight * 4u,
+                "menu atlas must be 128x64 RGBA8");
+    const std::size_t whitePx = (59u * kMenuAtlasWidth + 123u) * 4u;
+    pp::require(atlas[whitePx + 0u] == 255u && atlas[whitePx + 1u] == 255u &&
+                    atlas[whitePx + 2u] == 255u && atlas[whitePx + 3u] == 255u,
+                "menu atlas solid white block must be opaque white");
+
+    ScopedTempDir tmp("menu_d3d11_rasterizer");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"First Hunt\"\n"
+        "  set map \"cretaceous11.zon\"\n"
+        "  set episode 1\n"
+        "  set pay 500\n"
+        "}\n";
+    const CareerCatalog catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(""),
+        pp::parseEquipmentScript(""));
+
+    LiveMenuIntegration live(store, catalog, nullptr, nullptr, nullptr, false);
+    live.syncNavigation();
+
+    constexpr float kW = 640.0f;
+    constexpr float kH = 360.0f;
+    const UiDrawList initialDl = live.buildDrawList(kW, kH);
+    const MenuRasterBatch initialBatch = buildMenuRasterBatch(initialDl, kW, kH);
+    pp::require(initialBatch.quadCount > 0u && initialBatch.textGlyphCount > 0u &&
+                    initialBatch.vertices.size() == initialBatch.quadCount * 6u,
+                "MainMenu batch must contain solid quads and text glyphs");
+
+    // Fullscreen "backdrop" ImageQuad must not render centered fallback text ("Image"/"Loading").
+    {
+        UiDrawList bgDl;
+        bgDl.viewportW = kW;
+        bgDl.viewportH = kH;
+        UiDrawPrimitive bg;
+        bg.kind = UiPrimitiveKind::ImageQuad;
+        bg.rect = {0.0f, 0.0f, kW, kH};
+        bg.borderColor = {120, 140, 130, 255};
+        bg.text = "Image";
+        bg.assetKey = "main_menu:pp_upsell_for_e1";
+        bg.itemId = "backdrop";
+        bgDl.primitives.push_back(bg);
+        const MenuRasterBatch bgBatch = buildMenuRasterBatch(bgDl, kW, kH);
+        pp::require(bgBatch.quadCount == 1u && bgBatch.textGlyphCount == 0u,
+                    "fullscreen backdrop ImageQuad must not emit fallback label text");
+    }
+
+#if defined(_WIN32) && defined(_WIN64)
+    // 2) Headless D3D11 WARP offscreen verification: render & compare real pixels.
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_11_0;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+    HRESULT hr = D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u,
+        levels, 1u, D3D11_SDK_VERSION,
+        &device, &featureLevel, &context);
+    pp::require(SUCCEEDED(hr) && device != nullptr && context != nullptr,
+                "WARP D3D11 device creation must succeed for headless menu raster test");
+
+    struct ComCleanup {
+        ID3D11Device* d = nullptr;
+        ID3D11DeviceContext* c = nullptr;
+        ID3D11Texture2D* rt = nullptr;
+        ID3D11Texture2D* staging = nullptr;
+        ID3D11RenderTargetView* rtv = nullptr;
+        ~ComCleanup() {
+            if (rtv) rtv->Release();
+            if (staging) staging->Release();
+            if (rt) rt->Release();
+            if (c) c->Release();
+            if (d) d->Release();
+        }
+    } cleanup{device, context};
+
+    D3D11_TEXTURE2D_DESC rtDesc{};
+    rtDesc.Width = static_cast<UINT>(kW);
+    rtDesc.Height = static_cast<UINT>(kH);
+    rtDesc.MipLevels = 1u;
+    rtDesc.ArraySize = 1u;
+    rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rtDesc.SampleDesc.Count = 1u;
+    rtDesc.Usage = D3D11_USAGE_DEFAULT;
+    rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    hr = device->CreateTexture2D(&rtDesc, nullptr, &cleanup.rt);
+    pp::require(SUCCEEDED(hr), "offscreen menu RT creation must succeed");
+    hr = device->CreateRenderTargetView(cleanup.rt, nullptr, &cleanup.rtv);
+    pp::require(SUCCEEDED(hr), "offscreen menu RTV creation must succeed");
+
+    D3D11_TEXTURE2D_DESC stDesc = rtDesc;
+    stDesc.Usage = D3D11_USAGE_STAGING;
+    stDesc.BindFlags = 0u;
+    stDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    hr = device->CreateTexture2D(&stDesc, nullptr, &cleanup.staging);
+    pp::require(SUCCEEDED(hr), "staging texture creation must succeed");
+
+    MenuD3D11Rasterizer rasterizer;
+    hr = rasterizer.initialize(device);
+    pp::require(SUCCEEDED(hr) && rasterizer.isInitialized(),
+                "MenuD3D11Rasterizer::initialize must succeed");
+
+    auto renderToPixels = [&](const UiDrawList& dl) -> std::vector<std::uint8_t> {
+        const FLOAT clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        context->ClearRenderTargetView(cleanup.rtv, clearColor);
+        const HRESULT rhr = rasterizer.render(context, cleanup.rtv, kW, kH, dl);
+        pp::require(SUCCEEDED(rhr), "MenuD3D11Rasterizer::render must succeed");
+        pp::require(rasterizer.lastDrawCallCount() == 1u &&
+                        rasterizer.lastQuadCount() > 0u &&
+                        rasterizer.lastTextGlyphCount() > 0u,
+                    "MenuD3D11Rasterizer must issue one draw call with quads and glyphs");
+        context->CopyResource(cleanup.staging, cleanup.rt);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        const HRESULT mhr = context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &mapped);
+        pp::require(SUCCEEDED(mhr), "staging Map must succeed");
+        std::vector<std::uint8_t> out(
+            static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH) * 4u, 0u);
+        for (std::size_t y = 0u; y < static_cast<std::size_t>(kH); ++y) {
+            std::memcpy(out.data() + y * static_cast<std::size_t>(kW) * 4u,
+                        static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch,
+                        static_cast<std::size_t>(kW) * 4u);
+        }
+        context->Unmap(cleanup.staging, 0u);
+        return out;
+    };
+
+    auto countNonBlackPixels = [](const std::vector<std::uint8_t>& px) -> std::size_t {
+        std::size_t n = 0u;
+        for (std::size_t i = 0u; i + 3u < px.size(); i += 4u) {
+            if (px[i] > 2u || px[i + 1u] > 2u || px[i + 2u] > 2u) {
+                ++n;
+            }
+        }
+        return n;
+    };
+
+    auto countDiffPixels = [](const std::vector<std::uint8_t>& a,
+                              const std::vector<std::uint8_t>& b) -> std::size_t {
+        std::size_t n = 0u;
+        for (std::size_t i = 0u; i + 3u < a.size() && i + 3u < b.size(); i += 4u) {
+            if (a[i] != b[i] || a[i + 1u] != b[i + 1u] || a[i + 2u] != b[i + 2u]) {
+                ++n;
+            }
+        }
+        return n;
+    };
+
+    // Frame A: initial MainMenu.
+    const auto frameMain = renderToPixels(initialDl);
+    pp::require(countNonBlackPixels(frameMain) > 5000u,
+                "MainMenu must render substantial visible non-black pixels");
+
+    // Frame B: keyboard Down arrow changes focused item & pixels.
+    LiveMenuInputEvent keyDown{};
+    keyDown.moveDown = true;
+    (void)live.handleInput(keyDown, kW, kH);
+    const auto frameAfterDown = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameMain, frameAfterDown) > 50u,
+                "keyboard Down navigation must visibly change rendered pixels");
+
+    // Frame C: mouse hover over a different MainMenu hit region changes pixels.
+    const UiDrawList dlNow = live.buildDrawList(kW, kH);
+    const UiHitRegion* targetHit = nullptr;
+    for (const auto& hit : dlNow.hitRegions) {
+        if (hit.enabled && hit.itemIndex != live.focusedIndex()) {
+            targetHit = &hit;
+            break;
+        }
+    }
+    pp::require(targetHit != nullptr, "MainMenu must expose an enabled alternate hit region");
+    LiveMenuInputEvent mouseMove{};
+    mouseMove.hasMousePos = true;
+    mouseMove.mouseX = targetHit->rect.x + targetHit->rect.w * 0.5f;
+    mouseMove.mouseY = targetHit->rect.y + targetHit->rect.h * 0.5f;
+    (void)live.handleInput(mouseMove, kW, kH);
+    const auto frameAfterHover = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameAfterDown, frameAfterHover) > 50u,
+                "mouse hover navigation must visibly change rendered pixels");
+
+    // Frame D: clicking Dinopedia button opens Dinopedia screen and changes pixels dramatically.
+    const UiDrawList dlForClick = live.buildDrawList(kW, kH);
+    const UiHitRegion* dinoHit = dlForClick.findHitById("dinopedia");
+    pp::require(dinoHit != nullptr && dinoHit->enabled,
+                "MainMenu must expose clickable dinopedia button");
+    LiveMenuInputEvent clickDino{};
+    clickDino.hasMousePos = true;
+    clickDino.mouseClick = true;
+    clickDino.mouseX = dinoHit->rect.x + dinoHit->rect.w * 0.5f;
+    clickDino.mouseY = dinoHit->rect.y + dinoHit->rect.h * 0.5f;
+    (void)live.handleInput(clickDino, kW, kH);
+    pp::require(live.currentScreen() == ScreenId::Dinopedia,
+                "clicking dinopedia must navigate to Dinopedia screen");
+    const auto frameDinopedia = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameAfterHover, frameDinopedia) > 1000u,
+                "navigating to Dinopedia via mouse click must visibly change the screen");
+
+    // Frame E: opening Settings overlay changes pixels dramatically.
+    pp::require(live.openSettings(), "openSettings must succeed");
+    const auto frameSettings = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameDinopedia, frameSettings) > 1000u,
+                "opening Settings overlay must visibly change the screen");
+
+    rasterizer.shutdown();
+
+    // Frame F: verify MenusSavesGameLoopHook auto-initializes and auto-renders via D3D11.
+    live.returnToMainMenu();
+    MenusSavesGameLoopHook autoHook(live);
+    pp::GameLoopFrameContext hookCtx{};
+    hookCtx.viewportWidth = kW;
+    hookCtx.viewportHeight = kH;
+    hookCtx.d3dDevice = device;
+    hookCtx.d3dContext = context;
+    hookCtx.backBufferRtv = cleanup.rtv;
+    pp::require(autoHook.onInit(hookCtx), "MenusSavesGameLoopHook::onInit must succeed");
+    pp::require(autoHook.isRasterizerInitialized(),
+                "MenusSavesGameLoopHook must auto-initialize MenuD3D11Rasterizer");
+    const FLOAT clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    context->ClearRenderTargetView(cleanup.rtv, clearBlack);
+    autoHook.onRenderOverlay(hookCtx);
+    pp::require(autoHook.lastRasterDrawCallCount() == 1u &&
+                    autoHook.rasterFramesSubmitted() == 1u &&
+                    autoHook.lastRasterError().empty(),
+                "MenusSavesGameLoopHook::onRenderOverlay must render in 1 D3D11 draw call");
+    context->CopyResource(cleanup.staging, cleanup.rt);
+    D3D11_MAPPED_SUBRESOURCE hookMapped{};
+    const HRESULT hmhr = context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &hookMapped);
+    pp::require(SUCCEEDED(hmhr), "hook staging Map must succeed");
+    std::vector<std::uint8_t> hookPx(
+        static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH) * 4u, 0u);
+    for (std::size_t y = 0u; y < static_cast<std::size_t>(kH); ++y) {
+        std::memcpy(hookPx.data() + y * static_cast<std::size_t>(kW) * 4u,
+                    static_cast<const std::uint8_t*>(hookMapped.pData) + y * hookMapped.RowPitch,
+                    static_cast<std::size_t>(kW) * 4u);
+    }
+    context->Unmap(cleanup.staging, 0u);
+    pp::require(countNonBlackPixels(hookPx) > 5000u,
+                "MenusSavesGameLoopHook auto-render must produce visible non-black pixels");
+
+    auto verifyHookScreenRenders = [&](const char* label, ScreenId expectedScreen) {
+        const std::string tag = label;
+        pp::require(live.currentScreen() == expectedScreen,
+                    (tag + ": unexpected active screen").c_str());
+        context->ClearRenderTargetView(cleanup.rtv, clearBlack);
+        const std::uint64_t beforeFrames = autoHook.rasterFramesSubmitted();
+        autoHook.onRenderOverlay(hookCtx);
+        pp::require(autoHook.lastRasterDrawCallCount() == 1u &&
+                        autoHook.rasterFramesSubmitted() == beforeFrames + 1u &&
+                        autoHook.lastRasterError().empty(),
+                    (tag + ": must render in 1 D3D11 draw call without error").c_str());
+        context->CopyResource(cleanup.staging, cleanup.rt);
+        D3D11_MAPPED_SUBRESOURCE m{};
+        pp::require(SUCCEEDED(context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &m)),
+                    (tag + ": staging Map must succeed").c_str());
+        std::vector<std::uint8_t> px(
+            static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH) * 4u, 0u);
+        for (std::size_t y = 0u; y < static_cast<std::size_t>(kH); ++y) {
+            std::memcpy(px.data() + y * static_cast<std::size_t>(kW) * 4u,
+                        static_cast<const std::uint8_t*>(m.pData) + y * m.RowPitch,
+                        static_cast<std::size_t>(kW) * 4u);
+        }
+        context->Unmap(cleanup.staging, 0u);
+        pp::require(countNonBlackPixels(px) > 5000u,
+                    (tag + ": must produce visible non-black pixels").c_str());
+    };
+
+    pp::require(live.createAndSelectProfile("WarpHunter"),
+                "WARP sweep: createAndSelectProfile must succeed");
+    pp::require(live.openContractSelect(), "WARP sweep: openContractSelect must succeed");
+    verifyHookScreenRenders("ContractSelect", ScreenId::ContractSelect);
+    pp::require(live.openLoadoutStore(), "WARP sweep: openLoadoutStore must succeed");
+    verifyHookScreenRenders("LoadoutStore", ScreenId::LoadoutStore);
+    pp::require(live.returnToMainMenu() && live.openTrophyRoom(),
+                "WARP sweep: openTrophyRoom must succeed");
+    verifyHookScreenRenders("TrophyRoom", ScreenId::TrophyRoom);
+
+    // Live hunt should suppress menu overlay draw calls; PauseMenu should render again.
+    pp::require(live.returnToMainMenu() && live.openContractSelect() &&
+                    live.selectContract("Mission11") &&
+                    live.openHuntBriefing(),
+                "WARP sweep: openHuntBriefing must succeed");
+    verifyHookScreenRenders("HuntBriefing", ScreenId::HuntBriefing);
+    pp::require(live.beginHuntLoad(), "WARP sweep: beginHuntLoad must succeed");
+    verifyHookScreenRenders("Loading", ScreenId::Loading);
+    pp::require(live.finishHuntLoad(), "WARP sweep: finishHuntLoad must succeed");
+    pp::require(live.isInLiveHunt(), "WARP sweep: must be in LiveHunt");
+    autoHook.onRenderOverlay(hookCtx);
+    pp::require(autoHook.lastRasterDrawCallCount() == 0u,
+                "WARP sweep: active InHunt must not render menu overlay");
+    pp::require(live.openPauseMenu(), "WARP sweep: openPauseMenu must succeed");
+    verifyHookScreenRenders("PauseMenu", ScreenId::InHunt);
+
+    // Finish hunt -> PostHuntSummary renders cleanly.
+    pp::require(live.resumeHunt(), "WARP sweep: resumeHunt must succeed");
+    pp::ui::PostHuntOutcome warpOut{};
+    warpOut.succeeded = true;
+    warpOut.missionObjectName = "Mission11";
+    warpOut.prizeMoney = 500;
+    pp::require(live.menu().completeHuntAndSave(warpOut, false).ok,
+                "WARP sweep: completeHuntAndSave must succeed");
+    verifyHookScreenRenders("PostHuntSummary", ScreenId::PostHuntSummary);
+
+    autoHook.onShutdown();
+    pp::require(!autoHook.isRasterizerInitialized(),
+                "MenusSavesGameLoopHook::onShutdown must release MenuD3D11Rasterizer");
+    pp::require(!rasterizer.isInitialized(), "shutdown must clear initialized state");
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -20045,6 +20724,7 @@ int main(int argc, char** argv) {
         testLiveMenuEndToEndPlayableLoop();
         testLiveMenuReadOnlyProfileImport();
         testMenusSavesGameLoopHook();
+        testMenuD3D11RasterizerAndNavigationPixels();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

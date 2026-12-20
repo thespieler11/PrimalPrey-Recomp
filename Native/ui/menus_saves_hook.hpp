@@ -16,15 +16,19 @@
 //   - Detects mission completion in onAfterStep() and persists trophies, credits,
 //     and episode progress strictly into the sandbox store, routing to PostHuntSummary.
 //   - Rebuilds the renderer-agnostic UiDrawList in onRenderOverlay() whenever not in
-//     LiveHunt (and forwards it to an optional DrawListCallback for D3D11 overlay rendering).
+//     LiveHunt, forwards it to an optional DrawListCallback, and on Win64 D3D11
+//     automatically renders it onto ctx.backBufferRtv via MenuD3D11Rasterizer
+//     (disable with setAutoRenderD3D11(false) if the host renders externally).
 
 #include "renderer/game_loop.hpp"
 #include "ui/live_menu_integration.hpp"
+#include "ui/menu_d3d11_rasterizer.hpp"
 
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace pp::ui {
@@ -57,8 +61,40 @@ public:
                               float mouseY = 0.0f,
                               bool hasMousePos = false,
                               bool mouseClick = false) {
-        const LiveMenuInputEvent ev = LiveMenuInputEvent::fromRawFrameInput(
+        const LiveMenuInputEvent cur = LiveMenuInputEvent::fromRawFrameInput(
             raw, bindings, mouseX, mouseY, hasMousePos, mouseClick);
+        LiveMenuInputEvent ev{};
+        // Edge-trigger digital/stick actions so polling RawFrameInput at 60 Hz
+        // does not spam confirm/pause/navigation across multiple screens while held.
+        ev.moveUp = cur.moveUp && !prevRawNav_.moveUp;
+        ev.moveDown = cur.moveDown && !prevRawNav_.moveDown;
+        ev.moveLeft = cur.moveLeft && !prevRawNav_.moveLeft;
+        ev.moveRight = cur.moveRight && !prevRawNav_.moveRight;
+        ev.confirm = cur.confirm && !prevRawNav_.confirm;
+        ev.cancel = cur.cancel && !prevRawNav_.cancel;
+        ev.pause = cur.pause && !prevRawNav_.pause;
+        ev.mouseX = cur.mouseX;
+        ev.mouseY = cur.mouseY;
+        ev.mouseClick = cur.mouseClick && !prevRawNav_.mouseClick;
+        const bool mouseMoved =
+            cur.hasMousePos &&
+            (!prevRawNav_.hasMousePos || cur.mouseX != prevRawNav_.mouseX ||
+             cur.mouseY != prevRawNav_.mouseY);
+        ev.hasMousePos = cur.hasMousePos && (mouseMoved || ev.mouseClick);
+        ev.sliderDelta = cur.sliderDelta;
+
+        prevRawNav_.moveUp = cur.moveUp;
+        prevRawNav_.moveDown = cur.moveDown;
+        prevRawNav_.moveLeft = cur.moveLeft;
+        prevRawNav_.moveRight = cur.moveRight;
+        prevRawNav_.confirm = cur.confirm;
+        prevRawNav_.cancel = cur.cancel;
+        prevRawNav_.pause = cur.pause;
+        prevRawNav_.hasMousePos = cur.hasMousePos;
+        prevRawNav_.mouseX = cur.mouseX;
+        prevRawNav_.mouseY = cur.mouseY;
+        prevRawNav_.mouseClick = cur.mouseClick;
+
         if (ev.moveUp || ev.moveDown || ev.moveLeft || ev.moveRight || ev.confirm ||
             ev.cancel || ev.pause || ev.hasMousePos || ev.mouseClick ||
             ev.sliderDelta != 0.0f) {
@@ -76,6 +112,22 @@ public:
     void setDrawListCallback(DrawListCallback cb) { onDrawList_ = std::move(cb); }
     void setHuntLaunchCallback(HuntLaunchCallback cb) { onHuntLaunch_ = std::move(cb); }
     void setHuntCompleteCallback(HuntCompleteCallback cb) { onHuntComplete_ = std::move(cb); }
+    void setAutoRenderD3D11(bool enabled) noexcept { autoRenderD3D11_ = enabled; }
+    bool autoRenderD3D11() const noexcept { return autoRenderD3D11_; }
+    bool isRasterizerInitialized() const noexcept {
+#if defined(_WIN32) && defined(_WIN64)
+        return menuRasterizer_.isInitialized();
+#else
+        return false;
+#endif
+    }
+    std::size_t lastRasterDrawCallCount() const noexcept { return lastRasterDrawCallCount_; }
+    std::uint64_t rasterFramesSubmitted() const noexcept { return rasterFramesSubmitted_; }
+    const std::string& lastRasterError() const noexcept { return lastRasterError_; }
+#if defined(_WIN32) && defined(_WIN64)
+    MenuD3D11Rasterizer& menuRasterizer() noexcept { return menuRasterizer_; }
+    const MenuD3D11Rasterizer& menuRasterizer() const noexcept { return menuRasterizer_; }
+#endif
 
     // Launch handoff helpers for W1 (Native/main.cpp).
     bool hasPendingHuntLaunch() const noexcept { return huntLaunchRequested_; }
@@ -116,6 +168,7 @@ public:
             integration_.finishHuntLoad();
         }
         desiredPhase_ = computeDesiredPhase();
+        lastEmittedPhase_ = desiredPhase_;
     }
 
     // Latest renderer-agnostic UI draw list (valid when hasDrawList() is true).
@@ -142,11 +195,28 @@ public:
         activeHuntCompleted_ = false;
         huntLaunchRequested_ = false;
         pendingInputs_.clear();
+        prevRawNav_ = RawNavState{};
         integration_.syncNavigation();
         lastObservedScreen_ = integration_.currentScreen();
         desiredPhase_ = computeDesiredPhase();
+        lastEmittedPhase_ = desiredPhase_;
+        pauseOpenedByInput_ = false;
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
+        rasterizerInitAttempted_ = false;
+        lastRasterDrawCallCount_ = 0u;
+        rasterFramesSubmitted_ = 0u;
+        lastRasterError_.clear();
+#if defined(_WIN32) && defined(_WIN64)
+        if (autoRenderD3D11_ && ctx.d3dDevice != nullptr) {
+            rasterizerInitAttempted_ = true;
+            const HRESULT hr = menuRasterizer_.initialize(
+                static_cast<ID3D11Device*>(ctx.d3dDevice));
+            if (FAILED(hr)) {
+                lastRasterError_ = menuRasterizer_.lastError();
+            }
+        }
+#endif
         return true;
     }
 
@@ -171,6 +241,8 @@ public:
         }
 
         const ScreenId prevScreen = lastObservedScreen_;
+        const pp::GameLoopPhase incomingPhase = ctx.phase;
+        bool inputChangedScreenOrOverlay = false;
         const float vw = static_cast<float>(viewportWidth_);
         const float vh = static_cast<float>(viewportHeight_);
 
@@ -180,12 +252,29 @@ public:
             ++inputEventsProcessed_;
 
             const ScreenId beforeScreen = integration_.currentScreen();
+            const bool beforePause = integration_.isPauseMenuOpen();
+            const bool beforeSettings = integration_.isSettingsOpen();
             const LiveMenuStepResult res = integration_.handleInput(ev, vw, vh);
             const ScreenId afterScreen = integration_.currentScreen();
+            if (afterScreen != beforeScreen ||
+                integration_.isPauseMenuOpen() != beforePause ||
+                integration_.isSettingsOpen() != beforeSettings) {
+                inputChangedScreenOrOverlay = true;
+                if (!beforePause && integration_.isPauseMenuOpen()) {
+                    pauseOpenedByInput_ = true;
+                } else if (!integration_.isPauseMenuOpen()) {
+                    pauseOpenedByInput_ = false;
+                }
+            }
 
             if (res.launchedHunt ||
                 (afterScreen == ScreenId::Loading && beforeScreen != ScreenId::Loading)) {
                 captureLaunchRequest();
+            }
+            if (beforeScreen == ScreenId::Loading &&
+                afterScreen != ScreenId::Loading &&
+                afterScreen != ScreenId::InHunt) {
+                clearPendingLaunchRequest();
             }
             if (afterScreen == ScreenId::InHunt && beforeScreen != ScreenId::InHunt) {
                 activeHuntCompleted_ = false;
@@ -195,15 +284,49 @@ public:
             }
         }
 
-        // Also catch direct LiveMenuIntegration::beginHuntLoad() calls from outside the queue.
+        // Also catch direct LiveMenuIntegration::beginHuntLoad() / cancel / startFieldRuntimeHunt()
+        // calls from outside the input queue.
         if (!huntLaunchRequested_ &&
             prevScreen != ScreenId::Loading &&
             integration_.currentScreen() == ScreenId::Loading) {
             captureLaunchRequest();
+        } else if (huntLaunchRequested_ &&
+                   prevScreen == ScreenId::Loading &&
+                   integration_.currentScreen() != ScreenId::Loading &&
+                   integration_.currentScreen() != ScreenId::InHunt) {
+            clearPendingLaunchRequest();
+        }
+        if (prevScreen != ScreenId::InHunt &&
+            integration_.currentScreen() == ScreenId::InHunt) {
+            activeHuntCompleted_ = false;
+        }
+
+        // Honor host-driven pause/resume transitions (e.g. stepper.setPaused(true/false))
+        // when no queued input event already changed screen/overlay state this frame.
+        // If PauseMenu was opened by queued input and the host has not yet synced
+        // stepper.setPhase(desiredPhase()) to Paused, do not immediately undo it.
+        // Note: queued resume relies on the host calling stepper.setPhase(desiredPhase())
+        // after runFrame(), since GameLoopFrameContext::phase cannot distinguish a stale
+        // Paused phase from a fresh setPhase(Playing); setPaused(true); transition.
+        if (incomingPhase == pp::GameLoopPhase::Paused || !integration_.isPauseMenuOpen()) {
+            pauseOpenedByInput_ = false;
+        }
+        if (!inputChangedScreenOrOverlay && incomingPhase != lastEmittedPhase_) {
+            if (incomingPhase == pp::GameLoopPhase::Paused &&
+                integration_.isInLiveHunt()) {
+                (void)integration_.openPauseMenu();
+            } else if (incomingPhase == pp::GameLoopPhase::Playing &&
+                       lastEmittedPhase_ == pp::GameLoopPhase::Paused &&
+                       integration_.isPauseMenuOpen() &&
+                       !integration_.isSettingsOpen() &&
+                       !pauseOpenedByInput_) {
+                (void)integration_.resumeHunt();
+            }
         }
 
         desiredPhase_ = computeDesiredPhase();
         ctx.phase = desiredPhase_;
+        lastEmittedPhase_ = desiredPhase_;
 
         if (!integration_.isInLiveHunt()) {
             ctx.paused = true;
@@ -219,18 +342,19 @@ public:
         if (integration_.isInLiveHunt() &&
             !activeHuntCompleted_ &&
             ctx.field != nullptr &&
-            ctx.mission != nullptr &&
-            ctx.mission->status != pp::MissionStatus::Active) {
+            ctx.field->missionStatus() != pp::MissionStatus::Active) {
             const LiveMenuStepResult res =
                 integration_.completeHuntFromFieldRuntime(*ctx.field);
             activeHuntCompleted_ = true;
             desiredPhase_ = computeDesiredPhase();
+            lastEmittedPhase_ = desiredPhase_;
             if (onHuntComplete_) {
                 onHuntComplete_(res, ctx);
             }
             return;
         }
         desiredPhase_ = computeDesiredPhase();
+        lastEmittedPhase_ = desiredPhase_;
     }
 
     void onRenderOverlay(const pp::GameLoopFrameContext& ctx) override {
@@ -249,20 +373,60 @@ public:
             if (onDrawList_) {
                 onDrawList_(lastDrawList_, ctx);
             }
+#if defined(_WIN32) && defined(_WIN64)
+            if (autoRenderD3D11_ &&
+                ctx.d3dDevice != nullptr &&
+                ctx.d3dContext != nullptr &&
+                ctx.backBufferRtv != nullptr) {
+                if (!menuRasterizer_.isInitialized() && !rasterizerInitAttempted_) {
+                    rasterizerInitAttempted_ = true;
+                    const HRESULT initHr = menuRasterizer_.initialize(
+                        static_cast<ID3D11Device*>(ctx.d3dDevice));
+                    if (FAILED(initHr)) {
+                        lastRasterError_ = menuRasterizer_.lastError();
+                    }
+                }
+                if (menuRasterizer_.isInitialized()) {
+                    const HRESULT hr = menuRasterizer_.render(
+                        static_cast<ID3D11DeviceContext*>(ctx.d3dContext),
+                        static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv),
+                        static_cast<float>(viewportWidth_),
+                        static_cast<float>(viewportHeight_),
+                        lastDrawList_);
+                    lastRasterDrawCallCount_ = menuRasterizer_.lastDrawCallCount();
+                    if (SUCCEEDED(hr)) {
+                        ++rasterFramesSubmitted_;
+                        lastRasterError_.clear();
+                    } else {
+                        lastRasterError_ = menuRasterizer_.lastError();
+                    }
+                }
+            } else {
+                lastRasterDrawCallCount_ = 0u;
+            }
+#endif
         } else {
             hasDrawList_ = false;
             lastDrawList_ = UiDrawList{};
+            lastRasterDrawCallCount_ = 0u;
         }
     }
 
     void onShutdown() override {
+#if defined(_WIN32) && defined(_WIN64)
+        menuRasterizer_.shutdown();
+#endif
         pendingInputs_.clear();
-        pendingLaunchDescriptor_.reset();
-        pendingFieldConfig_.reset();
-        huntLaunchRequested_ = false;
+        prevRawNav_ = RawNavState{};
+        clearPendingLaunchRequest();
         activeHuntCompleted_ = false;
+        pauseOpenedByInput_ = false;
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
+        rasterizerInitAttempted_ = false;
+        lastRasterDrawCallCount_ = 0u;
+        rasterFramesSubmitted_ = 0u;
+        lastRasterError_.clear();
         initialized_ = false;
     }
 
@@ -296,6 +460,12 @@ private:
         return pp::GameLoopPhase::Menu;
     }
 
+    void clearPendingLaunchRequest() noexcept {
+        huntLaunchRequested_ = false;
+        pendingLaunchDescriptor_.reset();
+        pendingFieldConfig_.reset();
+    }
+
     void captureLaunchRequest() {
         huntLaunchRequested_ = true;
         activeHuntCompleted_ = false;
@@ -311,8 +481,23 @@ private:
         }
     }
 
+    struct RawNavState {
+        bool moveUp = false;
+        bool moveDown = false;
+        bool moveLeft = false;
+        bool moveRight = false;
+        bool confirm = false;
+        bool cancel = false;
+        bool pause = false;
+        bool hasMousePos = false;
+        float mouseX = 0.0f;
+        float mouseY = 0.0f;
+        bool mouseClick = false;
+    };
+
     LiveMenuIntegration& integration_;
     std::deque<LiveMenuInputEvent> pendingInputs_;
+    RawNavState prevRawNav_{};
     std::uint32_t viewportWidth_ = 1280u;
     std::uint32_t viewportHeight_ = 720u;
     bool initialized_ = false;
@@ -324,8 +509,18 @@ private:
     UiDrawList lastDrawList_{};
     bool hasDrawList_ = false;
     pp::GameLoopPhase desiredPhase_ = pp::GameLoopPhase::Menu;
+    pp::GameLoopPhase lastEmittedPhase_ = pp::GameLoopPhase::Menu;
+    bool pauseOpenedByInput_ = false;
     std::uint64_t overlayBuildCount_ = 0u;
     std::uint64_t inputEventsProcessed_ = 0u;
+    bool autoRenderD3D11_ = true;
+    bool rasterizerInitAttempted_ = false;
+    std::size_t lastRasterDrawCallCount_ = 0u;
+    std::uint64_t rasterFramesSubmitted_ = 0u;
+    std::string lastRasterError_;
+#if defined(_WIN32) && defined(_WIN64)
+    MenuD3D11Rasterizer menuRasterizer_{};
+#endif
     DrawListCallback onDrawList_;
     HuntLaunchCallback onHuntLaunch_;
     HuntCompleteCallback onHuntComplete_;
