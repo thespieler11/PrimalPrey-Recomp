@@ -33118,6 +33118,46 @@ static void testAppShellGameLoopHooksHighRefreshCarry() {
     ctx3.simStepsThisFrame = 1u;
     hook.onAfterStep(ctx3);
 
+    // Without RMB held, back-to-back single-notch and multi-notch WM_MOUSEWHEEL
+    // frames must advance weapon slots by the full notch count with wrap-around
+    // instead of dropping consecutive WheelUp/WheelDown frames.
+    hook.routeWindowMessage(win32_msg::kRButtonUp, 0, 0);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inCycle1{};
+    hook.onBeforeStep(ctx3, inCycle1);
+    CHECK(hook.controls().activeWeaponSlot() == 3);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inCycle2{};
+    hook.onBeforeStep(ctx3, inCycle2);
+    CHECK(hook.controls().activeWeaponSlot() == 4);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp2, 0);
+    FieldTickInput inCycleMultiUp{};
+    hook.onBeforeStep(ctx3, inCycleMultiUp);
+    CHECK(hook.controls().activeWeaponSlot() == 6);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wUp1, 0);
+    FieldTickInput inCycleWrapUp{};
+    hook.onBeforeStep(ctx3, inCycleWrapUp);
+    CHECK(hook.controls().activeWeaponSlot() == 1);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    hook.routeWindowMessage(win32_msg::kMouseWheel, wDown2, 0);
+    FieldTickInput inCycleWrapDown{};
+    hook.onBeforeStep(ctx3, inCycleWrapDown);
+    CHECK(hook.controls().activeWeaponSlot() == 5);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
     stepper.shutdown();
     (void)noop;
 }

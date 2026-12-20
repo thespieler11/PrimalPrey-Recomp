@@ -447,11 +447,45 @@ public:
                 activeWeaponSlot_ = slot;
             }
         }
-        if (pressed[static_cast<std::size_t>(AppAction::NextWeapon)]) {
-            activeWeaponSlot_ = (activeWeaponSlot_ >= kMaxWeaponSlot) ? kMinWeaponSlot : (activeWeaponSlot_ + 1);
-        }
-        if (pressed[static_cast<std::size_t>(AppAction::PrevWeapon)]) {
-            activeWeaponSlot_ = (activeWeaponSlot_ <= kMinWeaponSlot) ? kMaxWeaponSlot : (activeWeaponSlot_ - 1);
+        auto stepWeaponSlot = [&](int delta) noexcept {
+            const int span = kMaxWeaponSlot - kMinWeaponSlot + 1;
+            int idx = (activeWeaponSlot_ - kMinWeaponSlot + (delta % span)) % span;
+            if (idx < 0) {
+                idx += span;
+            }
+            activeWeaponSlot_ = kMinWeaponSlot + idx;
+        };
+        const bool nextBoundWheelUp =
+            bindings_.get(AppAction::NextWeapon).mouse == AppMouseBtn::WheelUp;
+        const bool prevBoundWheelDown =
+            bindings_.get(AppAction::PrevWeapon).mouse == AppMouseBtn::WheelDown;
+        const bool nextBoundWheelDown =
+            bindings_.get(AppAction::NextWeapon).mouse == AppMouseBtn::WheelDown;
+        const bool prevBoundWheelUp =
+            bindings_.get(AppAction::PrevWeapon).mouse == AppMouseBtn::WheelUp;
+
+        if (raw.wheelNotches != 0) {
+            if (nextBoundWheelUp && raw.wheelNotches > 0) {
+                stepWeaponSlot(raw.wheelNotches);
+            } else if (nextBoundWheelDown && raw.wheelNotches < 0) {
+                stepWeaponSlot(-raw.wheelNotches);
+            } else if (pressed[static_cast<std::size_t>(AppAction::NextWeapon)]) {
+                stepWeaponSlot(1);
+            }
+            if (prevBoundWheelDown && raw.wheelNotches < 0) {
+                stepWeaponSlot(raw.wheelNotches);
+            } else if (prevBoundWheelUp && raw.wheelNotches > 0) {
+                stepWeaponSlot(-raw.wheelNotches);
+            } else if (pressed[static_cast<std::size_t>(AppAction::PrevWeapon)]) {
+                stepWeaponSlot(-1);
+            }
+        } else {
+            if (pressed[static_cast<std::size_t>(AppAction::NextWeapon)]) {
+                stepWeaponSlot(1);
+            }
+            if (pressed[static_cast<std::size_t>(AppAction::PrevWeapon)]) {
+                stepWeaponSlot(-1);
+            }
         }
         if (pressed[static_cast<std::size_t>(AppAction::ToggleEquipment)]) {
             equipmentActive_ = !equipmentActive_;
