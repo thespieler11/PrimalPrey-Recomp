@@ -19956,6 +19956,42 @@ void testMenusSavesGameLoopHook() {
                     "phase must return to Menu after leaving PostHuntSummary");
     }
 
+    // Held gamepad/keyboard RawFrameInput polled per frame must edge-trigger
+    // instead of spamming navigation across menus.
+    {
+        pp::app::ActionBindingTable bindings{};
+        pp::app::RawFrameInput padDown{};
+        padDown.focused = true;
+        padDown.padConnected = true;
+        padDown.setPad(pp::app::AppPadBtn::DPadDown, true);
+        pp::app::RawFrameInput padIdle{};
+        padIdle.focused = true;
+        padIdle.padConnected = true;
+
+        const int startIdx = live.focusedIndex();
+        hook.enqueueRawFrameInput(padDown, bindings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const int afterFirstPress = live.focusedIndex();
+        pp::require(afterFirstPress == startIdx + 1,
+                    "first DPadDown frame must advance MainMenu focus by 1");
+
+        // Second consecutive held frame must NOT advance focus again.
+        hook.enqueueRawFrameInput(padDown, bindings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.focusedIndex() == afterFirstPress,
+                    "held DPadDown frame must not repeat menu navigation");
+
+        // Release then press again must advance by 1.
+        hook.enqueueRawFrameInput(padIdle, bindings);
+        hook.enqueueRawFrameInput(padDown, bindings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.focusedIndex() == afterFirstPress + 1,
+                    "re-pressing DPadDown after release must advance focus by 1");
+
+        // Release so prevRawNav_ is clean for subsequent assertions.
+        hook.enqueueRawFrameInput(padIdle, bindings);
+    }
+
     // Re-launching a second hunt with a fresh active FieldRuntime must not falsely
     // auto-complete on a zero-step frame due to GameLoopStepper's stale lastMission_.
     {

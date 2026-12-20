@@ -61,8 +61,32 @@ public:
                               float mouseY = 0.0f,
                               bool hasMousePos = false,
                               bool mouseClick = false) {
-        const LiveMenuInputEvent ev = LiveMenuInputEvent::fromRawFrameInput(
+        const LiveMenuInputEvent cur = LiveMenuInputEvent::fromRawFrameInput(
             raw, bindings, mouseX, mouseY, hasMousePos, mouseClick);
+        LiveMenuInputEvent ev{};
+        // Edge-trigger digital/stick actions so polling RawFrameInput at 60 Hz
+        // does not spam confirm/pause/navigation across multiple screens while held.
+        ev.moveUp = cur.moveUp && !prevRawNav_.moveUp;
+        ev.moveDown = cur.moveDown && !prevRawNav_.moveDown;
+        ev.moveLeft = cur.moveLeft && !prevRawNav_.moveLeft;
+        ev.moveRight = cur.moveRight && !prevRawNav_.moveRight;
+        ev.confirm = cur.confirm && !prevRawNav_.confirm;
+        ev.cancel = cur.cancel && !prevRawNav_.cancel;
+        ev.pause = cur.pause && !prevRawNav_.pause;
+        ev.mouseX = cur.mouseX;
+        ev.mouseY = cur.mouseY;
+        ev.hasMousePos = cur.hasMousePos;
+        ev.mouseClick = cur.mouseClick;
+        ev.sliderDelta = cur.sliderDelta;
+
+        prevRawNav_.moveUp = cur.moveUp;
+        prevRawNav_.moveDown = cur.moveDown;
+        prevRawNav_.moveLeft = cur.moveLeft;
+        prevRawNav_.moveRight = cur.moveRight;
+        prevRawNav_.confirm = cur.confirm;
+        prevRawNav_.cancel = cur.cancel;
+        prevRawNav_.pause = cur.pause;
+
         if (ev.moveUp || ev.moveDown || ev.moveLeft || ev.moveRight || ev.confirm ||
             ev.cancel || ev.pause || ev.hasMousePos || ev.mouseClick ||
             ev.sliderDelta != 0.0f) {
@@ -163,6 +187,7 @@ public:
         activeHuntCompleted_ = false;
         huntLaunchRequested_ = false;
         pendingInputs_.clear();
+        prevRawNav_ = RawNavState{};
         integration_.syncNavigation();
         lastObservedScreen_ = integration_.currentScreen();
         desiredPhase_ = computeDesiredPhase();
@@ -364,6 +389,7 @@ public:
         menuRasterizer_.shutdown();
 #endif
         pendingInputs_.clear();
+        prevRawNav_ = RawNavState{};
         clearPendingLaunchRequest();
         activeHuntCompleted_ = false;
         hasDrawList_ = false;
@@ -426,8 +452,19 @@ private:
         }
     }
 
+    struct RawNavState {
+        bool moveUp = false;
+        bool moveDown = false;
+        bool moveLeft = false;
+        bool moveRight = false;
+        bool confirm = false;
+        bool cancel = false;
+        bool pause = false;
+    };
+
     LiveMenuIntegration& integration_;
     std::deque<LiveMenuInputEvent> pendingInputs_;
+    RawNavState prevRawNav_{};
     std::uint32_t viewportWidth_ = 1280u;
     std::uint32_t viewportHeight_ = 720u;
     bool initialized_ = false;
