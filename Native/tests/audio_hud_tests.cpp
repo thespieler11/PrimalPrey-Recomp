@@ -19030,6 +19030,51 @@ void testAudioHudGameLoopHook() {
                                                               std::fabs(callboxHook.lastFrameResult().overlay.viewportHeight - 720.0f) <= 0.5f &&
                                                               implicitResizeChg > 0u,
                                                           "onRenderOverlay auto-rebuilds overlay for changed target size and renders pixels");
+
+                                                    // Verify active dialogPanel recenters across onResize and renders changed center pixels.
+                                                    callboxHook.mutableFrameInputs().hudInputs.showGameInfoDialog = true;
+                                                    callboxHook.mutableFrameInputs().hudInputs.dialogContent.title = "FIELD BRIEF";
+                                                    callboxHook.mutableFrameInputs().hudInputs.dialogContent.bodyLines = {"Locate target and confirm range."};
+                                                    callboxHook.onResize(1024u, 768u);
+                                                    callboxHook.onAfterStep(callboxCtx);
+                                                    const auto& dlg1024 = callboxHook.lastFrameResult().sessionStep.hudFrame.dialogPanel;
+                                                    check(callboxHook.lastFrameResult().sessionStep.hudFrame.hasDialogPanel &&
+                                                              std::fabs(dlg1024.bounds.x - (1024.0f - dlg1024.bounds.w) * 0.5f) <= 1.0f &&
+                                                              std::fabs(dlg1024.bounds.y - (768.0f - dlg1024.bounds.h) * 0.5f) <= 1.0f,
+                                                          "dialogPanel centered at 1024x768");
+
+                                                    callboxHook.onResize(1280u, 720u);
+                                                    const auto& dlg1280 = callboxHook.lastFrameResult().sessionStep.hudFrame.dialogPanel;
+                                                    check(std::fabs(dlg1280.bounds.x - (1280.0f - dlg1280.bounds.w) * 0.5f) <= 1.0f &&
+                                                              std::fabs(dlg1280.bounds.y - (720.0f - dlg1280.bounds.h) * 0.5f) <= 1.0f,
+                                                          "onResize(1280, 720) recenters dialogPanel");
+                                                    warpContext->ClearRenderTargetView(rtv1280.get(), cbBgColor);
+                                                    callboxHook.onRenderOverlay(implicitResizeCtx);
+                                                    std::uint32_t dlgResizeChg = 0u;
+                                                    warpContext->CopyResource(st1280.get(), rt1280.get());
+                                                    D3D11_MAPPED_SUBRESOURCE mapDlg{};
+                                                    if (SUCCEEDED(warpContext->Map(st1280.get(), 0u, D3D11_MAP_READ, 0u, &mapDlg))) {
+                                                        const auto* srcDlg = static_cast<const std::uint8_t*>(mapDlg.pData);
+                                                        for (std::uint32_t y = 200u; y < 520u; y += 4u) {
+                                                            const std::uint8_t* row = srcDlg + static_cast<std::size_t>(y) * mapDlg.RowPitch;
+                                                            for (std::uint32_t x = 400u; x < 880u; x += 4u) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++dlgResizeChg;
+                                                                }
+                                                            }
+                                                        }
+                                                        warpContext->Unmap(st1280.get(), 0u);
+                                                    }
+                                                    std::cout << "DIALOG_RESIZE_1280x720_PIXEL_CHECK"
+                                                              << " changedCenterPixels=" << dlgResizeChg
+                                                              << " panelX=" << dlg1280.bounds.x
+                                                              << " panelY=" << dlg1280.bounds.y << "\n";
+                                                    check(dlgResizeChg > 0u,
+                                                          "Recentered dialogPanel changes center pixels at 1280x720");
+                                                    callboxHook.mutableFrameInputs().hudInputs.showGameInfoDialog = false;
                                                 }
                                                 callboxHook.onShutdown();
                                             }

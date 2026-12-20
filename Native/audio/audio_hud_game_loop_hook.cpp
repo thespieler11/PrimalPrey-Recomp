@@ -259,6 +259,22 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
         }
 
         if (resizedFrame.hasDialogPanel) {
+            const float newPanelX = (w - resizedFrame.dialogPanel.bounds.w) * 0.5f;
+            const float newPanelY = (h - resizedFrame.dialogPanel.bounds.h) * 0.5f;
+            const float dx = newPanelX - resizedFrame.dialogPanel.bounds.x;
+            const float dy = newPanelY - resizedFrame.dialogPanel.bounds.y;
+            if (std::fabs(dx) > 0.5f || std::fabs(dy) > 0.5f) {
+                resizedFrame.dialogPanel.bounds.x = newPanelX;
+                resizedFrame.dialogPanel.bounds.y = newPanelY;
+                for (auto& spr : resizedFrame.dialogPanel.sprites) {
+                    spr.rect.x += dx;
+                    spr.rect.y += dy;
+                }
+                for (auto& txt : resizedFrame.dialogPanel.texts) {
+                    txt.x += dx;
+                    txt.y += dy;
+                }
+            }
             appendSprites(resizedFrame.mergedSprites, resizedFrame.dialogPanel.sprites);
             appendTexts(resizedFrame.mergedTexts, resizedFrame.dialogPanel.texts);
         }
