@@ -339,6 +339,9 @@ inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
         return candUprez;
     }
     if (candUprez && curUprez) {
+        if (cand.dimensions.valid != current.dimensions.valid) {
+            return cand.dimensions.valid;
+        }
         if (cand.dimensions.valid && current.dimensions.valid) {
             const std::uint64_t candArea =
                 static_cast<std::uint64_t>(cand.dimensions.width) *

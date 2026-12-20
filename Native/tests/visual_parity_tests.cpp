@@ -14985,6 +14985,10 @@ static void testUprezTextureResolverSynthetic() {
         touch(dimHome / "2d art" / "Ground textures" / "0099-mud.stx");
         writeFakePng(dimTopaz / "2d art" / "Particles" / "mud.png", 1024u, 1024u);
 
+        // Corrupt/empty Topaz PNG must never shadow a valid full-res Home image.
+        touch(dimTopaz / "2d art" / "Ground textures" / "0010-rock.png");
+        writeFakeBmp(dimHome / "2d art" / "Ground textures" / "0010-rock.bmp", 1024u, 1024u);
+
         UprezTextureIndex dimIdx;
         dimIdx.buildFromDirectories(dimHome, dimTopaz);
 
@@ -15058,6 +15062,13 @@ static void testUprezTextureResolverSynthetic() {
                   grassPick->dimensions.valid && grassPick->dimensions.width == 2048u &&
                   grassPick->dimensions.height == 2048u,
               "uprez terrain grass selects cached 2048x2048 TGA over 1024x1024 PNG");
+
+        const UprezTextureEntry* rockPick = dimIdx.resolve("2d art/Ground textures/0010-rock.stx");
+        check(rockPick != nullptr && rockPick->isUprez() &&
+                  rockPick->extension == ".bmp" &&
+                  rockPick->dimensions.valid && rockPick->dimensions.width == 1024u &&
+                  rockPick->dimensions.height == 1024u,
+              "uprez skips empty/corrupt Topaz PNG and selects valid 1024x1024 Home BMP");
     }
 
     fs::remove_all(tempRoot, ec);
