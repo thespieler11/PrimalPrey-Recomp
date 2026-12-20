@@ -212,6 +212,7 @@ bool LiveGameHost::bindWin32Window(HWND hwnd) noexcept {
 }
 
 void LiveGameHost::unbindWin32Window() noexcept {
+    authenticMenuCursor_ = nullptr;
     if (cursorClipped_) {
         ClipCursor(nullptr);
         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -536,13 +537,17 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             cursorClipped_ = false;
             ClipCursor(nullptr);
             if (wasClipped && host_.windowPump().accumulator().isFocused()) {
-                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                SetCursor(authenticMenuCursor_ != nullptr
+                              ? authenticMenuCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
         }
     } else {
         ClipCursor(nullptr);
         if (wasClipped && host_.windowPump().accumulator().isFocused()) {
-            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            SetCursor(authenticMenuCursor_ != nullptr
+                          ? authenticMenuCursor_
+                          : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
     }
 #endif

@@ -59,6 +59,9 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
+#ifdef _WIN32
+        attachedHost_->setAuthenticMenuCursor(authenticCursor_);
+#endif
         const DisplayConfig clean = sanitizeDisplayConfig(
             host.host().driver().controller().shell().display());
         lastDisplayMode_ = clean.mode;
@@ -329,8 +332,12 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
+#ifdef _WIN32
+        attachedHost_->setAuthenticMenuCursor(authenticCursor_);
+#endif
         applyDisplayMode(clean, config.showWindow);
         host.bindWin32Window(hwnd_);
+        host.setAuthenticMenuCursor(authenticCursor_);
         const int dpi = queryWindowDpi(hwnd_);
         if (dpi > 0) {
             lastDpi_ = dpi;
@@ -359,9 +366,15 @@ public:
         const float targetScale = std::clamp(
             computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
             1.0f, 8.0f);
+        if (attachedHost_ != nullptr) {
+            attachedHost_->setAuthenticMenuCursor(nullptr);
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+        if (attachedHost_ != nullptr) {
+            attachedHost_->setAuthenticMenuCursor(authenticCursor_);
+        }
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
         } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
@@ -410,6 +423,9 @@ public:
 
     void destroy() noexcept {
 #ifdef _WIN32
+        if (attachedHost_ != nullptr) {
+            attachedHost_->setAuthenticMenuCursor(nullptr);
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursorScale_ = 1.0f;
         authenticCursorHomeRoot_.clear();
@@ -540,9 +556,15 @@ private:
                 computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
                 1.0f, 8.0f);
             if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
+                if (attachedHost_ != nullptr) {
+                    attachedHost_->setAuthenticMenuCursor(nullptr);
+                }
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+                if (attachedHost_ != nullptr) {
+                    attachedHost_->setAuthenticMenuCursor(authenticCursor_);
+                }
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
                 } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {

@@ -252,6 +252,10 @@ public:
     // Attaches/detaches raw mouse and cursor clip to a real Win32 HWND.
     bool bindWin32Window(HWND hwnd) noexcept;
     void unbindWin32Window() noexcept;
+    // Non-owning handle set by Win32WindowAdapter so pause/menu transitions
+    // restore the scaled authentic cursor instead of flashing IDC_ARROW.
+    void setAuthenticMenuCursor(HCURSOR cursor) noexcept { authenticMenuCursor_ = cursor; }
+    HCURSOR authenticMenuCursor() const noexcept { return authenticMenuCursor_; }
 #endif
 
     AppShellWin32Host& host() noexcept { return host_; }
@@ -331,6 +335,7 @@ private:
 
 #ifdef _WIN32
     HWND hwnd_ = nullptr;
+    HCURSOR authenticMenuCursor_ = nullptr;
 #endif
 };
 

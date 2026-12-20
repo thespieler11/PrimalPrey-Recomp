@@ -35125,11 +35125,15 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
 #ifdef _WIN32
         CHECK(adapter.loadAuthenticCursor(tmpRoot));
         CHECK(adapter.hasAuthenticCursor());
+        CHECK(liveHost.authenticMenuCursor() != nullptr);
+        const HCURSOR cursorAt720 = liveHost.authenticMenuCursor();
         CHECK(approxEq(adapter.authenticCursorScale(), 1.5f, 1e-4));
         CHECK(adapter.handleSetCursor()); // MainMenu: authentic cursor
         adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
                              packClientPos(1280, 960));
         CHECK(approxEq(adapter.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(liveHost.authenticMenuCursor() != nullptr);
+        CHECK(liveHost.authenticMenuCursor() != cursorAt720);
 #endif
 
         // Force router into LiveHunt: cursor must hide even when enableCursorClip is false.
@@ -35174,6 +35178,7 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
 #ifdef _WIN32
         CHECK(!adapter.hasAuthenticCursor());
+        CHECK(liveHost.authenticMenuCursor() == nullptr);
         CHECK(!adapter.handleSetCursor());
 #endif
         liveHost.shutdown();
