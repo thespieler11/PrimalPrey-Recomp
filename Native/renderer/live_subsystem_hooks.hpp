@@ -735,6 +735,41 @@ public:
         return 0;
 #endif
     }
+    void setLoadoutCursorRow(int row) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setLoadoutCursorRow(row);
+#else
+        (void)row;
+#endif
+    }
+    int loadoutCursorRow() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.loadoutCursorRow();
+#else
+        return 0;
+#endif
+    }
+    void setLoadoutFocusHunt(bool focusHunt) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setLoadoutFocusHunt(focusHunt);
+#else
+        (void)focusHunt;
+#endif
+    }
+    bool loadoutFocusHunt() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.loadoutFocusHunt();
+#else
+        return false;
+#endif
+    }
+    std::vector<std::string> authenticUiTextureEntries() const {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.loadedTextureEntries();
+#else
+        return {};
+#endif
+    }
     void setConfirmDeleteHunterOpen(bool open) noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         authenticUi_.setConfirmDeleteHunterOpen(open);

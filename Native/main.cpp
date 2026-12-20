@@ -1976,6 +1976,8 @@ struct LiveGameApp {
             collectExternalTextureEntries(weaponViewmodelScene, weaponViewmodelGpuCache);
         const std::vector<std::string> modelExternal =
             collectExternalTextureEntries(placedModelScene, placedModelGpuCache);
+        const std::vector<std::string> menuUiEntries =
+            menusSavesHook.authenticUiTextureEntries();
         std::string line = "[uprez] stage=" + std::string(stage ? stage : "unknown") +
             " uprezEmbedded=" + std::to_string(uprezEmbeddedIndex.byRelStem.size()) +
             " root=" + (uprezEmbeddedDir.empty() ? std::string("none") : uprezEmbeddedDir.string()) +
@@ -1989,6 +1991,7 @@ struct LiveGameApp {
             " hudTextures=" + std::to_string(audioHudHook.loadedHudTextures()) +
             " hudUprezBound=" + std::to_string(audioHudHook.boundHudUprezEntries().size()) +
             " menuReady=" + std::to_string(menusSavesHook.isAuthenticUiReady() ? 1 : 0) +
+            " menuUiBound=" + std::to_string(menuUiEntries.size()) +
             " paths=";
         for (std::size_t i = 0u; i < boundUprezPaths.size(); ++i) {
             if (i > 0u) line.push_back(';');
@@ -2014,6 +2017,11 @@ struct LiveGameApp {
         for (std::size_t i = 0u; i < modelExternal.size(); ++i) {
             if (i > 0u) line.push_back(';');
             line += modelExternal[i];
+        }
+        line += " menuUi=";
+        for (std::size_t i = 0u; i < menuUiEntries.size(); ++i) {
+            if (i > 0u) line.push_back(';');
+            line += menuUiEntries[i];
         }
         line.push_back('\n');
         std::cerr << line;
@@ -2587,6 +2595,79 @@ static void processPadMenuOrPause(LiveGameApp& app, const pp::input::Pad& pad) {
     }
 }
 
+static bool launchHuntFromMenu(pp::ui::LiveMenuIntegration& menu) {
+    // CareerFlow forbids LoadoutStore -> Loading directly (career_flow.hpp:835),
+    // so step through HuntBriefing before calling beginHuntLoad().
+    if (menu.currentScreen() == pp::ui::ScreenId::LoadoutStore) {
+        if (!menu.openHuntBriefing()) {
+            std::cerr << "[menu] launchHuntFromMenu: openHuntBriefing from LoadoutStore failed\n";
+            return false;
+        }
+    }
+    const bool started = menu.beginHuntLoad();
+    if (!started) {
+        std::cerr << "[menu] launchHuntFromMenu: beginHuntLoad returned false\n";
+    }
+    return started;
+}
+
+static bool activateLoadoutRowById(LiveGameApp& app,
+                                   pp::ui::LiveMenuIntegration& menu,
+                                   const std::string& targetItemId,
+                                   int targetNavIdx,
+                                   float vw,
+                                   float vh,
+                                   pp::ui::LiveMenuStepResult& outRes) {
+    if (targetItemId.empty() || targetNavIdx < 0 ||
+        pp::authentic::AuthenticUiRenderer::isNavButtonItemId(targetItemId) ||
+        menu.currentScreen() != pp::ui::ScreenId::LoadoutStore) {
+        return false;
+    }
+    auto findFocusedId = [&]() -> std::string {
+        const auto dl = menu.buildDrawList(vw, vh);
+        for (const auto& p : dl.primitives) {
+            if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                p.focused && p.itemIndex >= 0 && !p.itemId.empty()) {
+                return p.itemId;
+            }
+        }
+        return {};
+    };
+    const int cur = menu.focusedIndex();
+    if (cur != targetNavIdx) {
+        const bool goDown = (targetNavIdx > cur);
+        int prev = cur;
+        for (int s = 0; s < 32; ++s) {
+            pp::ui::LiveMenuInputEvent stepEv{};
+            if (goDown) stepEv.moveDown = true;
+            else stepEv.moveUp = true;
+            (void)menu.handleInput(stepEv, vw, vh);
+            const int now = menu.focusedIndex();
+            if (now == targetNavIdx) {
+                break;
+            }
+            // Stop if navigation wrapped, stalled, or skipped past the locked row
+            // onto footer actions ("briefing"/"back").
+            if (now == prev ||
+                (goDown && (now < prev || now > targetNavIdx)) ||
+                (!goDown && (now > prev || now < targetNavIdx))) {
+                return false;
+            }
+            prev = now;
+        }
+    }
+    // Verify we are strictly on targetItemId before sending confirm so an
+    // equip_row click can NEVER activate "back" or "briefing".
+    if (menu.focusedIndex() != targetNavIdx || findFocusedId() != targetItemId) {
+        return false;
+    }
+    pp::ui::LiveMenuInputEvent confirm{};
+    confirm.confirm = true;
+    outRes = menu.handleInput(confirm, vw, vh);
+    (void)app;
+    return true;
+}
+
 static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
     const float vw = static_cast<float>(app.stepper.width());
     const float vh = static_cast<float>(app.stepper.height());
@@ -2595,6 +2676,11 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
         std::string hitId;
         int hitIdx = -1;
         if (app.menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx)) {
+            if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore &&
+                (hitId == "back" || hitId == "hunt_now")) {
+                std::cerr << "[menu] footer click screen=LoadoutStore hitId=" << hitId
+                          << " hitIdx=" << hitIdx << "\n";
+            }
             pp::ui::LiveMenuStepResult res{};
             if (hitId == "hunt") {
                 (void)menu->openContractSelect();
@@ -2623,10 +2709,14 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
             } else if (hitId == "hunt_now" &&
                        (menu->currentScreen() == pp::ui::ScreenId::HuntBriefing ||
                         menu->currentScreen() == pp::ui::ScreenId::LoadoutStore)) {
-                res.launchedHunt = menu->beginHuntLoad();
+                res.launchedHunt = launchHuntFromMenu(*menu);
                 res.handled = res.launchedHunt;
                 res.stateChanged = res.launchedHunt;
                 res.activatedId = "hunt_now";
+                if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore) {
+                    std::cerr << "[menu] LoadoutStore hunt_now launched="
+                              << (res.launchedHunt ? 1 : 0) << "\n";
+                }
             } else if (hitId == "ok" && menu->currentScreen() == pp::ui::ScreenId::ProfileSelect) {
                 if (menu->flow().activeProfile().has_value()) {
                     const bool opened = menu->openContractSelect();
@@ -2680,7 +2770,10 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                     }
                 }
             } else if (hitId == "loadout") {
-                (void)menu->openLoadoutStore();
+                if (menu->openLoadoutStore()) {
+                    app.menusSavesHook.setLoadoutCursorRow(0);
+                    app.menusSavesHook.setLoadoutFocusHunt(false);
+                }
             } else if (hitId == "mission_row" && hitIdx >= 0) {
                 const auto dl = menu->buildDrawList(vw, vh);
                 std::string targetContractId;
@@ -2705,10 +2798,13 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 app.menusSavesHook.setLoadoutTab(1);
             } else if (hitId == "equip_row" && hitIdx >= 0) {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+                app.menusSavesHook.setLoadoutCursorRow(hitIdx);
+                app.menusSavesHook.setLoadoutFocusHunt(false);
                 const int tab = app.menusSavesHook.loadoutTab();
                 const auto dl = menu->buildDrawList(vw, vh);
                 const auto& cat = app.menusSavesHook.catalog();
                 int targetNavIdx = -1;
+                std::string targetItemId;
                 int visibleIdx = 0;
                 for (const auto& p : dl.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
@@ -2717,25 +2813,16 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                                 &cat, p.itemId, tab)) {
                             if (visibleIdx == hitIdx) {
                                 targetNavIdx = p.itemIndex;
+                                targetItemId = p.itemId;
                                 break;
                             }
                             ++visibleIdx;
                         }
                     }
                 }
-                if (targetNavIdx >= 0) {
-                    const int cur = menu->focusedIndex();
-                    const int delta = targetNavIdx - cur;
-                    const int steps = std::min(32, delta < 0 ? -delta : delta);
-                    for (int s = 0; s < steps; ++s) {
-                        pp::ui::LiveMenuInputEvent stepEv{};
-                        if (delta > 0) stepEv.moveDown = true;
-                        else stepEv.moveUp = true;
-                        (void)menu->handleInput(stepEv, vw, vh);
-                    }
-                    pp::ui::LiveMenuInputEvent confirm{};
-                    confirm.confirm = true;
-                    res = menu->handleInput(confirm, vw, vh);
+                if (targetNavIdx >= 0 && !targetItemId.empty()) {
+                    (void)activateLoadoutRowById(
+                        app, *menu, targetItemId, targetNavIdx, vw, vh, res);
                 }
 #endif
             } else if (hitId == "delete_hunter") {
@@ -2861,6 +2948,62 @@ static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
                 }
                 applyMenuStepResult(app, *menu, res);
                 return true;
+            }
+            if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore &&
+                !menu->isSettingsOpen()) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+                const int tab = app.menusSavesHook.loadoutTab();
+                const auto& cat = app.menusSavesHook.catalog();
+                const auto dl = menu->buildDrawList(vw, vh);
+                struct VisibleLoadoutRow {
+                    std::string itemId;
+                    int itemIndex = -1;
+                };
+                std::vector<VisibleLoadoutRow> visibleRows;
+                for (const auto& p : dl.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && !p.text.empty() &&
+                        pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
+                            &cat, p.itemId, tab)) {
+                        visibleRows.push_back({p.itemId, p.itemIndex});
+                    }
+                }
+                if (mev.moveDown) {
+                    if (!visibleRows.empty()) {
+                        const int next = std::min(
+                            app.menusSavesHook.loadoutCursorRow() + 1,
+                            static_cast<int>(visibleRows.size()) - 1);
+                        app.menusSavesHook.setLoadoutCursorRow(next);
+                    }
+                    app.menusSavesHook.setLoadoutFocusHunt(false);
+                    return true;
+                }
+                if (mev.moveUp) {
+                    const int prev = std::max(0, app.menusSavesHook.loadoutCursorRow() - 1);
+                    app.menusSavesHook.setLoadoutCursorRow(prev);
+                    app.menusSavesHook.setLoadoutFocusHunt(false);
+                    return true;
+                }
+                if (mev.confirm) {
+                    pp::ui::LiveMenuStepResult res{};
+                    if (app.menusSavesHook.loadoutFocusHunt()) {
+                        res.launchedHunt = launchHuntFromMenu(*menu);
+                        res.handled = res.launchedHunt;
+                        res.stateChanged = res.launchedHunt;
+                        res.activatedId = "hunt_now";
+                    } else if (!visibleRows.empty()) {
+                        const int curRow = std::clamp(
+                            app.menusSavesHook.loadoutCursorRow(),
+                            0,
+                            static_cast<int>(visibleRows.size()) - 1);
+                        const auto& target = visibleRows[static_cast<std::size_t>(curRow)];
+                        (void)activateLoadoutRowById(
+                            app, *menu, target.itemId, target.itemIndex, vw, vh, res);
+                    }
+                    applyMenuStepResult(app, *menu, res);
+                    return true;
+                }
+#endif
             }
             if (mev.confirm && menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
                 const auto dl = menu->buildDrawList(vw, vh);
@@ -3520,15 +3663,43 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "HuntBriefing confirm on 'loadout' did not open LoadoutStore");
                 require(menu->openHuntBriefing(), "re-openHuntBriefing failed");
             }
-            // Launch the live hunt by clicking the real HUNT footer button on HuntBriefing.
+            // Verify real-click path: HuntBriefing LOADOUT -> LoadoutStore -> Up/Down ->
+            // click weapon rows (must never leave LoadoutStore) -> Enter (must never return
+            // to HuntBriefing) -> click LoadoutStore HUNT -> hunt started.
             {
                 const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
                     static_cast<float>(cli.width), static_cast<float>(cli.height));
-                (void)dispatchMenuClick(app, vt.offsetX + 560.0f * vt.scale, vt.offsetY + 435.0f * vt.scale);
+                auto clickVirt = [&](float vx, float vy) {
+                    (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
+                };
+                clickVirt(158.0f, 435.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "HuntBriefing LOADOUT button click did not open LoadoutStore");
+                require(app.menusSavesHook.loadoutCursorRow() == 0,
+                        "LoadoutStore initial cursor row is not 0");
+                require(dispatchMenuKeyDown(app, VK_DOWN),
+                        "LoadoutStore VK_DOWN was not handled");
+                require(app.menusSavesHook.loadoutCursorRow() == 1,
+                        "LoadoutStore VK_DOWN did not move cursor row to 1");
+                require(dispatchMenuKeyDown(app, VK_UP),
+                        "LoadoutStore VK_UP was not handled");
+                require(app.menusSavesHook.loadoutCursorRow() == 0,
+                        "LoadoutStore VK_UP did not move cursor row back to 0");
+                clickVirt(130.0f, 214.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "LoadoutStore weapon row 1 click left LoadoutStore");
+                clickVirt(130.0f, 238.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "LoadoutStore weapon row 2 click left LoadoutStore");
+                require(dispatchMenuKeyDown(app, VK_RETURN),
+                        "LoadoutStore VK_RETURN was not handled");
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "LoadoutStore VK_RETURN left LoadoutStore (must not return to Briefing)");
+                clickVirt(560.0f, 435.0f);
                 require(menu->isInLiveHunt(),
-                        "HuntBriefing HUNT button click did not launch live hunt");
+                        "LoadoutStore HUNT button click did not launch live hunt");
                 require(app.stepper.phase() == GameLoopPhase::Playing,
-                        "HuntBriefing HUNT button click did not enter Playing phase");
+                        "LoadoutStore HUNT button click did not enter Playing phase");
             }
 
             // Inject synthetic controller input to verify W5 input forwarding.

@@ -1022,9 +1022,34 @@ public:
 
     void setLoadoutTab(int tab) noexcept {
         activeLoadoutTab_ = (tab == 1) ? 1 : 0;
+        loadoutCursorRow_ = 0;
+        loadoutFocusHunt_ = false;
     }
 
     int loadoutTab() const noexcept { return activeLoadoutTab_; }
+
+    void setLoadoutCursorRow(int row) noexcept {
+        loadoutCursorRow_ = (row < 0) ? 0 : row;
+    }
+
+    int loadoutCursorRow() const noexcept { return loadoutCursorRow_; }
+
+    void setLoadoutFocusHunt(bool focusHunt) noexcept {
+        loadoutFocusHunt_ = focusHunt;
+    }
+
+    bool loadoutFocusHunt() const noexcept { return loadoutFocusHunt_; }
+
+    std::vector<std::string> loadedTextureEntries() const {
+        std::vector<std::string> out;
+        out.reserve(textures_.size());
+        for (const auto& kv : textures_) {
+            out.push_back(kv.first + "(" + std::to_string(kv.second.w) + "x" +
+                          std::to_string(kv.second.h) + ")");
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
 
     static bool isNavButtonItemId(std::string_view itemId) {
         if (itemId.empty()) return false;
@@ -1741,28 +1766,82 @@ public:
                     drawText(fSmall, credText, 415.0f, 158.0f, false);
                 }
                 int row = 0;
+                const pp::ui::UiDrawPrimitive* infoPrim = nullptr;
+                int infoCount = 0;
+                for (const auto& p : uiFallback.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && !p.text.empty() &&
+                        matchesLoadoutTab(catalog, p.itemId, activeLoadoutTab_)) {
+                        ++infoCount;
+                    }
+                }
+                const int clampedCursor = (infoCount > 0)
+                    ? std::clamp(loadoutCursorRow_, 0, infoCount - 1)
+                    : 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 10 && !p.text.empty() &&
                         matchesLoadoutTab(catalog, p.itemId, activeLoadoutTab_)) {
                         const float ry = 180.0f + static_cast<float>(row) * 24.0f;
                         const bool isRowHovered = (p.hovered || (hoveredBtnId == "equip_row" && hoveredBtnIdx == row));
+                        const bool isCursorRow = (!loadoutFocusHunt_ && row == clampedCursor);
                         const char* rowArt = "choose_equipment:equip_bars_bg";
                         if (p.selected) {
                             rowArt = "choose_equipment:equip_select";
-                        } else if (p.focused || isRowHovered) {
+                        } else if (isCursorRow || p.focused || isRowHovered) {
                             rowArt = "choose_equipment:equip_focused";
+                        }
+                        if (isCursorRow || (!infoPrim && (p.selected || p.focused))) {
+                            infoPrim = &p;
                         }
                         drawImg(rowArt, 33.0f, ry);
                         drawText(fSmall, p.text.substr(0u, 28u), 40.0f, ry + 3.0f, false);
                         ++row;
                     }
                 }
+                // Populate the INFORMATION panel for the highlighted/selected weapon or equipment item.
+                if (infoPrim) {
+                    std::string infoTitle = infoPrim->text;
+                    std::string infoLine1;
+                    std::string infoLine2;
+                    const auto prof = menu.flow().activeProfile();
+                    if (catalog) {
+                        const pp::ui::StoreItem* found =
+                            (activeLoadoutTab_ == 0)
+                                ? catalog->findWeapon(infoPrim->itemId)
+                                : catalog->findEquipment(infoPrim->itemId);
+                        if (found) {
+                            if (!found->displayName.empty()) {
+                                infoTitle = found->displayName;
+                            }
+                            const bool owned = prof.has_value() &&
+                                ((activeLoadoutTab_ == 0)
+                                    ? (prof->ownedWeapons.count(found->id) > 0u)
+                                    : (prof->ownedEquipment.count(found->id) > 0u));
+                            const bool equipped = prof.has_value() &&
+                                ((activeLoadoutTab_ == 0)
+                                    ? prof->isWeaponEquipped(found->id)
+                                    : (prof->equippedEquipmentIds.count(found->id) > 0u));
+                            if (equipped) infoLine1 = "STATUS: EQUIPPED";
+                            else if (owned) infoLine1 = "STATUS: OWNED";
+                            else infoLine1 = "COST: $" + std::to_string(found->price);
+                            infoLine2 = pp::ui::formatStoreItemStats(*found);
+                        }
+                    }
+                    drawText(fBody, infoTitle.substr(0u, 28u), 268.0f, 308.0f, false);
+                    if (!infoLine1.empty()) {
+                        drawText(fSmall, infoLine1.substr(0u, 32u), 268.0f, 334.0f, false);
+                    }
+                    if (!infoLine2.empty()) {
+                        drawText(fSmall, infoLine2.substr(0u, 36u), 268.0f, 354.0f, false);
+                    }
+                }
                 const bool hoverLoadoutFooter = (hoveredBtnId == "back" || hoveredBtnId == "hunt_now");
                 drawBasicTextButton("BACK", 33.0f, 425.0f,
                                     hoverLoadoutFooter ? (hoveredBtnId == "back") : false);
                 drawBasicTextButton("HUNT", 527.0f, 425.0f,
-                                    hoverLoadoutFooter ? (hoveredBtnId == "hunt_now") : (focused == -1));
+                                    hoverLoadoutFooter ? (hoveredBtnId == "hunt_now")
+                                                       : (loadoutFocusHunt_ || focused == -1));
                 break;
             }
             case pp::ui::ScreenId::ProfileSelect: {
@@ -2131,6 +2210,8 @@ private:
     float mouseY_ = 0.0f;
     bool hasMousePos_ = false;
     int activeLoadoutTab_ = 0;
+    int loadoutCursorRow_ = 0;
+    bool loadoutFocusHunt_ = false;
     bool confirmDeleteHunterOpen_ = false;
     bool quickExitDialogOpen_ = false;
     bool modalFocusYes_ = false;
