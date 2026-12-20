@@ -486,6 +486,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
             ++stats_.fieldAudioCuesStopped;
             continue;
         }
+        if (!sr.soundEnabled()) {
+            continue;
+        }
 
         SpatialSoundParams params{};
         const bool spatial = pp::isVoiceSpatialized(cue.soundGroup);
@@ -502,6 +505,7 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                               : Vec3{tick.walk.cameraPose.eye.x,
                                      tick.walk.cameraPose.eye.y,
                                      tick.walk.cameraPose.eye.z};
+        params = sr.buses().applyBusGain(AudioBus::Sfx, params);
 
         CuePlayResult played{};
         if (!cueId.empty()) {
@@ -604,7 +608,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         WeatherAudioController& weather = sr.weather();
         if (!config_.enableWeatherAudio || !config_.enableAmbientLoop) {
             if (weather.loopVoice() != kInvalidVoice) {
-                weather.stopLoop(*activeBackend_);
+                sr.stopWeather();
             }
         } else {
             const float intensity = std::isfinite(inputs.weatherIntensity)

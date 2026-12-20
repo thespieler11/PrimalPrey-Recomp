@@ -12422,6 +12422,29 @@ void testAudioHudGameLoopHook() {
     check(near(sr.weather().effectiveLoopGain(), computeWeatherLoopGain(rain, 60.0f) * 0.5f, 1e-3f),
           "Live weather loop respects SoundRuntime ambient bus volume scale");
 
+    // Live FieldRuntime cues must respect AudioBus::Sfx scaling and soundEnabled=false.
+    sr.buses().setBusGain(AudioBus::Sfx, 0.5f);
+    pp::FieldTickResult sfxTick = tick;
+    sfxTick.sim.audioCues.clear();
+    pp::FieldAudioCueEvent scaledShot{};
+    scaledShot.soundGroup = "WeaponSounds";
+    scaledShot.soundName = "ws-rifle";
+    sfxTick.sim.audioCues.push_back(scaledShot);
+    pp::GameLoopFrameContext sfxCtx = stepCtx;
+    sfxCtx.lastTick = &sfxTick;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(sfxCtx); });
+    check(!hook.lastFrameResult().fieldSoundEvents.empty() &&
+              near(mixer.voiceGain(hook.lastFrameResult().fieldSoundEvents[0].handle), 0.5f, 1e-3f),
+          "Live FieldRuntime weapon cue respects SoundRuntime SFX bus gain scale");
+
+    sr.setSoundEnabled(false);
+    const std::size_t voicesBeforeMute = hook.lastFrameResult().fieldSoundEvents.size();
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(sfxCtx); });
+    check(voicesBeforeMute == 1u && hook.lastFrameResult().fieldSoundEvents.empty(),
+          "Live FieldRuntime cues are suppressed when SoundRuntime soundEnabled is false");
+    sr.setSoundEnabled(true);
+    sr.buses().setBusGain(AudioBus::Sfx, 1.0f);
+
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;
     pp::d3d11::ComRef<ID3D11Device> warpDevice;
