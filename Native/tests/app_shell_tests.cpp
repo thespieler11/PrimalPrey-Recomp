@@ -35970,6 +35970,94 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx, cy));
     }
 
+    // 29. Letterboxed viewport (960x1280) menu hit-testing and Alt+Enter /
+    //     system-chord handling in Menu phase without leaking Confirm/Cancel.
+    {
+        FieldTickInput ti{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.setPaused(false);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+
+        DisplayConfig tallDisplay = hooks.display();
+        tallDisplay.mode = DisplayMode::Windowed;
+        tallDisplay.width = 960;
+        tallDisplay.height = 1280;
+        hooks.setDisplay(tallDisplay);
+        const CanvasViewport640x480 vpTall = hooks.canvasViewport();
+        CHECK(vpTall.isLetterboxed());
+        CHECK(!vpTall.isPillarboxed());
+        CHECK(std::fabs(vpTall.scale - 1.5f) < 1e-4f);
+        CHECK(std::fabs(vpTall.offsetX) < 1e-4f);
+        CHECK(std::fabs(vpTall.offsetY - 280.0f) < 1e-3f);
+
+        // Cursor in top letterbox margin is outside canvas and misses MainMenu buttons.
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(480, 100));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+
+        // Cursor in bottom letterbox margin is outside canvas and misses MainMenu buttons.
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(480, 1180));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+
+        // Cursor on MainMenu "hunt" button center hits id 500.
+        const ScreenButtonRect* huntBtn = findButtonById(AuthenticScreen::MainMenu, 500);
+        CHECK(huntBtn != nullptr);
+        const CanvasPoint huntClient = vpTall.virtualToClient(
+            huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+            huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+        hooks.routeWindowMessage(
+            win32_msg::kMouseMove, 0,
+            packClientPos(static_cast<std::int32_t>(std::lround(huntClient.x)),
+                          static_cast<std::int32_t>(std::lround(huntClient.y))));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit != nullptr && hit->id == 500);
+
+        // Alt+Enter toggles Windowed <-> BorderlessFullscreen without leaking Confirm.
+        const std::intptr_t altDown = static_cast<std::intptr_t>(1u << 29);
+        const std::intptr_t altRepeat = static_cast<std::intptr_t>((1u << 29) | (1u << 30));
+        const WindowPumpResult altEnterRes =
+            hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altDown);
+        CHECK(altEnterRes.handled);
+        CHECK(hooks.consumeFullscreenToggle());
+        CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().confirmPressed);
+
+        // Auto-repeat Alt+Enter is ignored.
+        const WindowPumpResult altEnterRepeat =
+            hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altRepeat);
+        CHECK(altEnterRepeat.handled);
+        CHECK(!hooks.consumeFullscreenToggle());
+        CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+
+        // Second Alt+Enter restores Windowed 960x1280.
+        hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altDown);
+        CHECK(hooks.consumeFullscreenToggle());
+        CHECK(hooks.display().mode == DisplayMode::Windowed);
+        CHECK(hooks.display().width == 960);
+        CHECK(hooks.display().height == 1280);
+
+        // Alt+Tab, Alt+Space, Alt+Esc pass through unhandled without leaking Confirm/Cancel.
+        CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altDown).handled);
+        CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altDown).handled);
+        CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altDown).handled);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().confirmPressed);
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
