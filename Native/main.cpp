@@ -2206,6 +2206,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(app.appShellHook.inputMergedFrames() >= 1u,
                     "appShell adapter did not merge controller input");
 
+            // Continue walking with injected controller input until at least one
+            // player footstep audio cue is dispatched through AudioHudHook.
+            if (app.audioHudHook.audioCuesDispatched() == 0u) {
+                pp::app::RawFrameInput walkPad{};
+                walkPad.padConnected = true;
+                walkPad.moveStickY = 1.0f;
+                app.appShellHook.setExternalControllerInput(walkPad);
+                for (std::uint32_t i = 0u; i < 60u && app.audioHudHook.audioCuesDispatched() == 0u; ++i) {
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                }
+                app.appShellHook.clearExternalControllerInput();
+            }
+            require(app.audioHudHook.audioCuesDispatched() >= 1u,
+                    "audioHud adapter did not dispatch footstep audio cue during movement");
+
             // Verify same-contract loadout change updates HUD weapon slot readout.
             {
                 pp::ui::HuntLaunchDescriptor loadoutLaunch{};
