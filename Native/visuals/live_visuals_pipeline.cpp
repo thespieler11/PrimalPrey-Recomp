@@ -54,10 +54,13 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         return "v_rifle";
     }
     std::string low = detail::normalizeTextureStem(weaponKey);
-    if (low.size() > 4u &&
-        (low.compare(low.size() - 4u, 4u, ".ssm") == 0 ||
-         low.compare(low.size() - 4u, 4u, ".stx") == 0)) {
-        low.resize(low.size() - 4u);
+    const std::size_t dot = low.find_last_of('.');
+    if (dot != std::string::npos) {
+        const std::string_view ext(low.data() + dot, low.size() - dot);
+        if (ext == ".ssm" || ext == ".stx" || ext == ".png" || ext == ".tga" ||
+            ext == ".bmp" || ext == ".jpg" || ext == ".jpeg") {
+            low.resize(dot);
+        }
     }
     if (low.rfind("v_", 0) == 0) {
         return low;
