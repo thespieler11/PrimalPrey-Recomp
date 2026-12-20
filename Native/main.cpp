@@ -1251,7 +1251,7 @@ struct LiveGameApp {
         const float sz = maxP.z - minP.z;
         weaponBoundsSize = Point{sx, sy, sz};
         const float maxDim = std::max({sx, sy, sz});
-        weaponNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.58f / maxDim) : 1.0f;
+        weaponNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.62f / maxDim) : 1.0f;
         if (sx >= sz && sx >= sy) {
             weaponBarrelAxis = 0;
         } else if (sy >= sz && sy >= sx) {
@@ -2004,13 +2004,15 @@ struct LiveGameApp {
                         swayY = std::clamp(vm.offsetLocal[1] * 0.15f, -0.04f, 0.04f);
                         recoilZ = std::clamp(vm.offsetLocal[2] * 0.15f, -0.06f, 0.06f);
                     }
-                    const float tx = (aiming ? 0.0f : 0.21f) + swayX;
-                    const float ty = (aiming ? -0.11f : -0.18f) + swayY;
-                    const float tz = (aiming ? 0.44f : 0.56f) + recoilZ;
+                    const float tx = (aiming ? 0.0f : 0.24f) + swayX;
+                    const float ty = (aiming ? -0.09f : -0.17f) + swayY;
+                    const float tz = (aiming ? 0.62f : 0.72f) + recoilZ;
                     const float s = weaponNormScale;
                     const Point c = weaponBoundsCenter;
 
                     // Orient longest weapon axis forward along +Z in camera space.
+                    // In Primal Prey SSMs remapped via ZUpToYUpRemap120NegYZX, stock is at
+                    // -X and muzzle is at +X (weaponBarrelAxis == 0).
                     Matrix orient = identityMatrix();
                     if (weaponBarrelAxis == 0) {
                         // Local +X -> +Z, local +Z -> -X
@@ -2027,6 +2029,23 @@ struct LiveGameApp {
                         orient[1][1] = s;
                         orient[2][2] = s;
                     }
+
+                    // Slight inward yaw and upward pitch during hipfire so the weapon
+                    // presents a natural FPS profile pointing downrange toward the crosshair.
+                    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+                    const float pitchRad = (aiming ? 0.0f : 2.0f) * kDegToRad;
+                    const float yawRad = (aiming ? 0.0f : -10.0f) * kDegToRad;
+                    const float cp = std::cos(pitchRad);
+                    const float sp = std::sin(pitchRad);
+                    const float cy = std::cos(yawRad);
+                    const float sy = std::sin(yawRad);
+                    Matrix rotPitch = identityMatrix();
+                    rotPitch[1][1] = cp;   rotPitch[1][2] = sp;
+                    rotPitch[2][1] = -sp;  rotPitch[2][2] = cp;
+                    Matrix rotYaw = identityMatrix();
+                    rotYaw[0][0] = cy;     rotYaw[0][2] = -sy;
+                    rotYaw[2][0] = sy;     rotYaw[2][2] = cy;
+
                     Matrix shift = identityMatrix();
                     shift[3][0] = -c.x;
                     shift[3][1] = -c.y;
@@ -2035,7 +2054,10 @@ struct LiveGameApp {
                     place[3][0] = tx;
                     place[3][1] = ty;
                     place[3][2] = tz;
-                    const Matrix modelMat = multiplyMatrices(multiplyMatrices(shift, orient), place);
+                    const Matrix oriented = multiplyMatrices(
+                        multiplyMatrices(orient, rotPitch), rotYaw);
+                    const Matrix modelMat = multiplyMatrices(
+                        multiplyMatrices(shift, oriented), place);
 
                     CameraPose vmPose{};
                     vmPose.eye = Point{0.0f, 0.0f, 0.0f};
