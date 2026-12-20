@@ -321,7 +321,9 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
             normBaseStem == "tsu_map") {
             return TextureVisualCategory::TsuOverlay;
         }
-        if (normBaseStem == "tsu_beam") {
+        if (normBaseStem == "tsu_beam" ||
+            normBaseStem == "stasis_effect" ||
+            normBaseStem == "stasis_effect_ring") {
             return TextureVisualCategory::EquipmentFx;
         }
         return TextureVisualCategory::Equipment;
