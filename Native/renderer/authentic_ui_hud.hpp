@@ -572,7 +572,8 @@ struct AuthenticBitmapFont {
     bool load(ID3D11Device* device,
               const std::filesystem::path& path,
               bool treatBlackAsAlpha,
-              IWICImagingFactory* factory = nullptr) {
+              IWICImagingFactory* factory = nullptr,
+              bool treatMagentaAsAlpha = false) {
         srv.reset();
         std::uint32_t w = 0u, h = 0u;
         std::vector<std::uint8_t> rgba;
@@ -580,7 +581,17 @@ struct AuthenticBitmapFont {
         if (!decodeImageAnyWic(path, w, h, rgba, hasAlpha, factory)) return false;
         if (w < kCols || h < kRows) return false;
 
-        if (treatBlackAsAlpha) {
+        if (treatMagentaAsAlpha) {
+            detail::applyMagentaColorKey(rgba);
+            const std::size_t n = static_cast<std::size_t>(w) * h;
+            for (std::size_t i = 0u; i < n; ++i) {
+                if (rgba[i * 4u + 3u] == 0u) {
+                    rgba[i * 4u + 0u] = 0u;
+                    rgba[i * 4u + 1u] = 0u;
+                    rgba[i * 4u + 2u] = 0u;
+                }
+            }
+        } else if (treatBlackAsAlpha) {
             const std::size_t n = static_cast<std::size_t>(w) * h;
             for (std::size_t i = 0u; i < n; ++i) {
                 const std::uint8_t lum = std::max({rgba[i * 4u], rgba[i * 4u + 1u], rgba[i * 4u + 2u]});
@@ -820,7 +831,8 @@ public:
         (void)fontInfo14_.load(device_, fontsDir / "f_info_14.tga", false, factory);
         (void)font12_.load(device_, fontsDir / "f_12.tga", false, factory);
         (void)font11_.load(device_, fontsDir / "f_11.tga", false, factory);
-        (void)fontAliased12_.load(device_, fontsDir / "f_aliased_12.bmp", true, factory);
+        // f_aliased_12.bmp uses a pure magenta (255,0,255) color-key background with green glyphs.
+        (void)fontAliased12_.load(device_, fontsDir / "f_aliased_12.bmp", false, factory, true);
 
         // Preload core chrome & main_menu art from screens.scr aliases.
         loadKey("main_menu:pp_background", iface / "main_menu" / "pp_background.bmp", false, factory);
@@ -994,9 +1006,9 @@ public:
                                                         bool quickExitDialogOpen = false) {
         std::vector<ButtonRect> out;
         if (pauseOpen && !settingsOpen) {
-            out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "resume", 0});
-            out.push_back({320.0f + 25.0f, 240.0f + 32.0f, 76.0f, 24.0f, "exit_hunt", 1});
-            // Exact screens.scr:quickquitdialog PPOptImg Options button.
+            // Exact screens.scr:quickquitdialog: Yes (exit) left, No (resume) right, Options below.
+            out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "exit_hunt", 0});
+            out.push_back({320.0f + 25.0f, 240.0f + 32.0f, 76.0f, 24.0f, "resume", 1});
             out.push_back({320.0f - 38.0f, 240.0f + 66.0f, 76.0f, 24.0f, "pause_options", 2});
             return out;
         }
@@ -1273,18 +1285,27 @@ public:
             drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f,
                         0.0f, 0.0f, 0.0f, 0.45f);
             drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
-            drawText(fDlg, "Pause Menu", 320.0f, 240.0f - 52.0f, true);
-            drawText(fDlg, "Resume or Exit Hunt?", 320.0f, 240.0f - 18.0f, true);
+            drawText(fDlg, "Activate Emergency Portal", 320.0f, 240.0f - 55.0f, true);
+            drawText(fDlg, "Activating the Immediate", 320.0f, 240.0f - 38.0f, true);
+            drawText(fDlg, "Emergency Exit System", 320.0f, 240.0f - 22.0f, true);
+            if (const auto& sc = menu.flow().selectedContract(); sc.has_value()) {
+                const int rescueCost = (sc->rewardCredits == 0)
+                    ? (std::max(1, sc->requiredBaseEpisode) * 1000)
+                    : (sc->rewardCredits / 2);
+                const std::string penaltyLine = "will cost " + std::to_string(rescueCost) + " Credits.";
+                drawText(fDlg, penaltyLine, 320.0f, 240.0f - 6.0f, true);
+            }
+            drawText(fDlg, "Are you sure?", 320.0f, 240.0f + 10.0f, true);
 
-            const bool focusResume = (menu.focusedIndex() == 0) || (hoveredBtnId == "resume");
-            const bool focusExit = (menu.focusedIndex() == 1) || (hoveredBtnId == "exit_hunt");
+            const bool focusYes = (menu.focusedIndex() == 0) || (hoveredBtnId == "exit_hunt");
+            const bool focusNo = (menu.focusedIndex() == 1) || (hoveredBtnId == "resume");
             const bool focusOpts = (menu.focusedIndex() >= 2) || (hoveredBtnId == "pause_options");
-            drawImg(focusResume ? "in_game:button_down" : "in_game:button_up",
+            drawImg(focusYes ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 100.0f, 240.0f + 32.0f);
-            drawText(fDlg, "Resume", 320.0f - 62.0f, 240.0f + 35.0f, true);
-            drawImg(focusExit ? "in_game:button_down" : "in_game:button_up",
+            drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
+            drawImg(focusNo ? "in_game:button_down" : "in_game:button_up",
                     320.0f + 25.0f, 240.0f + 32.0f);
-            drawText(fDlg, "Exit", 320.0f + 63.0f, 240.0f + 35.0f, true);
+            drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
             drawImg(focusOpts ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 38.0f, 240.0f + 66.0f);
             drawText(fDlg, "Options", 320.0f, 240.0f + 69.0f, true);

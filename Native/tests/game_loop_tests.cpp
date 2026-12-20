@@ -1047,6 +1047,191 @@ void testAuthenticUiRendererPixels() {
 
     stepper.shutdown();
 }
+
+void writeSyntheticFontBmp24(const std::filesystem::path& path) {
+    // 8x12 cell grid of 8x8 px glyphs (64x96 total) with magenta (255,0,255) background
+    // and bright green (0,220,40) glyph strokes in non-space cells.
+    constexpr std::uint32_t kCols = 8u;
+    constexpr std::uint32_t kRows = 12u;
+    constexpr std::uint32_t kCw = 8u;
+    constexpr std::uint32_t kCh = 8u;
+    constexpr std::uint32_t w = kCols * kCw;
+    constexpr std::uint32_t h = kRows * kCh;
+    std::filesystem::create_directories(path.parent_path());
+    const std::uint32_t rowStride = ((w * 3u) + 3u) & ~3u;
+    const std::uint32_t imgSize = rowStride * h;
+    const std::uint32_t fileSize = 54u + imgSize;
+    std::uint8_t hdr[54]{};
+    hdr[0] = 'B';
+    hdr[1] = 'M';
+    std::memcpy(hdr + 2, &fileSize, 4);
+    const std::uint32_t offset = 54u;
+    std::memcpy(hdr + 10, &offset, 4);
+    const std::uint32_t infoSize = 40u;
+    std::memcpy(hdr + 14, &infoSize, 4);
+    const std::int32_t biW = static_cast<std::int32_t>(w);
+    const std::int32_t biH = static_cast<std::int32_t>(h);
+    std::memcpy(hdr + 18, &biW, 4);
+    std::memcpy(hdr + 22, &biH, 4);
+    const std::uint16_t planes = 1u;
+    const std::uint16_t bpp = 24u;
+    std::memcpy(hdr + 26, &planes, 2);
+    std::memcpy(hdr + 28, &bpp, 2);
+    std::memcpy(hdr + 34, &imgSize, 4);
+
+    std::vector<std::uint8_t> pixels(imgSize, 0u);
+    for (std::uint32_t y = 0u; y < h; ++y) {
+        std::uint8_t* row = pixels.data() + static_cast<std::size_t>(y) * rowStride;
+        const std::uint32_t topY = h - 1u - y;
+        const std::uint32_t cellRow = topY / kCh;
+        const std::uint32_t py = topY % kCh;
+        for (std::uint32_t x = 0u; x < w; ++x) {
+            const std::uint32_t cellCol = x / kCw;
+            const std::uint32_t px = x % kCw;
+            const std::uint32_t idx = cellRow * kCols + cellCol;
+            const bool isGlyph = (idx > 0u) && (px >= 2u && px <= 5u && py >= 2u && py <= 5u);
+            if (isGlyph) {
+                row[x * 3u + 0u] = 40u;  // B
+                row[x * 3u + 1u] = 220u; // G
+                row[x * 3u + 2u] = 0u;   // R
+            } else {
+                row[x * 3u + 0u] = 255u; // B
+                row[x * 3u + 1u] = 0u;   // G
+                row[x * 3u + 2u] = 255u; // R (magenta key)
+            }
+        }
+    }
+    std::ofstream out(path, std::ios::binary);
+    GL_REQUIRE(static_cast<bool>(out));
+    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    out.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+    GL_REQUIRE(static_cast<bool>(out));
+}
+
+void testAuthenticPauseDialogNoMagentaPixels() {
+    pp::d3d11::ComRef<ID3D11Device> device;
+    pp::d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    if (FAILED(pp::d3d11::createD3D11Device(device, context, level, true, nullptr))) {
+        return;
+    }
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path tempHome =
+        std::filesystem::temp_directory_path() / ("pp_auth_pause_test_" + std::to_string(stamp));
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{tempHome};
+
+    const std::filesystem::path iface = tempHome / "2d art" / "Interface";
+    writeSyntheticBmp24(iface / "main_menu" / "pp_background.bmp", 640u, 480u, 24u, 32u, 26u);
+    writeSyntheticBmp24(iface / "in_game" / "dialog_bg.bmp", 242u, 114u, 40u, 48u, 42u);
+    writeSyntheticBmp24(iface / "in_game" / "button_up.bmp", 76u, 24u, 52u, 60u, 54u);
+    writeSyntheticBmp24(iface / "in_game" / "button_down.bmp", 76u, 24u, 68u, 78u, 66u);
+    writeSyntheticFontBmp24(iface / "fonts" / "f_aliased_12.bmp");
+
+    pp::GameLoopConfig cfg{};
+    cfg.width = 640u;
+    cfg.height = 480u;
+    cfg.startInPlaying = false;
+    cfg.clearColor = {0.08f, 0.10f, 0.09f, 1.0f};
+
+    pp::d3d11::SwapChainTarget target;
+    GL_REQUIRE(SUCCEEDED(target.initializeOffscreen(device.get(), context.get(), cfg.width, cfg.height)));
+    pp::d3d11::ProductionD3D11Submitter submitter;
+    GL_REQUIRE(SUCCEEDED(submitter.initialize(device.get(), context.get())));
+
+    pp::MenusSavesHook menusSavesHook;
+    menusSavesHook.setHomeAssetPath(tempHome);
+    pp::GameLoopStepper stepper;
+    stepper.hooks().menusSaves = &menusSavesHook;
+
+    pp::GameLoopFrameContext initCtx{};
+    initCtx.viewportWidth = cfg.width;
+    initCtx.viewportHeight = cfg.height;
+    initCtx.d3dDevice = device.get();
+    initCtx.d3dContext = context.get();
+    initCtx.backBufferRtv = target.rtv();
+    initCtx.depthDsv = target.dsv();
+    initCtx.rendererSubmitter = &submitter;
+
+    GL_REQUIRE(stepper.initialize(cfg, nullptr, nullptr, nullptr, initCtx));
+    GL_REQUIRE(menusSavesHook.isAuthenticUiReady());
+
+    // Open pause dialog via the real menu route (screens.scr:quickquitdialog path).
+    auto* menu = menusSavesHook.menu();
+    GL_REQUIRE(menu != nullptr);
+    GL_REQUIRE(menu->openProfileSelect());
+    GL_REQUIRE(menu->createAndSelectProfile("PauseTestHunter"));
+    GL_REQUIRE(menu->openContractSelect());
+    GL_REQUIRE(menu->selectContract("Hunt_TRex_01"));
+    GL_REQUIRE(menu->openLoadoutStore());
+    GL_REQUIRE(menu->openHuntBriefing());
+    GL_REQUIRE(menu->beginHuntLoad());
+    GL_REQUIRE(menu->finishHuntLoad());
+    GL_REQUIRE(menu->openPauseMenu());
+    stepper.setPaused(true);
+
+    const pp::FieldTickInput idleIn{};
+    stepper.runFrame(
+        1.0 / 60.0,
+        idleIn,
+        true,
+        [&](const pp::GameLoopFrameContext&) {
+            GL_REQUIRE(SUCCEEDED(target.beginFrame(cfg.clearColor)));
+        },
+        [&](const pp::GameLoopFrameContext&) {
+            GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));
+        },
+        device.get(), context.get(), target.rtv(), target.dsv(), &submitter);
+
+    GL_REQUIRE(menusSavesHook.lastAuthenticQuadsSubmitted() > 0u);
+    GL_REQUIRE(menusSavesHook.lastAuthenticQuadsRejected() == 0u);
+
+    // Read back all pixels and assert NO magenta background leaked and green glyphs rendered.
+    D3D11_TEXTURE2D_DESC desc{};
+    target.colorTexture()->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0u;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0u;
+    desc.SampleDesc.Count = 1u;
+    desc.SampleDesc.Quality = 0u;
+    pp::d3d11::ComRef<ID3D11Texture2D> staging;
+    GL_REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, staging.put())) && staging);
+    context->CopyResource(staging.get(), target.colorTexture());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    GL_REQUIRE(SUCCEEDED(context->Map(staging.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) && mapped.pData);
+
+    std::size_t magentaPixels = 0u;
+    std::size_t glyphPixels = 0u;
+    for (std::uint32_t y = 0u; y < desc.Height; ++y) {
+        const auto* row = static_cast<const std::uint8_t*>(mapped.pData) +
+                          static_cast<std::size_t>(y) * mapped.RowPitch;
+        for (std::uint32_t x = 0u; x < desc.Width; ++x) {
+            const std::uint8_t c0 = row[x * 4u + 0u];
+            const std::uint8_t c1 = row[x * 4u + 1u];
+            const std::uint8_t c2 = row[x * 4u + 2u];
+            // Check both RGBA and BGRA channel orders for magenta (R,B high, G low).
+            if (c0 >= 180u && c1 <= 60u && c2 >= 180u) {
+                ++magentaPixels;
+            }
+            if (c1 >= 160u && c0 <= 80u && c2 <= 80u) {
+                ++glyphPixels;
+            }
+        }
+    }
+    context->Unmap(staging.get(), 0u);
+
+    GL_REQUIRE(magentaPixels == 0u);
+    GL_REQUIRE(glyphPixels > 50u);
+
+    stepper.shutdown();
+}
 #endif
 
 int main() {
@@ -1062,6 +1247,8 @@ int main() {
         testDirectPlaySuppressesMenuOverlay();
         std::cout << "game_loop_tests: authentic_ui_pixels\n" << std::flush;
         testAuthenticUiRendererPixels();
+        std::cout << "game_loop_tests: authentic_pause_no_magenta\n" << std::flush;
+        testAuthenticPauseDialogNoMagentaPixels();
         std::cout << "game_loop_tests: swap_chain\n" << std::flush;
         testSwapChainOffscreenAndFramePipeline();
 #endif
