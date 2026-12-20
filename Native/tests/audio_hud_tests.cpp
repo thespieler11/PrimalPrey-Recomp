@@ -12522,6 +12522,33 @@ void testAudioHudGameLoopHook() {
               hook.hookConfig().renderTextGlyphs,
           "AudioHudGameLoopHook drop-in compatibility setters update hook and live config");
 
+    hook.setSuppressOverlay(true);
+    check(hook.isOverlaySuppressed(),
+          "AudioHudGameLoopHook::setSuppressOverlay toggles suppression");
+    hook.setSuppressOverlay(false);
+    check(!hook.isOverlaySuppressed(),
+          "AudioHudGameLoopHook::setSuppressOverlay clears suppression");
+
+    hook.setBinocularsActive(true);
+    hook.setNightVisionActive(true);
+    hook.setScopeActive(true);
+    check(hook.binocularsActive() && hook.nightVisionActive() && hook.scopeActive(),
+          "AudioHudGameLoopHook optics setters update frame inputs");
+    hook.clearOpticsState();
+    check(!hook.binocularsActive() && !hook.nightVisionActive() && !hook.scopeActive(),
+          "AudioHudGameLoopHook::clearOpticsState clears all optics flags");
+
+    hook.setActiveWeaponDisplay("SHOTGUN", pp::hud::HudAmmoIcon::Shell);
+    check(hook.activeWeaponLabel() == "SHOTGUN" &&
+              hook.activeAmmoIcon() == pp::hud::HudAmmoIcon::Shell,
+          "AudioHudGameLoopHook::setActiveWeaponDisplay updates label and icon");
+
+    check(hook.overlayDrawsSubmitted() == hook.overlayDrawSuccesses() &&
+              hook.overlayQuadsEmitted() == 0u &&
+              hook.audioCuesDispatched() == 0u &&
+              hook.loadedHudTextures() == 0u,
+          "AudioHudGameLoopHook telemetry aliases start at zero");
+
     check(registry.forEachWhileTrue([&](pp::IGameLoopHooks& h) { return h.onInit(initCtx); }),
           "AudioHudGameLoopHook::onInit succeeds through GameLoopHookRegistry");
     check(hook.isInitialized(),

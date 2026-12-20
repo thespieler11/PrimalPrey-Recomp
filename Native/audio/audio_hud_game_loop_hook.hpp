@@ -54,6 +54,35 @@ public:
     void setCorpusPaths(const std::filesystem::path& audioDir,
                         const std::filesystem::path& scriptsDir,
                         const std::filesystem::path& stxDir);
+    void setAssetPaths(const std::filesystem::path& audioDir,
+                       const std::filesystem::path& scriptsDir,
+                       const std::filesystem::path& stxDir) {
+        setCorpusPaths(audioDir, scriptsDir, stxDir);
+    }
+
+    // Overlay visibility & live optics / weapon display controls (drop-in parity
+    // with legacy pp::AudioHudHook so W1 can swap hooks cleanly in main.cpp).
+    void setSuppressOverlay(bool suppress) noexcept { suppressOverlay_ = suppress; }
+    bool isOverlaySuppressed() const noexcept { return suppressOverlay_; }
+    void setBinocularsActive(bool active) noexcept { frameInputs_.binocularsActive = active; }
+    bool binocularsActive() const noexcept { return frameInputs_.binocularsActive; }
+    void setNightVisionActive(bool active) noexcept { frameInputs_.nightVisionActive = active; }
+    bool nightVisionActive() const noexcept { return frameInputs_.nightVisionActive; }
+    void setScopeActive(bool active) noexcept { frameInputs_.scopeActive = active; }
+    bool scopeActive() const noexcept { return frameInputs_.scopeActive; }
+    void clearOpticsState() noexcept {
+        frameInputs_.binocularsActive = false;
+        frameInputs_.nightVisionActive = false;
+        frameInputs_.scopeActive = false;
+    }
+    void setActiveWeaponDisplay(
+        std::string label,
+        pp::hud::HudAmmoIcon icon = pp::hud::HudAmmoIcon::Bullet) {
+        frameInputs_.weaponName = std::move(label);
+        frameInputs_.ammoIcon = icon;
+    }
+    const std::string& activeWeaponLabel() const noexcept { return frameInputs_.weaponName; }
+    pp::hud::HudAmmoIcon activeAmmoIcon() const noexcept { return frameInputs_.ammoIcon; }
 
     // Optional per-frame inputs (weather, wind, optics, callbox, extra triggers).
     void setFrameInputs(LiveAudioHudFrameInputs inputs);
@@ -79,6 +108,10 @@ public:
     const std::vector<std::string>& lastLoadErrors() const noexcept { return lastLoadErrors_; }
     std::uint64_t overlayDrawAttempts() const noexcept { return overlayDrawAttempts_; }
     std::uint64_t overlayDrawSuccesses() const noexcept { return overlayDrawSuccesses_; }
+    std::uint64_t overlayDrawsSubmitted() const noexcept { return overlayDrawSuccesses_; }
+    std::uint64_t overlayQuadsEmitted() const noexcept { return integration_.stats().overlayQuadsEmitted; }
+    std::uint64_t audioCuesDispatched() const noexcept { return integration_.stats().fieldAudioCuesDispatched; }
+    std::size_t loadedHudTextures() const noexcept { return loadedHudTextures_; }
     std::uint64_t lastOverlaySubmittedQuads() const noexcept { return lastOverlaySubmittedQuads_; }
     std::uint64_t lastOverlayGlyphQuads() const noexcept { return lastOverlayGlyphQuads_; }
 
@@ -99,6 +132,8 @@ private:
     bool initialized_ = false;
     bool hasLastFrame_ = false;
     bool voicesPaused_ = false;
+    bool suppressOverlay_ = false;
+    std::size_t loadedHudTextures_ = 0u;
     std::uint64_t overlayDrawAttempts_ = 0u;
     std::uint64_t overlayDrawSuccesses_ = 0u;
     std::uint64_t lastOverlaySubmittedQuads_ = 0u;
