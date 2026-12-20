@@ -51,6 +51,12 @@ inline constexpr std::string_view uprezTextureTierName(UprezTextureTier tier) no
     return "none";
 }
 
+struct UprezImageDimensions {
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    bool valid = false;
+};
+
 struct UprezTextureEntry {
     std::filesystem::path path;
     std::string normalizedRelStem;   // lowercase, '/' separators, no ext, no 4-digit prefix on filename
@@ -58,6 +64,7 @@ struct UprezTextureEntry {
     std::string extension;           // lowercase including leading '.'
     UprezTextureTier tier = UprezTextureTier::None;
     TextureVisualCategory category = TextureVisualCategory::Unknown;
+    UprezImageDimensions dimensions{};
 
     [[nodiscard]] bool isUprez() const noexcept {
         return tier == UprezTextureTier::TopazEmbeddedPng ||
@@ -65,13 +72,8 @@ struct UprezTextureEntry {
     }
 };
 
-// Lightweight header-only image dimension reader (PNG IHDR, BMP DIB, JPEG SOF)
+// Lightweight header-only image dimension reader (PNG IHDR, BMP DIB, TGA header, JPEG SOF)
 // so tests and live loaders can verify full uprez resolution without WIC/D3D11.
-struct UprezImageDimensions {
-    std::uint32_t width = 0u;
-    std::uint32_t height = 0u;
-    bool valid = false;
-};
 
 [[nodiscard]] inline UprezImageDimensions readUprezImageDimensions(
     const std::filesystem::path& path) {
@@ -156,6 +158,28 @@ struct UprezImageDimensions {
             in.seekg(static_cast<std::streamoff>(segLen - 2u), std::ios::cur);
         }
         return out;
+    }
+    if (n >= 18) {
+        const unsigned char colorMapType = header[1];
+        const unsigned char imageType = header[2];
+        const bool isTgaType = (imageType == 1u || imageType == 2u || imageType == 3u ||
+                                imageType == 9u || imageType == 10u || imageType == 11u);
+        const bool validColorMap = (colorMapType == 0u || colorMapType == 1u);
+        const unsigned char bpp = header[16];
+        const bool validBpp = (bpp == 8u || bpp == 15u || bpp == 16u || bpp == 24u || bpp == 32u);
+        const std::string ext = detail::toLowerAscii(path.extension().string());
+        if (ext == ".tga" && isTgaType && validColorMap && validBpp) {
+            const std::uint32_t w = static_cast<std::uint32_t>(header[12]) |
+                                    (static_cast<std::uint32_t>(header[13]) << 8u);
+            const std::uint32_t h = static_cast<std::uint32_t>(header[14]) |
+                                    (static_cast<std::uint32_t>(header[15]) << 8u);
+            if (w > 0u && h > 0u) {
+                out.width = w;
+                out.height = h;
+                out.valid = true;
+            }
+            return out;
+        }
     }
     return out;
 }
@@ -315,20 +339,16 @@ inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
         return candUprez;
     }
     if (candUprez && curUprez) {
-        try {
-            const UprezImageDimensions candDims = readUprezImageDimensions(cand.path);
-            const UprezImageDimensions curDims = readUprezImageDimensions(current.path);
-            if (candDims.valid && curDims.valid) {
-                const std::uint64_t candArea =
-                    static_cast<std::uint64_t>(candDims.width) * static_cast<std::uint64_t>(candDims.height);
-                const std::uint64_t curArea =
-                    static_cast<std::uint64_t>(curDims.width) * static_cast<std::uint64_t>(curDims.height);
-                if (candArea != curArea) {
-                    return candArea > curArea;
-                }
+        if (cand.dimensions.valid && current.dimensions.valid) {
+            const std::uint64_t candArea =
+                static_cast<std::uint64_t>(cand.dimensions.width) *
+                static_cast<std::uint64_t>(cand.dimensions.height);
+            const std::uint64_t curArea =
+                static_cast<std::uint64_t>(current.dimensions.width) *
+                static_cast<std::uint64_t>(current.dimensions.height);
+            if (candArea != curArea) {
+                return candArea > curArea;
             }
-        } catch (...) {
-            // Fall through to tier/extension ordering if headers cannot be read.
         }
     }
     if (cand.tier != current.tier) {
@@ -571,6 +591,9 @@ private:
             entry.extension = ext;
             entry.tier = tier;
             entry.category = detail::inferCategoryFromRelPath(normRelStem, normBaseStem);
+            if (entry.isUprez()) {
+                entry.dimensions = readUprezImageDimensions(entry.path);
+            }
             out.push_back(std::move(entry));
         }
     }

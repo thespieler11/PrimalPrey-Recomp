@@ -1174,11 +1174,20 @@ object WeatherElementRain:WeatherElement
                 makeRifleBox({-0.4f, -0.08f, -0.06f}, {0.5f, 0.08f, 0.06f}, {180u, 180u, 180u}, baseRifle);
                 makeRifleBox({-1.0f, -0.03f, -0.03f}, {-0.4f, 0.03f, 0.03f}, {245u, 30u, 30u}, baseRifle);
 
-                const char* orientLabels[4]{"-X barrel", "+Z barrel", "+X barrel", "-Z barrel"};
-                const int expectedAxes[4]{0, 2, 0, 2};
-                const int expectedSigns[4]{-1, 1, 1, -1};
-                for (int q = 0; q < 4; ++q) {
-                    pp::DrawBatch rifle = rotateYQuarter(baseRifle, q);
+                const char* orientLabels[6]{"-X barrel", "+Z barrel", "+X barrel", "-Z barrel", "-Y barrel", "+Y barrel"};
+                const int expectedAxes[6]{0, 2, 0, 2, 1, 1};
+                const int expectedSigns[6]{-1, 1, 1, -1, -1, 1};
+                for (int q = 0; q < 6; ++q) {
+                    pp::DrawBatch rifle = (q < 4) ? rotateYQuarter(baseRifle, q) : baseRifle;
+                    if (q >= 4) {
+                        const float sn = (q == 4) ? 1.0f : -1.0f;
+                        for (pp::SceneVertex& v : rifle.vertices) {
+                            const float x = v.position.x;
+                            const float y = v.position.y;
+                            v.position.x = -y * sn;
+                            v.position.y = x * sn;
+                        }
+                    }
                     const ViewmodelBarrelOrientation orient =
                         inferViewmodelBarrelOrientation({&rifle}, 0.58f);
                     check(orient.valid && orient.axis == expectedAxes[q] && orient.sign == expectedSigns[q],
@@ -14916,7 +14925,7 @@ static void testUprezTextureResolverSynthetic() {
         writeFakeBmp(dimHome / "2d art" / "Ground textures" / "Dirt.bmp", 256u, 256u);
         writeFakePng(dimTopaz / "2d art" / "Ground textures" / "Dirt.png", 1024u, 1024u);
 
-        // Downscaled PNG must NEVER beat a higher-resolution Home JPEG for the same asset.
+        // Downscaled PNG must NEVER beat a higher-resolution Home JPEG or TGA for the same asset.
         auto writeFakeJpeg = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
             std::error_code mkEc;
             fs::create_directories(p.parent_path(), mkEc);
@@ -14935,9 +14944,24 @@ static void testUprezTextureResolverSynthetic() {
             };
             out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
         };
+        auto writeFakeTga = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            unsigned char bytes[18]{};
+            bytes[2] = 2u; // uncompressed true-color
+            bytes[12] = static_cast<unsigned char>(w & 0xFFu);
+            bytes[13] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+            bytes[14] = static_cast<unsigned char>(h & 0xFFu);
+            bytes[15] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+            bytes[16] = 32u;
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
         touch(dimHome / "models" / "weapons" / "0279-shotgun.stx");
         writeFakePng(dimTopaz / "models" / "weapons" / "shotgun.png", 256u, 256u);
         writeFakeJpeg(dimHome / "models" / "weapons" / "shotgun.jpg", 1024u, 1024u);
+        writeFakePng(dimTopaz / "2d art" / "Ground textures" / "grass.png", 1024u, 1024u);
+        writeFakeTga(dimHome / "2d art" / "Ground textures" / "grass.tga", 2048u, 2048u);
 
         // Dinosaur skin: low-res .stx + 1024x1024 Topaz PNG.
         touch(dimHome / "models" / "animals" / "t_rex" / "0101-trex_m.stx");
@@ -15009,8 +15033,17 @@ static void testUprezTextureResolverSynthetic() {
             shotgunPick ? readUprezImageDimensions(shotgunPick->path) : UprezImageDimensions{};
         check(shotgunPick != nullptr && shotgunPick->isUprez() &&
                   shotgunPick->extension == ".jpg" &&
-                  shotgunDims.valid && shotgunDims.width == 1024u && shotgunDims.height == 1024u,
+                  shotgunDims.valid && shotgunDims.width == 1024u && shotgunDims.height == 1024u &&
+                  shotgunPick->dimensions.valid && shotgunPick->dimensions.width == 1024u &&
+                  shotgunPick->dimensions.height == 1024u,
               "uprez viewmodel v_shotgun selects 1024x1024 shotgun.jpg over downscaled 256x256 png");
+
+        const UprezTextureEntry* grassPick = dimIdx.resolve("2d art/Ground textures/0008-grass.stx");
+        check(grassPick != nullptr && grassPick->isUprez() &&
+                  grassPick->extension == ".tga" &&
+                  grassPick->dimensions.valid && grassPick->dimensions.width == 2048u &&
+                  grassPick->dimensions.height == 2048u,
+              "uprez terrain grass selects cached 2048x2048 TGA over 1024x1024 PNG");
     }
 
     fs::remove_all(tempRoot, ec);
