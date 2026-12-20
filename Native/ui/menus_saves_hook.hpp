@@ -379,6 +379,7 @@ public:
         if (integration_->currentScreen() == ScreenId::Loading) {
             integration_->finishHuntLoad();
         }
+        lastHuntStartCount_ = integration_->huntStartCount();
         desiredPhase_ = computeDesiredPhase();
         lastEmittedPhase_ = desiredPhase_;
     }
@@ -470,6 +471,7 @@ public:
         rasterFramesSubmitted_ = 0u;
         lastRasterError_.clear();
         lastSettingsApplyCount_ = integration_->settingsApplyCount();
+        lastHuntStartCount_ = integration_->huntStartCount();
 #if defined(_WIN32) && defined(_WIN64)
         if (autoRenderD3D11_ && ctx.d3dDevice != nullptr) {
             rasterizerInitAttempted_ = true;
@@ -564,6 +566,10 @@ public:
         }
         if (prevScreen != ScreenId::InHunt &&
             integration_->currentScreen() == ScreenId::InHunt) {
+            activeHuntCompleted_ = false;
+        }
+        if (integration_->huntStartCount() != lastHuntStartCount_) {
+            lastHuntStartCount_ = integration_->huntStartCount();
             activeHuntCompleted_ = false;
         }
 
@@ -870,6 +876,7 @@ private:
     std::uint64_t overlayBuildCount_ = 0u;
     std::uint64_t inputEventsProcessed_ = 0u;
     std::uint64_t lastSettingsApplyCount_ = 0u;
+    std::uint64_t lastHuntStartCount_ = 0u;
     bool suppressMenuWhenDirectPlay_ = false;
     bool autoCompleteHunt_ = true;
     bool autoRenderD3D11_ = true;

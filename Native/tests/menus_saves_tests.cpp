@@ -21246,6 +21246,72 @@ void testMenusSavesHookOwningMode() {
         hook.onShutdown();
     }
 
+    // Verify direct restart_hunt + finishHuntLoad() resets activeHuntCompleted_ via huntStartCount()
+    // even when autoCompleteHunt is enabled and prevScreen stays InHunt.
+    {
+        pp::ui::MenusSavesGameLoopHook hook;
+        hook.setAutoRenderD3D11(false);
+        int completeCallbacks = 0;
+        hook.setHuntCompleteCallback(
+            [&](const pp::ui::LiveMenuStepResult&, const pp::GameLoopFrameContext&) {
+                ++completeCallbacks;
+            });
+        pp::GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        ctx.phase = pp::GameLoopPhase::Menu;
+        require(hook.onInit(ctx), "restart auto-complete hook onInit succeeded");
+        auto* menu = hook.menu();
+        require(menu != nullptr, "restart auto-complete hook menu() non-null");
+        require(menu->openProfileSelect() && menu->createAndSelectProfile("RestartAutoHunter"),
+                "restart auto-complete profile setup");
+        require(menu->openContractSelect() && menu->selectContract("Hunt_TRex_01") &&
+                    menu->openHuntBriefing(),
+                "restart auto-complete contract setup");
+        require(menu->beginHuntLoad() && menu->finishHuntLoad(),
+                "restart auto-complete enter hunt");
+        const std::uint64_t startsAfterFirst = menu->huntStartCount();
+        require(startsAfterFirst == 1u, "first hunt incremented huntStartCount()");
+
+        pp::Reader zoneReader(std::filesystem::path(
+            "H:/PP-scratch/native/verify-1215/corpus/zones/cretaceous13.zon"));
+        pp::ZoneMap zm(zoneReader);
+        pp::WalkRuntimeConfig walkCfg{};
+        pp::WalkRuntime walk = pp::WalkRuntime::create(zm, walkCfg);
+        pp::FieldRuntime field = pp::FieldRuntime::create(walk);
+        pp::FieldTickInput extractInput{};
+        extractInput.focused = true;
+        extractInput.requestExtract = true;
+        (void)field.step(walk, extractInput, 1.0f / 60.0f);
+        require(field.missionStatus() != pp::MissionStatus::Active,
+                "field reached terminal mission status for restart test");
+
+        pp::FieldTickInput tickInput{};
+        ctx.phase = pp::GameLoopPhase::Playing;
+        ctx.field = &field;
+        hook.onBeforeStep(ctx, tickInput);
+        hook.onAfterStep(ctx);
+        require(completeCallbacks == 1,
+                "first hunt auto-completed once");
+
+        // Re-enter InHunt directly and immediately restart + finishHuntLoad() before onBeforeStep.
+        require(menu->openContractSelect() && menu->selectContract("Hunt_TRex_01") &&
+                    menu->openHuntBriefing() && menu->beginHuntLoad() && menu->finishHuntLoad(),
+                "direct re-enter hunt for restart test");
+        require(menu->openPauseMenu(), "open pause menu before direct restart");
+        const auto restartRes = menu->activateItem("restart_hunt");
+        require(restartRes.handled && menu->finishHuntLoad(),
+                "direct restart_hunt + finishHuntLoad() succeeded");
+        require(menu->huntStartCount() > startsAfterFirst + 1u,
+                "direct restart_hunt incremented huntStartCount()");
+
+        hook.onBeforeStep(ctx, tickInput);
+        hook.onAfterStep(ctx);
+        require(completeCallbacks == 2,
+                "restarted hunt auto-completed after direct restart_hunt + finishHuntLoad()");
+        hook.onShutdown();
+    }
+
     // Verify owning-mode setDinopedia() populates Dinopedia species cards.
     {
         pp::ui::MenusSavesGameLoopHook hook;
