@@ -127,8 +127,16 @@ inline void applyUprezToViewmodel(LiveViewmodelState& vm,
     }
     const UprezTextureEntry* entry =
         index->resolveWeaponOrViewmodel(vm.modelStem);
-    if (entry == nullptr && !vm.weaponKey.empty()) {
-        entry = index->resolveWeaponOrViewmodel(vm.weaponKey);
+    if (!vm.weaponKey.empty()) {
+        const UprezTextureEntry* keyEntry =
+            index->resolveWeaponOrViewmodel(vm.weaponKey);
+        if (entry == nullptr) {
+            entry = keyEntry;
+        } else if (keyEntry != nullptr &&
+                   detail::isBetterUprezCandidate(*keyEntry, *entry,
+                                                  TextureVisualCategory::Unknown)) {
+            entry = keyEntry;
+        }
     }
     if (entry != nullptr) {
         vm.uprezTexturePath = entry->path.generic_string();

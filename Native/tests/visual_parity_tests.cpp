@@ -18448,7 +18448,11 @@ static void testUprezTextureResolverSynthetic() {
         touch(pipeHome / "Models/Animals/uta_m_body.stx");
         touch(pipeHome / "Models/Animals/uta_c_body.stx");
         touch(pipeHome / "Models/Weapons/0273-rifle.stx");
+        touch(pipeHome / "Models/Weapons/v_rifle.stx");
         touch(pipeHome / "Models/Weapons/0276-shotgun.stx");
+        touch(pipeHome / "Models/Equipment/call_box.stx");
+        touch(pipeHome / "Models/Equipment/dino_bait.stx");
+        touch(pipeHome / "Models/Equipment/stasis_mine.stx");
         touch(pipeHome / "2D Art/Ground Textures/0007-Dirt.stx");
 
         writeFakePng(pipeTopaz / "Models/Animals/trex_m_body.png", 2048u, 2048u);
@@ -18456,6 +18460,11 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Animals/uta_c_body.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Weapons/rifle.png", 1024u, 1024u);
         writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Weapons/tranquilizer_rifle.png", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Weapons/shock_rod.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Equipment/call_box.png", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Equipment/dino_bait.png", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Equipment/stasis_mine.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
         writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
 
@@ -18580,6 +18589,87 @@ static void testUprezTextureResolverSynthetic() {
                   pipeline.dinoAnims().at(7u).uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
                   pipeline.dinoAnims().at(7u).uprezSkinDimensions.width == 2048u,
               "LiveVisualsPipeline::attachUprezIndex re-resolves existing dino and viewmodel");
+
+        fin.weaponKey = "CallBox";
+        const LiveVisualsFrameOutput outCallBox = pipeline.stepFrame(fin, nullptr, &actors);
+        check(outCallBox.viewmodel.modelStem == "v_call_box" &&
+                  outCallBox.viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                  outCallBox.viewmodel.uprezTextureDimensions.valid &&
+                  outCallBox.viewmodel.uprezTextureDimensions.width == 1024u &&
+                  outCallBox.viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsPipeline resolves equipment viewmodel v_call_box to 1024x1024 Topaz PNG");
+        const UprezTextureEntry* callBoxDirect =
+            pipeline.resolveWeaponOrViewmodel("v_call_box");
+        check(callBoxDirect != nullptr &&
+                  callBoxDirect->category == TextureVisualCategory::Equipment &&
+                  callBoxDirect->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  callBoxDirect->dimensions.width == 1024u &&
+                  callBoxDirect->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes equipment viewmodel v_call_box to Equipment Topaz PNG");
+        const UprezTextureEntry* callBoxKey =
+            pipeline.resolveWeaponOrViewmodel("CallBox");
+        check(callBoxKey != nullptr &&
+                  callBoxKey->category == TextureVisualCategory::Equipment &&
+                  callBoxKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  callBoxKey->dimensions.width == 1024u &&
+                  callBoxKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes CallBox key to Equipment Topaz PNG");
+        const UprezTextureEntry* dinoBaitKey =
+            pipeline.resolveWeaponOrViewmodel("DinoBait");
+        check(dinoBaitKey != nullptr &&
+                  dinoBaitKey->category == TextureVisualCategory::Equipment &&
+                  dinoBaitKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoBaitKey->dimensions.width == 1024u &&
+                  dinoBaitKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes DinoBait key to Equipment Topaz PNG");
+        const UprezTextureEntry* stasisMineKey =
+            pipeline.resolveWeaponOrViewmodel("StasisMine");
+        check(stasisMineKey != nullptr &&
+                  stasisMineKey->category == TextureVisualCategory::Equipment &&
+                  stasisMineKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  stasisMineKey->dimensions.width == 1024u &&
+                  stasisMineKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes StasisMine key to Equipment Topaz PNG");
+        const UprezTextureEntry* sdwRifleKey =
+            pipeline.resolveWeaponOrViewmodel("SDWRifle");
+        check(sdwRifleKey != nullptr &&
+                  sdwRifleKey->category == TextureVisualCategory::Weapon &&
+                  sdwRifleKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  sdwRifleKey->dimensions.width == 1024u &&
+                  sdwRifleKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes SDWRifle class key to 1024x1024 Weapon Topaz PNG");
+        const UprezTextureEntry* sdwShotgunKey =
+            pipeline.resolveWeaponOrViewmodel("SDWShotgun");
+        check(sdwShotgunKey != nullptr &&
+                  sdwShotgunKey->category == TextureVisualCategory::Weapon &&
+                  sdwShotgunKey->tier == UprezTextureTier::HomeExternal &&
+                  sdwShotgunKey->dimensions.width == 1024u &&
+                  sdwShotgunKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes SDWShotgun class key to 1024x1024 Weapon Home BMP");
+        const UprezTextureEntry* trankRifleProjKey =
+            pipeline.resolveWeaponOrViewmodel("TrankRifleProj");
+        check(trankRifleProjKey != nullptr &&
+                  trankRifleProjKey->category == TextureVisualCategory::Weapon &&
+                  trankRifleProjKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  trankRifleProjKey->dimensions.width == 1024u &&
+                  trankRifleProjKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes TrankRifleProj alias to 1024x1024 Weapon Topaz PNG");
+        const UprezTextureEntry* tranqRifleCamelKey =
+            pipeline.resolveWeaponOrViewmodel("TranquilizerRifle");
+        check(tranqRifleCamelKey != nullptr &&
+                  tranqRifleCamelKey->category == TextureVisualCategory::Weapon &&
+                  tranqRifleCamelKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  tranqRifleCamelKey->dimensions.width == 1024u &&
+                  tranqRifleCamelKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes TranquilizerRifle key to 1024x1024 Weapon Topaz PNG");
+        const UprezTextureEntry* shockRodKey =
+            pipeline.resolveWeaponOrViewmodel("ShockRod");
+        check(shockRodKey != nullptr &&
+                  shockRodKey->category == TextureVisualCategory::Weapon &&
+                  shockRodKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  shockRodKey->dimensions.width == 512u &&
+                  shockRodKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes ShockRod key to 512x512 Weapon Topaz PNG");
 
         LiveVisualsHook hook{};
         hook.attachUprezIndex(&pipeIdx);

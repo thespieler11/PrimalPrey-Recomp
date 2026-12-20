@@ -582,10 +582,92 @@ public:
     }
 
     // Resolves a live weapon or first-person viewmodel texture (e.g. "v_rifle",
-    // "0273-v_rifle.stx", "v_shotgun", "rifle") enforcing TextureVisualCategory::Weapon.
+    // "0273-v_rifle.stx", "v_shotgun", "rifle", weapon class/projectile aliases
+    // like "SDWRifle" / "SDWShotgun" / "SDWRail" / "TrankRifleProj" / "ShockRod",
+    // or equipment viewmodels/keys like "v_call_box" / "CallBox" / "v_dino_bait" /
+    // "DinoBait" / "v_stasis_mine" / "StasisMine" / "v_tsu") enforcing the matching
+    // Weapon or Equipment category.
     [[nodiscard]] const UprezTextureEntry* resolveWeaponOrViewmodel(
         std::string_view weaponOrViewmodelStemOrPath) const noexcept {
-        return resolve(weaponOrViewmodelStemOrPath, TextureVisualCategory::Weapon);
+        TextureVisualCategory cat = TextureVisualCategory::Weapon;
+        const std::string baseStem = detail::normalizeBaseTextureStem(weaponOrViewmodelStemOrPath);
+        std::string_view lookup = weaponOrViewmodelStemOrPath;
+        const bool hasViewmodelPrefix =
+            baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_';
+        const std::string_view unprefixed =
+            hasViewmodelPrefix ? std::string_view(baseStem).substr(2u)
+                               : std::string_view(baseStem);
+
+        std::string canonicalEquipStem;
+        if (unprefixed == "callbox" || unprefixed == "sdecallbox") {
+            canonicalEquipStem = "call_box";
+        } else if (unprefixed == "dinobait" || unprefixed == "bait" ||
+                   unprefixed == "sdedinobait") {
+            canonicalEquipStem = "dino_bait";
+        } else if (unprefixed == "stasismine" || unprefixed == "mine" ||
+                   unprefixed == "sdestasismine") {
+            canonicalEquipStem = "stasis_mine";
+        } else if (unprefixed == "coverscent") {
+            canonicalEquipStem = "cover_scent";
+        } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs") {
+            canonicalEquipStem = "night_vision";
+        } else if (unprefixed == "thermaloptics" || unprefixed == "thermal") {
+            canonicalEquipStem = "thermal_optics";
+        } else if (unprefixed == "mappingdevice") {
+            canonicalEquipStem = "tsu";
+        }
+
+        if (!canonicalEquipStem.empty()) {
+            cat = TextureVisualCategory::Equipment;
+            const UprezTextureEntry* direct = resolve(weaponOrViewmodelStemOrPath, cat);
+            if (direct != nullptr && direct->isUprez()) {
+                return direct;
+            }
+            const UprezTextureEntry* canon = resolve(canonicalEquipStem, cat);
+            if (canon != nullptr && (direct == nullptr || canon->isUprez())) {
+                return canon;
+            }
+            return direct;
+        }
+
+        const TextureVisualCategory baseCat = resolveTextureVisualRoute(baseStem).category;
+        if (baseCat == TextureVisualCategory::Equipment) {
+            cat = TextureVisualCategory::Equipment;
+        } else if (hasViewmodelPrefix) {
+            const TextureVisualCategory strippedCat =
+                resolveTextureVisualRoute(unprefixed).category;
+            if (strippedCat == TextureVisualCategory::Equipment) {
+                cat = TextureVisualCategory::Equipment;
+            }
+        }
+        const UprezTextureEntry* direct = resolve(lookup, cat);
+        if (cat == TextureVisualCategory::Weapon) {
+            std::string_view canonicalWeaponStem = resolveWeaponTextureStem(baseStem);
+            if (canonicalWeaponStem.empty()) {
+                if (unprefixed == "tranquilizerrifle" || unprefixed == "tranqrifle") {
+                    canonicalWeaponStem = "tranquilizer_rifle";
+                } else if (unprefixed == "tranquilizerpistol" || unprefixed == "tranqpistol") {
+                    canonicalWeaponStem = "tranquilizer_pistol";
+                } else if (unprefixed == "shockrod") {
+                    canonicalWeaponStem = "shock_rod";
+                } else if (unprefixed == "shrinkray") {
+                    canonicalWeaponStem = "shrink_ray";
+                } else if (unprefixed == "sonicgun") {
+                    canonicalWeaponStem = "sonic_gun";
+                } else if (unprefixed == "stasisgun") {
+                    canonicalWeaponStem = "stasis_gun";
+                }
+            }
+            if (!canonicalWeaponStem.empty() && canonicalWeaponStem != unprefixed) {
+                const UprezTextureEntry* canon = resolve(canonicalWeaponStem, cat);
+                if (canon != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*canon, *direct, cat))) {
+                    return canon;
+                }
+            }
+        }
+        return direct;
     }
 
     // Resolves a live world/terrain/water/skybox/flora texture with an optional
