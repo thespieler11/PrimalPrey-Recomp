@@ -42373,6 +42373,18 @@ static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
         RgbaBitmap badOut = parsed;
         CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
         CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+
+        // colorsUsed > 256 (including values that would wrap paletteEntries * 4 on 32-bit)
+        // must fail cleanly and clear output bitmap.
+        badPalBmp[pixOffset] = 0u;
+        w32(46, 257u);
+        badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+        w32(46, 0x40000000u);
+        badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
     }
     std::vector<std::uint8_t> premul(static_cast<std::size_t>(scaled20.width) *
                                          static_cast<std::size_t>(scaled20.height) * 4u,

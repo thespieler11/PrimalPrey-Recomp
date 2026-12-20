@@ -381,8 +381,13 @@ inline bool parseUncompressedBmpToRgba(const std::uint8_t* data,
     std::size_t paletteEntries = 0u;
     if (bpp == 8u) {
         const std::uint32_t colorsUsed = authentic_bmp_detail::readU32Le(data + 46);
+        if (colorsUsed > 256u) {
+            return false;
+        }
         paletteEntries = (colorsUsed > 0u) ? static_cast<std::size_t>(colorsUsed) : 256u;
-        if (14u + dibSize + paletteEntries * 4u > pixelOffset) {
+        const std::size_t paletteOffset = 14u + static_cast<std::size_t>(dibSize);
+        if (pixelOffset < paletteOffset ||
+            paletteEntries * 4u > (pixelOffset - paletteOffset)) {
             return false;
         }
     }
