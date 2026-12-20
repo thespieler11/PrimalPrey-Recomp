@@ -2377,8 +2377,10 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         } else if (a.id == "buy" || a.id == "buy_weapon" || a.id == "buy_equipment") {
             pushAuthTextButton(dl, t, 508.0f, 387.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
         } else {
-            pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
-            extraX += 86.0f;
+            const float btnW = std::max(78.0f, std::min(148.0f,
+                static_cast<float>(a.label.size()) * 7.2f + 16.0f));
+            pushAuthTextButton(dl, t, extraX, 425.0f, btnW, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
+            extraX += btnW + 8.0f;
         }
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         ++navIdx;
@@ -2693,15 +2695,22 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
                              "  Run: " + std::to_string(static_cast<int>(inspectedSpecies_->runSpeed)),
                          "font:f_11", UiColor{200, 220, 180, 255}, false, true, {}, -1, 10.0f);
         }
-    } else if (previewRow && !previewRow->previewAssetKey.empty()) {
-        pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 138.0f,
-                      previewRow->previewAssetKey, "dino_preview_image");
-        pushAuthText(dl, t, 290.0f, 322.0f, 291.0f, 20.0f,
+    } else if (previewRow) {
+        float dy = 180.0f;
+        if (!previewRow->previewAssetKey.empty()) {
+            pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 138.0f,
+                          previewRow->previewAssetKey, "dino_preview_image");
+            dy = 322.0f;
+        }
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
                      previewRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "dino_preview_title", -1, 13.0f);
-        pushAuthText(dl, t, 290.0f, 344.0f, 291.0f, 18.0f,
-                     previewRow->subtitle, "font:f_12",
-                     UiColor{225, 225, 215, 255}, false, true, "dino_preview_sub", -1, 11.0f);
+        dy += 22.0f;
+        if (!previewRow->subtitle.empty()) {
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 18.0f,
+                         previewRow->subtitle, "font:f_12",
+                         UiColor{225, 225, 215, 255}, false, true, "dino_preview_sub", -1, 11.0f);
+        }
     }
 
     emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
