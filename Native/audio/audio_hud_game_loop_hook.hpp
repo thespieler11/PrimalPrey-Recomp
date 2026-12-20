@@ -19,6 +19,11 @@ struct AudioHudHookConfig {
     std::filesystem::path audioDir;
     std::filesystem::path scriptsDir;
     std::filesystem::path stxDir;
+    // Optional authentic asset roots for original Interface\fonts\*.tga,
+    // models\weapons\crosshair\*, models\equipment\*, and Clint's Topaz
+    // embedded-stx uprez PNGs (loaded at full resolution over .stx / .jpg).
+    std::filesystem::path homeDir;
+    std::filesystem::path uprezEmbeddedDir;
     bool enableHudOverlayD3D11 = true;
     bool renderTextGlyphs = true;
     bool skipUntexturedTextQuads = true;
@@ -33,8 +38,9 @@ struct AudioHudHookConfig {
 // Single IGameLoopHooks implementation unifying:
 //   1. LiveAudioHudIntegration (WASAPI with automatic SoftwareAudioMixer fallback,
 //      FieldRuntime audio cues for weapons/footsteps/dinos, ambient & weather audio).
-//   2. HudD3D11Overlay (STX sprite cache + built-in 5x7 ASCII bitmap font glyphs
-//      submitted directly onto the live D3D11 back buffer RTV).
+//   2. HudD3D11Overlay (authentic original Primal Prey HUD sprites preferring
+//      Clint's Topaz uprez PNGs at full resolution + original Interface\fonts\*.tga
+//      bitmap fonts submitted directly onto the live D3D11 back buffer RTV).
 class AudioHudGameLoopHook final : public pp::IGameLoopHooks {
 public:
     explicit AudioHudGameLoopHook(AudioHudHookConfig config = {});
@@ -59,6 +65,11 @@ public:
                        const std::filesystem::path& stxDir) {
         setCorpusPaths(audioDir, scriptsDir, stxDir);
     }
+    void setAuthenticAssetRoots(const std::filesystem::path& homeDir,
+                                const std::filesystem::path& uprezEmbeddedDir = {}) {
+        config_.homeDir = homeDir;
+        config_.uprezEmbeddedDir = uprezEmbeddedDir;
+    }
 
     // Overlay visibility & live optics / weapon display controls (drop-in parity
     // with legacy pp::AudioHudHook so W1 can swap hooks cleanly in main.cpp).
@@ -70,6 +81,8 @@ public:
     bool nightVisionActive() const noexcept { return frameInputs_.nightVisionActive; }
     void setScopeActive(bool active) noexcept { frameInputs_.scopeActive = active; }
     bool scopeActive() const noexcept { return frameInputs_.scopeActive; }
+    void setAiming(bool aiming) noexcept { setScopeActive(aiming); }
+    bool isAiming() const noexcept { return scopeActive(); }
     void clearOpticsState() noexcept {
         frameInputs_.binocularsActive = false;
         frameInputs_.nightVisionActive = false;

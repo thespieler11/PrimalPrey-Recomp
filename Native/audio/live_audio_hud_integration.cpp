@@ -100,10 +100,10 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
     snap.viewerYawDeg = static_cast<float>(
         static_cast<double>(tick.walk.flyPose.yaw) * kRadToDegLocal);
 
-    if (inputs.scopeActive) {
-        snap.reticleMode = pp::hud::ReticleMode::Scope;
-    } else if (inputs.binocularsActive) {
+    if (inputs.binocularsActive) {
         snap.reticleMode = pp::hud::ReticleMode::Binoculars;
+    } else if (inputs.scopeActive) {
+        snap.reticleMode = pp::hud::ReticleMode::Scope;
     } else if (tick.sim.aiming) {
         snap.reticleMode = pp::hud::ReticleMode::Indicator;
     } else {
@@ -734,10 +734,10 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         inputs.binocularsActive != prevInputBinocActive_ ||
         inputs.nightVisionActive != prevInputNightVisionActive_) {
         auto& optics = session_->hud().optics();
-        if (inputs.scopeActive) {
-            optics.setScope(true);
-        } else if (inputs.binocularsActive) {
+        if (inputs.binocularsActive) {
             optics.setBinoc(true, inputs.nightVisionActive);
+        } else if (inputs.scopeActive) {
+            optics.setScope(true);
         } else if (prevInputScopeActive_ || prevInputBinocActive_) {
             optics.clearOptics();
         }
