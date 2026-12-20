@@ -775,7 +775,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                 ? snapshot.vitals.windSpeedMps
                 : 0.0f;
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "WIND %.0f DEG %.1f MPH (%.1f MPS)",
+        std::snprintf(buf, sizeof(buf), "WIND %.0f DEG\n%.1f MPH (%.1f MPS)",
                       static_cast<double>(normalizeAngleDeg(snapshot.vitals.windDirDeg)),
                       static_cast<double>(mpsToMph(windSpeedMps)),
                       static_cast<double>(windSpeedMps));

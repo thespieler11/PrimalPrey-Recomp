@@ -625,19 +625,27 @@ void testHudReticleCompassAndLayout() {
         bool haveWind = false;
         bool windBelowRadar = false;
         bool windClearOfCompass = false;
+        bool windClearOfBinoc = false;
         for (const auto& tx : lay640.texts) {
             if (tx.id == "hud_wind") {
                 haveWind = true;
-                const HudRect windRect{
-                    tx.x, tx.y,
-                    cfg640.font.measureTextWidth(tx.text),
-                    cfg640.font.glyphHeight};
+                const std::size_t nl = tx.text.find('\n');
+                const float windW = (nl != std::string::npos)
+                                        ? std::max(cfg640.font.measureTextWidth(tx.text.substr(0u, nl)),
+                                                   cfg640.font.measureTextWidth(tx.text.substr(nl + 1u)))
+                                        : cfg640.font.measureTextWidth(tx.text);
+                const float windH = (nl != std::string::npos)
+                                        ? (cfg640.font.glyphHeight + cfg640.font.lineSpacing)
+                                        : cfg640.font.glyphHeight;
+                const HudRect windRect{tx.x, tx.y, windW, windH};
                 windBelowRadar = tx.y >= radarRect.bottom();
                 windClearOfCompass = !overlaps(windRect, compassRect);
+                windClearOfBinoc = !overlaps(windRect, lay640.anchors.binocInfo);
             }
         }
-        check(haveRadar && haveCompass && haveWind && windBelowRadar && windClearOfCompass,
-              "hud_wind sits below radar_disc_bg and clears top-center hud_compass_strip at 640x480");
+        check(haveRadar && haveCompass && haveWind && windBelowRadar &&
+                  windClearOfCompass && windClearOfBinoc,
+              "hud_wind sits below radar_disc_bg and clears compass and binocInfo at 640x480");
         check(lay640.anchors.binocInfo.y >= compassRect.bottom() &&
                   !overlaps(lay640.anchors.binocInfo, compassRect),
               "hud_binoc_bg clears top-center hud_compass_strip at 640x480");
