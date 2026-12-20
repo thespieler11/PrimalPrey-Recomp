@@ -34214,6 +34214,34 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
             CHECK(!hooks.isCursorHidden());
             CHECK(hooks.handleSetCursor());
         }
+        // Focus loss (Alt-Tab / WM_KILLFOCUS) yields WM_SETCURSOR to DefWindowProcW
+        // so the standard OS cursor is restored over the background window.
+        hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!hooks.isCursorHidden());
+        CHECK(!hooks.handleSetCursor());
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(hooks.handleSetCursor());
+
+        // Host-driven focus loss (ctx.focused == false without WM_KILLFOCUS) and
+        // minimize also yield WM_SETCURSOR to DefWindowProcW.
+        ctx.focused = false;
+        {
+            FieldTickInput ti{};
+            hooks.onBeforeStep(ctx, ti);
+            CHECK(!hooks.isCursorHidden());
+            CHECK(!hooks.handleSetCursor());
+        }
+        ctx.focused = true;
+        {
+            FieldTickInput ti{};
+            hooks.onBeforeStep(ctx, ti);
+            CHECK(hooks.handleSetCursor());
+        }
+        hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(!hooks.handleSetCursor());
+        hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                 packClientPos(640, 480));
+        CHECK(hooks.handleSetCursor());
 #endif
         std::filesystem::remove_all(tmpRoot, ec);
     }
@@ -34915,6 +34943,45 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(ti.walk.forward > 0.5f);
 
         hooks.routeWindowMessage(win32_msg::kKeyUp, 'W', 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+    }
+
+    // 18. External GameLoopStepper::setPaused(true) while ctx.phase stays Playing
+    //     must sync hooks.paused() immediately, restore/unclip the cursor, suppress
+    //     leaked menu edges on that frame, and unpause on the FIRST Escape press.
+    {
+        FieldTickInput ti{};
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        ctx.focused = true;
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorHidden() && hooks.isCursorClipped());
+
+        // Host sets ctx.paused = true without switching ctx.phase from Playing.
+        ctx.paused = true;
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.paused());
+        CHECK(!hooks.isCursorHidden() && !hooks.isCursorClipped());
+        CHECK(!hooks.lastMenuInput().upPressed);
+        CHECK(ti.walk.forward == 0.0f);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 'W', 0);
+
+        // Single Escape press must unpause cleanly on the first try.
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.paused());
+        CHECK(!ctx.paused);
+        CHECK(ctx.phase == GameLoopPhase::Playing);
+        CHECK(hooks.consumePauseToggle());
+        CHECK(hooks.isCursorHidden() && hooks.isCursorClipped());
+
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
         hooks.onBeforeStep(ctx, ti);
         hooks.onAfterStep(ctx);
     }
