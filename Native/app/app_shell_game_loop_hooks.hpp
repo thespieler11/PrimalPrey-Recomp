@@ -185,7 +185,6 @@ public:
         }
         if (res.displayChanged) {
             const bool keepHidden =
-                (display_.mode == DisplayMode::Windowed) &&
                 (lastSeenPhase_ == GameLoopPhase::Playing) &&
                 !paused_ && effectiveFocused_ && !minimized_;
             if (keepHidden) {
@@ -275,7 +274,13 @@ public:
         }
         setDisplay(next);
         windowPump_.resetCursorAnchor();
-        updateCursorClip(false, false);
+        const bool keepHidden =
+            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
+        if (keepHidden) {
+            releaseCursorClipOnly();
+        } else {
+            updateCursorClip(false, false);
+        }
         fullscreenTogglePending_ = true;
     }
     bool quitRequested() const noexcept { return quitRequested_; }
