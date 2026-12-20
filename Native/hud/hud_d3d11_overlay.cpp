@@ -837,6 +837,91 @@ HRESULT HudD3D11Overlay::createFallbackSprites(ID3D11Device* device) {
         if (FAILED(hr)) return hr;
     }
 
+    // 13. 256x256 circular rifle scope overlay (transparent aperture + fine mil-dot crosshair).
+    {
+        constexpr std::uint32_t kSize = 256u;
+        std::vector<std::uint32_t> px(kSize * kSize, 0u);
+        constexpr float c = 127.5f;
+        constexpr float outerR = 114.0f;
+        constexpr float bezelInnerR = 109.0f;
+        for (std::uint32_t y = 0u; y < kSize; ++y) {
+            for (std::uint32_t x = 0u; x < kSize; ++x) {
+                const float dx = static_cast<float>(x) - c;
+                const float dy = static_cast<float>(y) - c;
+                const float r = std::sqrt(dx * dx + dy * dy);
+                if (r >= outerR) {
+                    // Dark mask outside the scope ring with soft edge.
+                    const float edge = std::clamp((r - outerR) / 4.0f, 0.0f, 1.0f);
+                    const auto a = static_cast<std::uint8_t>(215.0f + 30.0f * edge);
+                    px[y * kSize + x] = packRgba(8, 12, 10, a);
+                    continue;
+                }
+                if (r >= bezelInnerR) {
+                    px[y * kSize + x] = packRgba(20, 28, 22, 235);
+                    continue;
+                }
+                // Crisp inner crosshair lines & mil-dot ticks.
+                const float adx = std::fabs(dx);
+                const float ady = std::fabs(dy);
+                const bool onFineH = (ady <= 0.7f && adx <= outerR);
+                const bool onFineV = (adx <= 0.7f && ady <= outerR);
+                const bool onHeavyH = (ady <= 1.7f && adx >= 68.0f && adx <= outerR);
+                const bool onHeavyV = (adx <= 1.7f && ady >= 68.0f && ady <= outerR);
+                const bool onTickH = (ady <= 3.5f && (std::fabs(adx - 22.0f) <= 0.7f ||
+                                                      std::fabs(adx - 44.0f) <= 0.7f ||
+                                                      std::fabs(adx - 66.0f) <= 0.7f));
+                const bool onTickV = (adx <= 3.5f && (std::fabs(dy - 22.0f) <= 0.7f ||
+                                                      std::fabs(dy - 44.0f) <= 0.7f ||
+                                                      std::fabs(dy - 66.0f) <= 0.7f));
+                if (onHeavyH || onHeavyV) {
+                    px[y * kSize + x] = packRgba(12, 16, 12, 235);
+                } else if (onFineH || onFineV || onTickH || onTickV) {
+                    px[y * kSize + x] = packRgba(18, 24, 18, 210);
+                }
+            }
+        }
+        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, scopeOverlayFallbackSrv_);
+        if (FAILED(hr)) return hr;
+    }
+
+    // 14. 256x256 dual-aperture binoculars mask (transparent twin lenses + subtle range ticks).
+    {
+        constexpr std::uint32_t kSize = 256u;
+        std::vector<std::uint32_t> px(kSize * kSize, 0u);
+        constexpr float cy = 127.5f;
+        constexpr float lx = 88.0f;
+        constexpr float rx = 167.5f;
+        constexpr float lensR = 76.0f;
+        for (std::uint32_t y = 0u; y < kSize; ++y) {
+            for (std::uint32_t x = 0u; x < kSize; ++x) {
+                const float dy = static_cast<float>(y) - cy;
+                const float dL = std::sqrt((static_cast<float>(x) - lx) * (static_cast<float>(x) - lx) + dy * dy);
+                const float dR = std::sqrt((static_cast<float>(x) - rx) * (static_cast<float>(x) - rx) + dy * dy);
+                const float dMin = std::min(dL, dR);
+                if (dMin >= lensR) {
+                    const float edge = std::clamp((dMin - lensR) / 4.0f, 0.0f, 1.0f);
+                    const auto a = static_cast<std::uint8_t>(210.0f + 35.0f * edge);
+                    px[y * kSize + x] = packRgba(8, 12, 10, a);
+                    continue;
+                }
+                if (dMin >= lensR - 3.5f) {
+                    px[y * kSize + x] = packRgba(22, 32, 24, 225);
+                    continue;
+                }
+                // Subtle center horizontal reticle line & vertical range ticks.
+                const float cdx = std::fabs(static_cast<float>(x) - 127.5f);
+                const float cdy = std::fabs(dy);
+                if ((cdy <= 0.7f && cdx >= 10.0f && cdx <= 34.0f) ||
+                    (cdx <= 0.7f && cdy >= 8.0f && cdy <= 22.0f) ||
+                    (cdy <= 3.0f && (std::fabs(cdx - 18.0f) <= 0.7f || std::fabs(cdx - 30.0f) <= 0.7f))) {
+                    px[y * kSize + x] = packRgba(210, 245, 200, 175);
+                }
+            }
+        }
+        const HRESULT hr = createRgbaTextureSrv(device, kSize, kSize, px, binocOverlayFallbackSrv_);
+        if (FAILED(hr)) return hr;
+    }
+
     return S_OK;
 }
 
@@ -864,16 +949,33 @@ ID3D11ShaderResourceView* HudD3D11Overlay::resolveFallbackSrv(const HudOverlayQu
         return fontSrv_;
     }
 
-    // 2. Reticle stems -> transparent alpha-masked crosshair / ring / dot (no white square).
+    // 2. Reticle stems -> transparent alpha-masked crosshair / scope / ring / dot (no white square).
     if (q.category == HudOverlayCategory::Reticle) {
         inOutMode = d3d11::BlendMode::Standard;
         if (q.stem == "crosshair_indicator_ring") {
             return reticleRingFallbackSrv_ ? reticleRingFallbackSrv_.get() : whiteSrv_;
         }
+        if (q.stem == "crosshair_reticle_cross" && q.width >= 120.0f && q.height >= 120.0f &&
+            scopeOverlayFallbackSrv_) {
+            inOutColor = {1.0f, 1.0f, 1.0f, 0.96f};
+            return scopeOverlayFallbackSrv_.get();
+        }
         if (q.width <= 8.0f && q.height <= 8.0f) {
             return dotFallbackSrv_ ? dotFallbackSrv_.get() : whiteSrv_;
         }
         return reticleCrossFallbackSrv_ ? reticleCrossFallbackSrv_.get() : whiteSrv_;
+    }
+
+    // 2b. Optics stems -> transparent circular scope / dual-tube binoculars mask.
+    if (q.category == HudOverlayCategory::Optics) {
+        inOutMode = d3d11::BlendMode::Standard;
+        inOutColor = {1.0f, 1.0f, 1.0f, 0.96f};
+        if (q.stem.find("binoc") != std::string::npos && binocOverlayFallbackSrv_) {
+            return binocOverlayFallbackSrv_.get();
+        }
+        if (scopeOverlayFallbackSrv_) {
+            return scopeOverlayFallbackSrv_.get();
+        }
     }
 
     // 3. Radar stems -> translucent circular disc, ticks, faint sweep, round blips.
@@ -940,6 +1042,8 @@ ID3D11ShaderResourceView* HudD3D11Overlay::resolveFallbackSrv(const HudOverlayQu
 
 void HudD3D11Overlay::shutdown() noexcept {
     textureCache_.clear();
+    binocOverlayFallbackSrv_.reset();
+    scopeOverlayFallbackSrv_.reset();
     hudCompassStripFallbackSrv_.reset();
     hudBarFillFallbackSrv_.reset();
     hudBarFrameFallbackSrv_.reset();
@@ -1289,6 +1393,63 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
 
             const float stepX = (q.ndcMaxX - q.ndcMinX) / static_cast<float>(maxCols);
             const float stepY = (q.ndcMaxY - q.ndcMinY) / static_cast<float>(lines.size());
+
+            // Subtle semi-transparent dark backdrop pill behind text so white labels
+            // (e.g. "WIND 0 DEG 0.0 MPH") stay readable over bright sky clouds.
+            if (textBackdrop_ && whiteSrv_ != nullptr) {
+                const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
+                const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
+                const float padX = 4.0f * (2.0f / vw);
+                const float padY = 2.0f * (2.0f / vh);
+                const float bgMinX = std::max(-1.0f, q.ndcMinX - padX);
+                const float bgMaxX = std::min(1.0f, q.ndcMaxX + padX);
+                const float bgMinY = std::max(-1.0f, q.ndcMinY - padY);
+                const float bgMaxY = std::min(1.0f, q.ndcMaxY + padY);
+                const HudOverlayColor bgColor{0.03f, 0.06f, 0.04f, 0.50f * q.color.a};
+                const HRESULT bgHr = pushQuad(whiteSrv_, d3d11::BlendMode::Standard,
+                                              bgMinX, bgMinY, bgMaxX, bgMaxY,
+                                              0.0f, 0.0f, 1.0f, 1.0f, bgColor, false);
+                if (FAILED(bgHr)) {
+                    return bgHr;
+                }
+            }
+
+            // Optional 1px dark drop shadow pass batched on fontSrv_.
+            if (textDropShadow_) {
+                const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
+                const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
+                const float shDx = 2.0f / vw;
+                const float shDy = 2.0f / vh;
+                const HudOverlayColor shColor{0.02f, 0.03f, 0.02f, 0.90f * q.color.a};
+                for (std::size_t row = 0u; row < lines.size(); ++row) {
+                    const std::string_view line = lines[row];
+                    const float rowMaxY = q.ndcMaxY - stepY * static_cast<float>(row);
+                    const float rowMinY = rowMaxY - stepY;
+                    for (std::size_t col = 0u; col < line.size(); ++col) {
+                        const unsigned char ch = static_cast<unsigned char>(line[col]);
+                        if (ch <= 32u || ch > 126u) {
+                            continue;
+                        }
+                        const std::uint32_t glyphIdx = static_cast<std::uint32_t>(ch - 32u);
+                        const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
+                        const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
+                        const float u0 = gx / kTexW;
+                        const float v0 = gy / kTexH;
+                        const float u1 = (gx + 5.0f) / kTexW;
+                        const float v1 = (gy + 7.0f) / kTexH;
+                        const float gMinX = q.ndcMinX + stepX * static_cast<float>(col);
+                        const float gMaxX = gMinX + stepX * (5.0f / 6.0f);
+                        const HRESULT shHr = pushQuad(fontSrv_, mode,
+                                                      gMinX + shDx, rowMinY - shDy,
+                                                      gMaxX + shDx, rowMaxY - shDy,
+                                                      u0, v0, u1, v1, shColor, true);
+                        if (FAILED(shHr)) {
+                            return shHr;
+                        }
+                    }
+                }
+            }
+
             for (std::size_t row = 0u; row < lines.size(); ++row) {
                 const std::string_view line = lines[row];
                 const float rowMaxY = q.ndcMaxY - stepY * static_cast<float>(row);

@@ -181,6 +181,14 @@ public:
     bool renderTextGlyphs() const noexcept { return renderTextGlyphs_; }
     bool hasFontAtlas() const noexcept { return fontSrv_ != nullptr; }
 
+    // Draw a subtle dark drop-shadow and semi-transparent dark backdrop pill
+    // behind HUD text labels so white text (e.g. wind readout) stays readable
+    // against bright sky clouds. Both default to true.
+    void setTextDropShadow(bool enable) noexcept { textDropShadow_ = enable; }
+    bool textDropShadow() const noexcept { return textDropShadow_; }
+    void setTextBackdrop(bool enable) noexcept { textBackdrop_ = enable; }
+    bool textBackdrop() const noexcept { return textBackdrop_; }
+
     std::size_t lastSubmittedQuadCount() const noexcept { return lastSubmittedQuadCount_; }
     std::size_t lastTexturedQuadCount() const noexcept { return lastTexturedQuadCount_; }
     std::size_t lastSkippedQuadCount() const noexcept { return lastSkippedQuadCount_; }
@@ -225,9 +233,13 @@ private:
     d3d11::ComRef<ID3D11ShaderResourceView> hudBarFrameFallbackSrv_;
     d3d11::ComRef<ID3D11ShaderResourceView> hudBarFillFallbackSrv_;
     d3d11::ComRef<ID3D11ShaderResourceView> hudCompassStripFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> scopeOverlayFallbackSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> binocOverlayFallbackSrv_;
     std::unordered_map<std::string, d3d11::ComRef<ID3D11ShaderResourceView>> textureCache_;
     bool skipUntexturedTextQuads_ = false;
     bool renderTextGlyphs_ = false;
+    bool textDropShadow_ = true;
+    bool textBackdrop_ = true;
     std::size_t lastSubmittedQuadCount_ = 0u;
     std::size_t lastTexturedQuadCount_ = 0u;
     std::size_t lastSkippedQuadCount_ = 0u;

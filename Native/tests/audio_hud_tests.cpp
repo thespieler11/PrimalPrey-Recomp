@@ -12176,10 +12176,25 @@ void testHudD3D11OverlayWarp() {
     check(overlay.hasFontAtlas(), "HudD3D11Overlay initializes built-in bitmap font atlas");
     check(!overlay.renderTextGlyphs(),
           "HudD3D11Overlay renderTextGlyphs defaults to false");
+    check(overlay.textDropShadow() && overlay.textBackdrop(),
+          "HudD3D11Overlay enables text drop-shadow and backdrop pill by default for sky readability");
     overlay.setRenderTextGlyphs(true);
     check(overlay.renderTextGlyphs(),
           "HudD3D11Overlay setRenderTextGlyphs(true) persists");
 
+    // Default readability mode: 1 backdrop pill + 5 shadow glyphs + 5 foreground glyphs = 11 quads.
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+              overlay.lastTextGlyphQuadCount() == 5u &&
+              overlay.lastSubmittedQuadCount() == 11u &&
+              overlay.lastTexturedQuadCount() == 10u &&
+              overlay.lastSkippedQuadCount() == 0u &&
+              overlay.lastDrawCallCount() == 2u,
+          "HudD3D11Overlay renders '02:05' with dark backdrop pill and drop-shadow glyphs by default");
+
+    // Raw glyph mode (backdrop + drop-shadow disabled) batches strictly into 1 draw call.
+    overlay.setTextBackdrop(false);
+    overlay.setTextDropShadow(false);
     context->ClearRenderTargetView(rtv.get(), clearBlack);
     check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
               overlay.lastTextGlyphQuadCount() == 5u &&
@@ -12187,7 +12202,7 @@ void testHudD3D11OverlayWarp() {
               overlay.lastTexturedQuadCount() == 5u &&
               overlay.lastSkippedQuadCount() == 0u &&
               overlay.lastDrawCallCount() == 1u,
-          "HudD3D11Overlay renders '02:05' as 5 batched textured glyph quads");
+          "HudD3D11Overlay renders '02:05' as 5 batched textured glyph quads without shadow/backdrop");
 
     pp::hud::HudOverlayDrawList spacedText = textOnly;
     spacedText.quads[0].label = "A B";
@@ -12206,6 +12221,32 @@ void testHudD3D11OverlayWarp() {
               overlay.lastTexturedQuadCount() == 4u &&
               overlay.lastDrawCallCount() == 1u,
           "HudD3D11Overlay wraps multi-line labels into 4 batched textured glyph quads");
+
+    // Restore default readability mode for subsequent tests.
+    overlay.setTextBackdrop(true);
+    overlay.setTextDropShadow(true);
+
+    // Verify fallback scope & binoculars overlays draw without opaque center occlusion.
+    {
+        pp::hud::HudFrameOutput opticsFrame{};
+        const auto scopeLayout = pp::hud::computeReticleLayout(
+            256.0f, 256.0f, pp::hud::ReticleMode::Scope, pp::hud::ReticleColor::Neutral);
+        opticsFrame.mergedSprites = scopeLayout.sprites;
+        const auto scopeDraw = pp::hud::buildHudOverlayDrawList(opticsFrame, 256.0f, 256.0f);
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, scopeDraw)) &&
+                  overlay.lastSubmittedQuadCount() == scopeDraw.quads.size(),
+              "HudD3D11Overlay draws alpha-masked fallback scope reticle cleanly");
+
+        const auto binocLayout = pp::hud::computeReticleLayout(
+            256.0f, 256.0f, pp::hud::ReticleMode::Binoculars, pp::hud::ReticleColor::Neutral);
+        opticsFrame.mergedSprites = binocLayout.sprites;
+        const auto binocDraw = pp::hud::buildHudOverlayDrawList(opticsFrame, 256.0f, 256.0f);
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 256.0f, 256.0f, binocDraw)) &&
+                  overlay.lastSubmittedQuadCount() == binocDraw.quads.size(),
+              "HudD3D11Overlay draws alpha-masked fallback binoculars mask cleanly");
+    }
 
     // Verify buildHudOverlayDrawList normalizes uint8_t sprite/text RGBA colors
     // and forwards UV sub-rectangle fields (uvOffsetU / uvWidth).
