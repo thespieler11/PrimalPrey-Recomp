@@ -22023,6 +22023,10 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Equipment/binoculars.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/night_vision.png", 512u, 512u);
         writeFakePng(pipeTopaz / "2D Art/Overlays/0140-thermal.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Weapons/Crosshair/crosshair_scope.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Weapons/Crosshair/reticle_red.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Equipment/tsu_map.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Equipment/tsu_beam.png", 512u, 512u);
         touch(pipeHome / "2D Art/Overlays/0140-thermal.stx");
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
         writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
@@ -22352,6 +22356,38 @@ static void testUprezTextureResolverSynthetic() {
                   useThermalKey->dimensions.width == 512u &&
                   useThermalKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel routes usethermal to 512x512 OpticsOverlay Topaz PNG");
+        const UprezTextureEntry* crosshairScopeKey =
+            pipeline.resolveWeaponOrViewmodel("crosshair_scope");
+        check(crosshairScopeKey != nullptr &&
+                  crosshairScopeKey->category == TextureVisualCategory::CrosshairOverlay &&
+                  crosshairScopeKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  crosshairScopeKey->dimensions.width == 512u &&
+                  crosshairScopeKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves crosshair_scope to 512x512 CrosshairOverlay Topaz PNG");
+        const UprezTextureEntry* reticleRedKey =
+            pipeline.resolveWeaponOrViewmodel("Models/Weapons/Crosshair/reticle_red.stx");
+        check(reticleRedKey != nullptr &&
+                  reticleRedKey->category == TextureVisualCategory::HudOverlay &&
+                  reticleRedKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  reticleRedKey->dimensions.width == 512u &&
+                  reticleRedKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves reticle_red to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* tsuMapKey =
+            pipeline.resolveWeaponOrViewmodel("tsu_map");
+        check(tsuMapKey != nullptr &&
+                  tsuMapKey->category == TextureVisualCategory::TsuOverlay &&
+                  tsuMapKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  tsuMapKey->dimensions.width == 512u &&
+                  tsuMapKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves tsu_map to 512x512 TsuOverlay Topaz PNG");
+        const UprezTextureEntry* tsuBeamKey =
+            pipeline.resolveWeaponOrViewmodel("tsu_beam");
+        check(tsuBeamKey != nullptr &&
+                  tsuBeamKey->category == TextureVisualCategory::EquipmentFx &&
+                  tsuBeamKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  tsuBeamKey->dimensions.width == 512u &&
+                  tsuBeamKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves tsu_beam to 512x512 EquipmentFx Topaz PNG");
 
         {
             LiveVisualsFrameInput binocIn{};

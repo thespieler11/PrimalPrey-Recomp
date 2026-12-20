@@ -661,8 +661,16 @@ public:
         }
 
         const TextureVisualCategory baseCat = resolveTextureVisualRoute(baseStem).category;
-        if (baseCat == TextureVisualCategory::Equipment) {
-            cat = TextureVisualCategory::Equipment;
+        if (baseCat == TextureVisualCategory::Equipment ||
+            baseCat == TextureVisualCategory::EquipmentFx ||
+            baseCat == TextureVisualCategory::TsuOverlay ||
+            baseCat == TextureVisualCategory::CrosshairOverlay ||
+            baseCat == TextureVisualCategory::OpticsOverlay ||
+            baseCat == TextureVisualCategory::HudOverlay) {
+            cat = baseCat;
+        } else if (baseCat == TextureVisualCategory::Unknown &&
+                   baseStem.rfind("crosshair", 0u) == 0u) {
+            cat = TextureVisualCategory::CrosshairOverlay;
         } else if (hasViewmodelPrefix) {
             const TextureVisualCategory strippedCat =
                 resolveTextureVisualRoute(unprefixed).category;
