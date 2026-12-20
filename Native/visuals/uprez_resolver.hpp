@@ -582,9 +582,11 @@ public:
     }
 
     // Resolves a live weapon or first-person viewmodel texture (e.g. "v_rifle",
-    // "0273-v_rifle.stx", "v_shotgun", "rifle", or equipment viewmodels/keys like
-    // "v_call_box" / "CallBox" / "v_dino_bait" / "DinoBait" / "v_stasis_mine" /
-    // "StasisMine" / "v_tsu") enforcing the matching Weapon or Equipment category.
+    // "0273-v_rifle.stx", "v_shotgun", "rifle", weapon class/projectile aliases
+    // like "SDWRifle" / "SDWShotgun" / "SDWRail" / "TrankRifleProj" / "ShockRod",
+    // or equipment viewmodels/keys like "v_call_box" / "CallBox" / "v_dino_bait" /
+    // "DinoBait" / "v_stasis_mine" / "StasisMine" / "v_tsu") enforcing the matching
+    // Weapon or Equipment category.
     [[nodiscard]] const UprezTextureEntry* resolveWeaponOrViewmodel(
         std::string_view weaponOrViewmodelStemOrPath) const noexcept {
         TextureVisualCategory cat = TextureVisualCategory::Weapon;
@@ -638,7 +640,34 @@ public:
                 cat = TextureVisualCategory::Equipment;
             }
         }
-        return resolve(lookup, cat);
+        const UprezTextureEntry* direct = resolve(lookup, cat);
+        if (cat == TextureVisualCategory::Weapon) {
+            std::string_view canonicalWeaponStem = resolveWeaponTextureStem(baseStem);
+            if (canonicalWeaponStem.empty()) {
+                if (unprefixed == "tranquilizerrifle" || unprefixed == "tranqrifle") {
+                    canonicalWeaponStem = "tranquilizer_rifle";
+                } else if (unprefixed == "tranquilizerpistol" || unprefixed == "tranqpistol") {
+                    canonicalWeaponStem = "tranquilizer_pistol";
+                } else if (unprefixed == "shockrod") {
+                    canonicalWeaponStem = "shock_rod";
+                } else if (unprefixed == "shrinkray") {
+                    canonicalWeaponStem = "shrink_ray";
+                } else if (unprefixed == "sonicgun") {
+                    canonicalWeaponStem = "sonic_gun";
+                } else if (unprefixed == "stasisgun") {
+                    canonicalWeaponStem = "stasis_gun";
+                }
+            }
+            if (!canonicalWeaponStem.empty() && canonicalWeaponStem != unprefixed) {
+                const UprezTextureEntry* canon = resolve(canonicalWeaponStem, cat);
+                if (canon != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*canon, *direct, cat))) {
+                    return canon;
+                }
+            }
+        }
+        return direct;
     }
 
     // Resolves a live world/terrain/water/skybox/flora texture with an optional
