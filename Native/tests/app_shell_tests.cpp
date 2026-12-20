@@ -17123,8 +17123,10 @@ void testWin32VirtualKeyCoverageAndSettingsParserEdgeCases() {
     // 1. translateWin32VirtualKey modifier, navigation, and unmapped numpad/function keys.
     CHECK(translateWin32VirtualKey(0x10u) == AppKey::LeftShift);   // VK_SHIFT
     CHECK(translateWin32VirtualKey(0xA0u) == AppKey::LeftShift);   // VK_LSHIFT
+    CHECK(translateWin32VirtualKey(0xA1u) == AppKey::LeftShift);   // VK_RSHIFT
     CHECK(translateWin32VirtualKey(0x11u) == AppKey::LeftCtrl);    // VK_CONTROL
     CHECK(translateWin32VirtualKey(0xA2u) == AppKey::LeftCtrl);    // VK_LCONTROL
+    CHECK(translateWin32VirtualKey(0xA3u) == AppKey::LeftCtrl);    // VK_RCONTROL
     CHECK(translateWin32VirtualKey(0x09u) == AppKey::Tab);         // VK_TAB
     CHECK(translateWin32VirtualKey(0x1Bu) == AppKey::Escape);      // VK_ESCAPE
     CHECK(translateWin32VirtualKey(0x0Du) == AppKey::Enter);       // VK_RETURN
@@ -17132,29 +17134,32 @@ void testWin32VirtualKeyCoverageAndSettingsParserEdgeCases() {
     CHECK(translateWin32VirtualKey(0xDBu) == AppKey::BracketLeft); // VK_OEM_4
     CHECK(translateWin32VirtualKey(0xDDu) == AppKey::BracketRight);// VK_OEM_6
 
-    // Numpad (VK_NUMPAD0..9), function keys (VK_F1..VK_F12), and right modifiers are unmapped.
+    // Numpad (VK_NUMPAD0..9), function keys (VK_F1..VK_F12), and Alt (VK_MENU) are unmapped.
     for (std::uint32_t vk = 0x60u; vk <= 0x69u; ++vk) {
         CHECK(translateWin32VirtualKey(vk) == AppKey::None);
     }
     for (std::uint32_t vk = 0x70u; vk <= 0x7Bu; ++vk) {
         CHECK(translateWin32VirtualKey(vk) == AppKey::None);
     }
-    CHECK(translateWin32VirtualKey(0xA1u) == AppKey::None); // VK_RSHIFT
-    CHECK(translateWin32VirtualKey(0xA3u) == AppKey::None); // VK_RCONTROL
     CHECK(translateWin32VirtualKey(0x12u) == AppKey::None); // VK_MENU
 
     // Win32InputAccumulator ignores unmapped keys without setting keyMask or consuming message.
     Win32InputAccumulator acc;
     CHECK(!acc.handleMessage(win32_msg::kKeyDown, 0x70u, 0)); // VK_F1
     CHECK(!acc.handleMessage(win32_msg::kKeyDown, 0x60u, 0)); // VK_NUMPAD0
-    CHECK(!acc.handleMessage(win32_msg::kKeyUp, 0xA1u, 0));   // VK_RSHIFT
+    CHECK(!acc.handleMessage(win32_msg::kKeyUp, 0x12u, 0));   // VK_MENU
     CHECK(acc.consumeFrameInput().keyMask == 0);
-    // Mapped modifier keys are consumed and reflected in RawFrameInput.
+    // Mapped modifier keys (including right-side Shift/Ctrl) are consumed and reflected in RawFrameInput.
     CHECK(acc.handleMessage(win32_msg::kKeyDown, 0x10u, 0));  // VK_SHIFT
     CHECK(acc.handleMessage(win32_msg::kKeyDown, 0x11u, 0));  // VK_CONTROL
     const RawFrameInput modFrame = acc.consumeFrameInput();
     CHECK(modFrame.hasKey(AppKey::LeftShift));
     CHECK(modFrame.hasKey(AppKey::LeftCtrl));
+    CHECK(acc.handleMessage(win32_msg::kKeyUp, 0xA1u, 0));    // VK_RSHIFT
+    CHECK(acc.handleMessage(win32_msg::kKeyUp, 0xA3u, 0));    // VK_RCONTROL
+    const RawFrameInput modRelFrame = acc.consumeFrameInput();
+    CHECK(!modRelFrame.hasKey(AppKey::LeftShift));
+    CHECK(!modRelFrame.hasKey(AppKey::LeftCtrl));
 
     // 2. serializeAppSettings / parseAppSettings with comments, unknown keys, malformed lines,
     //    and AppKey::None bindings preserved verbatim across round-trip.
@@ -32663,7 +32668,8 @@ static void testAppShellGameLoopHooksWindowInputMenuAndHunt() {
     CHECK(hook.lastSnapshot().primaryFire);
     CHECK(hook.lastSnapshot().secondaryAim);
     CHECK(hook.lastSnapshot().reloadPressed);
-    CHECK(hook.lastSnapshot().activeWeaponSlot == 6);
+    // RMB held routes rapid wheel reversal (latest = down) to scope zoom without cycling slots.
+    CHECK(hook.lastSnapshot().activeWeaponSlot == 1);
 
     // Raw mouse count of (20, -10) with default sensitivity should produce exact expected yaw/pitch
     // without any contribution from the (400,300)->(500,250) WM_MOUSEMOVE jump.
@@ -33034,6 +33040,46 @@ static void testAppShellGameLoopHooksHighRefreshCarry() {
     CHECK(!in5.weapon.reloadHeld);
     CHECK(std::fabs(in5.weapon.zoomDelta) < 1e-6f);
 
+    // Mouse wheel cycles weapon slots normally when not aiming, and adjusts
+    // scope zoomDelta without switching slots while RMB (SecondaryAim) is held.
+    CHECK(hook.controls().activeWeaponSlot() == 1);
+    RawFrameInput wheelNoAim{};
+    wheelNoAim.focused = true;
+    wheelNoAim.setMouse(AppMouseBtn::WheelUp, true);
+    hook.setRawInputOverride(wheelNoAim);
+    FieldTickInput inWheel1{};
+    hook.onBeforeStep(ctx3, inWheel1);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(std::fabs(inWheel1.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    RawFrameInput wheelAimUp{};
+    wheelAimUp.focused = true;
+    wheelAimUp.setMouse(AppMouseBtn::Right, true);
+    wheelAimUp.setMouse(AppMouseBtn::WheelUp, true);
+    hook.setRawInputOverride(wheelAimUp);
+    FieldTickInput inWheel2{};
+    hook.onBeforeStep(ctx3, inWheel2);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(inWheel2.weapon.aimHeld);
+    CHECK(std::fabs(inWheel2.weapon.zoomDelta - 1.0f) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    RawFrameInput wheelAimDown{};
+    wheelAimDown.focused = true;
+    wheelAimDown.setMouse(AppMouseBtn::Right, true);
+    wheelAimDown.setMouse(AppMouseBtn::WheelDown, true);
+    hook.setRawInputOverride(wheelAimDown);
+    FieldTickInput inWheel3{};
+    hook.onBeforeStep(ctx3, inWheel3);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(inWheel3.weapon.aimHeld);
+    CHECK(std::fabs(inWheel3.weapon.zoomDelta + 1.0f) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
     stepper.shutdown();
     (void)noop;
 }
@@ -33225,6 +33271,78 @@ static void testLiveGameHostScopeResetOnPauseAndResume() {
     CHECK(resumed.stateAfter == AppState::LiveHunt);
     CHECK(resumed.fieldStepped);
     CHECK(resumed.opticsScopeActive);
+
+    // While holding RMB (scope), mouse wheel must route to zoomDelta instead of
+    // cycling away from the active weapon slot.
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 1);
+    RawFrameInput aimWheelUp = aimDown;
+    aimWheelUp.setMouse(AppMouseBtn::WheelUp, true);
+    const auto scopedWheel = host.stepFrame(dt, 0.002, &aimWheelUp);
+    CHECK(scopedWheel.stateAfter == AppState::LiveHunt);
+    CHECK(scopedWheel.fieldStepped);
+    CHECK(scopedWheel.opticsScopeActive);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 1);
+
+    // When RMB is released, mouse wheel cycles weapon slots normally.
+    RawFrameInput wheelUpNoAim{};
+    wheelUpNoAim.focused = true;
+    wheelUpNoAim.setMouse(AppMouseBtn::WheelUp, true);
+    const auto unscopedWheel = host.stepFrame(dt, 0.002, &wheelUpNoAim);
+    CHECK(unscopedWheel.stateAfter == AppState::LiveHunt);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
+
+    // High-refresh (240 Hz) 0-substep frame holding RMB + wheel zoom should carry
+    // the zoom delta cleanly without cycling weapons until the next fixed substep.
+    constexpr double dt240 = 1.0 / 240.0;
+    const auto hiRef0 = host.stepFrame(dt240, 0.001, &aimWheelUp);
+    CHECK(hiRef0.stateAfter == AppState::LiveHunt);
+    CHECK(!hiRef0.fieldStepped);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
+    // Advance until fixed substep fires and consumes the carried zoom delta.
+    bool consumedStep = false;
+    for (int i = 0; i < 6 && !consumedStep; ++i) {
+        const auto next = host.stepFrame(dt240, 0.001, &aimDown);
+        consumedStep = next.fieldStepped;
+    }
+    CHECK(consumedStep);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
+
+    // High-refresh (240 Hz) 0-substep frames must carry mouse look delta so yaw
+    // actually turns when the next fixed substep runs (no lost high-refresh look).
+    const double yawBeforeCarry = host.zoneWalk()->controller().state().yaw;
+    RawFrameInput mouseTurn{};
+    mouseTurn.focused = true;
+    mouseTurn.mouseDeltaX = 120.0f;
+    const auto hiLook0 = host.stepFrame(dt240, 0.001, &mouseTurn);
+    CHECK(hiLook0.stateAfter == AppState::LiveHunt);
+    CHECK(!hiLook0.fieldStepped);
+    RawFrameInput idleFocused{};
+    idleFocused.focused = true;
+    bool lookConsumed = false;
+    for (int i = 0; i < 6 && !lookConsumed; ++i) {
+        const auto next = host.stepFrame(dt240, 0.001, &idleFocused);
+        lookConsumed = next.fieldStepped;
+    }
+    CHECK(lookConsumed);
+    CHECK(std::fabs(host.zoneWalk()->controller().state().yaw - yawBeforeCarry) > 0.01);
+
+    // AppShell::advanceFrame must clamp stick-look dt to maxFrameDtSeconds on hitches.
+    {
+        AppShell shell;
+        shell.router().selectContract(ContractSelection{"c1", "Contract", "z1.zon", 1});
+        shell.router().beginLoading();
+        shell.router().setLoadProgress(1.0);
+        CHECK(shell.router().state() == AppState::LiveHunt);
+        RawFrameInput stick{};
+        stick.focused = true;
+        stick.padConnected = true;
+        stick.lookStickX = 1.0f;
+        const auto rep = shell.advanceFrame(2.0, stick, [](double, const FrameInputSnapshot&) {});
+        const double maxDt = shell.clock().config().maxFrameDtSeconds;
+        const double expectedYawRad =
+            static_cast<double>(shell.controls().settings().stickYawDegPerSec) * maxDt * kDegToRad;
+        CHECK(std::fabs(static_cast<double>(rep.input.lookYawDeltaRad) - expectedYawRad) < 1e-4);
+    }
 
     host.shutdown(false);
 }

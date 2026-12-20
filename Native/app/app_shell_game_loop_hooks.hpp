@@ -341,6 +341,22 @@ public:
         const bool allowGameplay =
             (ctx.phase == GameLoopPhase::Playing) && !paused_ && !ctx.paused && effectiveFocused;
 
+        float zoomDelta = pendingZoomDelta_;
+        pendingZoomDelta_ = 0.0f;
+
+        // While holding SecondaryAim (RMB scope/aim) during live gameplay, route
+        // mouse-wheel notches to scope zoom instead of accidentally cycling weapons.
+        if (allowGameplay && controls_.actionHeld(raw, AppAction::SecondaryAim)) {
+            if (raw.hasMouse(AppMouseBtn::WheelUp)) {
+                zoomDelta += 1.0f;
+                raw.setMouse(AppMouseBtn::WheelUp, false);
+            }
+            if (raw.hasMouse(AppMouseBtn::WheelDown)) {
+                zoomDelta -= 1.0f;
+                raw.setMouse(AppMouseBtn::WheelDown, false);
+            }
+        }
+
         float externalZoomScale = 1.0f;
         if (ctx.field != nullptr && ctx.field->hasSession()) {
             const float s = ctx.field->session().lookSensitivityScale();
@@ -358,9 +374,6 @@ public:
         const FrameInputSnapshot snap = controls_.update(
             raw, lookDtSeconds, allowGameplay, externalZoomScale);
         lastSnapshot_ = snap;
-
-        const float zoomDelta = pendingZoomDelta_;
-        pendingZoomDelta_ = 0.0f;
 
         // Escape / Start toggles pause on rising edge while focused.
         if (effectiveFocused && snap.pausePressed &&
