@@ -242,6 +242,26 @@ inline void applyCursorColorKey(std::vector<std::uint8_t>& rgba) noexcept {
     }
 }
 
+// Convert black-backed radial HUD overlay art (e.g. tsu_compass.jpg) to transparent alpha.
+// Near-black pixels (including minor JPEG ringing) become fully transparent; lit ticks and
+// letters smoothly ramp to opaque so rotating the compass never shows a black square.
+inline void applyBlackLuminanceAlpha(std::vector<std::uint8_t>& rgba) noexcept {
+    const std::size_t n = rgba.size() / 4u;
+    for (std::size_t i = 0u; i < n; ++i) {
+        const std::uint8_t r = rgba[i * 4u + 0u];
+        const std::uint8_t g = rgba[i * 4u + 1u];
+        const std::uint8_t b = rgba[i * 4u + 2u];
+        const std::uint8_t maxC = std::max(r, std::max(g, b));
+        if (maxC <= 12u) {
+            rgba[i * 4u + 3u] = 0u;
+        } else if (maxC < 48u) {
+            rgba[i * 4u + 3u] = static_cast<std::uint8_t>((static_cast<unsigned>(maxC - 12u) * 255u) / 36u);
+        } else {
+            rgba[i * 4u + 3u] = 255u;
+        }
+    }
+}
+
 // Combine an RGB image with a grayscale/RGB alpha-mask image (e.g. compass.jpg + compass_a.jpg).
 inline void applyAlphaMask(std::vector<std::uint8_t>& rgbRgba,
                            std::uint32_t w,
@@ -700,7 +720,8 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
                               const std::filesystem::path& rgbPath,
                               const std::filesystem::path* alphaPath,
                               bool magentaKey = false,
-                              bool isUprez = false) -> bool {
+                              bool isUprez = false,
+                              bool blackAsAlpha = false) -> bool {
         if (rgbPath.empty()) return false;
         std::uint32_t w = 0u, h = 0u;
         std::vector<std::uint8_t> rgba;
@@ -716,6 +737,9 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
             }
         } else if (magentaKey) {
             detail::applyMagentaColorKey(rgba);
+            hasAlpha = true;
+        } else if (blackAsAlpha) {
+            detail::applyBlackLuminanceAlpha(rgba);
             hasAlpha = true;
         }
         const pp::TextureUploadPlan plan =
@@ -739,7 +763,8 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
     auto tryLoadUprezOrFallback = [&](std::string_view stem,
                                       std::string_view embeddedRel,
                                       const std::filesystem::path& fallbackRgb,
-                                      const std::filesystem::path& fallbackAlpha = {}) {
+                                      const std::filesystem::path& fallbackAlpha = {},
+                                      bool blackAsAlpha = false) {
         const std::filesystem::path alphaCheck =
             (!fallbackAlpha.empty() && std::filesystem::is_regular_file(fallbackAlpha))
                 ? fallbackAlpha
@@ -748,12 +773,12 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
 
         if (!embedded.empty()) {
             const std::filesystem::path uprez = embedded.findByRelStem(embeddedRel);
-            if (!uprez.empty() && uploadFromFile(stem, uprez, alphaPtr, false, true)) {
+            if (!uprez.empty() && uploadFromFile(stem, uprez, alphaPtr, false, true, blackAsAlpha)) {
                 return;
             }
         }
         if (std::filesystem::is_regular_file(fallbackRgb)) {
-            (void)uploadFromFile(stem, fallbackRgb, alphaPtr, false, false);
+            (void)uploadFromFile(stem, fallbackRgb, alphaPtr, false, false, blackAsAlpha);
         }
     };
 
@@ -791,7 +816,7 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
     tryLoadUprezOrFallback("tsu", "models/equipment/tsu", equipDir / "tsu.jpg");
     tryLoadUprezOrFallback("tsu_map", "models/equipment/tsu_map", equipDir / "tsu_map.jpg");
     tryLoadUprezOrFallback("tsu_beam", "models/equipment/tsu_beam", equipDir / "tsu_beam.jpg");
-    tryLoadUprezOrFallback("tsu_compass", "models/equipment/tsu_compass", equipDir / "tsu_compass.jpg");
+    tryLoadUprezOrFallback("tsu_compass", "models/equipment/tsu_compass", equipDir / "tsu_compass.jpg", {}, true);
     tryLoadUprezOrFallback("tsu_key", "models/equipment/tsu_key", equipDir / "tsu_key.jpg");
     tryLoadUprezOrFallback("tsu_blip_player", "models/equipment/tsu_blip_player", equipDir / "tsu_blip_player.jpg");
     tryLoadUprezOrFallback("tsu_blip_dino", "models/equipment/tsu_blip_dino", equipDir / "tsu_blip_dino.jpg");

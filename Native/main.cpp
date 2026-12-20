@@ -697,6 +697,9 @@ struct LiveGameApp {
     std::uint32_t muzzleDiagLogCount = 0u;
     bool huntCompletionRouted = false;
     bool pendingActorDiagLog = false;
+    std::uint32_t actorDiagFollowupCount = 0u;
+    float lastActorDiagYaw = 0.0f;
+    Point lastActorDiagEye{};
     bool hasLastDiagAmmo = false;
     std::uint32_t lastDiagAmmo = 0u;
     std::uint32_t huntInputEventTick = 0u;
@@ -2592,6 +2595,8 @@ struct LiveGameApp {
                         true);
                     if (pendingActorDiagLog) {
                         pendingActorDiagLog = false;
+                        lastActorDiagYaw = wf.flyPose.yaw;
+                        lastActorDiagEye = wf.cameraPose.eye;
                         appendActorDiagLog(
                             "first_hunt_frame",
                             wf,
@@ -2600,6 +2605,23 @@ struct LiveGameApp {
                             &actorAlphaStats,
                             actorAlphaHr,
                             &view.matrices.viewProjection);
+                    } else if (!headless && actorDiagFollowupCount < 8u) {
+                        const float dyaw = std::fabs(wf.flyPose.yaw - lastActorDiagYaw);
+                        const float dx = wf.cameraPose.eye.x - lastActorDiagEye.x;
+                        const float dz = wf.cameraPose.eye.z - lastActorDiagEye.z;
+                        if (dyaw >= 0.75f || (dx * dx + dz * dz) >= 400.0f) {
+                            lastActorDiagYaw = wf.flyPose.yaw;
+                            lastActorDiagEye = wf.cameraPose.eye;
+                            ++actorDiagFollowupCount;
+                            appendActorDiagLog(
+                                "hunt_frame_delta",
+                                wf,
+                                &actorOpaqueStats,
+                                actorOpaqueHr,
+                                &actorAlphaStats,
+                                actorAlphaHr,
+                                &view.matrices.viewProjection);
+                        }
                     }
                 } else if (pendingActorDiagLog) {
                     pendingActorDiagLog = false;
@@ -2826,6 +2848,7 @@ struct LiveGameApp {
                 syncAudioHudWeaponDisplay();
             }
             pendingActorDiagLog = true;
+        actorDiagFollowupCount = 0u;
             appendUprezBindingLog("hunt_enter", false);
             appendActorDiagLog("hunt_enter", walkRuntime.currentFrame(), nullptr, S_OK, nullptr, S_OK);
             return;
@@ -2847,6 +2870,7 @@ struct LiveGameApp {
         hasLastDiagAmmo = false;
         lastDiagAmmo = 0u;
         pendingActorDiagLog = true;
+        actorDiagFollowupCount = 0u;
         activeWeaponId = targetWeaponLower;
         binocularsActive = false;
         nightVisionActive = false;
