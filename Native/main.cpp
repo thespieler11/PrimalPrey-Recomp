@@ -695,6 +695,22 @@ struct LiveGameApp {
     float muzzleFlashTimer = 0.0f;
     static constexpr float kMuzzleFlashDurationSec = 0.14f;
     std::uint32_t muzzleDiagLogCount = 0u;
+    d3d11::ComRef<ID3D11ShaderResourceView> bloodDropDecalSrv;
+    d3d11::ComRef<ID3D11ShaderResourceView> footprintDecalSrv;
+    d3d11::ComRef<ID3D11ShaderResourceView> hunterFootprintDecalSrv;
+    std::array<d3d11::ComRef<ID3D11ShaderResourceView>, kMaxDinosaurSpeciesSlot>
+        footprintDecalSpeciesSrvs{};
+    std::size_t loadedFootprintSpeciesSrvs = 0u;
+    DrawBatch bloodDropBatchScratch_{};
+    DrawBatch footprintBatchScratch_{};
+    std::uint64_t lastCombatHits = 0u;
+    std::uint64_t lastCombatWorldHits = 0u;
+    std::uint64_t lastCombatBloodDrops = 0u;
+    std::uint64_t lastCombatFootprints = 0u;
+    std::uint64_t lastCombatIncapacitated = 0u;
+    std::uint64_t lastCombatCharges = 0u;
+    std::uint64_t lastCombatDiagLines = 0u;
+    MissionStatus lastCombatMissionStatus = MissionStatus::Active;
     bool huntCompletionRouted = false;
     bool pendingActorDiagLog = false;
     std::uint32_t actorDiagTurnFollowupCount = 0u;
@@ -1933,6 +1949,7 @@ struct LiveGameApp {
             loadedModelTextures = uploadStats.uploadedDeclaredMips + uploadStats.uploadedBaseOnly;
         }
         uploadWeaponViewmodelTextures();
+        uploadWorldDecalTextures();
 
         config.width = width;
         config.height = height;
@@ -2648,6 +2665,291 @@ struct LiveGameApp {
         }
     }
 
+    void uploadWorldDecalTextures() {
+        bloodDropDecalSrv.reset();
+        footprintDecalSrv.reset();
+        hunterFootprintDecalSrv.reset();
+        for (auto& srv : footprintDecalSpeciesSrvs) {
+            srv.reset();
+        }
+        loadedFootprintSpeciesSrvs = 0u;
+        if (!device || homePath.empty()) {
+            return;
+        }
+        std::error_code ec;
+        fs::path overlaysDir;
+        for (const fs::path& cand : {
+                 homePath / "2d art" / "Overlays",
+                 homePath / "2D Art" / "Overlays",
+                 homePath / "2d art" / "overlays",
+             }) {
+            if (fs::is_directory(cand, ec) && !ec) {
+                overlaysDir = cand;
+                break;
+            }
+            ec.clear();
+        }
+        if (overlaysDir.empty()) {
+            return;
+        }
+        auto findFileCI = [&](std::string_view wantedLower) -> fs::path {
+            std::error_code dirEc;
+            for (const fs::directory_entry& entry : fs::directory_iterator(overlaysDir, dirEc)) {
+                if (dirEc) {
+                    break;
+                }
+                std::error_code fEc;
+                if (!entry.is_regular_file(fEc) || fEc) {
+                    continue;
+                }
+                if (toLowerAscii(entry.path().filename().string()) == wantedLower) {
+                    return entry.path();
+                }
+            }
+            return {};
+        };
+        auto uploadFromExternalPair = [&](const fs::path& rgbPath,
+                                          const fs::path& maskPath,
+                                          d3d11::ComRef<ID3D11ShaderResourceView>& outSrv) -> bool {
+            if (rgbPath.empty()) {
+                return false;
+            }
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+            try {
+                std::uint32_t w = 0u, h = 0u;
+                std::vector<std::uint8_t> rgba;
+                bool hasAlpha = false;
+                if (!pp::authentic::decodeImageAnyWic(rgbPath, w, h, rgba, hasAlpha, nullptr) ||
+                    w == 0u || h == 0u) {
+                    return false;
+                }
+                if (!maskPath.empty()) {
+                    std::uint32_t mw = 0u, mh = 0u;
+                    std::vector<std::uint8_t> mRgba;
+                    bool mHasAlpha = false;
+                    if (pp::authentic::decodeImageAnyWic(maskPath, mw, mh, mRgba, mHasAlpha, nullptr) &&
+                        mw > 0u && mh > 0u) {
+                        pp::authentic::detail::applyAlphaMask(rgba, w, h, mRgba, mw, mh);
+                        hasAlpha = true;
+                    }
+                }
+                const TextureUploadPlan plan =
+                    pp::authentic::detail::buildFullMipPlanFromRgba(
+                        w, h, std::move(rgba), hasAlpha, true);
+                d3d11::ComRef<ID3D11ShaderResourceView> srv;
+                if (SUCCEEDED(d3d11::createTexture2DSrv(device.get(), plan, srv)) && srv) {
+                    outSrv = std::move(srv);
+                    return true;
+                }
+            } catch (...) {
+                return false;
+            }
+#else
+            (void)maskPath;
+            (void)outSrv;
+#endif
+            return false;
+        };
+        auto uploadFromStx = [&](const fs::path& stxPath,
+                                 d3d11::ComRef<ID3D11ShaderResourceView>& outSrv) -> bool {
+            if (stxPath.empty()) {
+                return false;
+            }
+            try {
+                Reader r(stxPath);
+                const StexTexture stex(r);
+                TextureUploadPlan plan{};
+                auto val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::DeclaredLevels, plan);
+                if (val.error != TextureUploadError::None) {
+                    val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::BaseOnly, plan);
+                }
+                if (val.error != TextureUploadError::None) {
+                    return false;
+                }
+                d3d11::ComRef<ID3D11ShaderResourceView> srv;
+                if (SUCCEEDED(d3d11::createTexture2DSrv(device.get(), plan, srv)) && srv) {
+                    outSrv = std::move(srv);
+                    return true;
+                }
+            } catch (...) {
+                return false;
+            }
+            return false;
+        };
+
+        // 1. Blood drop decal: prefer Clint's uprez blood.jpg + blood_mask.jpg over Blood.stx.
+        const fs::path bloodRgb = findFileCI("blood.jpg");
+        const fs::path bloodMask = findFileCI("blood_mask.jpg");
+        if (!uploadFromExternalPair(bloodRgb, bloodMask, bloodDropDecalSrv)) {
+            (void)uploadFromStx(findFileCI("blood.stx"), bloodDropDecalSrv);
+        }
+
+        // 2. Footprint decals: prefer uprez footprint_black.jpg + footprint_*_a.jpg, fallback to *.stx.
+        const fs::path fpBaseRgb = findFileCI("footprint_black.jpg");
+        static const DinosaurSpecies kFootprintSpecies[] = {
+            DinosaurSpecies::Gastonia,
+            DinosaurSpecies::Utahraptor,
+            DinosaurSpecies::Styracosaurus,
+            DinosaurSpecies::Iguanodon,
+            DinosaurSpecies::Troodon,
+            DinosaurSpecies::Triceratops,
+            DinosaurSpecies::Lambeosaurus,
+            DinosaurSpecies::TRex,
+        };
+        for (DinosaurSpecies sp : kFootprintSpecies) {
+            const char* label = footprintTextureLabelForSpecies(sp);
+            if (!label) {
+                continue;
+            }
+            const std::string lowerStx = toLowerAscii(label);
+            const std::string stem = fs::path(lowerStx).stem().string();
+            const fs::path alphaJpg = findFileCI(stem + "_a.jpg");
+            d3d11::ComRef<ID3D11ShaderResourceView> srv;
+            bool ok = false;
+            if (!fpBaseRgb.empty() && !alphaJpg.empty()) {
+                ok = uploadFromExternalPair(fpBaseRgb, alphaJpg, srv);
+            }
+            if (!ok) {
+                ok = uploadFromStx(findFileCI(lowerStx), srv);
+            }
+            if (ok && srv) {
+                const std::size_t slot = footprintSpeciesSlot(sp);
+                if (!footprintDecalSrv) {
+                    footprintDecalSrv = srv;
+                }
+                if (slot != 0u && slot < footprintDecalSpeciesSrvs.size()) {
+                    footprintDecalSpeciesSrvs[slot] = std::move(srv);
+                    ++loadedFootprintSpeciesSrvs;
+                }
+            }
+        }
+        {
+            const fs::path hunterAlphaJpg = findFileCI("footprint_hunter_a.jpg");
+            d3d11::ComRef<ID3D11ShaderResourceView> srv;
+            bool ok = false;
+            if (!fpBaseRgb.empty() && !hunterAlphaJpg.empty()) {
+                ok = uploadFromExternalPair(fpBaseRgb, hunterAlphaJpg, srv);
+            }
+            if (!ok) {
+                ok = uploadFromStx(findFileCI(kHunterFootprintTextureLabel), srv);
+            }
+            if (ok && srv) {
+                if (!footprintDecalSrv) {
+                    footprintDecalSrv = srv;
+                }
+                hunterFootprintDecalSrv = std::move(srv);
+            }
+        }
+    }
+
+    void submitWorldDecals(const d3d11::OffscreenPassTarget& passTarget,
+                           const Matrix& viewProjection,
+                           const FogParams& fog) {
+        if (!fieldRuntime.hasSession()) {
+            return;
+        }
+        if (bloodDropDecalSrv && !fieldRuntime.bloodDropDecals().empty()) {
+            BloodDropDecalBatchOptions opts{};
+            opts.viewProjection = viewProjection;
+            opts.fog = fog;
+            opts.enableDepthTest = (passTarget.depthTarget != nullptr);
+            opts.texture.bound = true;
+            if (fieldRuntime.buildBloodDropDecalBatch(opts, bloodDropBatchScratch_)) {
+                (void)submitter.submitBatch(
+                    passTarget, bloodDropBatchScratch_, bloodDropDecalSrv.get());
+            }
+        }
+        const auto& footprints = fieldRuntime.footprintDecals();
+        if (!footprints.empty() &&
+            (footprintDecalSrv || hunterFootprintDecalSrv || loadedFootprintSpeciesSrvs > 0u)) {
+            FootprintDecalBatchOptions opts{};
+            opts.viewProjection = viewProjection;
+            opts.fog = fog;
+            opts.enableDepthTest = (passTarget.depthTarget != nullptr);
+            opts.texture.bound = true;
+            std::array<bool, kMaxDinosaurSpeciesSlot> present{};
+            bool hasHunter = false;
+            for (const FieldFootprintEvent& fp : footprints) {
+                if (fp.isHunter) {
+                    hasHunter = true;
+                } else {
+                    present[footprintSpeciesSlot(fp.species)] = true;
+                }
+            }
+            for (std::size_t slot = 0u; slot < kMaxDinosaurSpeciesSlot; ++slot) {
+                if (!present[slot]) {
+                    continue;
+                }
+                ID3D11ShaderResourceView* srv =
+                    (slot != 0u && footprintDecalSpeciesSrvs[slot])
+                        ? footprintDecalSpeciesSrvs[slot].get()
+                        : footprintDecalSrv.get();
+                if (!srv) {
+                    continue;
+                }
+                const DinosaurSpecies sp = static_cast<DinosaurSpecies>(slot);
+                if (fieldRuntime.buildFootprintDecalBatchForSpecies(
+                        sp, opts, footprintBatchScratch_)) {
+                    (void)submitter.submitBatch(passTarget, footprintBatchScratch_, srv);
+                }
+            }
+            if (hasHunter) {
+                ID3D11ShaderResourceView* hunterSrv =
+                    hunterFootprintDecalSrv ? hunterFootprintDecalSrv.get()
+                                            : footprintDecalSrv.get();
+                if (hunterSrv &&
+                    fieldRuntime.buildHunterFootprintDecalBatch(opts, footprintBatchScratch_)) {
+                    (void)submitter.submitBatch(passTarget, footprintBatchScratch_, hunterSrv);
+                }
+            }
+        }
+    }
+
+    void appendCombatDiagIfChanged() {
+        if (headless || !fieldRuntime.hasSession() || lastCombatDiagLines >= 200u) {
+            return;
+        }
+        const FieldRuntimeStats& st = fieldRuntime.stats();
+        const MissionStatus ms = fieldRuntime.missionSnapshot().status;
+        if (st.shotsHitActor == lastCombatHits &&
+            st.shotsHitWorld == lastCombatWorldHits &&
+            st.bloodDropsEmitted == lastCombatBloodDrops &&
+            st.footprintsEmitted == lastCombatFootprints &&
+            st.actorsIncapacitated == lastCombatIncapacitated &&
+            st.chargeContacts == lastCombatCharges &&
+            ms == lastCombatMissionStatus) {
+            return;
+        }
+        lastCombatHits = st.shotsHitActor;
+        lastCombatWorldHits = st.shotsHitWorld;
+        lastCombatBloodDrops = st.bloodDropsEmitted;
+        lastCombatFootprints = st.footprintsEmitted;
+        lastCombatIncapacitated = st.actorsIncapacitated;
+        lastCombatCharges = st.chargeContacts;
+        lastCombatMissionStatus = ms;
+        ++lastCombatDiagLines;
+
+        std::error_code ec;
+        const fs::path logDir = std::filesystem::temp_directory_path(ec);
+        if (ec || logDir.empty()) {
+            return;
+        }
+        std::ofstream out(logDir / "pp_native_uprez_bindings.log",
+                          std::ios::binary | std::ios::app);
+        if (!out) {
+            return;
+        }
+        out << "[combat_diag] shotsFired=" << st.shotsFired
+            << " actorHits=" << st.shotsHitActor
+            << " worldHits=" << st.shotsHitWorld
+            << " bloodDrops=" << st.bloodDropsEmitted
+            << " footprints=" << st.footprintsEmitted
+            << " incapacitated=" << st.actorsIncapacitated
+            << " chargeContacts=" << st.chargeContacts
+            << " playerDmg=" << st.totalPlayerDamageTaken
+            << " mission=" << fieldMissionStatusLabel(ms) << "\n";
+    }
+
     void appendUprezBindingLog(const char* stage, bool truncate) const {
         const std::vector<std::string> weaponExternal =
             collectExternalTextureEntries(weaponViewmodelScene, weaponViewmodelGpuCache);
@@ -2681,6 +2983,9 @@ struct LiveGameApp {
             " hudUprezBound=" + std::to_string(audioHudHook.boundHudUprezEntries().size()) +
             " menuReady=" + std::to_string(menusSavesHook.isAuthenticUiReady() ? 1 : 0) +
             " menuUiBound=" + std::to_string(menuUiEntries.size()) +
+            " bloodDecalSrv=" + std::to_string(bloodDropDecalSrv ? 1 : 0) +
+            " footprintSpeciesSrvs=" + std::to_string(loadedFootprintSpeciesSrvs) +
+            " hunterFootprintSrv=" + std::to_string(hunterFootprintDecalSrv ? 1 : 0) +
             " paths=";
         for (std::size_t i = 0u; i < boundUprezPaths.size(); ++i) {
             if (i > 0u) line.push_back(';');
@@ -2961,6 +3266,12 @@ struct LiveGameApp {
                         true);
                 }
 
+                // World decals (blood drops + per-species & hunter footprints) under actors.
+                submitWorldDecals(
+                    passTarget,
+                    view.matrices.viewProjection,
+                    visualsHook.hasBinding() ? visualsHook.lastBinding().fog : FogParams{});
+
                 // Animated hunt dinosaur actors (opaque + alpha-test, then alpha-blend).
                 if (!actorPlayback.empty()) {
                     if (fieldRuntime.hasSession() && !fieldRuntime.actors().empty()) {
@@ -3217,6 +3528,10 @@ struct LiveGameApp {
                     : 0.0f);
         }
 
+        if (stepper.phase() == GameLoopPhase::Playing) {
+            appendCombatDiagIfChanged();
+        }
+
         if (!huntCompletionRouted &&
             (stepper.phase() == GameLoopPhase::Playing ||
              stepper.phase() == GameLoopPhase::Summary) &&
@@ -3344,6 +3659,14 @@ struct LiveGameApp {
         huntInputEventTick = 0u;
         hasLastDiagAmmo = false;
         lastDiagAmmo = 0u;
+        lastCombatHits = 0u;
+        lastCombatWorldHits = 0u;
+        lastCombatBloodDrops = 0u;
+        lastCombatFootprints = 0u;
+        lastCombatIncapacitated = 0u;
+        lastCombatCharges = 0u;
+        lastCombatDiagLines = 0u;
+        lastCombatMissionStatus = MissionStatus::Active;
         pendingActorDiagLog = true;
         actorDiagTurnFollowupCount = 0u;
         actorDiagMoveFollowupCount = 0u;
@@ -3372,6 +3695,7 @@ struct LiveGameApp {
                     uploadStats.uploadedDeclaredMips + uploadStats.uploadedBaseOnly;
             }
             uploadWeaponViewmodelTextures();
+            uploadWorldDecalTextures();
         }
         appendUprezBindingLog("hunt_enter", false);
         appendActorDiagLog("hunt_enter", walkRuntime.currentFrame(), nullptr, S_OK, nullptr, S_OK);
@@ -3381,6 +3705,13 @@ struct LiveGameApp {
         stepper.shutdown();
         actorPlayback = ActorPlaybackScene{};
         weaponViewmodelGpuCache.reset();
+        bloodDropDecalSrv.reset();
+        footprintDecalSrv.reset();
+        hunterFootprintDecalSrv.reset();
+        for (auto& srv : footprintDecalSpeciesSrvs) {
+            srv.reset();
+        }
+        loadedFootprintSpeciesSrvs = 0u;
         loadedWeaponTextures = 0u;
         placedModelGpuCache.reset();
         loadedModelTextures = 0u;
