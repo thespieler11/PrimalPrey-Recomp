@@ -622,7 +622,8 @@ public:
             canonicalEquipStem = "cover_scent";
         } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs") {
             canonicalEquipStem = "night_vision";
-        } else if (unprefixed == "thermaloptics" || unprefixed == "thermal") {
+        } else if (unprefixed == "thermaloptics" || unprefixed == "thermal" ||
+                   unprefixed == "themal_optics") {
             canonicalEquipStem = "thermal_optics";
         } else if (unprefixed == "mappingdevice") {
             canonicalEquipStem = "tsu";

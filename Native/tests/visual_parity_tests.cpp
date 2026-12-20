@@ -22282,6 +22282,24 @@ static void testUprezTextureResolverSynthetic() {
                   thermalFileKey->dimensions.width == 512u &&
                   thermalFileKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves file;0140-thermal.stx to 512x512 Topaz PNG");
+        const UprezTextureEntry* themalTypoKey =
+            pipeline.resolveWeaponOrViewmodel("themal_optics");
+        check(themalTypoKey != nullptr &&
+                  themalTypoKey->category == TextureVisualCategory::OpticsOverlay &&
+                  themalTypoKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  themalTypoKey->dimensions.valid &&
+                  themalTypoKey->dimensions.width == 512u &&
+                  themalTypoKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes stock typo themal_optics to 512x512 OpticsOverlay Topaz PNG");
+        const UprezTextureEntry* themalPathKey =
+            pipeline.resolveWeaponOrViewmodel("Models/Equipment/themal_optics.SSM");
+        check(themalPathKey != nullptr &&
+                  themalPathKey->category == TextureVisualCategory::OpticsOverlay &&
+                  themalPathKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  themalPathKey->dimensions.valid &&
+                  themalPathKey->dimensions.width == 512u &&
+                  themalPathKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes Models/Equipment/themal_optics.SSM to 512x512 OpticsOverlay Topaz PNG");
 
         LiveVisualsHook hook{};
         hook.attachUprezIndex(&pipeIdx);
