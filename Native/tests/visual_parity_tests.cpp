@@ -15164,6 +15164,20 @@ static void testUprezTextureResolverSynthetic() {
                   waterNoCross->tier == UprezTextureTier::EmbeddedStxFallback &&
                   waterNoCross->category == TextureVisualCategory::WaterSurface,
               "uprez flat Topaz does not cross-match 0054-Water Particle to 0096-water WaterSurface");
+
+        // When a flat wrong-category .stx sits beside a nested matching-category .stx,
+        // the fallback must upgrade to the matching-category .stx instead of keeping the
+        // wrong-category flat match.
+        const fs::path stxCatHome = tempRoot / "stx_cat_home";
+        touch(stxCatHome / "0047-Blood.stx");                        // Flat Particle
+        touch(stxCatHome / "2D Art/Overlays/0030-Blood.stx");        // Nested ImpactDecal
+        UprezTextureIndex stxCatIdx;
+        stxCatIdx.buildFromDirectories(stxCatHome);
+        const UprezTextureEntry* decalStx = stxCatIdx.resolve("0030-Blood.stx");
+        check(decalStx != nullptr &&
+                  decalStx->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  decalStx->category == TextureVisualCategory::ImpactDecal,
+              "uprez .stx fallback prefers matching-category nested 0030-Blood over flat 0047-Blood");
     }
 
     fs::remove_all(tempRoot, ec);

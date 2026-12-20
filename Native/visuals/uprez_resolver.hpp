@@ -518,8 +518,14 @@ public:
                     detail::isBetterUprezCandidate(*cand, *bestUprez, catHint)) {
                     bestUprez = cand;
                 }
-            } else if (stxFallback == nullptr) {
-                stxFallback = cand;
+            } else {
+                const bool curCatOk =
+                    (stxFallback != nullptr) &&
+                    (catHint == TextureVisualCategory::Unknown ||
+                     stxFallback->category == catHint);
+                if (stxFallback == nullptr || (!curCatOk && categoryCompatible)) {
+                    stxFallback = cand;
+                }
             }
         };
 
