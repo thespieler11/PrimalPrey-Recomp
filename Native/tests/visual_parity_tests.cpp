@@ -21558,6 +21558,50 @@ void testLiveVisualsHookAndMotionsSynthetic() {
         }
         check(sawFlash, "Muzzle flash emitted when weapon fires upward");
         check(sawFootprintWithDist, "Footprint transient FX preserves actor yaw without distance rotation");
+
+        // Verify species-specific dinosaur footprints and scale propagation.
+        pp::FieldActorSyncState triActor{};
+        triActor.actorId = 700u;
+        triActor.speciesName = "Triceratops";
+        triActor.position = pp::Point{2.0f, 10.0f, 14.0f};
+        std::vector<pp::FieldActorSyncState> fpActors{triActor};
+        pp::FieldTickResult dinoFpTick{};
+        {
+            pp::FieldFootprintEvent utahFp{};
+            utahFp.position = pp::Point{1.0f, 10.0f, 12.0f};
+            utahFp.species = pp::DinosaurSpecies::Utahraptor;
+            utahFp.scale = 1.5f;
+            dinoFpTick.sim.footprints.push_back(utahFp);
+
+            pp::FieldFootprintEvent actorFallbackFp{};
+            actorFallbackFp.actorId = 700u;
+            actorFallbackFp.position = pp::Point{2.0f, 10.0f, 14.0f};
+            actorFallbackFp.species = pp::DinosaurSpecies::Unknown;
+            dinoFpTick.sim.footprints.push_back(actorFallbackFp);
+
+            pp::FieldFootprintEvent quetzFp{};
+            quetzFp.position = pp::Point{3.0f, 10.0f, 16.0f};
+            quetzFp.species = pp::DinosaurSpecies::Quetzalcoatlus;
+            dinoFpTick.sim.footprints.push_back(quetzFp);
+        }
+        (void)fxPipe.stepFrame(upIn, &dinoFpTick, &fpActors);
+        bool sawUtahFp = false;
+        bool sawTriFallbackFp = false;
+        bool sawQuetzFp = false;
+        for (const TransientVisualFx& fx : fxPipe.session().transientFx.active()) {
+            if (fx.kind == TransientFxKind::FootprintDecal) {
+                if (fx.assetStem == "footprint_utahraptor") {
+                    sawUtahFp = std::abs(fx.scale - 1.5f) < 1e-4f;
+                } else if (fx.assetStem == "footprint_triceratops") {
+                    sawTriFallbackFp = true;
+                } else if (fx.assetStem.find("quetz") != std::string::npos) {
+                    sawQuetzFp = true;
+                }
+            }
+        }
+        check(sawUtahFp, "Footprint FX routes Utahraptor species and preserves fp.scale");
+        check(sawTriFallbackFp, "Footprint FX falls back to tracked actorId species (Triceratops) when enum is Unknown");
+        check(!sawQuetzFp, "Footprint FX does not stamp a dry ground decal for flying Quetzalcoatlus");
     }
 
     stepper.shutdown();
@@ -22520,6 +22564,80 @@ static void testUprezTextureResolverSynthetic() {
                   hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
                   hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
               "LiveVisualsHook::onAfterStep strips path and .SSM extension from viewmodel key");
+        hook.setWeaponKey("file;0274-v_shotgun.stx");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips file; and 4-digit archive prefix from viewmodel key without falling back to v_rifle");
+        hook.setWeaponKey("Models/Weapons/0274-v_shotgun.png");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips .png extension from viewmodel key and keeps shotgun uprez");
+        hook.setWeaponKey("shotgun.jpg");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips .jpg extension from weapon key without falling back to v_rifle");
+        hook.setWeaponKey("v_sdwshotgun");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep canonicalizes v_-prefixed weapon class alias v_sdwshotgun to v_shotgun");
+        hook.setWeaponKey("file;v_shotgun.ssm");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips slashless file; prefix from v_shotgun.ssm and keeps shotgun uprez");
+        hook.setWeaponKey("FILE;0276-shotgun.stx");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                  hook.lastFrame().viewmodel.uprezTextureTier == UprezTextureTier::HomeExternal &&
+                  hook.lastFrame().viewmodel.uprezTexturePath.find("shotgun") != std::string::npos &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.valid &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.width == 1024u &&
+                  hook.lastFrame().viewmodel.uprezTextureDimensions.height == 1024u,
+              "LiveVisualsHook::onAfterStep strips slashless FILE; and 4-digit archive prefix from 0276-shotgun.stx");
+        hook.setWeaponKey("v_tranq_rifle");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_tranquilizer_rifle",
+              "LiveVisualsHook::onAfterStep canonicalizes v_tranq_rifle to v_tranquilizer_rifle");
+        hook.setWeaponKey("v_tranq");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_tranquilizer_pistol",
+              "LiveVisualsHook::onAfterStep canonicalizes v_tranq to v_tranquilizer_pistol");
+        hook.setWeaponKey("v_callbox");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_call_box",
+              "LiveVisualsHook::onAfterStep canonicalizes v_callbox to v_call_box");
+        hook.setWeaponKey("shock");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_shock_rod",
+              "LiveVisualsHook::onAfterStep canonicalizes shock to v_shock_rod");
+        hook.setWeaponKey("sdwstasis");
+        hook.onAfterStep(hookCtx);
+        check(hook.lastFrame().viewmodel.modelStem == "v_stasis_gun",
+              "LiveVisualsHook::onAfterStep canonicalizes sdwstasis to v_stasis_gun");
         hook.attachUprezIndex(nullptr);
         check(hook.uprezIndex() == nullptr &&
                   hook.resolveWorldTexture("0007-Dirt.stx") == nullptr &&

@@ -53,29 +53,33 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (weaponKey.empty()) {
         return "v_rifle";
     }
-    std::string low = detail::toLowerAscii(weaponKey);
-    if (low.rfind("file;", 0) == 0) {
-        low.erase(0u, 5u);
+    if (weaponKey.size() >= 5u &&
+        (weaponKey[0] == 'f' || weaponKey[0] == 'F') &&
+        (weaponKey[1] == 'i' || weaponKey[1] == 'I') &&
+        (weaponKey[2] == 'l' || weaponKey[2] == 'L') &&
+        (weaponKey[3] == 'e' || weaponKey[3] == 'E') &&
+        weaponKey[4] == ';') {
+        weaponKey.remove_prefix(5u);
     }
-    const std::size_t slash = low.find_last_of("/\\");
-    if (slash != std::string::npos) {
-        low.erase(0u, slash + 1u);
+    std::string low = detail::normalizeTextureStem(weaponKey);
+    const std::size_t dot = low.find_last_of('.');
+    if (dot != std::string::npos) {
+        const std::string_view ext(low.data() + dot, low.size() - dot);
+        if (ext == ".ssm" || ext == ".stx" || ext == ".png" || ext == ".tga" ||
+            ext == ".bmp" || ext == ".jpg" || ext == ".jpeg") {
+            low.resize(dot);
+        }
     }
-    if (low.size() > 4u &&
-        (low.compare(low.size() - 4u, 4u, ".ssm") == 0 ||
-         low.compare(low.size() - 4u, 4u, ".stx") == 0)) {
-        low.resize(low.size() - 4u);
-    }
-    if (low.rfind("v_", 0) == 0) {
-        return low;
-    }
-    const std::string key = stripSeparatorsLower(low);
+    const bool hadVPrefix = (low.rfind("v_", 0) == 0);
+    const std::string_view matchInput =
+        hadVPrefix ? std::string_view(low).substr(2u) : std::string_view(low);
+    const std::string key = stripSeparatorsLower(matchInput);
     if (key == "tranquilizerrifle" || key == "tranqrifle" || key == "sdwtranqr" ||
         key == "trankrifleproj") {
         return "v_tranquilizer_rifle";
     }
-    if (key == "tranquilizerpistol" || key == "tranqpistol" || key == "sdwtranq" ||
-        key == "trankproj") {
+    if (key == "tranquilizerpistol" || key == "tranqpistol" || key == "tranq" ||
+        key == "sdwtranq" || key == "trankproj") {
         return "v_tranquilizer_pistol";
     }
     if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
@@ -84,7 +88,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "railgun" || key == "rail" || key == "sdwrail" || key == "railproj") {
         return "v_railgun";
     }
-    if (key == "shockrod" || key == "electro" || key == "electroproj") {
+    if (key == "shockrod" || key == "shock" || key == "electro" || key == "electroproj") {
         return "v_shock_rod";
     }
     if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" || key == "shrinkproj") {
@@ -93,7 +97,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
         return "v_sonic_gun";
     }
-    if (key == "stasisgun" || key == "stasis" || key == "stasisproj") {
+    if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" || key == "stasisproj") {
         return "v_stasis_gun";
     }
     if (key == "callbox" || key == "sdecallbox") {
@@ -108,7 +112,26 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "tsu" || key == "mappingdevice") {
         return "v_tsu";
     }
+    if (hadVPrefix) {
+        return low;
+    }
     return "v_rifle";
+}
+
+inline std::string_view footprintSpeciesName(DinosaurSpecies species) noexcept {
+    switch (species) {
+    case DinosaurSpecies::Gastonia:       return "gastonia";
+    case DinosaurSpecies::Utahraptor:     return "utahraptor";
+    case DinosaurSpecies::Styracosaurus:  return "styracosaurus";
+    case DinosaurSpecies::Iguanodon:      return "iguanodon";
+    case DinosaurSpecies::Troodon:        return "troodon";
+    case DinosaurSpecies::Triceratops:    return "triceratops";
+    case DinosaurSpecies::Quetzalcoatlus: return "quetzalcoatlus";
+    case DinosaurSpecies::Lambeosaurus:   return "lambeosaurus";
+    case DinosaurSpecies::TRex:           return "t_rex";
+    case DinosaurSpecies::Unknown:        break;
+    }
+    return {};
 }
 
 inline std::string resolveDinoModelStem(std::string_view speciesName) {
@@ -531,10 +554,23 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
         DinoTriggeredEvent stepEv{};
         stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
-        stepEv.scalePct = 100.0f * config_.dustImpactScale;
+        const float rawScale =
+            (std::isfinite(fp.scale) && fp.scale > 0.0f) ? fp.scale : 1.0f;
+        stepEv.scalePct = rawScale * 100.0f * config_.dustImpactScale;
+        std::string_view speciesKey = "t_rex";
+        if (fp.isHunter) {
+            speciesKey = "hunter";
+        } else if (const std::string_view fromEnum = footprintSpeciesName(fp.species);
+                   !fromEnum.empty()) {
+            speciesKey = fromEnum;
+        } else if (fp.actorId != kInvalidActorId) {
+            if (const auto it = dinoAnims_.find(fp.actorId);
+                it != dinoAnims_.end() && !it->second.speciesKey.empty()) {
+                speciesKey = it->second.speciesKey;
+            }
+        }
         if (sess.transientFx.spawnFootprint(
-                stepEv, fp.isHunter ? "hunter" : "t_rex", pos,
-                fp.yawRad, inWater, 0.0f)) {
+                stepEv, speciesKey, pos, fp.yawRad, inWater, 0.0f)) {
             ++spawned;
         }
     }
