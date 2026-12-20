@@ -18302,9 +18302,79 @@ void testAudioHudGameLoopHook() {
                                                           scopeMidRightChg == 0u,
                                                       "Scoped AudioHudGameLoopHook frame keeps reticle visible, reduces/hides bottom-right weapon slot, and preserves open background at 1024x768");
 
+                                                // Binoculars optics frame through AudioHudGameLoopHook:
+                                                // verify centered optics art renders and bottom-right
+                                                // weapon slot is hidden/reduced per SDECrosshair::vtable[2].
+                                                fullIn.scopeActive = false;
+                                                fullIn.binocularsActive = true;
+                                                fullIn.nightVisionActive = false;
+                                                cleanHook.setFrameInputs(fullIn);
+                                                cleanHook.onAfterStep(fullCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(fullCtx);
+
+                                                std::uint32_t binocCenterChg = 0u;
+                                                std::uint32_t binocBotRightChg = 0u;
+                                                std::uint32_t binocMidRightChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    auto countBox = [&](std::uint32_t x0, std::uint32_t y0,
+                                                                        std::uint32_t x1, std::uint32_t y1) -> std::uint32_t {
+                                                        std::uint32_t c = 0u;
+                                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                                            const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++c;
+                                                                }
+                                                            }
+                                                        }
+                                                        return c;
+                                                    };
+                                                    binocCenterChg = countBox(448u, 320u, 576u, 448u);
+                                                    binocBotRightChg = countBox(760u, 650u, 1024u, 768u);
+                                                    binocMidRightChg = countBox(880u, 300u, 1000u, 460u);
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "BINOC_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " center=" << binocCenterChg
+                                                          << " botRight=" << binocBotRightChg
+                                                          << " midRightBg=" << binocMidRightChg << "\n";
+                                                check(binocCenterChg >= 64u &&
+                                                          binocBotRightChg < botRightChg &&
+                                                          binocMidRightChg == 0u,
+                                                      "Binoculars AudioHudGameLoopHook frame keeps reticle visible, reduces/hides bottom-right weapon slot, and preserves open background at 1024x768");
+
+                                                // Night-vision frame through AudioHudGameLoopHook:
+                                                // verify green wash raises green channel over open bg.
+                                                fullIn.binocularsActive = false;
+                                                fullIn.nightVisionActive = true;
+                                                cleanHook.setFrameInputs(fullIn);
+                                                cleanHook.onAfterStep(fullCtx);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(fullCtx);
+
+                                                int nvgGreenDelta = 0;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    const std::uint8_t* row = srcBytes + static_cast<std::size_t>(384u) * mapFull.RowPitch;
+                                                    const std::size_t idx = static_cast<std::size_t>(940u) * 4u;
+                                                    nvgGreenDelta = static_cast<int>(row[idx + 1]) - 64;
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "NVG_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " nvgGreenDelta=" << nvgGreenDelta << "\n";
+                                                check(nvgGreenDelta > 15,
+                                                      "Night-vision AudioHudGameLoopHook frame tints open background pixels green at 1024x768");
+
                                                 // Hurt-flash frame through AudioHudGameLoopHook: verify
                                                 // damage wash raises red channel across mid-right open bg.
-                                                fullIn.scopeActive = false;
+                                                fullIn.nightVisionActive = false;
                                                 cleanHook.setFrameInputs(fullIn);
                                                 fullTick.sim.playerDamageTaken = 25.0f;
                                                 fullTick.sim.playerHealth = 1775.0f;
@@ -18327,6 +18397,37 @@ void testAudioHudGameLoopHook() {
                                                           << " hurtRedDelta=" << hurtRedDelta << "\n";
                                                 check(hurtRedDelta > 15,
                                                       "Hurt-flash AudioHudGameLoopHook frame tints open background pixels red at 1024x768");
+
+                                                // Menu phase suppression through AudioHudGameLoopHook:
+                                                // verify zero pixels change when phase is Menu.
+                                                fullIn.nightVisionActive = false;
+                                                cleanHook.setFrameInputs(fullIn);
+                                                pp::GameLoopFrameContext menuCtx = fullCtx;
+                                                menuCtx.phase = pp::GameLoopPhase::Menu;
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(menuCtx);
+
+                                                std::uint32_t menuChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 4u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 4u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++menuChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "MENU_SUPPRESS_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " changedPixels=" << menuChg << "\n";
+                                                check(menuChg == 0u,
+                                                      "Menu-phase AudioHudGameLoopHook::onRenderOverlay leaves back buffer untouched at 1024x768");
                                             }
                                         }
                                     }
