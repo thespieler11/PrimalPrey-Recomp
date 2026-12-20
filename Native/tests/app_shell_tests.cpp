@@ -32663,7 +32663,8 @@ static void testAppShellGameLoopHooksWindowInputMenuAndHunt() {
     CHECK(hook.lastSnapshot().primaryFire);
     CHECK(hook.lastSnapshot().secondaryAim);
     CHECK(hook.lastSnapshot().reloadPressed);
-    CHECK(hook.lastSnapshot().activeWeaponSlot == 6);
+    // RMB held routes rapid wheel reversal (latest = down) to scope zoom without cycling slots.
+    CHECK(hook.lastSnapshot().activeWeaponSlot == 1);
 
     // Raw mouse count of (20, -10) with default sensitivity should produce exact expected yaw/pitch
     // without any contribution from the (400,300)->(500,250) WM_MOUSEMOVE jump.
@@ -33033,6 +33034,46 @@ static void testAppShellGameLoopHooksHighRefreshCarry() {
     CHECK(std::fabs(in5.walk.lookYawDeltaRad) < 1e-6f);
     CHECK(!in5.weapon.reloadHeld);
     CHECK(std::fabs(in5.weapon.zoomDelta) < 1e-6f);
+
+    // Mouse wheel cycles weapon slots normally when not aiming, and adjusts
+    // scope zoomDelta without switching slots while RMB (SecondaryAim) is held.
+    CHECK(hook.controls().activeWeaponSlot() == 1);
+    RawFrameInput wheelNoAim{};
+    wheelNoAim.focused = true;
+    wheelNoAim.setMouse(AppMouseBtn::WheelUp, true);
+    hook.setRawInputOverride(wheelNoAim);
+    FieldTickInput inWheel1{};
+    hook.onBeforeStep(ctx3, inWheel1);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(std::fabs(inWheel1.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    RawFrameInput wheelAimUp{};
+    wheelAimUp.focused = true;
+    wheelAimUp.setMouse(AppMouseBtn::Right, true);
+    wheelAimUp.setMouse(AppMouseBtn::WheelUp, true);
+    hook.setRawInputOverride(wheelAimUp);
+    FieldTickInput inWheel2{};
+    hook.onBeforeStep(ctx3, inWheel2);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(inWheel2.weapon.aimHeld);
+    CHECK(std::fabs(inWheel2.weapon.zoomDelta - 1.0f) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    RawFrameInput wheelAimDown{};
+    wheelAimDown.focused = true;
+    wheelAimDown.setMouse(AppMouseBtn::Right, true);
+    wheelAimDown.setMouse(AppMouseBtn::WheelDown, true);
+    hook.setRawInputOverride(wheelAimDown);
+    FieldTickInput inWheel3{};
+    hook.onBeforeStep(ctx3, inWheel3);
+    CHECK(hook.controls().activeWeaponSlot() == 2);
+    CHECK(inWheel3.weapon.aimHeld);
+    CHECK(std::fabs(inWheel3.weapon.zoomDelta + 1.0f) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
 
     stepper.shutdown();
     (void)noop;
