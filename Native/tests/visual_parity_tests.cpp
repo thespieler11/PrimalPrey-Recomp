@@ -992,13 +992,15 @@ object WeatherElementRain:WeatherElement
             };
             const ViewmodelBarrelOrientation rifleOrient =
                 inferViewmodelBarrelOrientation({&fakeRifle}, 0.58f);
-            check(rifleOrient.valid && rifleOrient.axis == 0 && rifleOrient.sign == -1,
-                  "inferViewmodelBarrelOrientation detects tapered -X muzzle tip");
+            check(rifleOrient.valid && rifleOrient.axis == 0 && rifleOrient.sign == -1 &&
+                      std::fabs(rifleOrient.barrelHalfLength - 0.29f) < 1e-4f,
+                  "inferViewmodelBarrelOrientation detects tapered -X muzzle tip and half-length");
             ViewmodelCameraSpaceParams vmParams{};
             vmParams.boundsCenter = rifleOrient.center;
             vmParams.scale = rifleOrient.normScale;
             vmParams.barrelAxis = rifleOrient.axis;
             vmParams.barrelSign = rifleOrient.sign;
+            vmParams.barrelHalfLength = rifleOrient.barrelHalfLength;
             vmParams.aiming = false;
             const pp::Matrix hipMvp = buildViewmodelCameraSpaceMvp(vmParams);
             const pp::ClipPoint stockClip = pp::transformToClip(pp::Point{1.0f, 0.0f, 0.0f}, hipMvp);
@@ -1007,11 +1009,30 @@ object WeatherElementRain:WeatherElement
             const float tipNdcX = tipClip.x / tipClip.w;
             check(tipClip.w > stockClip.w && std::fabs(tipNdcX) < std::fabs(stockNdcX),
                   "buildViewmodelCameraSpaceMvp points rifle muzzle forward toward crosshair");
+            const std::array<float, 3> hipTipCam = computeViewmodelMuzzleTipCameraSpace(vmParams);
+            check(hipTipCam[2] > vmParams.hipOffset[2] + 0.2f && hipTipCam[0] > 0.05f,
+                  "computeViewmodelMuzzleTipCameraSpace places hip muzzle forward and right of eye");
+            LiveViewmodelTransform kickVm{};
+            kickVm.pitchRad = 0.08f;
+            kickVm.offsetLocal[2] = -0.05f;
+            const std::array<float, 3> kickTipCam =
+                computeViewmodelMuzzleTipCameraSpace(vmParams, kickVm);
+            check(kickTipCam[1] > hipTipCam[1] && kickTipCam[2] < hipTipCam[2],
+                  "positive recoil pitch kicks muzzle tip upward and back");
+            LiveViewmodelTransform reloadDipVm{};
+            reloadDipVm.pitchRad = -0.45f;
+            const std::array<float, 3> dipTipCam =
+                computeViewmodelMuzzleTipCameraSpace(vmParams, reloadDipVm);
+            check(dipTipCam[1] < hipTipCam[1],
+                  "negative reload pitch dips muzzle tip downward");
             vmParams.aiming = true;
             const pp::Matrix adsMvp = buildViewmodelCameraSpaceMvp(vmParams);
             const pp::ClipPoint adsTipClip = pp::transformToClip(pp::Point{-1.0f, 0.0f, 0.0f}, adsMvp);
             check(adsTipClip.w > 0.0f && std::fabs(adsTipClip.x / adsTipClip.w) < 0.02f,
                   "buildViewmodelCameraSpaceMvp centers muzzle on crosshair in ADS");
+            const std::array<float, 3> adsTipCam = computeViewmodelMuzzleTipCameraSpace(vmParams);
+            check(adsTipCam[2] > vmParams.adsOffset[2] + 0.2f && std::fabs(adsTipCam[0]) < 0.01f,
+                  "computeViewmodelMuzzleTipCameraSpace centers ADS muzzle tip on crosshair");
 
             // Pre-baked camera-space viewmodel MVP submitted with applyTransform=false
             // avoids double-applying recoil/reload/sway in un-oriented local space.

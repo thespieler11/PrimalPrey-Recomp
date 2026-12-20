@@ -329,12 +329,27 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                    std::sin(input.cameraPitchRad),
                    std::cos(input.cameraYawRad) * cp};
         }
+        // Build camera-right basis for hip-fire muzzle offset alignment (cross(up, fwd) in LH).
+        std::array<float, 3> right{1.0f, 0.0f, 0.0f};
+        {
+            const float rx = fwd[2];
+            const float rz = -fwd[0];
+            const float rLenSq = rx * rx + rz * rz;
+            if (std::isfinite(rLenSq) && rLenSq > 1e-6f) {
+                const float invRLen = 1.0f / std::sqrt(rLenSq);
+                right = {rx * invRLen, 0.0f, rz * invRLen};
+            }
+        }
         constexpr float kMuzzleForwardOffsetMeters = 0.85f;
-        constexpr float kMuzzleDownOffsetMeters = 0.08f;
+        const float muzzleRightOffsetMeters = input.weaponAiming ? 0.0f : 0.16f;
+        const float muzzleDownOffsetMeters = input.weaponAiming ? 0.08f : 0.14f;
         const std::array<float, 3> muzzlePos{
-            input.cameraPos[0] + fwd[0] * kMuzzleForwardOffsetMeters,
-            input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters - kMuzzleDownOffsetMeters,
-            input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters,
+            input.cameraPos[0] + fwd[0] * kMuzzleForwardOffsetMeters +
+                right[0] * muzzleRightOffsetMeters,
+            input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters -
+                muzzleDownOffsetMeters,
+            input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
+                right[2] * muzzleRightOffsetMeters,
         };
         spawned += emitWeaponFireFx(
             sess, weaponKey, muzzlePos, input.cameraYawRad, 1.0f, true,
