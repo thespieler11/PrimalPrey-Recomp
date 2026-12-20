@@ -718,7 +718,7 @@ private:
         if (hwnd_ == nullptr) {
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && effectiveFocused_) {
+            } else if (!wantHide && wasHidden && effectiveFocused_ && !minimized_) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -742,7 +742,7 @@ private:
                 cursorClipped_ = false;
                 cursorHidden_ = false;
                 ClipCursor(nullptr);
-                if (wasHidden && effectiveFocused_) {
+                if (wasHidden && effectiveFocused_ && !minimized_) {
                     SetCursor(authenticCursor_ != nullptr
                                   ? authenticCursor_
                                   : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -752,7 +752,7 @@ private:
             ClipCursor(nullptr);
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && effectiveFocused_) {
+            } else if (!wantHide && wasHidden && effectiveFocused_ && !minimized_) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));

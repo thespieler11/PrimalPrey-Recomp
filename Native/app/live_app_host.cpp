@@ -536,7 +536,8 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         } else {
             cursorClipped_ = false;
             ClipCursor(nullptr);
-            if (wasClipped && host_.windowPump().accumulator().isFocused()) {
+            if (wasClipped && focused && !host_.isMinimized() &&
+                host_.windowPump().accumulator().isFocused()) {
                 SetCursor(authenticMenuCursor_ != nullptr
                               ? authenticMenuCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -544,7 +545,8 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         }
     } else {
         ClipCursor(nullptr);
-        if (wasClipped && host_.windowPump().accumulator().isFocused()) {
+        if (wasClipped && focused && !host_.isMinimized() &&
+            host_.windowPump().accumulator().isFocused()) {
             SetCursor(authenticMenuCursor_ != nullptr
                           ? authenticMenuCursor_
                           : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));

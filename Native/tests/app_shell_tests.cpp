@@ -33721,6 +33721,34 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     CHECK(ctx.phase == GameLoopPhase::Menu);
     stepKey(0x1Bu, false);
 
+    // Same-frame WM_KEYDOWN + WM_KEYUP taps before polling must also reach
+    // lastMenuInput() in Menu phase without dropping edges or pausing the loop.
+    auto tapKeySameFrame = [&](std::uint32_t vk) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        FieldTickInput tickInput{};
+        hooks.onBeforeStep(ctx, tickInput);
+        hooks.onAfterStep(ctx);
+        CHECK(approxEq(tickInput.walk.forward, 0.0f, 1e-6));
+        CHECK(approxEq(tickInput.walk.right, 0.0f, 1e-6));
+        CHECK(!hooks.isCursorClipped());
+        CHECK(!hooks.paused());
+    };
+    tapKeySameFrame(0x26u /* VK_UP */);
+    CHECK(hooks.lastMenuInput().upPressed);
+    tapKeySameFrame(0x28u /* VK_DOWN */);
+    CHECK(hooks.lastMenuInput().downPressed);
+    tapKeySameFrame(0x25u /* VK_LEFT */);
+    CHECK(hooks.lastMenuInput().leftPressed);
+    tapKeySameFrame(0x27u /* VK_RIGHT */);
+    CHECK(hooks.lastMenuInput().rightPressed);
+    tapKeySameFrame(0x0Du /* VK_RETURN */);
+    CHECK(hooks.lastMenuInput().confirmPressed);
+    tapKeySameFrame(0x1Bu /* VK_ESCAPE */);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(ctx.phase == GameLoopPhase::Menu);
+
     // 3. Full authentic screens.scr click flow at 1280x720 (pillarboxed 640x480):
     //    MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment -> Playing -> Escape Pause.
     auto clickVirtual = [&](AuthenticScreen screen, float vx, float vy, std::int32_t expectedId) {
