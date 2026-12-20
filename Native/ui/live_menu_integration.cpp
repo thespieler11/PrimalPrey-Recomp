@@ -805,6 +805,7 @@ bool LiveMenuIntegration::finishHuntLoad() {
     if (shell_->router().state() == pp::app::AppState::Loading) {
         shell_->router().completeLoad();
     }
+    ++huntStartCount_;
     lastStatus_ = "Live Hunt Active";
     syncNavigation();
     return true;

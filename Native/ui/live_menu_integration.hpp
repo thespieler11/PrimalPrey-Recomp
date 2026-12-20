@@ -239,6 +239,7 @@ public:
     bool applyWorkingSettings();
     void applySettingsToShell(const SettingsSnapshot& s) noexcept;
     std::uint64_t settingsApplyCount() const noexcept { return settingsApplyCount_; }
+    std::uint64_t huntStartCount() const noexcept { return huntStartCount_; }
     bool openTrophyRoom();
     bool openDinopedia();
     bool openCredits();
@@ -332,6 +333,7 @@ private:
     std::optional<TrophyRoomInfoCard> inspectedTrophy_;
     std::optional<DinopediaCard> inspectedSpecies_;
     std::uint64_t settingsApplyCount_ = 0u;
+    std::uint64_t huntStartCount_ = 0u;
     std::string lastStatus_;
 };
 
