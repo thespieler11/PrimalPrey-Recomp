@@ -75,8 +75,12 @@ public:
         ev.pause = cur.pause && !prevRawNav_.pause;
         ev.mouseX = cur.mouseX;
         ev.mouseY = cur.mouseY;
-        ev.hasMousePos = cur.hasMousePos;
-        ev.mouseClick = cur.mouseClick;
+        ev.mouseClick = cur.mouseClick && !prevRawNav_.mouseClick;
+        const bool mouseMoved =
+            cur.hasMousePos &&
+            (!prevRawNav_.hasMousePos || cur.mouseX != prevRawNav_.mouseX ||
+             cur.mouseY != prevRawNav_.mouseY);
+        ev.hasMousePos = cur.hasMousePos && (mouseMoved || ev.mouseClick);
         ev.sliderDelta = cur.sliderDelta;
 
         prevRawNav_.moveUp = cur.moveUp;
@@ -86,6 +90,10 @@ public:
         prevRawNav_.confirm = cur.confirm;
         prevRawNav_.cancel = cur.cancel;
         prevRawNav_.pause = cur.pause;
+        prevRawNav_.hasMousePos = cur.hasMousePos;
+        prevRawNav_.mouseX = cur.mouseX;
+        prevRawNav_.mouseY = cur.mouseY;
+        prevRawNav_.mouseClick = cur.mouseClick;
 
         if (ev.moveUp || ev.moveDown || ev.moveLeft || ev.moveRight || ev.confirm ||
             ev.cancel || ev.pause || ev.hasMousePos || ev.mouseClick ||
@@ -460,6 +468,10 @@ private:
         bool confirm = false;
         bool cancel = false;
         bool pause = false;
+        bool hasMousePos = false;
+        float mouseX = 0.0f;
+        float mouseY = 0.0f;
+        bool mouseClick = false;
     };
 
     LiveMenuIntegration& integration_;

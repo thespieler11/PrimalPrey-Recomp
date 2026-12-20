@@ -19990,6 +19990,49 @@ void testMenusSavesGameLoopHook() {
 
         // Release so prevRawNav_ is clean for subsequent assertions.
         hook.enqueueRawFrameInput(padIdle, bindings);
+
+        // Stationary polled mouse cursor must not overwrite keyboard/gamepad focus,
+        // and held mouseClick must edge-trigger once.
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* firstHit = hook.lastDrawList().findHitById("profiles");
+        pp::require(firstHit != nullptr, "MainMenu must expose profiles hit region for mouse test");
+        const float mx = firstHit->rect.x + firstHit->rect.w * 0.5f;
+        const float my = firstHit->rect.y + firstHit->rect.h * 0.5f;
+        hook.enqueueRawFrameInput(padIdle, bindings, mx, my, true, false);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const int hoveredIdx = live.focusedIndex();
+
+        // Advance with DPadDown while the mouse stays stationary at (mx, my).
+        hook.enqueueRawFrameInput(padDown, bindings, mx, my, true, false);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const int steppedIdx = live.focusedIndex();
+        pp::require(steppedIdx != hoveredIdx,
+                    "DPadDown must advance focus even when stationary mouse cursor is polled");
+
+        // Another polled frame at the exact same (mx, my) must NOT snap focus back.
+        hook.enqueueRawFrameInput(padIdle, bindings, mx, my, true, false);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.focusedIndex() == steppedIdx,
+                    "stationary polled mouse position must not steal focus back from gamepad/keyboard");
+
+        // Held mouseClick must trigger only on the rising edge.
+        const auto* dinopediaHit = hook.lastDrawList().findHitById("dinopedia");
+        pp::require(dinopediaHit != nullptr, "MainMenu must expose dinopedia hit region");
+        const float dx = dinopediaHit->rect.x + dinopediaHit->rect.w * 0.5f;
+        const float dy = dinopediaHit->rect.y + dinopediaHit->rect.h * 0.5f;
+        hook.enqueueRawFrameInput(padIdle, bindings, dx, dy, true, true);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.currentScreen() == pp::ui::ScreenId::Dinopedia,
+                    "rising-edge mouseClick on dinopedia must open Dinopedia");
+        const std::uint64_t processedAfterClick = hook.inputEventsProcessed();
+        hook.enqueueRawFrameInput(padIdle, bindings, dx, dy, true, true);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(hook.inputEventsProcessed() == processedAfterClick,
+                    "held stationary mouseClick must not enqueue duplicate click events");
+        pp::require(live.returnToMainMenu(), "returnToMainMenu after mouse edge-trigger test failed");
+        stepper.setPhase(hook.desiredPhase());
+        // Release mouse state so prevRawNav_ is clean for subsequent assertions.
+        hook.enqueueRawFrameInput(padIdle, bindings, 0.0f, 0.0f, false, false);
     }
 
     // Re-launching a second hunt with a fresh active FieldRuntime must not falsely
