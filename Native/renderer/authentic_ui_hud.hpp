@@ -1122,8 +1122,8 @@ public:
         if (settingsOpen) {
             out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
             out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
-            for (int r = 0; r < 9; ++r) {
-                out.push_back({48.0f, 178.0f + static_cast<float>(r) * 24.0f, 540.0f, 24.0f, "settings_row", r});
+            for (int r = 0; r < 11; ++r) {
+                out.push_back({48.0f, 178.0f + static_cast<float>(r) * 20.0f, 290.0f, 20.0f, "settings_row", r});
             }
             return out;
         }
@@ -1463,67 +1463,100 @@ public:
         if (menu.isSettingsOpen()) {
             drawCommonChrome("options_screen:options_bg");
             drawText(fTitle, "Options", 320.0f, 114.0f, true, 0.85f);
+            drawText(fSmall, "GAME SETTINGS", 52.0f, 160.0f, false, 1.0f, 0.85f, 0.96f, 0.72f, 1.0f);
+            drawText(fSmall, "KEYS", 356.0f, 160.0f, false, 1.0f, 0.85f, 0.96f, 0.72f, 1.0f);
             int row = 0;
+            int lastItemIndex = -1;
+            const float rowStep = 20.0f;
             for (const auto& p : uiFallback.primitives) {
-                if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                    p.itemIndex >= 0 && row < 9 && !p.text.empty()) {
-                    const float ry = 178.0f + static_cast<float>(row) * 24.0f;
-                    const bool isHi = (p.focused || p.hovered || focused == row || hovered == row ||
-                                       (hoveredBtnId == "settings_row" && hoveredBtnIdx == row));
-                    if (isHi) {
+                if (p.kind != pp::ui::UiPrimitiveKind::Text || p.itemIndex < 0 || p.text.empty()) {
+                    continue;
+                }
+                if (p.itemId == "apply_settings" || p.itemId == "apply" ||
+                    p.itemId == "save_settings" || p.itemId == "back" || p.itemId == "cancel") {
+                    continue;
+                }
+                if (p.itemIndex == lastItemIndex || row >= 11) {
+                    continue;
+                }
+                lastItemIndex = p.itemIndex;
+                const float ry = 178.0f + static_cast<float>(row) * rowStep;
+                const bool isHi = (p.focused || p.hovered || focused == row || hovered == row ||
+                                   (hoveredBtnId == "settings_row" && hoveredBtnIdx == row));
+                if (isHi) {
+                    drawQuadNdc(whiteSrv_.get(),
+                                vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(288.0f), vt.toPxH(17.0f),
+                                0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
+                }
+                const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
+                for (const auto& sp : uiFallback.primitives) {
+                    if (sp.kind == pp::ui::UiPrimitiveKind::SliderBar &&
+                        sp.itemIndex == p.itemIndex) {
+                        sliderPrim = &sp;
+                        break;
+                    }
+                }
+                // Keep text strictly inside the left GAME SETTINGS column so rows never bleed into KEYS.
+                const std::size_t maxChars = sliderPrim ? 22u : 34u;
+                drawText(fSmall,
+                         p.text.substr(0u, maxChars),
+                         52.0f, ry + 2.0f, false, 1.0f,
+                         isHi ? 1.0f : 0.90f,
+                         isHi ? 0.94f : 0.88f,
+                         isHi ? 0.55f : 0.82f,
+                         1.0f);
+                if (sliderPrim) {
+                    const float prog = std::clamp(sliderPrim->progress, 0.0f, 1.0f);
+                    const float barX = 212.0f;
+                    const float barY = ry + 4.0f;
+                    const float barW = 114.0f;
+                    const float barH = 10.0f;
+                    if (hasKey("choose_equipment:green_bar_bg")) {
+                        drawImg("choose_equipment:green_bar_bg", barX, barY, barW, barH);
+                    } else {
                         drawQuadNdc(whiteSrv_.get(),
-                                    vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(20.0f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
+                                    vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(barW), vt.toPxH(barH),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.12f, 0.16f, 0.12f, 0.90f);
                     }
-                    const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
-                    for (const auto& sp : uiFallback.primitives) {
-                        if (sp.kind == pp::ui::UiPrimitiveKind::SliderBar &&
-                            sp.itemIndex == p.itemIndex) {
-                            sliderPrim = &sp;
-                            break;
-                        }
-                    }
-                    const std::size_t maxChars = sliderPrim ? 32u : 58u;
-                    drawText(isHi ? fBody : fSmall,
-                             p.text.substr(0u, maxChars),
-                             56.0f, ry + 3.0f, false, 1.0f,
-                             isHi ? 1.0f : 0.90f,
-                             isHi ? 0.94f : 0.88f,
-                             isHi ? 0.55f : 0.82f,
-                             1.0f);
-                    if (sliderPrim) {
-                        const float prog = std::clamp(sliderPrim->progress, 0.0f, 1.0f);
-                        const float barX = 320.0f;
-                        const float barY = ry + 4.0f;
-                        const float barW = 240.0f;
-                        const float barH = 12.0f;
-                        if (hasKey("choose_equipment:green_bar_bg")) {
-                            drawImg("choose_equipment:green_bar_bg", barX, barY, barW, barH);
+                    if (prog > 0.0f) {
+                        const float fillW = barW * prog;
+                        if (const TexEntry* fillTe = findTex("choose_equipment:green_bar");
+                            fillTe && fillTe->srv) {
+                            drawQuadNdc(fillTe->srv.get(),
+                                        vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(fillW), vt.toPxH(barH),
+                                        0.0f, 0.0f, prog, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
                         } else {
                             drawQuadNdc(whiteSrv_.get(),
-                                        vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(barW), vt.toPxH(barH),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 0.12f, 0.16f, 0.12f, 0.90f);
-                        }
-                        if (prog > 0.0f) {
-                            const float fillW = barW * prog;
-                            if (const TexEntry* fillTe = findTex("choose_equipment:green_bar");
-                                fillTe && fillTe->srv) {
-                                drawQuadNdc(fillTe->srv.get(),
-                                            vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(fillW), vt.toPxH(barH),
-                                            0.0f, 0.0f, prog, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
-                            } else {
-                                drawQuadNdc(whiteSrv_.get(),
-                                            vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(fillW), vt.toPxH(barH),
-                                            0.0f, 0.0f, 1.0f, 1.0f,
-                                            isHi ? 0.90f : 0.55f,
-                                            isHi ? 0.77f : 0.73f,
-                                            isHi ? 0.38f : 0.43f,
-                                            1.0f);
-                            }
+                                        vt.toPxX(barX), vt.toPxY(barY), vt.toPxW(fillW), vt.toPxH(barH),
+                                        0.0f, 0.0f, 1.0f, 1.0f,
+                                        isHi ? 0.90f : 0.55f,
+                                        isHi ? 0.77f : 0.73f,
+                                        isHi ? 0.38f : 0.43f,
+                                        1.0f);
                         }
                     }
-                    ++row;
                 }
+                ++row;
+            }
+            // Right-hand KEYS column with standard controls using the authentic bitmap font.
+            static constexpr std::array<std::pair<const char*, const char*>, 12> kKeyRows = {{
+                {"Move", "W / A / S / D"},
+                {"Turn", "Left / Right"},
+                {"Fire", "Left Mouse"},
+                {"Aim / Scope", "Right Mouse"},
+                {"Reload", "R"},
+                {"Weapon Switch", "Q / Wheel"},
+                {"Crouch", "C"},
+                {"Sprint", "Shift"},
+                {"Jump", "Space"},
+                {"Binoculars", "B"},
+                {"Night Vision", "N"},
+                {"Pause / Menu", "Esc"},
+            }};
+            for (std::size_t ki = 0u; ki < kKeyRows.size(); ++ki) {
+                const float ky = 178.0f + static_cast<float>(ki) * 18.0f;
+                drawText(fSmall, kKeyRows[ki].first, 356.0f, ky + 1.0f, false, 1.0f, 0.88f, 0.90f, 0.82f, 1.0f);
+                drawText(fSmall, kKeyRows[ki].second, 476.0f, ky + 1.0f, false, 1.0f, 0.72f, 0.96f, 0.62f, 1.0f);
             }
             const bool hoverSettingsFooter = (hoveredBtnId == "back" || hoveredBtnId == "apply");
             drawBasicTextButton("BACK", 33.0f, 425.0f,
