@@ -208,6 +208,264 @@ inline void applyViewmodelTransformToBatch(pp::DrawBatch& batch,
     batch.world = multiplyRowMajor(composeViewmodelLocalMatrix(vm), batch.world);
 }
 
+// Result of inspecting a first-person weapon viewmodel's local vertex bounds.
+struct ViewmodelBarrelOrientation {
+    int axis = 2;    // 0 = X, 1 = Y, 2 = Z (longest weapon axis)
+    int sign = 1;    // +1 or -1 pointing from stock/receiver toward muzzle tip
+    pp::Point center{0.0f, 0.0f, 0.0f};
+    float normScale = 1.0f;
+    bool valid = false;
+};
+
+// Infers a weapon viewmodel's center, normalized scale, barrel axis, and barrel sign
+// from its local vertices. Uses the narrower/tapered outer quartile along the longest
+// axis to identify the muzzle tip so weapons do not render backwards or sideways.
+[[nodiscard]] inline ViewmodelBarrelOrientation inferViewmodelBarrelOrientation(
+    const std::vector<const pp::DrawBatch*>& batches,
+    float targetLengthMeters = 0.58f) noexcept {
+    ViewmodelBarrelOrientation out{};
+    bool anyVert = false;
+    std::array<float, 3> minP{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> maxP{0.0f, 0.0f, 0.0f};
+
+    for (const pp::DrawBatch* batch : batches) {
+        if (batch == nullptr) {
+            continue;
+        }
+        for (const pp::SceneVertex& v : batch->vertices) {
+            const std::array<float, 3> p{v.position.x, v.position.y, v.position.z};
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+                continue;
+            }
+            if (!anyVert) {
+                minP = p;
+                maxP = p;
+                anyVert = true;
+            } else {
+                for (std::size_t a = 0u; a < 3u; ++a) {
+                    minP[a] = std::min(minP[a], p[a]);
+                    maxP[a] = std::max(maxP[a], p[a]);
+                }
+            }
+        }
+    }
+    if (!anyVert) {
+        return out;
+    }
+
+    const std::array<float, 3> ext{
+        maxP[0] - minP[0], maxP[1] - minP[1], maxP[2] - minP[2]};
+    int axis = 2;
+    if (ext[0] >= ext[1] && ext[0] >= ext[2]) {
+        axis = 0;
+    } else if (ext[1] >= ext[0] && ext[1] >= ext[2]) {
+        axis = 1;
+    }
+    const float maxDim = ext[static_cast<std::size_t>(axis)];
+    out.axis = axis;
+    out.center = pp::Point{
+        (minP[0] + maxP[0]) * 0.5f,
+        (minP[1] + maxP[1]) * 0.5f,
+        (minP[2] + maxP[2]) * 0.5f,
+    };
+    const float len = (std::isfinite(targetLengthMeters) && targetLengthMeters > 0.01f)
+                          ? targetLengthMeters
+                          : 0.58f;
+    out.normScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (len / maxDim) : 1.0f;
+
+    // Compare cross-sectional spread of the negative vs positive outer 25% slices.
+    // The narrower end is treated as the muzzle tip pointing forward (+Z).
+    const int o0 = (axis == 0) ? 1 : 0;
+    const int o1 = (axis == 2) ? 1 : 2;
+    const float loCut = minP[static_cast<std::size_t>(axis)] + maxDim * 0.25f;
+    const float hiCut = maxP[static_cast<std::size_t>(axis)] - maxDim * 0.25f;
+    bool hasNeg = false;
+    bool hasPos = false;
+    std::array<float, 2> negMin{0.0f, 0.0f}, negMax{0.0f, 0.0f};
+    std::array<float, 2> posMin{0.0f, 0.0f}, posMax{0.0f, 0.0f};
+    for (const pp::DrawBatch* batch : batches) {
+        if (batch == nullptr) {
+            continue;
+        }
+        for (const pp::SceneVertex& v : batch->vertices) {
+            const float p[3]{v.position.x, v.position.y, v.position.z};
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+                continue;
+            }
+            const float coord = p[axis];
+            if (coord <= loCut) {
+                if (!hasNeg) {
+                    negMin = {p[o0], p[o1]};
+                    negMax = {p[o0], p[o1]};
+                    hasNeg = true;
+                } else {
+                    negMin[0] = std::min(negMin[0], p[o0]);
+                    negMin[1] = std::min(negMin[1], p[o1]);
+                    negMax[0] = std::max(negMax[0], p[o0]);
+                    negMax[1] = std::max(negMax[1], p[o1]);
+                }
+            }
+            if (coord >= hiCut) {
+                if (!hasPos) {
+                    posMin = {p[o0], p[o1]};
+                    posMax = {p[o0], p[o1]};
+                    hasPos = true;
+                } else {
+                    posMin[0] = std::min(posMin[0], p[o0]);
+                    posMin[1] = std::min(posMin[1], p[o1]);
+                    posMax[0] = std::max(posMax[0], p[o0]);
+                    posMax[1] = std::max(posMax[1], p[o1]);
+                }
+            }
+        }
+    }
+    if (hasNeg && hasPos) {
+        const float negSpread = (negMax[0] - negMin[0]) + (negMax[1] - negMin[1]);
+        const float posSpread = (posMax[0] - posMin[0]) + (posMax[1] - posMin[1]);
+        if (negSpread + 1e-4f < posSpread) {
+            out.sign = -1;
+        } else {
+            out.sign = 1;
+        }
+    }
+    out.valid = true;
+    return out;
+}
+
+// Parameters for building a camera-space first-person viewmodel MVP matrix.
+// Barrel axis+sign maps cleanly to D3D LH camera forward (+Z) with +Y preserved up.
+struct ViewmodelCameraSpaceParams {
+    pp::Point boundsCenter{0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;
+    int barrelAxis = 2;
+    int barrelSign = 1;
+    bool aiming = false;
+    std::array<float, 3> hipOffset{0.19f, -0.17f, 0.52f};
+    std::array<float, 3> adsOffset{0.0f, -0.11f, 0.42f};
+    float hipYawToeInRad = -0.045f;
+    float pitchTrimRad = 0.0f;
+    float animOffsetScale = 0.20f;
+    float verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
+    float aspectRatio = 16.0f / 9.0f;
+    float nearPlane = 0.05f;
+    float farPlane = 10.0f;
+};
+
+// Builds a proper det>0 camera-space row-vector MVP matrix for a first-person weapon
+// viewmodel. Maps (barrelAxis * barrelSign) to +Z forward while keeping +Y up, applies
+// hip/ADS offset plus LiveViewmodelTransform recoil/reload/sway motion, and projects
+// through a dedicated viewmodel perspective camera (eye=0, look=+Z, up=+Y).
+[[nodiscard]] inline pp::Matrix buildViewmodelCameraSpaceMvp(
+    const ViewmodelCameraSpaceParams& params,
+    const LiveViewmodelTransform& vm = {}) noexcept {
+    const float s = (std::isfinite(params.scale) && params.scale > 1e-5f) ? params.scale : 1.0f;
+    const int sign = (params.barrelSign < 0) ? -1 : 1;
+
+    pp::Matrix shift = pp::identityMatrix();
+    shift[3][0] = -params.boundsCenter.x;
+    shift[3][1] = -params.boundsCenter.y;
+    shift[3][2] = -params.boundsCenter.z;
+
+    // Proper orthonormal basis mapping (barrelAxis * sign) -> +Z with det > 0.
+    pp::Matrix orient{};
+    orient[3][3] = 1.0f;
+    if (params.barrelAxis == 0) {
+        if (sign > 0) {
+            orient[0][2] = s;
+            orient[1][1] = s;
+            orient[2][0] = -s;
+        } else {
+            orient[0][2] = -s;
+            orient[1][1] = s;
+            orient[2][0] = s;
+        }
+    } else if (params.barrelAxis == 1) {
+        if (sign > 0) {
+            orient[0][0] = s;
+            orient[1][2] = s;
+            orient[2][1] = -s;
+        } else {
+            orient[0][0] = s;
+            orient[1][2] = -s;
+            orient[2][1] = s;
+        }
+    } else {
+        if (sign > 0) {
+            orient[0][0] = s;
+            orient[1][1] = s;
+            orient[2][2] = s;
+        } else {
+            // 180-deg yaw around Y keeps +Y up and flips X/Z (det = +1).
+            orient[0][0] = -s;
+            orient[1][1] = s;
+            orient[2][2] = -s;
+        }
+    }
+
+    const float yaw = params.aiming ? 0.0f : params.hipYawToeInRad;
+    const float cy = std::cos(yaw);
+    const float sy = std::sin(yaw);
+    pp::Matrix rotY = pp::identityMatrix();
+    rotY[0][0] = cy;
+    rotY[0][2] = -sy;
+    rotY[2][0] = sy;
+    rotY[2][2] = cy;
+
+    const float pt = params.pitchTrimRad;
+    const float cp = std::cos(pt);
+    const float sp = std::sin(pt);
+    pp::Matrix rotX = pp::identityMatrix();
+    rotX[1][1] = cp;
+    rotX[1][2] = sp;
+    rotX[2][1] = -sp;
+    rotX[2][2] = cp;
+
+    LiveViewmodelTransform scaledVm = vm;
+    const float offScale =
+        (std::isfinite(params.animOffsetScale) && params.animOffsetScale >= 0.0f)
+            ? params.animOffsetScale
+            : 0.20f;
+    scaledVm.offsetLocal[0] *= offScale;
+    scaledVm.offsetLocal[1] *= offScale;
+    scaledVm.offsetLocal[2] *= offScale;
+    const pp::Matrix animLocal = composeViewmodelLocalMatrix(scaledVm);
+
+    const std::array<float, 3>& baseOffset =
+        params.aiming ? params.adsOffset : params.hipOffset;
+    pp::Matrix place = pp::identityMatrix();
+    place[3][0] = baseOffset[0];
+    place[3][1] = baseOffset[1];
+    place[3][2] = baseOffset[2];
+
+    pp::Matrix model = multiplyRowMajor(shift, orient);
+    model = multiplyRowMajor(model, rotY);
+    model = multiplyRowMajor(model, rotX);
+    model = multiplyRowMajor(model, animLocal);
+    model = multiplyRowMajor(model, place);
+
+    pp::CameraPose vmPose{};
+    vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+    vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+    vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+    pp::PerspectiveParams vmPersp{};
+    vmPersp.verticalFovRadians =
+        (std::isfinite(params.verticalFovRadians) && params.verticalFovRadians > 0.05f)
+            ? params.verticalFovRadians
+            : (50.0f * (3.14159265358979323846f / 180.0f));
+    vmPersp.aspectRatio =
+        (std::isfinite(params.aspectRatio) && params.aspectRatio > 0.05f)
+            ? params.aspectRatio
+            : (16.0f / 9.0f);
+    vmPersp.nearPlane =
+        (std::isfinite(params.nearPlane) && params.nearPlane > 0.001f) ? params.nearPlane : 0.05f;
+    vmPersp.farPlane =
+        (std::isfinite(params.farPlane) && params.farPlane > vmPersp.nearPlane + 0.1f)
+            ? params.farPlane
+            : 10.0f;
+    const pp::CameraMatrices vmCam = pp::buildCameraMatrices(vmPose, vmPersp);
+    return multiplyRowMajor(model, vmCam.viewProjection);
+}
+
 // Applies viewmodel local recoil/sway/rotation transform and frame fog before submitting
 // a first-person weapon/equipment viewmodel DrawBatch. Standard (non-additive) viewmodel
 // parts still receive TOD lighting with a readable 0.35f ambient floor even when applyFog
@@ -219,16 +477,24 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     const pp::DrawBatch& batch,
     ID3D11ShaderResourceView* textureSrv,
     bool applyFog = true,
-    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
+    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard,
+    bool applyTransform = true) noexcept {
     pp::DrawBatch submitted = batch;
-    applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
+    if (applyTransform) {
+        applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
+    }
     if (applyFog || blendMode == pp::d3d11::BlendMode::Standard) {
         applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash, 0.35f);
     }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, applyFog);
 
-    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-    return submitter.submitBatch(clampedTarget, submitted, textureSrv, blendMode);
+    pp::d3d11::OffscreenPassTarget vmTarget =
+        applyFog ? makeMandatoryFogTarget(target) : target;
+    if (!applyFog) {
+        vmTarget.boundaryFog = nullptr;
+        vmTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+    }
+    return submitter.submitBatch(vmTarget, submitted, textureSrv, blendMode);
 }
 
 // Builds an indexed quad DrawBatch for active rain streaks or snow sprites generated by
@@ -654,8 +920,14 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
         return S_OK;
     }
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, !desc.disablesFog);
-    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-    return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
+    pp::d3d11::OffscreenPassTarget overlayTarget =
+        desc.disablesFog ? target : makeMandatoryFogTarget(target);
+    if (desc.disablesFog) {
+        overlayTarget.boundaryFog = nullptr;
+        overlayTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+    }
+    return submitter.submitBatch(overlayTarget, batch, textureSrv, blendMode);
 }
 
 // Builds a wind-scrolled horizontal cloud plane quad centered over cameraPos at altitudeMeters.
@@ -808,6 +1080,9 @@ struct LiveViewmodelBatchEntry {
     ID3D11ShaderResourceView* textureSrv = nullptr;
     bool applyFog = true;
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard;
+    // Set false when batch.viewProjection was built with buildViewmodelCameraSpaceMvp
+    // (which already bakes binding.viewmodelTransform in camera space) to avoid double-applying.
+    bool applyTransform = true;
 };
 
 // Per-item batch entry for caller-supplied world or flora geometry submitted through
@@ -883,9 +1158,15 @@ struct LiveVisualsFramePassInput {
     ID3D11ShaderResourceView* viewmodelSrv = nullptr;
     bool viewmodelApplyFog = true;
     pp::d3d11::BlendMode viewmodelBlendMode = pp::d3d11::BlendMode::Standard;
+    // Set false when viewmodelBatch->viewProjection already includes viewmodelTransform
+    // (e.g. via buildViewmodelCameraSpaceMvp) to avoid double-applying local motion.
+    bool viewmodelApplyTransform = true;
     // Optional multi-material viewmodel batches (e.g. PlacedModelScene::batches for
     // v_rifle/v_shotgun). All entries receive the same recoil/reload/sway/lighting/fog.
     const std::vector<LiveViewmodelBatchEntry>* viewmodelBatches = nullptr;
+    // Optional D3D11 device context used to clear target.depthTarget right before
+    // submitting the first-person weapon viewmodel so it never clips into world geometry.
+    ID3D11DeviceContext* viewmodelDepthClearContext = nullptr;
 
     pp::TextureRef opticsOverlayTexture{};
     ID3D11ShaderResourceView* opticsOverlaySrv = nullptr;
@@ -1111,10 +1392,25 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 7. First-person weapon/equipment viewmodel (single-batch and/or multi-material batches).
+    bool hasAnyViewmodel = (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr);
+    if (!hasAnyViewmodel && input.viewmodelBatches != nullptr) {
+        for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
+            if (entry.batch != nullptr && entry.textureSrv != nullptr) {
+                hasAnyViewmodel = true;
+                break;
+            }
+        }
+    }
+    if (hasAnyViewmodel &&
+        input.viewmodelDepthClearContext != nullptr &&
+        target.depthTarget != nullptr) {
+        input.viewmodelDepthClearContext->ClearDepthStencilView(
+            target.depthTarget, D3D11_CLEAR_DEPTH, 1.0f, 0u);
+    }
     if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
         hr = submitViewmodelBatchWithVisualFrame(
             submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
-            input.viewmodelApplyFog, input.viewmodelBlendMode);
+            input.viewmodelApplyFog, input.viewmodelBlendMode, input.viewmodelApplyTransform);
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;
@@ -1129,7 +1425,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             }
             hr = submitViewmodelBatchWithVisualFrame(
                 submitter, target, binding, *entry.batch, entry.textureSrv,
-                entry.applyFog, entry.blendMode);
+                entry.applyFog, entry.blendMode, entry.applyTransform);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;
