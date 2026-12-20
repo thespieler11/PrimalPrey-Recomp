@@ -542,6 +542,30 @@ void testHudReticleCompassAndLayout() {
               "hud_callbox_bg widens to frame long combat banners without altering screens.scr anchor");
     }
     {
+        HudSnapshot multiCbSnap = snap;
+        multiCbSnap.callboxActive = true;
+        multiCbSnap.callboxText = "CALLING RAPTOR\nPRESS SPACE";
+        const HudLayout multiCbLayout = computeHudLayout(cfg, multiCbSnap);
+        bool sawTallCbBg = false;
+        HudRect cbBgRect{};
+        for (const auto& sp : multiCbLayout.sprites) {
+            if (sp.id == "hud_callbox_bg") {
+                cbBgRect = sp.rect;
+                sawTallCbBg = (sp.rect.h > multiCbLayout.anchors.hudCallbox.h &&
+                               near(sp.rect.bottom(), multiCbLayout.anchors.hudCallbox.bottom()) &&
+                               sp.rect.bottom() <= multiCbLayout.anchors.hudTime.y);
+            }
+        }
+        bool cbTextInside = false;
+        for (const auto& tx : multiCbLayout.texts) {
+            if (tx.id == "hud_callbox_text") {
+                cbTextInside = (tx.y >= cbBgRect.y && tx.y < cbBgRect.bottom());
+            }
+        }
+        check(sawTallCbBg && cbTextInside,
+              "multi-line hud_callbox_bg grows upward to clear hud_time and frames hud_callbox_text");
+    }
+    {
         for (const int ammoVal : {5, 120}) {
             HudSnapshot ammoSnap = snap;
             ammoSnap.weapon.ammoInMag = ammoVal;
@@ -14783,6 +14807,59 @@ void testAudioHudGameLoopHook() {
                                     std::cout << "LONG_CALLBOX_PIXEL_CHECK extChanged=" << extChanged << "\n";
                                     check(extChanged > 200u,
                                           "Expanded callbox background and text render visible pixels past x=200");
+                                }
+
+                                // Verify multi-line callbox expands upward without spilling into hud_time.
+                                pp::hud::HudSnapshot mlSnap{};
+                                mlSnap.callboxActive = true;
+                                mlSnap.callboxText = "CALLING RAPTOR\nPRESS SPACE";
+                                const pp::hud::HudLayout mlLay = pp::hud::computeHudLayout(cbCfg, mlSnap);
+                                pp::hud::HudFrameOutput mlFrame{};
+                                mlFrame.baseLayout = mlLay;
+                                mlFrame.mergedSprites = mlLay.sprites;
+                                mlFrame.mergedTexts = mlLay.texts;
+                                const pp::hud::HudOverlayDrawList mlDl =
+                                    pp::hud::buildHudOverlayDrawList(mlFrame, 640.0f, 480.0f);
+                                warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                const HRESULT mlHr =
+                                    cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, mlDl);
+                                check(SUCCEEDED(mlHr) && cleanHook.overlay().lastTextGlyphQuadCount() > 0u,
+                                      "Multi-line callbox draws via ProductionD3D11Submitter");
+                                warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                D3D11_MAPPED_SUBRESOURCE mlMap{};
+                                if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &mlMap))) {
+                                    const auto* base = static_cast<const std::uint8_t*>(mlMap.pData);
+                                    std::size_t upperChanged = 0u;
+                                    std::size_t timeOverlapChanged = 0u;
+                                    // Above default hudcallbox y=400 (multi-line background/line 0 region).
+                                    for (UINT y = 382u; y < 400u; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * mlMap.RowPitch;
+                                        for (UINT x = 0u; x < 200u; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++upperChanged;
+                                            }
+                                        }
+                                    }
+                                    // Inside screens.scr hud_time region (y=430..455) should remain untouched.
+                                    for (UINT y = 430u; y < 455u; ++y) {
+                                        const auto* row = base + static_cast<std::size_t>(y) * mlMap.RowPitch;
+                                        for (UINT x = 0u; x < 200u; ++x) {
+                                            const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                            const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                            const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                            if (dr > 1 || dg > 1 || db > 1) {
+                                                ++timeOverlapChanged;
+                                            }
+                                        }
+                                    }
+                                    warpContext->Unmap(stageCb.get(), 0u);
+                                    std::cout << "MULTILINE_CALLBOX_PIXEL_CHECK upperChanged=" << upperChanged
+                                              << " timeOverlapChanged=" << timeOverlapChanged << "\n";
+                                    check(upperChanged > 200u && timeOverlapChanged == 0u,
+                                          "Multi-line callbox renders upward above y=400 and never overlaps hud_time");
                                 }
                             }
                         }

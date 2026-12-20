@@ -880,6 +880,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         cbBg.id = "hud_callbox_bg";
         cbBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
         cbBg.rect = layout.anchors.hudCallbox;
+        std::size_t cbLineCount = 0u;
         if (!snapshot.callboxText.empty()) {
             float maxLineW = 0.0f;
             std::size_t lineStart = 0u;
@@ -892,6 +893,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                     }
                     const std::string line = snapshot.callboxText.substr(lineStart, lineEnd - lineStart);
                     maxLineW = std::max(maxLineW, config.font.measureTextWidth(line));
+                    ++cbLineCount;
                     lineStart = i + 1u;
                 }
             }
@@ -900,7 +902,19 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                 const float maxAvailW = std::max(cbBg.rect.w, w - cbBg.rect.x);
                 cbBg.rect.w = clampToFloat(std::min(neededW, maxAvailW));
             }
+            if (cbLineCount > 1u) {
+                const float lineH = (safeLineSpacing > 0.0f) ? safeLineSpacing : 14.0f;
+                const float neededH = static_cast<float>(cbLineCount) * lineH + 6.0f;
+                if (neededH > cbBg.rect.h) {
+                    const float anchorBottom = layout.anchors.hudCallbox.bottom();
+                    const float newH = clampToFloat(std::min(neededH, anchorBottom));
+                    cbBg.rect.y = clampToFloat(std::max(0.0f, anchorBottom - newH));
+                    cbBg.rect.h = newH;
+                }
+            }
         }
+        const float cbBgY = cbBg.rect.y;
+        const float cbBgCenterY = cbBg.rect.centerY();
         // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.
         cbBg.tint = {255, 255, 255, 180};
         cbBg.layer = 2;
@@ -911,7 +925,14 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             cbText.id = "hud_callbox_text";
             cbText.text = snapshot.callboxText;
             cbText.x = clampToFloat(static_cast<double>(layout.anchors.hudCallbox.x) + 8.0);
-            cbText.y = clampToFloat(static_cast<double>(layout.anchors.hudCallbox.centerY()) - static_cast<double>(safeGlyphHeight) * 0.5);
+            if (cbLineCount > 1u) {
+                const double lineH = (safeLineSpacing > 0.0f) ? static_cast<double>(safeLineSpacing) : 14.0;
+                const double totalTextH = static_cast<double>(cbLineCount) * lineH;
+                cbText.y = clampToFloat(std::max(static_cast<double>(cbBgY),
+                                                 static_cast<double>(cbBgCenterY) - totalTextH * 0.5));
+            } else {
+                cbText.y = clampToFloat(static_cast<double>(layout.anchors.hudCallbox.centerY()) - static_cast<double>(safeGlyphHeight) * 0.5);
+            }
             cbText.color = {200, 255, 200, 255};
             layout.texts.push_back(std::move(cbText));
         }
