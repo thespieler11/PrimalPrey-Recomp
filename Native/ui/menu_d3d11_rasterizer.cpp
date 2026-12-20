@@ -853,41 +853,131 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                         // Scale font cell natively to match the uniform 640x480 screen scale.
                         const float drawScale = std::max(0.25f, t.scale);
                         const float lineH = font->lineHeight * drawScale;
-                        const float textW = font->measureText(p.text, drawScale);
-                        // Clamp scale down slightly only if single-line text exceeds box width.
-                        const float fitScale = (p.rect.w > 8.0f && textW > p.rect.w)
-                            ? drawScale * (p.rect.w / textW)
-                            : drawScale;
-                        const float fittedW = font->measureText(p.text, fitScale);
-                        const float fittedH = font->lineHeight * fitScale;
-                        float cx = p.rect.x;
-                        if (p.centerHoriz && p.rect.w > fittedW) {
-                            cx = p.rect.x + (p.rect.w - fittedW) * 0.5f;
-                        }
-                        float cy = p.rect.y;
-                        if (p.centerVert && p.rect.h > fittedH) {
-                            cy = p.rect.y + (p.rect.h - fittedH) * 0.5f;
-                        }
-                        for (unsigned char rawCh : p.text) {
-                            if (rawCh < 32u || rawCh > 127u) {
-                                cx += font->spaceAdvance * fitScale;
-                                continue;
+                        const bool hasNewline = p.text.find('\n') != std::string::npos;
+                        const bool allowWrap = hasNewline || (p.rect.h >= lineH * 1.8f);
+
+                        std::vector<std::string_view> lines;
+                        if (allowWrap) {
+                            auto pushWrapped = [&](std::string_view para) {
+                                if (para.empty()) {
+                                    lines.emplace_back();
+                                    return;
+                                }
+                                std::size_t pos = 0u;
+                                while (pos < para.size()) {
+                                    while (pos < para.size() && (para[pos] == ' ' || para[pos] == '\t')) {
+                                        ++pos;
+                                    }
+                                    if (pos >= para.size()) {
+                                        break;
+                                    }
+                                    const std::string_view rest = para.substr(pos);
+                                    if (p.rect.w <= 8.0f || font->measureText(rest, drawScale) <= p.rect.w) {
+                                        lines.push_back(rest);
+                                        break;
+                                    }
+                                    std::size_t fitCount = 0u;
+                                    std::size_t lastSpace = std::string_view::npos;
+                                    float accW = 0.0f;
+                                    while (fitCount < rest.size()) {
+                                        const unsigned char ch = static_cast<unsigned char>(rest[fitCount]);
+                                        const float adv = (ch >= 32u && ch <= 127u && font->glyphs[ch - 32u].valid)
+                                            ? font->glyphs[ch - 32u].advance * drawScale
+                                            : font->spaceAdvance * drawScale;
+                                        if (fitCount > 0u && accW + adv > p.rect.w) {
+                                            break;
+                                        }
+                                        if (ch == ' ' || ch == '\t') {
+                                            lastSpace = fitCount;
+                                        }
+                                        accW += adv;
+                                        ++fitCount;
+                                    }
+                                    if (fitCount == 0u) {
+                                        fitCount = 1u;
+                                    } else if (fitCount < rest.size() && lastSpace != std::string_view::npos && lastSpace > 0u) {
+                                        fitCount = lastSpace;
+                                    }
+                                    lines.push_back(rest.substr(0u, fitCount));
+                                    pos += fitCount;
+                                }
+                            };
+                            std::size_t lineStart = 0u;
+                            for (std::size_t i = 0u; i <= p.text.size(); ++i) {
+                                if (i == p.text.size() || p.text[i] == '\n') {
+                                    std::size_t lineEnd = i;
+                                    if (lineEnd > lineStart && p.text[lineEnd - 1u] == '\r') {
+                                        --lineEnd;
+                                    }
+                                    pushWrapped(std::string_view(p.text.data() + lineStart, lineEnd - lineStart));
+                                    lineStart = i + 1u;
+                                }
                             }
-                            const AuthenticGlyphMetrics& g = font->glyphs[rawCh - 32u];
-                            if (rawCh == ' ' || !g.valid) {
-                                cx += (g.valid ? g.advance : font->spaceAdvance) * fitScale;
-                                continue;
-                            }
-                            const float gw = g.width * fitScale;
-                            appendSpanQuad(fontSrv, linearSamplerState_,
-                                           cx, cy, gw, fittedH,
-                                           g.u0, g.v0, g.u1, g.v1,
-                                           p.color, true);
-                            cx += g.advance * fitScale;
+                        } else {
+                            lines.emplace_back(p.text);
                         }
-                        (void)lineH;
+
+                        if (!lines.empty()) {
+                            float maxLineW = 0.0f;
+                            for (std::string_view ln : lines) {
+                                maxLineW = std::max(maxLineW, font->measureText(ln, drawScale));
+                            }
+                            const float fitScale = (!allowWrap && p.rect.w > 8.0f && maxLineW > p.rect.w)
+                                ? drawScale * (p.rect.w / maxLineW)
+                                : drawScale;
+                            const float fittedH = font->lineHeight * fitScale;
+                            const float lineStep = allowWrap ? (fittedH + std::max(1.0f, 2.0f * fitScale)) : fittedH;
+                            const float totalH = static_cast<float>(lines.size() - 1u) * lineStep + fittedH;
+                            float cy = p.rect.y;
+                            if (p.centerVert && p.rect.h > totalH) {
+                                cy = p.rect.y + (p.rect.h - totalH) * 0.5f;
+                            }
+                            const float maxY = p.rect.y + p.rect.h;
+                            for (std::string_view ln : lines) {
+                                if (allowWrap && cy >= maxY) {
+                                    break;
+                                }
+                                const float fittedW = font->measureText(ln, fitScale);
+                                float cx = p.rect.x;
+                                if (p.centerHoriz && p.rect.w > fittedW) {
+                                    cx = p.rect.x + (p.rect.w - fittedW) * 0.5f;
+                                }
+                                for (unsigned char rawCh : ln) {
+                                    if (rawCh < 32u || rawCh > 127u) {
+                                        cx += font->spaceAdvance * fitScale;
+                                        continue;
+                                    }
+                                    const AuthenticGlyphMetrics& g = font->glyphs[rawCh - 32u];
+                                    if (rawCh == ' ' || !g.valid) {
+                                        cx += (g.valid ? g.advance : font->spaceAdvance) * fitScale;
+                                        continue;
+                                    }
+                                    const float gw = g.width * fitScale;
+                                    appendSpanQuad(fontSrv, linearSamplerState_,
+                                                   cx, cy, gw, fittedH,
+                                                   g.u0, g.v0, g.u1, g.v1,
+                                                   p.color, true);
+                                    cx += g.advance * fitScale;
+                                }
+                                cy += lineStep;
+                            }
+                        }
                         continue;
                     }
+                }
+            } else if (p.kind == UiPrimitiveKind::StrokedRect) {
+                const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : p.color;
+                const float bt = std::min({(p.focused || p.hovered) ? 2.0f : 1.0f,
+                                           p.rect.w * 0.5f, p.rect.h * 0.5f});
+                if (border.a > 0u && bt > 0.0f && p.rect.w > 0.0f && p.rect.h > 0.0f) {
+                    const auto appendSolid = [&](float sx, float sy, float sw, float sh) {
+                        appendSpanQuad(atlasSrv_, samplerState_, sx, sy, sw, sh,
+                                       kSolidU, kSolidV, kSolidU, kSolidV, border, false);
+                    };
+                    appendSolid(p.rect.x, p.rect.y, p.rect.w, bt);
+                    appendSolid(p.rect.x, p.rect.y + p.rect.h - bt, p.rect.w, bt);
+                    appendSolid(p.rect.x, p.rect.y + bt, bt, p.rect.h - 2.0f * bt);
+                    appendSolid(p.rect.x + p.rect.w - bt, p.rect.y + bt, bt, p.rect.h - 2.0f * bt);
                 }
             } else if (p.kind == UiPrimitiveKind::FilledRect) {
                 // Only draw explicit matte backdrops (letterbox / pause dim) — never invented dark boxes.
