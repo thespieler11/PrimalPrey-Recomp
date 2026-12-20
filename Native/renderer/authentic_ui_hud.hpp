@@ -1466,8 +1466,8 @@ public:
             drawText(fSmall, "GAME SETTINGS", 52.0f, 160.0f, false, 1.0f, 0.85f, 0.96f, 0.72f, 1.0f);
             drawText(fSmall, "KEYS", 356.0f, 160.0f, false, 1.0f, 0.85f, 0.96f, 0.72f, 1.0f);
             int row = 0;
-            int lastItemIndex = -1;
-            const float rowStep = 20.0f;
+            std::vector<int> seenItemIndices;
+            const float rowStep = 18.0f;
             for (const auto& p : uiFallback.primitives) {
                 if (p.kind != pp::ui::UiPrimitiveKind::Text || p.itemIndex < 0 || p.text.empty()) {
                     continue;
@@ -1476,16 +1476,18 @@ public:
                     p.itemId == "save_settings" || p.itemId == "back" || p.itemId == "cancel") {
                     continue;
                 }
-                if (p.itemIndex == lastItemIndex || row >= 11) {
+                if (row >= 12 ||
+                    std::find(seenItemIndices.begin(), seenItemIndices.end(), p.itemIndex) !=
+                        seenItemIndices.end()) {
                     continue;
                 }
-                lastItemIndex = p.itemIndex;
+                seenItemIndices.push_back(p.itemIndex);
                 const float ry = 178.0f + static_cast<float>(row) * rowStep;
                 const bool isHi = (p.focused || p.hovered || focused == row || hovered == row ||
                                    (hoveredBtnId == "settings_row" && hoveredBtnIdx == row));
                 if (isHi) {
                     drawQuadNdc(whiteSrv_.get(),
-                                vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(288.0f), vt.toPxH(17.0f),
+                                vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(288.0f), vt.toPxH(16.0f),
                                 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
                 }
                 const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
@@ -1496,20 +1498,24 @@ public:
                         break;
                     }
                 }
-                // Keep text strictly inside the left GAME SETTINGS column so rows never bleed into KEYS.
-                const std::size_t maxChars = sliderPrim ? 22u : 34u;
+                // Keep text strictly inside the left GAME SETTINGS column and before any slider bar.
+                const float barX = 228.0f;
+                const float barW = 98.0f;
+                const float maxTextW = sliderPrim ? (barX - 52.0f - 6.0f) : 278.0f;
+                std::string label = p.text;
+                while (!label.empty() && fSmall.measureWidth(label) > maxTextW) {
+                    label.pop_back();
+                }
                 drawText(fSmall,
-                         p.text.substr(0u, maxChars),
-                         52.0f, ry + 2.0f, false, 1.0f,
+                         label,
+                         52.0f, ry + 1.0f, false, 1.0f,
                          isHi ? 1.0f : 0.90f,
                          isHi ? 0.94f : 0.88f,
                          isHi ? 0.55f : 0.82f,
                          1.0f);
                 if (sliderPrim) {
                     const float prog = std::clamp(sliderPrim->progress, 0.0f, 1.0f);
-                    const float barX = 212.0f;
-                    const float barY = ry + 4.0f;
-                    const float barW = 114.0f;
+                    const float barY = ry + 3.0f;
                     const float barH = 10.0f;
                     if (hasKey("choose_equipment:green_bar_bg")) {
                         drawImg("choose_equipment:green_bar_bg", barX, barY, barW, barH);
@@ -1816,10 +1822,9 @@ public:
                         p.itemIndex >= 0 && row < 10 && !p.text.empty() &&
                         matchesLoadoutTab(catalog, p.itemId, activeLoadoutTab_)) {
                         const float ry = 180.0f + static_cast<float>(row) * 24.0f;
-                        const bool isRowHovered = (hoveredBtnId == "equip_row" && hoveredBtnIdx == row);
                         const bool isCursorRow = (!loadoutFocusHunt_ && row == clampedCursor);
                         const char* rowArt = "choose_equipment:equip_bars_bg";
-                        if (isCursorRow || isRowHovered) {
+                        if (isCursorRow) {
                             rowArt = "choose_equipment:equip_focused";
                         } else if (p.selected) {
                             rowArt = "choose_equipment:equip_select";

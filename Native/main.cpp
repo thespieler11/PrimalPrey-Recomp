@@ -693,7 +693,8 @@ struct LiveGameApp {
     bool binocularsActive = false;
     bool nightVisionActive = false;
     float muzzleFlashTimer = 0.0f;
-    static constexpr float kMuzzleFlashDurationSec = 0.09f;
+    static constexpr float kMuzzleFlashDurationSec = 0.14f;
+    std::uint32_t muzzleDiagLogCount = 0u;
     bool huntCompletionRouted = false;
     bool pendingActorDiagLog = false;
     bool hasLastDiagAmmo = false;
@@ -2078,7 +2079,8 @@ struct LiveGameApp {
                             const d3d11::PlacedModelSubmitStats* opaqueStats,
                             HRESULT opaqueHr,
                             const d3d11::PlacedModelSubmitStats* alphaStats,
-                            HRESULT alphaHr) const {
+                            HRESULT alphaHr,
+                            const Matrix* viewProjection = nullptr) const {
         if (headless) {
             return;
         }
@@ -2113,32 +2115,84 @@ struct LiveGameApp {
         }
         outText.push_back('\n');
         const auto& pbActors = actorPlayback.actors();
+        const bool hasVp = (viewProjection != nullptr);
+        const FrustumPlanes diagFrustum =
+            hasVp ? extractD3DFrustumPlanes(*viewProjection) : FrustumPlanes{};
+        const float diagVw = static_cast<float>(swapChain.width());
+        const float diagVh = static_cast<float>(swapChain.height());
         for (std::size_t ai = 0u; ai < pbActors.size(); ++ai) {
             const auto& actor = pbActors[ai];
             std::size_t visCount = 0u;
             std::size_t boundCount = 0u;
             std::size_t srvCount = 0u;
             std::size_t boundsCount = 0u;
+            std::size_t subCount = 0u;
+            std::size_t skipHidden = 0u;
+            std::size_t skipUnbound = 0u;
+            std::size_t skipNoSrv = 0u;
+            std::size_t skipFrustum = 0u;
             Point origin{};
             bool hasOrigin = false;
+            float sx = 0.0f, sy = 0.0f, sz = 0.0f;
             for (const auto& ab : actor.batches) {
                 if (!hasOrigin) {
                     origin = ab.pmb.worldOrigin;
                     hasOrigin = true;
+                    const Matrix& wm = ab.pmb.batch.world;
+                    sx = std::sqrt(wm[0][0] * wm[0][0] + wm[0][1] * wm[0][1] + wm[0][2] * wm[0][2]);
+                    sy = std::sqrt(wm[1][0] * wm[1][0] + wm[1][1] * wm[1][1] + wm[1][2] * wm[1][2]);
+                    sz = std::sqrt(wm[2][0] * wm[2][0] + wm[2][1] * wm[2][1] + wm[2][2] * wm[2][2]);
                 }
-                if (ab.visibleAtSampleFrame) ++visCount;
-                if (ab.pmb.batch.texture.bound) {
-                    ++boundCount;
-                    if (placedModelGpuCache.findSrv(ab.pmb.batch.texture.id) != nullptr) {
-                        ++srvCount;
+                if (!ab.visibleAtSampleFrame) {
+                    ++skipHidden;
+                    continue;
+                }
+                ++visCount;
+                if (!ab.pmb.batch.texture.bound) {
+                    ++skipUnbound;
+                    continue;
+                }
+                ++boundCount;
+                if (placedModelGpuCache.findSrv(ab.pmb.batch.texture.id) == nullptr) {
+                    ++skipNoSrv;
+                    continue;
+                }
+                ++srvCount;
+                if (ab.hasWorldBounds) {
+                    ++boundsCount;
+                    if (hasVp &&
+                        classifyBoundsAgainstFrustum(diagFrustum, ab.worldBounds) ==
+                            FrustumRelation::Outside) {
+                        ++skipFrustum;
+                        continue;
                     }
                 }
-                if (ab.hasWorldBounds) ++boundsCount;
+                ++subCount;
+            }
+            float clipW = 0.0f, ndcX = 0.0f, ndcY = 0.0f, ndcZ = 0.0f, pxX = 0.0f, pxY = 0.0f;
+            if (hasVp) {
+                const Matrix& vp = *viewProjection;
+                const float clipX = origin.x * vp[0][0] + origin.y * vp[1][0] + origin.z * vp[2][0] + vp[3][0];
+                const float clipY = origin.x * vp[0][1] + origin.y * vp[1][1] + origin.z * vp[2][1] + vp[3][1];
+                const float clipZ = origin.x * vp[0][2] + origin.y * vp[1][2] + origin.z * vp[2][2] + vp[3][2];
+                clipW = origin.x * vp[0][3] + origin.y * vp[1][3] + origin.z * vp[2][3] + vp[3][3];
+                ndcX = (std::fabs(clipW) > 1e-6f) ? (clipX / clipW) : 0.0f;
+                ndcY = (std::fabs(clipW) > 1e-6f) ? (clipY / clipW) : 0.0f;
+                ndcZ = (std::fabs(clipW) > 1e-6f) ? (clipZ / clipW) : 0.0f;
+                pxX = (ndcX * 0.5f + 0.5f) * diagVw;
+                pxY = (0.5f - ndcY * 0.5f) * diagVh;
             }
             const double dx = static_cast<double>(origin.x) - static_cast<double>(wf.cameraPose.eye.x);
             const double dy = static_cast<double>(origin.y) - static_cast<double>(wf.cameraPose.eye.y);
             const double dz = static_cast<double>(origin.z) - static_cast<double>(wf.cameraPose.eye.z);
             const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            std::string skipReason = "none";
+            if (subCount == 0u) {
+                if (skipFrustum > 0u) skipReason = "frustum";
+                else if (skipNoSrv > 0u) skipReason = "no_srv";
+                else if (skipUnbound > 0u) skipReason = "unbound";
+                else if (skipHidden > 0u) skipReason = "hidden";
+            }
             outText += "[actor_diag] i=" + std::to_string(ai) +
                 " spawn=" + std::to_string(actor.spec.huntSpawnIndex) +
                 " species=" + actor.spec.speciesName +
@@ -2146,12 +2200,27 @@ struct LiveGameApp {
                 " pos=(" + std::to_string(origin.x) + "," +
                 std::to_string(origin.y) + "," +
                 std::to_string(origin.z) + ")" +
+                " scale=(" + std::to_string(sx) + "," +
+                std::to_string(sy) + "," +
+                std::to_string(sz) + ")" +
                 " dist=" + std::to_string(dist) +
+                " clipW=" + std::to_string(clipW) +
+                " ndc=(" + std::to_string(ndcX) + "," +
+                std::to_string(ndcY) + "," +
+                std::to_string(ndcZ) + ")" +
+                " px=(" + std::to_string(pxX) + "," +
+                std::to_string(pxY) + ")" +
                 " batches=" + std::to_string(actor.batches.size()) +
                 " vis=" + std::to_string(visCount) +
                 " bound=" + std::to_string(boundCount) +
                 " srv=" + std::to_string(srvCount) +
-                " bounds=" + std::to_string(boundsCount) + "\n";
+                " bounds=" + std::to_string(boundsCount) +
+                " sub=" + std::to_string(subCount) +
+                " skipF=" + std::to_string(skipFrustum) +
+                " skipH=" + std::to_string(skipHidden) +
+                " skipU=" + std::to_string(skipUnbound) +
+                " skipS=" + std::to_string(skipNoSrv) +
+                " skipReason=" + skipReason + "\n";
         }
         std::error_code logEc;
         const fs::path logDir = std::filesystem::temp_directory_path(logEc);
@@ -2529,11 +2598,24 @@ struct LiveGameApp {
                             &actorOpaqueStats,
                             actorOpaqueHr,
                             &actorAlphaStats,
-                            actorAlphaHr);
+                            actorAlphaHr,
+                            &view.matrices.viewProjection);
                     }
                 } else if (pendingActorDiagLog) {
                     pendingActorDiagLog = false;
                     appendActorDiagLog("first_hunt_frame_empty", wf, nullptr, S_OK, nullptr, S_OK);
+                }
+
+                // Arm muzzle flash BEFORE onRenderOverlay and Present() so the flash draws
+                // on the exact frame the shot fired, not one frame late.
+                const bool shotFiredThisFrame =
+                    ctx.phase == GameLoopPhase::Playing &&
+                    !stepper.isPaused() &&
+                    visualsHook.hasBinding() &&
+                    visualsHook.lastOutput().weaponFiredThisFrame;
+                if (shotFiredThisFrame) {
+                    muzzleFlashTimer = kMuzzleFlashDurationSec;
+                    audioHudHook.setMuzzleFlashActive(1.0f);
                 }
 
                 // First-person 3D weapon viewmodel pass (depth cleared, fog disabled).
@@ -2548,6 +2630,28 @@ struct LiveGameApp {
                         visualsHook.hasBinding()
                             ? visualsHook.lastBinding().viewmodelTransform
                             : pp::visuals::LiveViewmodelTransform{};
+                    if (!headless && (shotFiredThisFrame || muzzleFlashTimer > 0.0f) &&
+                        muzzleDiagLogCount < 40u) {
+                        std::error_code mLogEc;
+                        const fs::path mLogDir = std::filesystem::temp_directory_path(mLogEc);
+                        if (!mLogEc && !mLogDir.empty()) {
+                            std::ofstream mOut(mLogDir / "pp_native_uprez_bindings.log",
+                                               std::ios::binary | std::ios::app);
+                            if (mOut) {
+                                mOut << "[muzzle_diag] fired=" << (shotFiredThisFrame ? 1 : 0)
+                                     << " timer=" << muzzleFlashTimer
+                                     << " alpha=" << audioHudHook.muzzleFlashIntensity()
+                                     << " flashDraws=" << audioHudHook.muzzleFlashDrawsSubmitted()
+                                     << " aiming=" << (aiming ? 1 : 0)
+                                     << " vmOffset=(" << vmTransform.offsetLocal[0] << ","
+                                     << vmTransform.offsetLocal[1] << ","
+                                     << vmTransform.offsetLocal[2] << ")"
+                                     << " vmPitch=" << vmTransform.pitchRad
+                                     << " vmRoll=" << vmTransform.rollRad << "\n";
+                            }
+                        }
+                        ++muzzleDiagLogCount;
+                    }
                     pp::visuals::d3d11_adapter::ViewmodelCameraSpaceParams vmParams{};
                     vmParams.boundsCenter = weaponBoundsCenter;
                     vmParams.scale = weaponNormScale;
@@ -2961,10 +3065,29 @@ static bool activateLoadoutRowById(LiveGameApp& app,
     if (menu.focusedIndex() != targetNavIdx || findFocusedId() != targetItemId) {
         return false;
     }
+    const auto profBefore = menu.flow().activeProfile();
+    const int creditsBefore = profBefore.has_value() ? profBefore->credits : -1;
     pp::ui::LiveMenuInputEvent confirm{};
     confirm.confirm = true;
     outRes = menu.handleInput(confirm, vw, vh);
-    (void)app;
+    if (!app.headless) {
+        const auto profAfter = menu.flow().activeProfile();
+        const int creditsAfter = profAfter.has_value() ? profAfter->credits : -1;
+        std::error_code lLogEc;
+        const fs::path lLogDir = std::filesystem::temp_directory_path(lLogEc);
+        if (!lLogEc && !lLogDir.empty()) {
+            std::ofstream lOut(lLogDir / "pp_native_uprez_bindings.log",
+                               std::ios::binary | std::ios::app);
+            if (lOut) {
+                lOut << "[loadout_diag] item=" << targetItemId
+                     << " navIdx=" << targetNavIdx
+                     << " focused=" << menu.focusedIndex()
+                     << " handled=" << (outRes.handled ? 1 : 0)
+                     << " credits=" << creditsBefore << "->" << creditsAfter
+                     << " msg=" << outRes.message << "\n";
+            }
+        }
+    }
     return true;
 }
 
@@ -3096,8 +3219,14 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 }
             } else if (hitId == "tab_weapons") {
                 app.menusSavesHook.setLoadoutTab(0);
+                menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
+                app.menusSavesHook.setLoadoutCursorRow(0);
+                app.menusSavesHook.setLoadoutFocusHunt(false);
             } else if (hitId == "tab_equip") {
                 app.menusSavesHook.setLoadoutTab(1);
+                menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Equipment);
+                app.menusSavesHook.setLoadoutCursorRow(0);
+                app.menusSavesHook.setLoadoutFocusHunt(false);
             } else if (hitId == "equip_row" && hitIdx >= 0) {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
                 app.menusSavesHook.setLoadoutCursorRow(hitIdx);
