@@ -1616,7 +1616,7 @@ struct LiveGameApp {
                 for (DrawBatch& batch : terrainScene.batches) {
                     batch.viewProjection = view.matrices.viewProjection;
                     if (visualsHook.hasBinding()) {
-                        visualsHook.lastBinding().applyFogToBatch(batch, true, batch.fog.enabled);
+                        visualsHook.lastBinding().applyFogToBatch(batch, false, true);
                     }
                     (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
                 }
@@ -1627,7 +1627,7 @@ struct LiveGameApp {
                         pmb.batch.viewProjection = view.matrices.viewProjection;
                         if (visualsHook.hasBinding()) {
                             visualsHook.lastBinding().applyFogToBatch(
-                                pmb.batch, true, pmb.batch.fog.enabled);
+                                pmb.batch, true, pmb.materialFogEnabled);
                         }
                     }
                     (void)d3d11::submitPlacedModelPass(
