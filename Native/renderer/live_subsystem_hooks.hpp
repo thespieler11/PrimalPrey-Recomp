@@ -565,7 +565,7 @@ public:
             auto* rtv = static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv);
             if (authenticUi_.isReady()) {
                 // Render authentic original Primal Prey 640x480 screens.scr UI & fonts.
-                if (SUCCEEDED(authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_))) {
+                if (SUCCEEDED(authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_))) {
                     ++menuDrawsSubmitted_;
                     lastMenuQuadCount_ = lastDrawList_.primitives.size();
                 }

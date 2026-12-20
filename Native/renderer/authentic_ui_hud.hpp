@@ -910,10 +910,15 @@ public:
             }
         }
 
-        // Preload key choose_mission preview thumbnails if present.
+        // Preload all choose_mission preview thumbnails (e1_m1..e4_m6, random, trophy).
         const std::filesystem::path previewDir = iface / "choose_mission" / "mission_previews";
         if (std::filesystem::is_directory(previewDir)) {
-            loadKey("preview:e1_m1", previewDir / "e1_m1.JPG", false, factory);
+            for (int e = 1; e <= 4; ++e) {
+                for (int m = 1; m <= 6; ++m) {
+                    const std::string stem = "e" + std::to_string(e) + "_m" + std::to_string(m);
+                    loadKey("preview:" + stem, previewDir / (stem + ".JPG"), false, factory);
+                }
+            }
             loadKey("preview:random", previewDir / "random.JPG", false, factory);
             loadKey("preview:trophy", previewDir / "trophy.JPG", false, factory);
         }
@@ -1043,7 +1048,8 @@ public:
                    float viewportW,
                    float viewportH,
                    const pp::ui::LiveMenuIntegration& menu,
-                   const pp::ui::UiDrawList& uiFallback) {
+                   const pp::ui::UiDrawList& uiFallback,
+                   const pp::ui::CareerCatalog* catalog = nullptr) {
         if (!ready_ || !rtv || viewportW <= 0.0f || viewportH <= 0.0f) return E_UNEXPECTED;
 
         const detail::VirtualScreenTransform vt =
@@ -1226,13 +1232,102 @@ public:
                 // Exact screens.scr:choosemission coordinates.
                 drawCommonChrome("choose_mission:mission_bg");
                 drawText(fTitle, "Choose Mission", 320.0f, 114.0f, true, 0.85f);
-                drawImg("choose_mission:e1", 112.0f, 154.0f);
-                drawImg("choose_mission:e2", 132.0f, 154.0f);
-                drawImg("choose_mission:e3", 151.0f, 154.0f);
-                drawImg("choose_mission:e4", 172.0f, 154.0f);
-                if (hasKey("preview:e1_m1")) {
-                    drawImg("preview:e1_m1", 315.0f, 178.0f, 260.0f, 140.0f);
+
+                // Resolve active contract from the focused/selected primitive itemId (or first contract).
+                const pp::ui::ContractEntry* activeContract = nullptr;
+                int activeRowIdx = -1;
+                int rowCheck = 0;
+                for (const auto& p : uiFallback.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty()) {
+                        if (p.focused || p.selected || p.hovered) {
+                            activeRowIdx = rowCheck;
+                            if (catalog && !p.itemId.empty()) {
+                                activeContract = catalog->findContract(p.itemId);
+                            }
+                            if (!activeContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
+                                activeContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                            }
+                            break;
+                        }
+                        ++rowCheck;
+                    }
                 }
+                if (!activeContract && menu.flow().selectedContract().has_value()) {
+                    activeContract = &(*menu.flow().selectedContract());
+                }
+                if (!activeContract && catalog && !catalog->contracts.empty()) {
+                    activeContract = &catalog->contracts.front();
+                }
+
+                // Episode tabs (e1..e4) at screens.scr coordinates (112/132/151/172, 154)
+                // with active episode highlight (episode_hi.bmp).
+                const int activeEp = activeContract
+                    ? std::clamp(activeContract->requiredBaseEpisode, 1, 4)
+                    : 1;
+                static constexpr std::array<float, 4> kEpX = {112.0f, 132.0f, 151.0f, 172.0f};
+                drawImg("choose_mission:e1", kEpX[0], 154.0f);
+                drawImg("choose_mission:e2", kEpX[1], 154.0f);
+                drawImg("choose_mission:e3", kEpX[2], 154.0f);
+                drawImg("choose_mission:e4", kEpX[3], 154.0f);
+                if (hasKey("choose_mission:episode_hi")) {
+                    drawImg("choose_mission:episode_hi", kEpX[static_cast<std::size_t>(activeEp - 1)], 154.0f);
+                }
+
+                // Dynamic mission preview thumbnail (e1_m1..e4_m6, random, trophy).
+                std::string previewKey = "preview:e1_m1";
+                if (activeContract) {
+                    if (activeContract->isTrophyHunt && hasKey("preview:trophy")) {
+                        previewKey = "preview:trophy";
+                    } else if (activeContract->isRandom && hasKey("preview:random")) {
+                        previewKey = "preview:random";
+                    } else {
+                        int missionInEp = 1;
+                        int epSeen = 0;
+                        if (catalog) {
+                            for (std::size_t ci = 0u; ci < catalog->contracts.size(); ++ci) {
+                                const pp::ui::ContractEntry& ce = catalog->contracts[ci];
+                                if (ce.requiredBaseEpisode == activeEp && !ce.isRandom && !ce.isTrophyHunt) {
+                                    ++epSeen;
+                                    if (&ce == activeContract) {
+                                        missionInEp = std::clamp(epSeen, 1, 6);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (activeRowIdx >= 0 && epSeen == 0) {
+                            missionInEp = std::clamp(activeRowIdx + 1, 1, 6);
+                        }
+                        const std::string cand =
+                            "preview:e" + std::to_string(activeEp) + "_m" + std::to_string(missionInEp);
+                        if (hasKey(cand)) {
+                            previewKey = cand;
+                        }
+                    }
+                }
+                if (hasKey(previewKey)) {
+                    drawImg(previewKey, 315.0f, 178.0f, 260.0f, 140.0f);
+                }
+
+                // Authentic big/small star badges and active contract summary text.
+                if (activeContract) {
+                    const std::string label = activeContract->displayName.substr(0u, 32u);
+                    drawText(fBody, label, 315.0f, 324.0f, false);
+                    std::string payLine = "PAY: $" + std::to_string(activeContract->rewardCredits);
+                    if (activeContract->winWeight > 0) {
+                        payLine += "  WT: " + std::to_string(activeContract->winWeight);
+                    }
+                    if (activeContract->winTime > 0) {
+                        payLine += "  T: " + std::to_string(activeContract->winTime) + "s";
+                    }
+                    drawText(fSmall, payLine, 315.0f, 344.0f, false);
+                    if (hasKey("choose_mission:big_star_lo")) {
+                        drawImg("choose_mission:big_star_lo", 315.0f, 368.0f);
+                        drawImg("choose_mission:big_star_lo", 345.0f, 368.0f);
+                    }
+                }
+
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
@@ -1241,7 +1336,10 @@ public:
                         if (p.focused || p.selected || p.hovered) {
                             drawImg("choose_mission:mission_select", 39.0f, ry);
                         }
-                        drawText(fSmall, p.text.substr(0u, 26u), 44.0f, ry + 6.0f, false);
+                        if (hasKey("choose_mission:small_star_lo")) {
+                            drawImg("choose_mission:small_star_lo", 248.0f, ry + 6.0f);
+                        }
+                        drawText(fSmall, p.text.substr(0u, 24u), 44.0f, ry + 6.0f, false);
                         ++row;
                     }
                 }
