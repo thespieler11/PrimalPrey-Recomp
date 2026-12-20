@@ -190,8 +190,8 @@ inline HRESULT submitFloraBatchWithVisualFrame(
 
     pp::Matrix rotX = pp::identityMatrix();
     rotX[1][1] = cp;
-    rotX[1][2] = sp;
-    rotX[2][1] = -sp;
+    rotX[1][2] = -sp;
+    rotX[2][1] = sp;
     rotX[2][2] = cp;
 
     pp::Matrix local = multiplyRowMajor(rotZ, rotX);
@@ -214,6 +214,7 @@ struct ViewmodelBarrelOrientation {
     int sign = 1;    // +1 or -1 pointing from stock/receiver toward muzzle tip
     pp::Point center{0.0f, 0.0f, 0.0f};
     float normScale = 1.0f;
+    float barrelHalfLength = 0.0f; // Half-length in normalized camera-space meters.
     bool valid = false;
 };
 
@@ -272,6 +273,7 @@ struct ViewmodelBarrelOrientation {
                           ? targetLengthMeters
                           : 0.58f;
     out.normScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (len / maxDim) : 1.0f;
+    out.barrelHalfLength = 0.5f * maxDim * out.normScale;
 
     // Compare cross-sectional spread of the negative vs positive outer 25% slices.
     // The narrower end is treated as the muzzle tip pointing forward (+Z).
@@ -349,13 +351,14 @@ struct ViewmodelCameraSpaceParams {
     float aspectRatio = 16.0f / 9.0f;
     float nearPlane = 0.05f;
     float farPlane = 10.0f;
+    float barrelHalfLength = 0.29f; // Distance from center to muzzle tip in camera-space meters.
 };
 
-// Builds a proper det>0 camera-space row-vector MVP matrix for a first-person weapon
-// viewmodel. Maps (barrelAxis * barrelSign) to +Z forward while keeping +Y up, applies
-// hip/ADS offset plus LiveViewmodelTransform recoil/reload/sway motion, and projects
-// through a dedicated viewmodel perspective camera (eye=0, look=+Z, up=+Y).
-[[nodiscard]] inline pp::Matrix buildViewmodelCameraSpaceMvp(
+// Builds the camera-space model matrix for a first-person weapon viewmodel.
+// Maps (barrelAxis * barrelSign) to +Z forward while keeping +Y up (det > 0),
+// applies hip/ADS toe-in, recoil/reload/sway motion (positive pitch tilts muzzle UP),
+// and places the weapon at hipOffset or adsOffset in D3D LH camera space.
+[[nodiscard]] inline pp::Matrix buildViewmodelCameraSpaceModelMatrix(
     const ViewmodelCameraSpaceParams& params,
     const LiveViewmodelTransform& vm = {}) noexcept {
     const float s = (std::isfinite(params.scale) && params.scale > 1e-5f) ? params.scale : 1.0f;
@@ -411,13 +414,14 @@ struct ViewmodelCameraSpaceParams {
     rotY[2][0] = sy;
     rotY[2][2] = cy;
 
+    // Positive pitch tilts the +Z barrel UP (+Y) in row-vector space.
     const float pt = params.pitchTrimRad;
     const float cp = std::cos(pt);
     const float sp = std::sin(pt);
     pp::Matrix rotX = pp::identityMatrix();
     rotX[1][1] = cp;
-    rotX[1][2] = sp;
-    rotX[2][1] = -sp;
+    rotX[1][2] = -sp;
+    rotX[2][1] = sp;
     rotX[2][2] = cp;
 
     LiveViewmodelTransform scaledVm = vm;
@@ -442,6 +446,46 @@ struct ViewmodelCameraSpaceParams {
     model = multiplyRowMajor(model, rotX);
     model = multiplyRowMajor(model, animLocal);
     model = multiplyRowMajor(model, place);
+    return model;
+}
+
+// Computes the camera-space position of the oriented weapon's muzzle tip using the
+// exact same rotation/recoil/reload/placement chain as buildViewmodelCameraSpaceMvp.
+[[nodiscard]] inline std::array<float, 3> computeViewmodelMuzzleTipCameraSpace(
+    const ViewmodelCameraSpaceParams& params,
+    const LiveViewmodelTransform& vm = {}) noexcept {
+    const float s = (std::isfinite(params.scale) && params.scale > 1e-5f) ? params.scale : 1.0f;
+    const float halfLen =
+        (std::isfinite(params.barrelHalfLength) && params.barrelHalfLength > 0.0f)
+            ? params.barrelHalfLength
+            : 0.29f;
+    const int sign = (params.barrelSign < 0) ? -1 : 1;
+    const float localOffset = (halfLen / s) * static_cast<float>(sign);
+
+    std::array<float, 3> localTip{
+        params.boundsCenter.x,
+        params.boundsCenter.y,
+        params.boundsCenter.z,
+    };
+    const int axis = (params.barrelAxis == 0 || params.barrelAxis == 1) ? params.barrelAxis : 2;
+    localTip[static_cast<std::size_t>(axis)] += localOffset;
+
+    const pp::Matrix model = buildViewmodelCameraSpaceModelMatrix(params, vm);
+    return {
+        localTip[0] * model[0][0] + localTip[1] * model[1][0] + localTip[2] * model[2][0] + model[3][0],
+        localTip[0] * model[0][1] + localTip[1] * model[1][1] + localTip[2] * model[2][1] + model[3][1],
+        localTip[0] * model[0][2] + localTip[1] * model[1][2] + localTip[2] * model[2][2] + model[3][2],
+    };
+}
+
+// Builds a proper det>0 camera-space row-vector MVP matrix for a first-person weapon
+// viewmodel. Maps (barrelAxis * barrelSign) to +Z forward while keeping +Y up, applies
+// hip/ADS offset plus LiveViewmodelTransform recoil/reload/sway motion, and projects
+// through a dedicated viewmodel perspective camera (eye=0, look=+Z, up=+Y).
+[[nodiscard]] inline pp::Matrix buildViewmodelCameraSpaceMvp(
+    const ViewmodelCameraSpaceParams& params,
+    const LiveViewmodelTransform& vm = {}) noexcept {
+    const pp::Matrix model = buildViewmodelCameraSpaceModelMatrix(params, vm);
 
     pp::CameraPose vmPose{};
     vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
