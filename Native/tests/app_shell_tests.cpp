@@ -36356,6 +36356,105 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
 #endif
     }
 
+    // 32. Raw-mouse-preferred menu hover/click routing (1280x720 & 1280x960),
+    //     zero-jump Menu->Playing transition, WM_CAPTURECHANGED during menu click,
+    //     and minimized WA_ACTIVE focus/cursor guard.
+    {
+        AppShellGameLoopHooksConfig rawCfg{};
+        rawCfg.display.mode = DisplayMode::Windowed;
+        rawCfg.display.width = 1280;
+        rawCfg.display.height = 720;
+        rawCfg.enableRawMouse = true;
+        rawCfg.enableCursorClip = true;
+        rawCfg.applyFramePacing = false;
+        AppShellGameLoopHooks rawHooks(rawCfg);
+        GameLoopFrameContext rawCtx{};
+        rawCtx.phase = GameLoopPhase::Menu;
+        rawCtx.focused = true;
+        rawCtx.viewportWidth = 1280u;
+        rawCtx.viewportHeight = 720u;
+        rawCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(rawHooks.onInit(rawCtx));
+        rawHooks.windowPump().accumulator().setRawMousePreferred(true);
+        FieldTickInput ti{};
+
+        // 1280x720 pillarboxed: WM_MOUSEMOVE still updates menu cursor coordinates
+        // and screens.scr hit-testing while suppressing duplicate relative deltas.
+        const CanvasViewport640x480 vp720 = rawHooks.canvasViewport();
+        const CanvasPoint pHunt720 = vp720.virtualToClient(320.0f, 206.0f);
+        rawHooks.routeWindowMessage(
+            win32_msg::kMouseMove, 0,
+            packClientPos(static_cast<std::int32_t>(std::lround(pHunt720.x)),
+                          static_cast<std::int32_t>(std::lround(pHunt720.y))));
+        rawHooks.onBeforeStep(rawCtx, ti);
+        rawHooks.onAfterStep(rawCtx);
+        CHECK(rawHooks.lastMenuInput().hasCursorPos);
+        CHECK(rawHooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(std::fabs(rawHooks.lastRawInput().mouseDeltaX) < 1e-4f);
+        CHECK(std::fabs(rawHooks.lastRawInput().mouseDeltaY) < 1e-4f);
+        const ScreenButtonRect* rawHit720 = rawHooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(rawHit720 != nullptr && rawHit720->id == 500);
+
+        // 1280x960 (2.0x exact scale): WM_MOUSEMOVE with rawMousePreferred still hits accurately.
+        DisplayConfig d960 = rawHooks.display();
+        d960.width = 1280;
+        d960.height = 960;
+        rawHooks.setDisplay(d960);
+        const CanvasViewport640x480 vp960 = rawHooks.canvasViewport();
+        const CanvasPoint pNewHunter960 = vp960.virtualToClient(312.0f, 251.0f);
+        rawHooks.routeWindowMessage(
+            win32_msg::kMouseMove, 0,
+            packClientPos(static_cast<std::int32_t>(std::lround(pNewHunter960.x)),
+                          static_cast<std::int32_t>(std::lround(pNewHunter960.y))));
+        rawHooks.onBeforeStep(rawCtx, ti);
+        rawHooks.onAfterStep(rawCtx);
+        CHECK(rawHooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(std::fabs(rawHooks.lastRawInput().mouseDeltaX) < 1e-4f);
+        CHECK(std::fabs(rawHooks.lastRawInput().mouseDeltaY) < 1e-4f);
+        const ScreenButtonRect* rawHit960 = rawHooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(rawHit960 != nullptr && rawHit960->id == 501);
+
+        // WM_CAPTURECHANGED clears held LMB & cursor pos without dropping menu keyboard focus.
+        rawHooks.routeWindowMessage(
+            win32_msg::kLButtonDown, 0,
+            packClientPos(static_cast<std::int32_t>(std::lround(pNewHunter960.x)),
+                          static_cast<std::int32_t>(std::lround(pNewHunter960.y))));
+        rawHooks.onBeforeStep(rawCtx, ti);
+        rawHooks.onAfterStep(rawCtx);
+        CHECK(rawHooks.lastMenuInput().mouseLeftDown);
+        rawHooks.routeWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+        rawHooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+        rawHooks.onBeforeStep(rawCtx, ti);
+        rawHooks.onAfterStep(rawCtx);
+        CHECK(rawHooks.lastMenuInput().focused);
+        CHECK(!rawHooks.lastMenuInput().mouseLeftDown);
+        CHECK(!rawHooks.lastMenuInput().hasCursorPos);
+        CHECK(rawHooks.lastMenuInput().downPressed);
+        rawHooks.routeWindowMessage(win32_msg::kKeyUp, 0x28u, 0);
+
+        // Menu -> Playing transition resets cursor anchor so frame 1 has zero look jump.
+        rawCtx.phase = GameLoopPhase::Playing;
+        rawCtx.paused = false;
+        rawHooks.onBeforeStep(rawCtx, ti);
+        rawHooks.onAfterStep(rawCtx);
+        CHECK(std::fabs(ti.walk.lookYawDeltaRad) < 1e-6f);
+        CHECK(std::fabs(ti.walk.lookPitchDeltaRad) < 1e-6f);
+        CHECK(rawHooks.isCursorHidden());
+
+        // WM_ACTIVATE(WA_ACTIVE | minimized) drops focus and yields OS cursor.
+        const std::uintptr_t activeMinimized = 1u | (static_cast<std::uintptr_t>(1u) << 16);
+        rawHooks.routeWindowMessage(win32_window_msg::kActivate, activeMinimized, 0);
+        rawHooks.onBeforeStep(rawCtx, ti);
+        rawHooks.onAfterStep(rawCtx);
+        CHECK(!rawHooks.lastMenuInput().focused);
+        CHECK(!rawHooks.isCursorHidden());
+#ifdef _WIN32
+        CHECK(!rawHooks.handleSetCursor());
+#endif
+
+        rawHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
