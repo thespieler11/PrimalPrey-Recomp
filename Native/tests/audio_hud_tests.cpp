@@ -18428,6 +18428,65 @@ void testAudioHudGameLoopHook() {
                                                           << " changedPixels=" << menuChg << "\n";
                                                 check(menuChg == 0u,
                                                       "Menu-phase AudioHudGameLoopHook::onRenderOverlay leaves back buffer untouched at 1024x768");
+
+                                                // Paused phase visibility through AudioHudGameLoopHook:
+                                                // default renderWhenPaused=true keeps HUD visible.
+                                                pp::GameLoopFrameContext pausedCtx = fullCtx;
+                                                pausedCtx.phase = pp::GameLoopPhase::Paused;
+                                                pausedCtx.paused = true;
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(pausedCtx);
+
+                                                std::uint32_t pausedChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 4u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 4u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++pausedChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "PAUSED_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " changedPixels=" << pausedChg << "\n";
+                                                check(pausedChg > 1000u,
+                                                      "Paused-phase AudioHudGameLoopHook::onRenderOverlay keeps HUD visible by default at 1024x768");
+
+                                                // Explicit overlay suppression while Playing:
+                                                // setSuppressOverlay(true) must leave zero pixels changed.
+                                                cleanHook.setSuppressOverlay(true);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                cleanHook.onRenderOverlay(fullCtx);
+                                                cleanHook.setSuppressOverlay(false);
+
+                                                std::uint32_t suppressedChg = 0u;
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapFull))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapFull.pData);
+                                                    for (std::uint32_t y = 0u; y < 768u; y += 4u) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapFull.RowPitch;
+                                                        for (std::uint32_t x = 0u; x < 1024u; x += 4u) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++suppressedChg;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                std::cout << "SUPPRESS_OVERLAY_HOOK_FRAME_1024_PIXEL_CHECK"
+                                                          << " changedPixels=" << suppressedChg << "\n";
+                                                check(suppressedChg == 0u,
+                                                      "Suppressed AudioHudGameLoopHook::onRenderOverlay leaves back buffer untouched while Playing at 1024x768");
                                             }
                                         }
                                     }
