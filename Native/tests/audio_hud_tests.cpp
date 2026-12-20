@@ -12439,9 +12439,12 @@ void testAudioHudGameLoopHook() {
 
     sr.setSoundEnabled(false);
     const std::size_t voicesBeforeMute = hook.lastFrameResult().fieldSoundEvents.size();
+    const bool weatherActiveBeforeMute = hook.lastFrameResult().weatherLoopActive;
     registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(sfxCtx); });
     check(voicesBeforeMute == 1u && hook.lastFrameResult().fieldSoundEvents.empty(),
           "Live FieldRuntime cues are suppressed when SoundRuntime soundEnabled is false");
+    check(weatherActiveBeforeMute && !hook.lastFrameResult().weatherLoopActive,
+          "Live weather loop stops when SoundRuntime soundEnabled becomes false");
     sr.setSoundEnabled(true);
     sr.buses().setBusGain(AudioBus::Sfx, 1.0f);
 

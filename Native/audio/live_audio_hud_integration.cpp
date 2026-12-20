@@ -606,7 +606,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
     if (activeBackend_) {
         WeatherAudioController& weather = sr.weather();
-        if (!config_.enableWeatherAudio || !config_.enableAmbientLoop) {
+        if (!config_.enableWeatherAudio || !config_.enableAmbientLoop || !sr.soundEnabled()) {
             if (weather.loopVoice() != kInvalidVoice) {
                 sr.stopWeather();
             }
