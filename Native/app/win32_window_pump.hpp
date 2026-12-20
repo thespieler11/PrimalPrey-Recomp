@@ -15,12 +15,16 @@ namespace pp::app {
 namespace win32_window_msg {
 #ifdef _WIN32
 inline constexpr std::uint32_t kDestroy = WM_DESTROY;
+inline constexpr std::uint32_t kActivate = WM_ACTIVATE;
 inline constexpr std::uint32_t kSize = WM_SIZE;
+inline constexpr std::uintptr_t kActivateInactive = WA_INACTIVE;
 inline constexpr std::uintptr_t kSizeRestored = SIZE_RESTORED;
 inline constexpr std::uintptr_t kSizeMinimized = SIZE_MINIMIZED;
 inline constexpr std::uintptr_t kSizeMaximized = SIZE_MAXIMIZED;
 inline constexpr std::uint32_t kClose = WM_CLOSE;
 inline constexpr std::uint32_t kDisplayChange = WM_DISPLAYCHANGE;
+inline constexpr std::uint32_t kEnterMenuLoop = WM_ENTERMENULOOP;
+inline constexpr std::uint32_t kEnterSizeMove = WM_ENTERSIZEMOVE;
 #ifdef WM_DPICHANGED
 inline constexpr std::uint32_t kDpiChanged = WM_DPICHANGED;
 #else
@@ -28,12 +32,16 @@ inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
 #endif
 #else
 inline constexpr std::uint32_t kDestroy = 0x0002u;
+inline constexpr std::uint32_t kActivate = 0x0006u;
 inline constexpr std::uint32_t kSize = 0x0005u;
+inline constexpr std::uintptr_t kActivateInactive = 0u;
 inline constexpr std::uintptr_t kSizeRestored = 0u;
 inline constexpr std::uintptr_t kSizeMinimized = 1u;
 inline constexpr std::uintptr_t kSizeMaximized = 2u;
 inline constexpr std::uint32_t kClose = 0x0010u;
 inline constexpr std::uint32_t kDisplayChange = 0x007Eu;
+inline constexpr std::uint32_t kEnterMenuLoop = 0x0211u;
+inline constexpr std::uint32_t kEnterSizeMove = 0x0231u;
 inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
 #endif
 } // namespace win32_window_msg
@@ -46,6 +54,7 @@ struct WindowPumpResult {
     bool minimized = false;
     bool displayChanged = false;
     bool dpiChanged = false;
+    bool modalLoopEntered = false;
     std::int32_t width = 0;
     std::int32_t height = 0;
     std::int32_t dpiX = 0;
@@ -120,6 +129,18 @@ public:
             res.destroyReceived = true;
             return res;
 
+        case win32_window_msg::kActivate: {
+            const std::uint32_t activeState = static_cast<std::uint32_t>(wParam & 0xFFFFu);
+            const bool isMinimized = ((wParam >> 16) & 0xFFFFu) != 0u;
+            if (activeState == win32_window_msg::kActivateInactive || isMinimized) {
+                accumulator_.handleMessage(win32_msg::kKillFocus, 0, 0);
+            } else {
+                accumulator_.handleMessage(win32_msg::kSetFocus, 0, 0);
+            }
+            res.handled = true;
+            return res;
+        }
+
         case win32_window_msg::kSize:
             res.handled = true;
             res.sizeChanged = true;
@@ -152,6 +173,15 @@ public:
             res.dpiX = static_cast<std::int32_t>(static_cast<std::uint32_t>(wParam) & 0xFFFFu);
             res.dpiY = static_cast<std::int32_t>((static_cast<std::uint32_t>(wParam) >> 16) & 0xFFFFu);
             accumulator_.resetCursorAnchor();
+            return res;
+
+        case win32_window_msg::kEnterMenuLoop:
+        case win32_window_msg::kEnterSizeMove:
+            // Modal OS loops (title-bar drag/resize, Alt+Space system menu) can
+            // swallow WM_KEYUP messages; drop transient held state while keeping
+            // window focus intact, and let DefWindowProcW process the message.
+            accumulator_.clearTransientState();
+            res.modalLoopEntered = true;
             return res;
 
         case win32_msg::kInput:

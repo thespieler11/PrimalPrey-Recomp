@@ -69,9 +69,60 @@ public:
     WindowPumpResult routeMessage(std::uint32_t msg,
                                   std::uintptr_t wParam,
                                   std::intptr_t lParam) noexcept {
+        // Do not leak Alt+Tab / Alt+Space / Alt+Esc as gameplay ToggleRadar,
+        // menu Confirm, or Pause before DefWindowProcW handles window switching
+        // or the system menu. Return handled=false so WndProc forwards them.
+        if (msg == win32_msg::kSysKeyDown &&
+            (wParam == 0x09u /* VK_TAB */ ||
+             wParam == 0x20u /* VK_SPACE */ ||
+             wParam == 0x1Bu /* VK_ESCAPE */) &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            return WindowPumpResult{};
+        }
+
         WindowPumpResult res{};
         if (attachedHost_ != nullptr) {
             res = attachedHost_->dispatchWindowMessage(msg, wParam, lParam);
+        }
+        if (res.sizeChanged && !res.minimized && res.width > 0 && res.height > 0) {
+            // Keep applied dimensions in sync with OS-driven WM_SIZE resizes so
+            // syncDisplayIfChanged() does not call SetWindowPos and snap the window back.
+            if (attachedHost_ != nullptr) {
+                const DisplayConfig clean = sanitizeDisplayConfig(
+                    attachedHost_->host().driver().controller().shell().display());
+                lastAppliedWidth_ = clean.width;
+                lastAppliedHeight_ = clean.height;
+                if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
+                    savedWindowedWidth_ = clean.width;
+                    savedWindowedHeight_ = clean.height;
+                }
+            } else {
+                lastAppliedWidth_ = res.width;
+                lastAppliedHeight_ = res.height;
+                if (lastDisplayMode_ == DisplayMode::Windowed) {
+                    savedWindowedWidth_ = res.width;
+                    savedWindowedHeight_ = res.height;
+                }
+            }
+        }
+        if (res.displayChanged && res.width > 0 && res.height > 0 &&
+            lastDisplayMode_ != DisplayMode::Windowed) {
+            bool keepVisible = false;
+#ifdef _WIN32
+            keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
+#endif
+            DisplayConfig next{};
+            if (attachedHost_ != nullptr) {
+                next = sanitizeDisplayConfig(
+                    attachedHost_->host().driver().controller().shell().display());
+            } else {
+                next.mode = lastDisplayMode_;
+                next.refreshHz = lastAppliedRefreshHz_;
+                next.vsync = lastAppliedVsync_;
+            }
+            next.width = res.width;
+            next.height = res.height;
+            applyDisplayMode(next, keepVisible);
         }
         if (res.dpiChanged) {
             const std::int32_t nextDpi = res.dpiX > 0 ? res.dpiX : res.dpiY;
@@ -329,6 +380,16 @@ private:
                 static_cast<std::uint32_t>(msg),
                 static_cast<std::uintptr_t>(wParam),
                 static_cast<std::intptr_t>(lParam));
+            if (msg == WM_MENUCHAR) {
+                // Suppress the system beep Windows plays after TranslateMessage emits
+                // WM_SYSCHAR for our handled Alt+Enter toggle.
+                return MAKELRESULT(0, MNC_CLOSE);
+            }
+            if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0u) == SC_KEYMENU && lParam == 0) {
+                // Prevent bare Alt / F10 from entering Windows' modal menu bar loop
+                // and stalling input/rendering; Alt+Space passes lParam != 0 through.
+                return 0;
+            }
             if (msg == WM_CLOSE) {
                 return 0;
             }
@@ -336,8 +397,20 @@ private:
                 PostQuitMessage(0);
                 return 0;
             }
+            if (msg == WM_DPICHANGED && lParam != 0 &&
+                self->lastDisplayMode() == DisplayMode::Windowed) {
+                const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+                const int w = suggested->right - suggested->left;
+                const int h = suggested->bottom - suggested->top;
+                if (w > 0 && h > 0) {
+                    SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, w, h,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                return 0;
+            }
             if (msg == WM_INPUT || msg == WM_SIZE || msg == WM_DPICHANGED ||
-                msg == WM_DISPLAYCHANGE) {
+                msg == WM_DISPLAYCHANGE || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP ||
+                msg == WM_ENTERSIZEMOVE || msg == WM_ENTERMENULOOP) {
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
             }
             if (res.handled) {

@@ -235,6 +235,7 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     prevSecondaryAim_ = false;
     prevToggleEquip_ = false;
     prevToggleRadar_ = false;
+    hasPrevToggleState_ = false;
     opticsBinocActive_ = false;
     opticsScopeActive_ = false;
     pendingCallBoxTrigger_ = false;
@@ -431,7 +432,8 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
     if (msg == win32_msg::kKillFocus || !host_.windowPump().accumulator().isFocused()) {
         updateCursorClipState(false);
     }
-    if (res.minimized || res.closeRequested || res.destroyReceived) {
+    if (res.minimized || res.closeRequested || res.destroyReceived ||
+        res.modalLoopEntered || res.sizeChanged || res.displayChanged) {
         updateCursorClipState(false);
     }
     return res;
@@ -508,13 +510,17 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     }
     if (wantClip) {
         RECT client{};
-        if (GetClientRect(hwnd_, &client) != FALSE) {
+        if (GetClientRect(hwnd_, &client) != FALSE &&
+            client.right > client.left && client.bottom > client.top) {
             POINT tl{client.left, client.top};
             POINT br{client.right, client.bottom};
             ClientToScreen(hwnd_, &tl);
             ClientToScreen(hwnd_, &br);
             RECT clip{tl.x, tl.y, br.x, br.y};
             ClipCursor(&clip);
+        } else {
+            cursorClipped_ = false;
+            ClipCursor(nullptr);
         }
     } else {
         ClipCursor(nullptr);
@@ -653,21 +659,23 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
             }
             prevSecondaryAim_ = stepSnap.secondaryAim;
 
-            const bool equipEdge = stepSnap.equipmentActive && !prevToggleEquip_;
-            if (equipEdge) {
-                toggleOpticsBinoculars();
+            if (!hasPrevToggleState_) {
+                prevToggleEquip_ = stepSnap.equipmentActive;
+                prevToggleRadar_ = stepSnap.radarEnabled;
+                hasPrevToggleState_ = true;
+            } else {
+                if (stepSnap.equipmentActive != prevToggleEquip_) {
+                    toggleOpticsBinoculars();
+                    prevToggleEquip_ = stepSnap.equipmentActive;
+                }
+                if (stepSnap.radarEnabled != prevToggleRadar_) {
+                    triggerCallBox();
+                    prevToggleRadar_ = stepSnap.radarEnabled;
+                }
             }
-            prevToggleEquip_ = stepSnap.equipmentActive;
-
-            const bool radarEdge = stepSnap.radarEnabled && !prevToggleRadar_;
-            if (radarEdge) {
-                triggerCallBox();
-            }
-            prevToggleRadar_ = stepSnap.radarEnabled;
         } else {
             prevSecondaryAim_ = false;
-            prevToggleEquip_ = false;
-            prevToggleRadar_ = false;
+            hasPrevToggleState_ = false;
         }
 
         const float walkSens = zoneWalk_->controller().config().ground.mouseSensitivity;
@@ -732,11 +740,14 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     out.hostReport.shouldQuit = host_.shouldQuit();
 
     out.stateAfter = out.hostReport.session.controller.stateAfter;
-    if (opticsScopeActive_ &&
-        (out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
-         host_.driver().controller().isSettingsOpen())) {
-        opticsScopeActive_ = false;
-        applyOpticsToHud(opticsBinocActive_, false);
+    if (out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
+        host_.driver().controller().isSettingsOpen()) {
+        prevSecondaryAim_ = false;
+        hasPrevToggleState_ = false;
+        if (opticsScopeActive_) {
+            opticsScopeActive_ = false;
+            applyOpticsToHud(opticsBinocActive_, false);
+        }
     }
     out.fieldStepped = fieldStepped;
     out.missionCompletedThisFrame = missionCompleted;

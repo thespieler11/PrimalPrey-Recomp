@@ -24,6 +24,7 @@
 #include "input/xinput_pad.hpp"
 #include "renderer/game_loop.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -45,6 +46,10 @@ public:
         : config_(config),
           controls_(config.sensitivity),
           display_(sanitizeDisplayConfig(config.display)) {
+        if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+            savedWindowedWidth_ = display_.width;
+            savedWindowedHeight_ = display_.height;
+        }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
     }
 
@@ -59,26 +64,70 @@ public:
     WindowPumpResult routeWindowMessage(std::uint32_t msg,
                                         std::uintptr_t wParam,
                                         std::intptr_t lParam) noexcept {
+        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
+        // instead of leaking as AppKey::Enter / menu Confirm.
+        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            WindowPumpResult res{};
+            res.handled = true;
+            const bool isRepeat =
+                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+            if (!isRepeat) {
+                toggleFullscreenBorderless();
+            }
+            return res;
+        }
+        // Do not leak Alt+Tab / Alt+Space / Alt+Esc as gameplay ToggleRadar,
+        // menu Confirm, or Pause before DefWindowProcW handles window switching
+        // or the system menu. Return handled=false so WndProc forwards them.
+        if (msg == win32_msg::kSysKeyDown &&
+            (wParam == 0x09u /* VK_TAB */ ||
+             wParam == 0x20u /* VK_SPACE */ ||
+             wParam == 0x1Bu /* VK_ESCAPE */) &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            return WindowPumpResult{};
+        }
+
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
         if (res.closeRequested || res.destroyReceived) {
             quitRequested_ = true;
             windowPump_.clearTransientState();
             controls_.releaseAll();
+            clearCarriedInput();
             updateCursorClip(false, false);
         }
         if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
             controls_.releaseAll();
+            clearCarriedInput();
+            updateCursorClip(false, false);
+        }
+        if (res.modalLoopEntered) {
+            controls_.releaseAll();
+            clearCarriedInput();
             updateCursorClip(false, false);
         }
         if (res.sizeChanged) {
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
                 controls_.releaseAll();
+                clearCarriedInput();
                 updateCursorClip(false, false);
             } else {
                 minimized_ = false;
                 onResize(static_cast<std::uint32_t>(res.width),
                          static_cast<std::uint32_t>(res.height));
+            }
+        }
+        if (res.displayChanged) {
+            updateCursorClip(false, false);
+            if (res.width > 0 && res.height > 0 &&
+                display_.mode != DisplayMode::Windowed) {
+                DisplayConfig next = display_;
+                next.width = res.width;
+                next.height = res.height;
+                display_ = sanitizeDisplayConfig(next);
+                windowPump_.resetCursorAnchor();
+                fullscreenTogglePending_ = true;
             }
         }
         if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
@@ -107,6 +156,7 @@ public:
         if (paused != paused_) {
             paused_ = paused;
             controls_.releaseAll();
+            clearCarriedInput();
             if (paused_) {
                 updateCursorClip(false, false);
             }
@@ -119,11 +169,39 @@ public:
         pauseTogglePending_ = false;
         return toggled;
     }
+    bool consumeFullscreenToggle() noexcept {
+        const bool toggled = fullscreenTogglePending_;
+        fullscreenTogglePending_ = false;
+        return toggled;
+    }
+    void toggleFullscreenBorderless() noexcept {
+        DisplayConfig next = display_;
+        if (next.mode == DisplayMode::Windowed) {
+            if (next.width > 0 && next.height > 0) {
+                savedWindowedWidth_ = next.width;
+                savedWindowedHeight_ = next.height;
+            }
+            next.mode = DisplayMode::BorderlessFullscreen;
+        } else {
+            next.mode = DisplayMode::Windowed;
+            if (savedWindowedWidth_ > 0 && savedWindowedHeight_ > 0) {
+                next.width = savedWindowedWidth_;
+                next.height = savedWindowedHeight_;
+            }
+        }
+        setDisplay(next);
+        windowPump_.resetCursorAnchor();
+        updateCursorClip(false, false);
+        fullscreenTogglePending_ = true;
+    }
     bool quitRequested() const noexcept { return quitRequested_; }
     bool isMinimized() const noexcept { return minimized_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
     std::int32_t dpi() const noexcept { return dpi_; }
     float dpiScale() const noexcept { return dpiScaleFactor(dpi_); }
+    bool hasCursorPos() const noexcept { return windowPump_.accumulator().hasCursorPos(); }
+    std::int32_t cursorX() const noexcept { return windowPump_.accumulator().cursorX(); }
+    std::int32_t cursorY() const noexcept { return windowPump_.accumulator().cursorY(); }
     const DisplayConfig& display() const noexcept { return display_; }
     const FrameLimiter& frameLimiter() const noexcept { return frameLimiter_; }
     const FramePaceDecision& lastPaceDecision() const noexcept { return lastPaceDecision_; }
@@ -135,6 +213,10 @@ public:
 
     void setDisplay(const DisplayConfig& display) noexcept {
         display_ = sanitizeDisplayConfig(display);
+        if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+            savedWindowedWidth_ = display_.width;
+            savedWindowedHeight_ = display_.height;
+        }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
     }
 
@@ -173,12 +255,19 @@ public:
             DisplayConfig next = display_;
             next.width = static_cast<std::int32_t>(ctx.viewportWidth);
             next.height = static_cast<std::int32_t>(ctx.viewportHeight);
-            display_ = sanitizeDisplayConfig(next);
+            setDisplay(next);
+        } else {
+            frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         }
-        frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
         pauseTogglePending_ = false;
+        fullscreenTogglePending_ = false;
+        minimized_ = false;
+        cursorClipped_ = false;
+        pendingZoomDelta_ = 0.0f;
+        clearCarriedInput();
         quitRequested_ = false;
+        hasFrameStart_ = false;
         controls_.releaseAll();
         return true;
     }
@@ -192,10 +281,18 @@ public:
         next.width = static_cast<std::int32_t>(width);
         next.height = static_cast<std::int32_t>(height);
         display_ = sanitizeDisplayConfig(next);
+        if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+            savedWindowedWidth_ = display_.width;
+            savedWindowedHeight_ = display_.height;
+        }
         windowPump_.resetCursorAnchor();
+        updateCursorClip(false, false);
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
+        frameStart_ = std::chrono::steady_clock::now();
+        hasFrameStart_ = true;
+
         RawFrameInput raw = hasRawInputOverride_
             ? rawInputOverride_
             : windowPump_.consumeFrameInput();
@@ -210,7 +307,13 @@ public:
         raw.focused = effectiveFocused;
 
         // If external caller changed phase directly, keep paused_ in sync.
-        if (ctx.phase == GameLoopPhase::Paused && !paused_) {
+        if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
+            if (paused_ || pauseTogglePending_) {
+                paused_ = false;
+                pauseTogglePending_ = false;
+                controls_.releaseAll();
+            }
+        } else if (ctx.phase == GameLoopPhase::Paused && !paused_) {
             paused_ = true;
             controls_.releaseAll();
         } else if (ctx.phase == GameLoopPhase::Playing && paused_ && !pauseTogglePending_) {
@@ -249,6 +352,7 @@ public:
             }
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
+            clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
             updateCursorClip(false, false);
@@ -256,17 +360,30 @@ public:
         }
 
         if (!allowGameplay || snap.released || paused_ || ctx.paused) {
+            clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
             updateCursorClip(false, false);
             return;
         }
 
+        // Accumulate one-shot deltas so high-refresh frames where GameLoopStepper
+        // runs 0 fixed-timestep substeps do not drop mouse look, zoom, or reload.
+        const float frameYaw = std::isfinite(snap.lookYawDeltaRad) ? snap.lookYawDeltaRad : 0.0f;
+        const float framePitch = std::isfinite(snap.lookPitchDeltaRad) ? snap.lookPitchDeltaRad : 0.0f;
+        const float nextCarryYaw = carriedLookYawRad_ + frameYaw;
+        const float nextCarryPitch = carriedLookPitchRad_ + framePitch;
+        const float nextCarryZoom = carriedZoomDelta_ + zoomDelta;
+        carriedLookYawRad_ = std::isfinite(nextCarryYaw) ? nextCarryYaw : 0.0f;
+        carriedLookPitchRad_ = std::isfinite(nextCarryPitch) ? nextCarryPitch : 0.0f;
+        carriedZoomDelta_ = std::isfinite(nextCarryZoom) ? nextCarryZoom : 0.0f;
+        carriedReloadPressed_ = carriedReloadPressed_ || snap.reloadPressed;
+
         // Populate FieldTickInput::walk from normalized ControlsState snapshot.
         input.walk.forward = std::isfinite(snap.moveForward) ? snap.moveForward : 0.0f;
         input.walk.right = std::isfinite(snap.moveRight) ? snap.moveRight : 0.0f;
-        input.walk.lookYawDeltaRad = std::isfinite(snap.lookYawDeltaRad) ? snap.lookYawDeltaRad : 0.0f;
-        input.walk.lookPitchDeltaRad = std::isfinite(snap.lookPitchDeltaRad) ? snap.lookPitchDeltaRad : 0.0f;
+        input.walk.lookYawDeltaRad = carriedLookYawRad_;
+        input.walk.lookPitchDeltaRad = carriedLookPitchRad_;
         input.walk.crouch = snap.crouch;
         input.walk.sprint = snap.sprint && !snap.crouch;
         if (input.walk.crouch) {
@@ -277,19 +394,33 @@ public:
             input.walk.stance = pp::input::WalkStance::Normal;
         }
 
-        input.weapon = toFieldWeaponInput(snap, true, zoomDelta);
+        input.weapon = toFieldWeaponInput(snap, true, carriedZoomDelta_);
+        input.weapon.reloadHeld = carriedReloadPressed_;
         input.focused = true;
         updateCursorClip(true, true);
     }
 
     void onAfterStep(const GameLoopFrameContext& ctx) override {
+        if (ctx.simStepsThisFrame > 0u ||
+            ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
+            clearCarriedInput();
+        }
         if (ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
             updateCursorClip(false, false);
         }
     }
 
     void onPresent(const GameLoopFrameContext& ctx) override {
-        lastPaceDecision_ = frameLimiter_.evaluate(ctx.rawDtSeconds);
+        double elapsedSeconds = ctx.rawDtSeconds;
+        if (hasFrameStart_) {
+            const auto now = std::chrono::steady_clock::now();
+            const double workSeconds = std::chrono::duration<double>(now - frameStart_).count();
+            if (std::isfinite(workSeconds) && workSeconds >= 0.0) {
+                elapsedSeconds = workSeconds;
+            }
+            hasFrameStart_ = false;
+        }
+        lastPaceDecision_ = frameLimiter_.evaluate(elapsedSeconds);
 #ifdef _WIN32
         if (config_.applyFramePacing) {
             AppShellWin32Host::paceFrame(lastPaceDecision_);
@@ -298,7 +429,9 @@ public:
     }
 
     void onShutdown() override {
+        hasFrameStart_ = false;
         controls_.releaseAll();
+        clearCarriedInput();
         windowPump_.clearTransientState();
         updateCursorClip(false, false);
 #ifdef _WIN32
@@ -369,18 +502,29 @@ private:
         }
         if (wantClip) {
             RECT client{};
-            if (GetClientRect(hwnd_, &client) != FALSE) {
+            if (GetClientRect(hwnd_, &client) != FALSE &&
+                client.right > client.left && client.bottom > client.top) {
                 POINT tl{client.left, client.top};
                 POINT br{client.right, client.bottom};
                 ClientToScreen(hwnd_, &tl);
                 ClientToScreen(hwnd_, &br);
                 RECT clip{tl.x, tl.y, br.x, br.y};
                 ClipCursor(&clip);
+            } else {
+                cursorClipped_ = false;
+                ClipCursor(nullptr);
             }
         } else {
             ClipCursor(nullptr);
         }
 #endif
+    }
+
+    void clearCarriedInput() noexcept {
+        carriedLookYawRad_ = 0.0f;
+        carriedLookPitchRad_ = 0.0f;
+        carriedZoomDelta_ = 0.0f;
+        carriedReloadPressed_ = false;
     }
 
     AppShellGameLoopHooksConfig config_{};
@@ -389,14 +533,23 @@ private:
     DisplayConfig display_{};
     FrameLimiter frameLimiter_{};
     FramePaceDecision lastPaceDecision_{};
+    std::chrono::steady_clock::time_point frameStart_{};
+    bool hasFrameStart_ = false;
     FrameInputSnapshot lastSnapshot_{};
     RawFrameInput rawInputOverride_{};
     bool hasRawInputOverride_ = false;
     float pendingZoomDelta_ = 0.0f;
+    float carriedLookYawRad_ = 0.0f;
+    float carriedLookPitchRad_ = 0.0f;
+    float carriedZoomDelta_ = 0.0f;
+    bool carriedReloadPressed_ = false;
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
     bool paused_ = false;
     bool pauseTogglePending_ = false;
+    bool fullscreenTogglePending_ = false;
+    std::int32_t savedWindowedWidth_ = 1280;
+    std::int32_t savedWindowedHeight_ = 720;
     bool quitRequested_ = false;
     bool cursorClipped_ = false;
 #ifdef _WIN32

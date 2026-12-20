@@ -32270,7 +32270,8 @@ void testWin32WindowAdapterDisplayDpiCoalescingAndShutdown() {
     exclusive.refreshHz = 240;
     exclusive.vsync = false;
     CHECK(adapter.syncDisplayIfChanged(exclusive, false));
-    CHECK(adapter.displayApplyCount() == 2);
+    // 1 initial borderless + 2 non-zero WM_DISPLAYCHANGE re-applies + 1 exclusive switch.
+    CHECK(adapter.displayApplyCount() == 4);
     CHECK(adapter.lastDisplayMode() == DisplayMode::ExclusiveFullscreen);
     CHECK(adapter.lastAppliedRefreshHz() == 240);
     CHECK(!adapter.lastAppliedVsync());
@@ -32375,6 +32376,45 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     CHECK(host.host().driver().controller().shell().display().width == 1280);
     CHECK(host.host().driver().controller().shell().display().height == 720);
 
+    // Manual OS resize in Windowed mode must sync lastApplied/savedWindowed so
+    // syncDisplayIfChanged() does not call SetWindowPos and snap the window back.
+    const std::size_t appliesBeforeResize = adapter.displayApplyCount();
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(1600, 900));
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+    CHECK(adapter.savedWindowedWidth() == 1600);
+    CHECK(adapter.savedWindowedHeight() == 900);
+    CHECK(!adapter.syncDisplayIfChanged(host.host().driver().controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == appliesBeforeResize);
+
+    // Borderless round-trip after manual resize restores 1600x900.
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    // WM_DISPLAYCHANGE in BorderlessFullscreen updates active dimensions without
+    // clobbering saved windowed 1600x900.
+    adapter.routeMessage(win32_window_msg::kDisplayChange, 32, packWH(2560, 1440));
+    CHECK(adapter.lastAppliedWidth() == 2560);
+    CHECK(adapter.lastAppliedHeight() == 1440);
+    CHECK(host.host().driver().controller().shell().display().width == 2560);
+    CHECK(host.host().driver().controller().shell().display().height == 1440);
+    CHECK(adapter.savedWindowedWidth() == 1600);
+    CHECK(adapter.savedWindowedHeight() == 900);
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+
+    // Alt+Tab / Alt+Space / Alt+Esc must return handled=false for DefWindowProcW
+    // and must not leak Tab, Space, or Escape into LiveGameHost input state.
+    const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
+    CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x09u, altDown).handled);
+    CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x20u, altDown).handled);
+    CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x1Bu, altDown).handled);
+    const RawFrameInput leakedCheck = host.host().windowPump().consumeFrameInput();
+    CHECK(!leakedCheck.hasKey(AppKey::Tab));
+    CHECK(!leakedCheck.hasKey(AppKey::Space));
+    CHECK(!leakedCheck.hasKey(AppKey::Escape));
+
     adapter.destroy();
     host.shutdown(false);
 }
@@ -32435,6 +32475,10 @@ static void testAppShellGameLoopHooksGameplayAndPauseRelease() {
     CHECK(hook.lastSnapshot().lookYawDeltaRad > 0.0f);
     CHECK(hook.lastSnapshot().lookPitchDeltaRad > 0.0f);
     CHECK(hook.lastPaceDecision().active);
+    CHECK(hook.lastPaceDecision().elapsedSeconds >= 0.0);
+    CHECK(hook.lastPaceDecision().elapsedSeconds < (1.0 / 120.0));
+    CHECK(!hook.lastPaceDecision().overBudget);
+    CHECK(hook.lastPaceDecision().remainingSeconds > 0.0);
 
     // Escape toggles Playing -> Paused and releases input + cursor clip.
     RawFrameInput escIn{};
@@ -32498,6 +32542,623 @@ static void testAppShellGameLoopHooksGameplayAndPauseRelease() {
 
     stepper.shutdown();
     CHECK(!hook.isCursorClipped());
+}
+
+static void testAppShellGameLoopHooksWindowInputMenuAndHunt() {
+    auto packXY = [](int x, int y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+    };
+    auto packWheel = [](int delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::int16_t>(delta)) & 0xFFFFu) << 16);
+    };
+
+    AppShellGameLoopHooksConfig hookCfg{};
+    hookCfg.display.mode = DisplayMode::Windowed;
+    hookCfg.display.width = 1280;
+    hookCfg.display.height = 720;
+    hookCfg.display.refreshHz = 60;
+    hookCfg.display.vsync = false;
+    hookCfg.enableCursorClip = true;
+    hookCfg.applyFramePacing = false;
+    AppShellGameLoopHooks hook(hookCfg);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &hook;
+
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280;
+    loopCfg.height = 720;
+    loopCfg.startInPlaying = false; // MainMenu phase
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(stepper.phase() == GameLoopPhase::Menu);
+
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    // --- Phase 1: MainMenu window keyboard / mouse / cursor input ---
+    hook.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hook.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(320, 240));
+    CHECK(hook.hasCursorPos());
+    CHECK(hook.cursorX() == 320);
+    CHECK(hook.cursorY() == 240);
+
+    // Arrow/Enter/Escape/left-click reach the loop in MainMenu without clipping cursor or pausing.
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    hook.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().confirmPressed);
+    CHECK(hook.lastSnapshot().released); // Gameplay controls released in MainMenu.
+    CHECK(!hook.paused());
+    CHECK(!hook.isCursorClipped());
+
+    hook.routeWindowMessage(win32_msg::kKeyUp, 0x0Du, 0);
+    hook.routeWindowMessage(win32_msg::kLButtonUp, 0, 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().cancelPressed);
+    CHECK(!hook.paused()); // Escape must NOT toggle pause in MainMenu.
+    CHECK(!hook.consumePauseToggle());
+    CHECK(stepper.phase() == GameLoopPhase::Menu);
+    hook.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+    // --- Phase 2: Hunt (Playing) window keyboard / mouse / raw-mouse input ---
+    stepper.setPhase(GameLoopPhase::Playing);
+    hook.windowPump().accumulator().setRawMousePreferred(true);
+    hook.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(400, 300));
+    hook.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(500, 250)); // Ignored as delta when raw mouse preferred.
+    CHECK(hook.cursorX() == 500);
+    CHECK(hook.cursorY() == 250);
+    hook.windowPump().accumulator().addWin32RawMouseCounts(20, -10); // +X right, +Y up.
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'D', 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x10u /* VK_SHIFT */, 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'R', 0);
+    hook.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    hook.routeWindowMessage(win32_msg::kRButtonDown, 0, 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, packWheel(120), 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, packWheel(-120), 0); // Rapid reversal keeps latest direction only.
+
+    const auto huntCtx = stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(huntCtx.phase == GameLoopPhase::Playing);
+    CHECK(hook.isCursorClipped());
+    CHECK(!hook.lastSnapshot().released);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.lastSnapshot().moveRight > 0.5f);
+    CHECK(hook.lastSnapshot().sprint);
+    CHECK(hook.lastSnapshot().primaryFire);
+    CHECK(hook.lastSnapshot().secondaryAim);
+    CHECK(hook.lastSnapshot().reloadPressed);
+    CHECK(hook.lastSnapshot().activeWeaponSlot == 6);
+
+    // Raw mouse count of (20, -10) with default sensitivity should produce exact expected yaw/pitch
+    // without any contribution from the (400,300)->(500,250) WM_MOUSEMOVE jump.
+    const auto sens = hook.controls().settings();
+    const float expectedYaw = 20.0f * sens.mouseYawDegPerCount * (3.14159265358979323846f / 180.0f) * sens.scopeZoomSensMultiplier;
+    const float expectedPitch = 10.0f * sens.mousePitchDegPerCount * (3.14159265358979323846f / 180.0f) * sens.scopeZoomSensMultiplier;
+    CHECK(approxEq(hook.lastSnapshot().lookYawDeltaRad, expectedYaw, 1e-4f));
+    CHECK(approxEq(hook.lastSnapshot().lookPitchDeltaRad, expectedPitch, 1e-4f));
+
+    // WM_KILLFOCUS releases all input and drops cursor clip immediately.
+    hook.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().released);
+    CHECK(!hook.lastSnapshot().primaryFire);
+
+    // Regain focus, hold fire, minimize -> clears pointer state & cursor clip.
+    hook.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hook.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hook.isMinimized());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().released);
+
+    // Restore window size cleanly.
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1600, 900));
+    CHECK(!hook.isMinimized());
+    CHECK(hook.display().width == 1600);
+    CHECK(hook.display().height == 900);
+
+    stepper.shutdown();
+    CHECK(!hook.isCursorClipped());
+}
+
+void testAppShellGameLoopHooksActivateAndAltEnter() {
+    using namespace pp;
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = true;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks hook(cfg);
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = true;
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &hook;
+    CHECK(stepper.initialize(loopCfg));
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    // WM_ACTIVATE active -> focused, gameplay works and cursor clips.
+    hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0); // WA_ACTIVE
+    CHECK(hook.windowPump().isFocused());
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!hook.lastSnapshot().released);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.isCursorClipped());
+
+    // WM_ACTIVATE inactive (Alt-Tab) -> clears held keys, releases input & unclips cursor.
+    hook.routeWindowMessage(win32_window_msg::kActivate, win32_window_msg::kActivateInactive, 0);
+    CHECK(!hook.windowPump().isFocused());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().released);
+    CHECK(hook.lastSnapshot().moveForward == 0.0f);
+
+    // WM_ACTIVATE with HIWORD(wParam) != 0 (minimized) must NOT restore focus.
+    hook.routeWindowMessage(win32_window_msg::kActivate, (1u << 16) | 1u, 0);
+    CHECK(!hook.windowPump().isFocused());
+
+    // Non-minimized WM_ACTIVATE restores focus cleanly.
+    hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
+    CHECK(hook.windowPump().isFocused());
+
+    // Seed cursor anchor and re-clip before Alt+Enter so we can verify both
+    // stale clip release and no camera jump after mode toggle.
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.isCursorClipped());
+    hook.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        static_cast<std::intptr_t>((std::uint32_t{200} << 16) | std::uint32_t{300}));
+
+    // Alt+Enter (WM_SYSKEYDOWN, VK_RETURN, Alt bit 29) toggles Windowed <-> BorderlessFullscreen
+    // without leaking AppKey::Enter / confirmPressed.
+    const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
+    const std::intptr_t altRepeat = static_cast<std::intptr_t>(
+        (std::uintptr_t{1} << 29) | (std::uintptr_t{1} << 30));
+    const auto r1 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown);
+    CHECK(r1.handled);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hook.consumeFullscreenToggle());
+    CHECK(!hook.consumeFullscreenToggle());
+    CHECK(!hook.hasCursorPos());
+    CHECK(!hook.isCursorClipped());
+    hook.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        static_cast<std::intptr_t>((std::uint32_t{500} << 16) | std::uint32_t{700}));
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!hook.lastSnapshot().confirmPressed);
+    CHECK(hook.lastSnapshot().lookYawDeltaRad == 0.0f);
+    CHECK(hook.lastSnapshot().lookPitchDeltaRad == 0.0f);
+
+    // Auto-repeat Alt+Enter must be swallowed without toggling back.
+    const auto r2 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altRepeat);
+    CHECK(r2.handled);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(!hook.consumeFullscreenToggle());
+
+    // Second non-repeat Alt+Enter restores Windowed 1280x720.
+    // Simulate monitor resolution change while in BorderlessFullscreen via WM_DISPLAYCHANGE.
+    const std::intptr_t dispSize = static_cast<std::intptr_t>(
+        (std::uint32_t{1080} << 16) | std::uint32_t{1920});
+    const auto rDisp = hook.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, dispSize);
+    CHECK(rDisp.displayChanged);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hook.display().width == 1920);
+    CHECK(hook.display().height == 1080);
+    CHECK(hook.consumeFullscreenToggle());
+    CHECK(!hook.isCursorClipped());
+
+    const auto r3 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown);
+    CHECK(r3.handled);
+    CHECK(hook.display().mode == DisplayMode::Windowed);
+    CHECK(hook.display().width == 1280);
+    CHECK(hook.display().height == 720);
+    CHECK(hook.consumeFullscreenToggle());
+
+    // WM_DISPLAYCHANGE while Windowed must not clobber Windowed dimensions,
+    // and must still release any stale cursor clip.
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.isCursorClipped());
+    const std::intptr_t dispSize2 = static_cast<std::intptr_t>(
+        (std::uint32_t{1440} << 16) | std::uint32_t{2560});
+    const auto rDispWin = hook.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, dispSize2);
+    CHECK(rDispWin.displayChanged);
+    CHECK(!hook.isCursorClipped());
+    CHECK(hook.display().width == 1280);
+    CHECK(hook.display().height == 720);
+    CHECK(!hook.consumeFullscreenToggle());
+
+    // Alt+Tab / Alt+Space / Alt+Esc must return handled=false for DefWindowProcW
+    // and must not leak as ToggleRadar, Confirm, or Pause.
+    const bool radarBefore = hook.controls().radarEnabled();
+    const auto rAltTab = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u, altDown);
+    const auto rAltSpace = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u, altDown);
+    const auto rAltEsc = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu, altDown);
+    CHECK(!rAltTab.handled);
+    CHECK(!rAltSpace.handled);
+    CHECK(!rAltEsc.handled);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.controls().radarEnabled() == radarBefore);
+    CHECK(!hook.lastSnapshot().confirmPressed);
+    CHECK(!hook.lastSnapshot().pausePressed);
+    CHECK(!hook.paused());
+
+    // Pause via Escape without calling consumePauseToggle(), leave to Menu,
+    // and re-enter Playing: stale paused_ / pauseTogglePending_ must be cleared.
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0); // VK_ESCAPE
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    hook.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+    CHECK(hook.paused());
+
+    stepper.setPhase(GameLoopPhase::Menu);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!hook.paused());
+    CHECK(!hook.consumePauseToggle());
+
+    stepper.setPhase(GameLoopPhase::Playing);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.isCursorClipped());
+
+    // WM_ENTERSIZEMOVE / WM_ENTERMENULOOP release held keys and cursor clip
+    // without dropping window focus (letting DefWindowProcW handle the message).
+    const auto rSizeMove = hook.routeWindowMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(rSizeMove.modalLoopEntered);
+    CHECK(!rSizeMove.handled);
+    CHECK(hook.windowPump().isFocused());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward == 0.0f);
+
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.isCursorClipped());
+    // Non-minimized resize releases any stale cursor-clip rect until the next frame re-clips.
+    hook.routeWindowMessage(
+        win32_window_msg::kSize,
+        win32_window_msg::kSizeRestored,
+        static_cast<std::intptr_t>((720u << 16) | 1280u));
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.isCursorClipped());
+    const auto rMenuLoop = hook.routeWindowMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(rMenuLoop.modalLoopEntered);
+    CHECK(!rMenuLoop.handled);
+    CHECK(hook.windowPump().isFocused());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward == 0.0f);
+
+    stepper.shutdown();
+
+    // Dirty toggle / minimize / zoom flags must reset across shutdown -> onInit().
+    hook.toggleFullscreenBorderless();
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    hook.setPendingZoomDelta(1.0f);
+    CHECK(hook.isMinimized());
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(!hook.isMinimized());
+    CHECK(!hook.isCursorClipped());
+    CHECK(!hook.consumeFullscreenToggle());
+    CHECK(!hook.consumePauseToggle());
+    stepper.shutdown();
+}
+
+static void testAppShellGameLoopHooksHighRefreshCarry() {
+    using namespace pp;
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = false;
+    cfg.sensitivity.mouseYawDegPerCount = 0.1f;
+    cfg.sensitivity.mousePitchDegPerCount = 0.1f;
+    AppShellGameLoopHooks hook(cfg);
+
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.fixedDtSeconds = 1.0 / 60.0;
+    loopCfg.startInPlaying = true;
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &hook;
+    CHECK(stepper.initialize(loopCfg));
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    // Frame 1 at 120 Hz (dt = 1/120 < 1/60): 0 sim steps -> mouse look, zoom, reload must carry.
+    RawFrameInput r1{};
+    r1.focused = true;
+    r1.mouseDeltaX = 10.0f;
+    r1.mouseDeltaY = 5.0f;
+    r1.setKey(AppKey::R, true);
+    hook.setRawInputOverride(r1);
+    hook.setPendingZoomDelta(0.25f);
+    GameLoopFrameContext ctx1{};
+    ctx1.phase = GameLoopPhase::Playing;
+    ctx1.focused = true;
+    ctx1.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in1{};
+    hook.onBeforeStep(ctx1, in1);
+    const float expectedYaw1 = static_cast<float>(10.0 * 0.1 * kDegToRad);
+    const float expectedPitch1 = static_cast<float>(5.0 * 0.1 * kDegToRad);
+    CHECK(std::fabs(in1.walk.lookYawDeltaRad - expectedYaw1) < 1e-6f);
+    CHECK(std::fabs(in1.walk.lookPitchDeltaRad - expectedPitch1) < 1e-6f);
+    CHECK(in1.weapon.reloadHeld);
+    CHECK(std::fabs(in1.weapon.zoomDelta - 0.25f) < 1e-6f);
+    ctx1.simStepsThisFrame = 0u;
+    hook.onAfterStep(ctx1);
+
+    // Frame 2 accumulates onto Frame 1's carried deltas, then simStepsThisFrame = 1 clears carry.
+    RawFrameInput r2{};
+    r2.focused = true;
+    r2.mouseDeltaX = 20.0f;
+    r2.mouseDeltaY = -5.0f;
+    hook.setRawInputOverride(r2);
+    hook.setPendingZoomDelta(0.5f);
+    GameLoopFrameContext ctx2{};
+    ctx2.phase = GameLoopPhase::Playing;
+    ctx2.focused = true;
+    ctx2.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in2{};
+    hook.onBeforeStep(ctx2, in2);
+    const float expectedYaw12 = static_cast<float>(30.0 * 0.1 * kDegToRad);
+    CHECK(std::fabs(in2.walk.lookYawDeltaRad - expectedYaw12) < 1e-6f);
+    CHECK(std::fabs(in2.walk.lookPitchDeltaRad) < 1e-6f);
+    CHECK(in2.weapon.reloadHeld);
+    CHECK(std::fabs(in2.weapon.zoomDelta - 0.75f) < 1e-6f);
+    ctx2.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx2);
+
+    // Frame 3 after sim step must start from a clean zero carry buffer.
+    RawFrameInput r3{};
+    r3.focused = true;
+    hook.setRawInputOverride(r3);
+    GameLoopFrameContext ctx3{};
+    ctx3.phase = GameLoopPhase::Playing;
+    ctx3.focused = true;
+    ctx3.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in3{};
+    hook.onBeforeStep(ctx3, in3);
+    CHECK(std::fabs(in3.walk.lookYawDeltaRad) < 1e-6f);
+    CHECK(std::fabs(in3.walk.lookPitchDeltaRad) < 1e-6f);
+    CHECK(!in3.weapon.reloadHeld);
+    CHECK(std::fabs(in3.weapon.zoomDelta) < 1e-6f);
+    ctx3.simStepsThisFrame = 1u;
+    hook.onAfterStep(ctx3);
+
+    // Carry must be dropped on Alt-Tab focus loss so stale deltas never leak after resume.
+    RawFrameInput r4{};
+    r4.focused = true;
+    r4.mouseDeltaX = 15.0f;
+    r4.setKey(AppKey::R, true);
+    hook.setRawInputOverride(r4);
+    hook.setPendingZoomDelta(0.5f);
+    GameLoopFrameContext ctx4{};
+    ctx4.phase = GameLoopPhase::Playing;
+    ctx4.focused = true;
+    ctx4.rawDtSeconds = 1.0 / 120.0;
+    FieldTickInput in4{};
+    hook.onBeforeStep(ctx4, in4);
+    ctx4.simStepsThisFrame = 0u;
+    hook.onAfterStep(ctx4);
+    hook.routeWindowMessage(win32_window_msg::kActivate, win32_window_msg::kActivateInactive, 0);
+    hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
+    hook.setRawInputOverride(r3);
+    FieldTickInput in5{};
+    hook.onBeforeStep(ctx4, in5);
+    CHECK(std::fabs(in5.walk.lookYawDeltaRad) < 1e-6f);
+    CHECK(!in5.weapon.reloadHeld);
+    CHECK(std::fabs(in5.weapon.zoomDelta) < 1e-6f);
+
+    stepper.shutdown();
+    (void)noop;
+}
+
+static void testLiveGameHostEquipmentAndCallBoxEdges() {
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.loadAudioHudCorpus = false;
+    cfg.loadVisualAssetPack = false;
+    cfg.enableZoneVisuals = false;
+    cfg.persistSettingsOnShutdown = false;
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    // Drive straight into LiveHunt via synthetic contract entry.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "edge_hunt";
+    entry.selection.title = "Edge Hunt";
+    entry.selection.zoneFile = "edge.zon";
+    entry.selection.missionKey = "edge_hunt";
+    host.host().driver().controller().setCatalog({entry});
+    host.host().driver().controller().selectCatalogContractByIndex(0);
+    if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+        CHECK(host.host().driver().controller().shell().router().selectContract(
+                  entry.selection) == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+        CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::Loading);
+    host.host().driver().loader().begin(host.host().driver().controller(), "Loading zone");
+    host.host().driver().loader().setStageProgress(
+        host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+    CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    constexpr double dt = 1.0 / 60.0;
+    RawFrameInput idle{};
+    idle.focused = true;
+    // Consume one-shot Loading -> LiveHunt input-release frame, then first active frame.
+    const auto f0 = host.stepFrame(dt, 0.002, &idle);
+    CHECK(!f0.callBoxTriggered);
+    CHECK(!f0.opticsBinocActive);
+
+    const auto f1 = host.stepFrame(dt, 0.002, &idle);
+    CHECK(f1.fieldStepped);
+    CHECK(!f1.callBoxTriggered);
+    CHECK(!f1.opticsBinocActive);
+
+    // Pressing Q once toggles binoculars ON; releasing leaves ON; pressing Q again toggles OFF.
+    RawFrameInput qDown{};
+    qDown.focused = true;
+    qDown.setKey(AppKey::Q, true);
+    const auto q1 = host.stepFrame(dt, 0.002, &qDown);
+    CHECK(q1.opticsBinocActive);
+    const auto q1Rel = host.stepFrame(dt, 0.002, &idle);
+    CHECK(q1Rel.opticsBinocActive);
+    const auto q2 = host.stepFrame(dt, 0.002, &qDown);
+    CHECK(!q2.opticsBinocActive);
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    // Turn binoculars back ON, pause via Escape, resume, and lose/restore focus:
+    // neither binoculars nor callbox may spuriously toggle.
+    const auto q3 = host.stepFrame(dt, 0.002, &qDown);
+    CHECK(q3.opticsBinocActive);
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    RawFrameInput esc{};
+    esc.focused = true;
+    esc.setKey(AppKey::Escape, true);
+    const auto paused = host.stepFrame(dt, 0.002, &esc);
+    CHECK(paused.stateAfter == AppState::PauseMenu);
+    (void)host.stepFrame(dt, 0.002, &idle);
+    CHECK(host.host().driver().activateMenuItemId("resume"));
+    const auto resumed = host.stepFrame(dt, 0.002, &idle);
+    CHECK(resumed.stateAfter == AppState::LiveHunt);
+    CHECK(resumed.opticsBinocActive);
+    CHECK(!resumed.callBoxTriggered);
+
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    (void)host.stepFrame(dt, 0.002, &unfocused);
+    const auto refocused = host.stepFrame(dt, 0.002, &idle);
+    CHECK(refocused.opticsBinocActive);
+    CHECK(!refocused.callBoxTriggered);
+
+    // First press of M (radarEnabled true -> false) triggers callbox immediately.
+    RawFrameInput mDown{};
+    mDown.focused = true;
+    mDown.setKey(AppKey::M, true);
+    const auto m1 = host.stepFrame(dt, 0.002, &mDown);
+    CHECK(m1.callBoxTriggered);
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    host.shutdown(false);
+}
+
+static void testWin32SetFocusClearsStaleUnfocusedInput() {
+    Win32InputAccumulator acc;
+    acc.handleMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!acc.isFocused());
+
+    // Stray input arriving while unfocused (e.g. click-to-focus, wheel routed
+    // under cursor on Windows 10/11, or relative WM_MOUSEMOVE).
+    acc.handleMessage(win32_msg::kKeyDown, 'W', 0);
+    acc.handleMessage(win32_msg::kLButtonDown, 0, 0);
+    acc.handleMessage(win32_msg::kMouseWheel, static_cast<std::uintptr_t>(120u << 16), 0);
+    acc.handleMessage(win32_msg::kMouseMove, 0, (100 << 16) | 100);
+    acc.handleMessage(win32_msg::kMouseMove, 0, (140 << 16) | 130);
+
+    // Regaining focus must discard stale unfocused keys/buttons/wheel/deltas
+    // so the first focused frame has no phantom shot, weapon swap, or flick.
+    acc.handleMessage(win32_msg::kSetFocus, 0, 0);
+    const RawFrameInput afterFocus = acc.consumeFrameInput();
+    CHECK(afterFocus.focused);
+    CHECK(afterFocus.keyMask == 0u);
+    CHECK(afterFocus.mouseMask == 0u);
+    CHECK(afterFocus.mouseDeltaX == 0.0f);
+    CHECK(afterFocus.mouseDeltaY == 0.0f);
+    CHECK(acc.wheelDeltaRemainder() == 0);
+}
+
+static void testLiveGameHostScopeResetOnPauseAndResume() {
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.loadAudioHudCorpus = false;
+    cfg.loadVisualAssetPack = false;
+    cfg.enableZoneVisuals = false;
+    cfg.persistSettingsOnShutdown = false;
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "scope_pause_hunt";
+    entry.selection.title = "Scope Pause Hunt";
+    entry.selection.zoneFile = "scope.zon";
+    entry.selection.missionKey = "scope_pause_hunt";
+    host.host().driver().controller().setCatalog({entry});
+    host.host().driver().controller().selectCatalogContractByIndex(0);
+    if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+        CHECK(host.host().driver().controller().shell().router().selectContract(
+                  entry.selection) == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+        CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::Loading);
+    host.host().driver().loader().begin(host.host().driver().controller(), "Loading zone");
+    host.host().driver().loader().setStageProgress(
+        host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+    CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    constexpr double dt = 1.0 / 60.0;
+    RawFrameInput idle{};
+    idle.focused = true;
+    (void)host.stepFrame(dt, 0.002, &idle);
+
+    RawFrameInput aimDown{};
+    aimDown.focused = true;
+    aimDown.setMouse(AppMouseBtn::Right, true);
+
+    const auto f1 = host.stepFrame(dt, 0.002, &aimDown);
+    CHECK(f1.stateAfter == AppState::LiveHunt);
+    CHECK(f1.fieldStepped);
+    CHECK(f1.opticsScopeActive);
+
+    // Pause while holding RMB: scope must release cleanly.
+    RawFrameInput escAndAim = aimDown;
+    escAndAim.setKey(AppKey::Escape, true);
+    const auto paused = host.stepFrame(dt, 0.002, &escAndAim);
+    CHECK(paused.stateAfter == AppState::PauseMenu);
+    CHECK(!paused.opticsScopeActive);
+
+    // Resume while still holding RMB: scope must re-engage instead of
+    // staying stuck off due to a stale prevSecondaryAim_ latch.
+    CHECK(host.host().driver().activateMenuItemId("resume"));
+    const auto resumed = host.stepFrame(dt, 0.002, &aimDown);
+    CHECK(resumed.stateAfter == AppState::LiveHunt);
+    CHECK(resumed.fieldStepped);
+    CHECK(resumed.opticsScopeActive);
+
+    host.shutdown(false);
 }
 
 int main(int argc, char** argv) {
@@ -32829,6 +33490,12 @@ int main(int argc, char** argv) {
             testRawMouseSuppressesDuplicateMouseMoveDeltas();
             testWin32WindowAdapterFullscreenBorderlessToggle();
             testAppShellGameLoopHooksGameplayAndPauseRelease();
+            testAppShellGameLoopHooksWindowInputMenuAndHunt();
+            testAppShellGameLoopHooksActivateAndAltEnter();
+            testAppShellGameLoopHooksHighRefreshCarry();
+            testLiveGameHostEquipmentAndCallBoxEdges();
+            testWin32SetFocusClearsStaleUnfocusedInput();
+            testLiveGameHostScopeResetOnPauseAndResume();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
