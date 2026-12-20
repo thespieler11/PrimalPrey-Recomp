@@ -1819,6 +1819,41 @@ void pushAuthTextButton(UiDrawList& dl,
     pushHitRegion(dl, rect640(t, x, y, w, h), itemId, itemIndex, enabled);
 }
 
+void emitAuthBottomRail(UiDrawList& dl,
+                        const ScreenTransform640& t,
+                        const std::vector<ScreenAction>& actions,
+                        int startNavIdx,
+                        int selectedIndex,
+                        int hoveredIndex,
+                        float y = 425.0f,
+                        float h = 21.0f) {
+    if (actions.empty()) {
+        return;
+    }
+    const float railLeft = 33.0f;
+    const float railWidth = 572.0f;
+    const std::size_t n = actions.size();
+    const float gap = (n > 6u) ? 4.0f : 8.0f;
+    const float totalGap = gap * static_cast<float>(n > 1u ? n - 1u : 0u);
+    const float maxBtnW = (railWidth - totalGap) / static_cast<float>(n);
+    const float btnW = std::min(78.0f, std::max(44.0f, maxBtnW));
+    const float stepX = (n > 1u && btnW * static_cast<float>(n) + totalGap > railWidth)
+        ? (railWidth - btnW) / static_cast<float>(n - 1u)
+        : (btnW + gap);
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& a = actions[i];
+        const int navIdx = startNavIdx + static_cast<int>(i);
+        const bool focused = (selectedIndex == navIdx);
+        const bool hovered = (hoveredIndex == navIdx);
+        const float bx = railLeft + static_cast<float>(i) * stepX;
+        pushAuthTextButton(dl, t, bx, y, btnW, h, a.label, a.id, navIdx, focused, hovered, a.enabled);
+        if (focused && !a.tooltip.empty()) {
+            dl.activeTooltip = a.tooltip;
+        }
+    }
+}
+
 // screens.scr:group(xc - 320, yc - 240, xc + 320, yc + 240)
 //   img("main_menu:pp_background", 0, 0)
 //   img("main_menu:pp_screen_01", 33, 106)
@@ -2308,16 +2343,8 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
         ++navIdx;
     }
 
-    navIdx = static_cast<int>(vm.rows.size());
-    float bx = 33.0f;
-    for (const auto& a : vm.actions) {
-        const bool focused = (nav_.selectedIndex() == navIdx);
-        const bool hovered = (hoveredIndex_ == navIdx);
-        pushAuthTextButton(dl, t, bx, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
-        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 86.0f;
-        ++navIdx;
-    }
+    emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
+                       nav_.selectedIndex(), hoveredIndex_);
 }
 
 void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
@@ -2366,16 +2393,8 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
         }
     }
 
-    int navIdx = static_cast<int>(vm.rows.size());
-    float bx = 33.0f;
-    for (const auto& a : vm.actions) {
-        const bool focused = (nav_.selectedIndex() == navIdx);
-        const bool hovered = (hoveredIndex_ == navIdx);
-        pushAuthTextButton(dl, t, bx, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
-        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 86.0f;
-        ++navIdx;
-    }
+    emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
+                       nav_.selectedIndex(), hoveredIndex_);
 }
 
 void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
@@ -2452,138 +2471,9 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
                      UiColor{225, 225, 215, 255}, false, true, "dino_preview_sub", -1, 11.0f);
     }
 
-    int navIdx = static_cast<int>(vm.rows.size());
-    float bx = 33.0f;
-    for (const auto& a : vm.actions) {
-        const bool focused = (nav_.selectedIndex() == navIdx);
-        const bool hovered = (hoveredIndex_ == navIdx);
-        pushAuthTextButton(dl, t, bx, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
-        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 86.0f;
-        ++navIdx;
-    }
+    emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
+                       nav_.selectedIndex(), hoveredIndex_);
 }
-
-#if 0 // Replaced invented dark-box Dinopedia cards above with screens.scr:dinopedia.
-void _legacyUnusedDinopedia() {
-    const ScreenViewModel vm{};
-    emitChrome(const_cast<UiDrawList&>(*reinterpret_cast<UiDrawList*>(0)), vm.title, vm.backgroundAssetKey);
-
-    const float startX = 40.0f;
-    const float startY = 86.0f + emitSummaryBar(dl, vm.summaryLines, startX, 64.0f, dl.viewportW - 220.0f);
-    const float gap = 16.0f;
-    const float detailW = inspectedSpecies_.has_value()
-        ? std::min(292.0f, std::max(210.0f, dl.viewportW * 0.36f))
-        : 0.0f;
-    const float gridW = inspectedSpecies_.has_value()
-        ? std::max(200.0f, dl.viewportW - detailW - 96.0f)
-        : std::max(200.0f, dl.viewportW - 80.0f);
-    const float cardW = std::min(360.0f, gridW);
-    const float cardH = 112.0f;
-    const int cols = std::max(1, static_cast<int>((gridW + gap) / (cardW + gap)));
-    const float availH = std::max(cardH, dl.viewportH - 112.0f - startY);
-    const int maxRows = std::max(1, static_cast<int>((availH + gap) / (cardH + gap)));
-    const std::size_t maxCards = static_cast<std::size_t>(cols * maxRows);
-    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxCards,
-                                           static_cast<std::size_t>(cols));
-    emitScrollIndicatorBadge(dl, win, vm.rows.size());
-
-    for (std::size_t i = win.first; i < win.first + win.count; ++i) {
-        const auto& row = vm.rows[i];
-        const int navIdx = static_cast<int>(i);
-        const std::size_t vis = i - win.first;
-        const int col = static_cast<int>(vis) % cols;
-        const int rIdx = static_cast<int>(vis) / cols;
-        const UiRect r{startX + static_cast<float>(col) * (cardW + gap),
-                       startY + static_cast<float>(rIdx) * (cardH + gap),
-                       cardW, cardH};
-        const bool focused = (nav_.selectedIndex() == navIdx);
-        const bool hovered = (hoveredIndex_ == navIdx);
-        pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
-                 resolveItemBorder(focused, hovered, row.locked),
-                 focused, hovered, row.selected, row.locked, row.id, navIdx);
-        if (!row.previewAssetKey.empty()) {
-            pushImage(dl, {r.x + 10.0f, r.y + 10.0f, 92.0f, 92.0f}, row.previewAssetKey, row.id);
-        }
-        pushText(dl, {r.x + 114.0f, r.y + 12.0f, r.w - 128.0f, 22.0f},
-                 row.title, kTextPrimary, 15.0f, row.id, navIdx);
-        pushText(dl, {r.x + 114.0f, r.y + 38.0f, r.w - 128.0f, 18.0f},
-                 row.subtitle, kTextSecondary, 12.0f, row.id, navIdx);
-        if (!row.badge.empty()) {
-            pushBadge(dl, {r.x + 114.0f, r.y + 72.0f, 118.0f, 24.0f},
-                      row.badge, UiColor{54, 46, 40, 240}, kAccentAmber, row.id);
-        }
-        pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
-        if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
-    }
-
-    if (vm.rows.empty()) {
-        pushText(dl, {startX, startY + 24.0f, gridW, 24.0f},
-                 "No matching species found.", kTextSecondary, 15.0f, "dino_empty_hint");
-    }
-
-    if (inspectedSpecies_.has_value()) {
-        const std::string previewKey = dinopediaPreviewAssetKey(inspectedSpecies_->speciesName);
-        const float thumbH = previewKey.empty() ? 0.0f : 84.0f;
-        const float maxDetailH = std::max(160.0f, dl.viewportH - startY - 112.0f);
-        const float desiredDetailH = std::max(260.0f, 204.0f + thumbH);
-        const float detailH = std::min(desiredDetailH, maxDetailH);
-        const UiRect detail{dl.viewportW - detailW - 40.0f, startY, detailW, detailH};
-        pushRect(dl, detail, kPanelBg, kAccentAmber, false, false, false, false, "dino_detail");
-        pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
-                 inspectedSpecies_->speciesName, kAccentGold, 16.0f, "dino_detail_title");
-        pushBadge(dl, {detail.x + 16.0f, detail.y + 44.0f, 120.0f, 22.0f},
-                  inspectedSpecies_->isCarnivore ? "Carnivore" : "Herbivore",
-                  UiColor{54, 46, 40, 240}, kAccentAmber, "dino_detail_diet");
-        float dy = detail.y + 74.0f;
-        if (!previewKey.empty() && dy + 76.0f <= detail.y + detail.h - 10.0f) {
-            pushImage(dl, {detail.x + 16.0f, dy, 76.0f, 76.0f}, previewKey, "dino_detail_image");
-            dy += thumbH;
-        }
-        if (!inspectedSpecies_->description.empty() && dy + 18.0f <= detail.y + detail.h - 10.0f) {
-            const auto descLines =
-                wrapTextToWidth(inspectedSpecies_->description, detail.w - 32.0f, 12.0f);
-            for (const auto& dlLine : descLines) {
-                if (dy + 16.0f > detail.y + detail.h - 46.0f) break;
-                pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 16.0f},
-                         dlLine, kTextPrimary, 12.0f);
-                dy += 18.0f;
-            }
-            dy += 6.0f;
-        }
-        if (dy + 18.0f <= detail.y + detail.h - 10.0f) {
-            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
-                     "Legs: " + std::to_string(inspectedSpecies_->numLegs), kTextSecondary, 12.0f);
-            dy += 22.0f;
-        }
-        if (dy + 18.0f <= detail.y + detail.h - 10.0f) {
-            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
-                     "Run speed: " + std::to_string(inspectedSpecies_->runSpeed), kTextSecondary, 12.0f);
-        }
-    }
-
-    int navIdx = static_cast<int>(vm.rows.size());
-    float bx = 40.0f;
-    const float by = dl.viewportH - 96.0f;
-    const float btnGap = 11.0f;
-    const float btnW = computeButtonWidth(vm.actions.size(), dl.viewportW - 80.0f, btnGap, 110.0f, 175.0f);
-    for (const auto& a : vm.actions) {
-        const bool focused = (nav_.selectedIndex() == navIdx);
-        const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, btnW, 38.0f};
-        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
-                 resolveItemBorder(focused, hovered, !a.enabled),
-                 focused, hovered, false, !a.enabled, a.id, navIdx);
-        pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
-                 a.label, a.enabled ? kTextPrimary : kTextMuted, 13.0f, a.id, navIdx);
-        pushHitRegion(dl, r, a.id, navIdx, a.enabled);
-        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += btnW + btnGap;
-        ++navIdx;
-    }
-}
-
-#endif
 
 void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
     const ScreenTransform640 t = computeScreenTransform640(dl.viewportW, dl.viewportH);
@@ -2634,16 +2524,8 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
         ly += 20.0f;
     }
 
-    const int baseIdx = static_cast<int>(vm.rows.size());
-    for (std::size_t i = 0; i < vm.actions.size(); ++i) {
-        const auto& a = vm.actions[i];
-        const int idx = baseIdx + static_cast<int>(i);
-        const bool focused = (nav_.selectedIndex() == idx);
-        const bool hovered = (hoveredIndex_ == idx);
-        pushAuthTextButton(dl, t, 33.0f + static_cast<float>(i) * 86.0f, 425.0f, 78.0f, 21.0f,
-                           a.label, a.id, idx, focused, hovered, a.enabled);
-        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-    }
+    emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
+                       nav_.selectedIndex(), hoveredIndex_);
 }
 
 UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) const {
