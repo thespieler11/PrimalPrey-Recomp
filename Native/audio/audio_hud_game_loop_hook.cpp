@@ -216,14 +216,55 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
     if (hasLastFrame_ && integration_.config().emitOverlayDrawList &&
         (std::fabs(lastFrame_.overlay.viewportWidth - w) > 0.5f ||
          std::fabs(lastFrame_.overlay.viewportHeight - h) > 0.5f)) {
+        auto& hud = integration_.session().hud();
         pp::hud::HudFrameOutput resizedFrame = lastFrame_.sessionStep.hudFrame;
-        resizedFrame.baseLayout = pp::hud::computeHudLayout(
-            integration_.session().hud().config(), lastFrame_.snapshot);
-        resizedFrame.mergedSprites = resizedFrame.baseLayout.sprites;
-        resizedFrame.mergedTexts = resizedFrame.baseLayout.texts;
+        resizedFrame.mergedSprites.clear();
+        resizedFrame.mergedTexts.clear();
+
+        auto appendSprites = [](std::vector<pp::hud::HudSpriteCommand>& dst,
+                                const std::vector<pp::hud::HudSpriteCommand>& src) {
+            dst.insert(dst.end(), src.begin(), src.end());
+        };
+        auto appendTexts = [](std::vector<pp::hud::HudTextCommand>& dst,
+                              const std::vector<pp::hud::HudTextCommand>& src) {
+            dst.insert(dst.end(), src.begin(), src.end());
+        };
+
+        resizedFrame.baseLayout = pp::hud::computeHudLayout(hud.config(), lastFrame_.snapshot);
+        appendSprites(resizedFrame.mergedSprites, resizedFrame.baseLayout.sprites);
+        appendTexts(resizedFrame.mergedTexts, resizedFrame.baseLayout.texts);
+
+        if (hud.optics().mode() != pp::hud::OpticsMode::None) {
+            resizedFrame.opticsLayout = hud.optics().buildOverlayLayout(
+                w, h, hud.smallFont().fallbackMetrics());
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.opticsLayout.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.opticsLayout.texts);
+        }
+
+        if (hud.callBox().isEquipped()) {
+            resizedFrame.callBoxLayout = hud.callBox().buildLayout(
+                hud.config(), resizedFrame.baseLayout.anchors);
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.callBoxLayout.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.callBoxLayout.texts);
+        }
+
+        if (!resizedFrame.tsuKeyLegend.sprites.empty() ||
+            !resizedFrame.tsuKeyLegend.texts.empty()) {
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.tsuKeyLegend.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.tsuKeyLegend.texts);
+        }
+
+        if (resizedFrame.hasDialogPanel) {
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.dialogPanel.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.dialogPanel.texts);
+        }
+
+        pp::hud::sortHudSpritesByLayer(resizedFrame.mergedSprites);
+
         const float hurtAlpha = lastFrame_.hurtFlashActive
                                     ? lastFrame_.sessionStep.hurtFlashAlpha
                                     : 0.0f;
+        lastFrame_.sessionStep.hudFrame = resizedFrame;
         lastFrame_.overlay = pp::hud::buildHudOverlayDrawList(
             resizedFrame,
             w,

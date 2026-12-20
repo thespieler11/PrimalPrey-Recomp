@@ -18937,6 +18937,28 @@ void testAudioHudGameLoopHook() {
                                                               << " changedPixels=" << pausedResizeChg << "\n";
                                                     check(pausedResizeChg > 1000u,
                                                           "Paused onResize without onAfterStep immediately renders authentic HUD pixels");
+
+                                                    // Verify onResize preserves merged opticsLayout sprites (binoculars/NVG/scope)
+                                                    // instead of replacing mergedSprites with baseLayout only.
+                                                    callboxHook.setBinocularsActive(true);
+                                                    callboxHook.onAfterStep(callboxCtx);
+                                                    const std::size_t opticsSpritesBefore =
+                                                        callboxHook.lastFrameResult().sessionStep.hudFrame.opticsLayout.sprites.size();
+                                                    const std::size_t mergedBefore =
+                                                        callboxHook.lastFrameResult().sessionStep.hudFrame.mergedSprites.size();
+                                                    check(opticsSpritesBefore > 0u &&
+                                                              mergedBefore > callboxHook.lastFrameResult().sessionStep.hudFrame.baseLayout.sprites.size(),
+                                                          "Binoculars step populates opticsLayout sprites in mergedSprites");
+                                                    callboxHook.onResize(1280u, 720u);
+                                                    const auto& afterOpticsResize = callboxHook.lastFrameResult();
+                                                    check(!afterOpticsResize.sessionStep.hudFrame.opticsLayout.sprites.empty() &&
+                                                              afterOpticsResize.sessionStep.hudFrame.mergedSprites.size() >
+                                                                  afterOpticsResize.sessionStep.hudFrame.baseLayout.sprites.size() &&
+                                                              afterOpticsResize.overlay.opticsActive &&
+                                                              std::fabs(afterOpticsResize.overlay.viewportWidth - 1280.0f) <= 0.5f &&
+                                                              std::fabs(afterOpticsResize.overlay.viewportHeight - 720.0f) <= 0.5f,
+                                                          "onResize(1280, 720) preserves opticsLayout sprites and overlay opticsActive");
+                                                    callboxHook.clearOpticsState();
                                                 }
                                                 callboxHook.onShutdown();
                                             }
