@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -50,6 +51,12 @@ inline constexpr std::string_view uprezTextureTierName(UprezTextureTier tier) no
     return "none";
 }
 
+struct UprezImageDimensions {
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    bool valid = false;
+};
+
 struct UprezTextureEntry {
     std::filesystem::path path;
     std::string normalizedRelStem;   // lowercase, '/' separators, no ext, no 4-digit prefix on filename
@@ -57,7 +64,125 @@ struct UprezTextureEntry {
     std::string extension;           // lowercase including leading '.'
     UprezTextureTier tier = UprezTextureTier::None;
     TextureVisualCategory category = TextureVisualCategory::Unknown;
+    UprezImageDimensions dimensions{};
+
+    [[nodiscard]] bool isUprez() const noexcept {
+        return tier == UprezTextureTier::TopazEmbeddedPng ||
+               tier == UprezTextureTier::HomeExternal;
+    }
 };
+
+// Lightweight header-only image dimension reader (PNG IHDR, BMP DIB, TGA header, JPEG SOF)
+// so tests and live loaders can verify full uprez resolution without WIC/D3D11.
+
+[[nodiscard]] inline UprezImageDimensions readUprezImageDimensions(
+    const std::filesystem::path& path) {
+    UprezImageDimensions out{};
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        return out;
+    }
+    unsigned char header[32]{};
+    in.read(reinterpret_cast<char*>(header), sizeof(header));
+    const std::streamsize n = in.gcount();
+    if (n >= 24 &&
+        header[0] == 0x89 && header[1] == 'P' && header[2] == 'N' && header[3] == 'G' &&
+        header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A &&
+        header[12] == 'I' && header[13] == 'H' && header[14] == 'D' && header[15] == 'R') {
+        out.width = (static_cast<std::uint32_t>(header[16]) << 24u) |
+                    (static_cast<std::uint32_t>(header[17]) << 16u) |
+                    (static_cast<std::uint32_t>(header[18]) << 8u) |
+                    static_cast<std::uint32_t>(header[19]);
+        out.height = (static_cast<std::uint32_t>(header[20]) << 24u) |
+                     (static_cast<std::uint32_t>(header[21]) << 16u) |
+                     (static_cast<std::uint32_t>(header[22]) << 8u) |
+                     static_cast<std::uint32_t>(header[23]);
+        out.valid = (out.width > 0u && out.height > 0u);
+        return out;
+    }
+    if (n >= 26 && header[0] == 'B' && header[1] == 'M') {
+        const std::int32_t w =
+            static_cast<std::int32_t>(static_cast<std::uint32_t>(header[18]) |
+                                      (static_cast<std::uint32_t>(header[19]) << 8u) |
+                                      (static_cast<std::uint32_t>(header[20]) << 16u) |
+                                      (static_cast<std::uint32_t>(header[21]) << 24u));
+        const std::int32_t h =
+            static_cast<std::int32_t>(static_cast<std::uint32_t>(header[22]) |
+                                      (static_cast<std::uint32_t>(header[23]) << 8u) |
+                                      (static_cast<std::uint32_t>(header[24]) << 16u) |
+                                      (static_cast<std::uint32_t>(header[25]) << 24u));
+        const std::uint32_t absH = (h < 0) ? static_cast<std::uint32_t>(-static_cast<std::int64_t>(h))
+                                           : static_cast<std::uint32_t>(h);
+        if (w > 0 && absH > 0u) {
+            out.width = static_cast<std::uint32_t>(w);
+            out.height = absH;
+            out.valid = true;
+        }
+        return out;
+    }
+    if (n >= 4 && header[0] == 0xFF && header[1] == 0xD8) {
+        in.clear();
+        in.seekg(2, std::ios::beg);
+        while (in.good()) {
+            int b = in.get();
+            if (b != 0xFF) {
+                break;
+            }
+            while (b == 0xFF) {
+                b = in.get();
+            }
+            if (b == EOF || b == 0xD9 || b == 0xDA) {
+                break;
+            }
+            if (b == 0x01 || (b >= 0xD0 && b <= 0xD7)) {
+                continue;
+            }
+            unsigned char lenBuf[2]{};
+            if (!in.read(reinterpret_cast<char*>(lenBuf), 2)) {
+                break;
+            }
+            const std::uint16_t segLen =
+                static_cast<std::uint16_t>((static_cast<std::uint16_t>(lenBuf[0]) << 8u) | lenBuf[1]);
+            if (segLen < 2u) {
+                break;
+            }
+            if (b == 0xC0 || b == 0xC1 || b == 0xC2) {
+                unsigned char sof[5]{};
+                if (segLen >= 7u && in.read(reinterpret_cast<char*>(sof), 5)) {
+                    out.height = (static_cast<std::uint32_t>(sof[1]) << 8u) | sof[2];
+                    out.width = (static_cast<std::uint32_t>(sof[3]) << 8u) | sof[4];
+                    out.valid = (out.width > 0u && out.height > 0u);
+                }
+                break;
+            }
+            in.seekg(static_cast<std::streamoff>(segLen - 2u), std::ios::cur);
+        }
+        return out;
+    }
+    if (n >= 18) {
+        const unsigned char colorMapType = header[1];
+        const unsigned char imageType = header[2];
+        const bool isTgaType = (imageType == 1u || imageType == 2u || imageType == 3u ||
+                                imageType == 9u || imageType == 10u || imageType == 11u);
+        const bool validColorMap = (colorMapType == 0u || colorMapType == 1u);
+        const unsigned char bpp = header[16];
+        const bool validBpp = (bpp == 8u || bpp == 15u || bpp == 16u || bpp == 24u || bpp == 32u);
+        const std::string ext = detail::toLowerAscii(path.extension().string());
+        if (ext == ".tga" && isTgaType && validColorMap && validBpp) {
+            const std::uint32_t w = static_cast<std::uint32_t>(header[12]) |
+                                    (static_cast<std::uint32_t>(header[13]) << 8u);
+            const std::uint32_t h = static_cast<std::uint32_t>(header[14]) |
+                                    (static_cast<std::uint32_t>(header[15]) << 8u);
+            if (w > 0u && h > 0u) {
+                out.width = w;
+                out.height = h;
+                out.valid = true;
+            }
+            return out;
+        }
+    }
+    return out;
+}
 
 namespace detail {
 
@@ -142,7 +267,8 @@ inline std::string normalizeBaseTextureStem(std::string_view relPath) {
 // Infers a TextureVisualCategory hint from the relative directory path so
 // duplicate stems (Blood, Dirt, Water) resolve to the matching folder.
 inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelStem,
-                                                      std::string_view normBaseStem) noexcept {
+                                                      std::string_view normBaseStem,
+                                                      std::string_view rawFileStem = {}) noexcept {
     if (normRelStem.find("2d art/particles/") != std::string_view::npos) {
         return TextureVisualCategory::Particle;
     }
@@ -195,7 +321,20 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
     if (normRelStem.find("models/world models/time portal/") != std::string_view::npos) {
         return TextureVisualCategory::WorldProp;
     }
-    return resolveTextureVisualRoute(normBaseStem).category;
+    if (!rawFileStem.empty()) {
+        const TextureVisualCategory rawRouted = resolveTextureVisualRoute(rawFileStem).category;
+        if (rawRouted != TextureVisualCategory::Unknown) {
+            return rawRouted;
+        }
+    }
+    const TextureVisualCategory routed = resolveTextureVisualRoute(normBaseStem).category;
+    if (routed != TextureVisualCategory::Unknown) {
+        return routed;
+    }
+    if (normRelStem.find("models/weapons/") != std::string_view::npos) {
+        return TextureVisualCategory::Weapon;
+    }
+    return TextureVisualCategory::Unknown;
 }
 
 inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
@@ -206,6 +345,27 @@ inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
         const bool curCat = (current.category == preferredCategory);
         if (candCat != curCat) {
             return candCat;
+        }
+    }
+    const bool candUprez = cand.isUprez();
+    const bool curUprez = current.isUprez();
+    if (candUprez != curUprez) {
+        return candUprez;
+    }
+    if (candUprez && curUprez) {
+        if (cand.dimensions.valid != current.dimensions.valid) {
+            return cand.dimensions.valid;
+        }
+        if (cand.dimensions.valid && current.dimensions.valid) {
+            const std::uint64_t candArea =
+                static_cast<std::uint64_t>(cand.dimensions.width) *
+                static_cast<std::uint64_t>(cand.dimensions.height);
+            const std::uint64_t curArea =
+                static_cast<std::uint64_t>(current.dimensions.width) *
+                static_cast<std::uint64_t>(current.dimensions.height);
+            if (candArea != curArea) {
+                return candArea > curArea;
+            }
         }
     }
     if (cand.tier != current.tier) {
@@ -312,41 +472,94 @@ public:
         }
         const std::string relStem = detail::normalizeRelativeTextureStem(stxOrRelPath);
         const std::string baseStem = detail::normalizeBaseTextureStem(stxOrRelPath);
+        const std::string rawNorm = detail::normalizeSlashesLower(stxOrRelPath);
+        const std::size_t rawSlash = rawNorm.find_last_of('/');
+        const std::string rawFileStem =
+            detail::stripExtensionLower((rawSlash == std::string::npos)
+                                            ? std::string_view(rawNorm)
+                                            : std::string_view(rawNorm).substr(rawSlash + 1u));
         const TextureVisualCategory catHint =
             (preferredCategory != TextureVisualCategory::Unknown)
                 ? preferredCategory
-                : detail::inferCategoryFromRelPath(relStem, baseStem);
+                : detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
 
-        // 1. Exact relative path match (highest priority).
+        auto pickBest = [this](const std::vector<std::size_t>& indices,
+                               TextureVisualCategory preferredCat) -> const UprezTextureEntry* {
+            if (indices.empty()) {
+                return nullptr;
+            }
+            const UprezTextureEntry* best = &entries_[indices[0]];
+            for (std::size_t k = 1u; k < indices.size(); ++k) {
+                const UprezTextureEntry& cand = entries_[indices[k]];
+                if (detail::isBetterUprezCandidate(cand, *best, preferredCat)) {
+                    best = &cand;
+                }
+            }
+            return best;
+        };
+
+        const UprezTextureEntry* bestUprez = nullptr;
+        const UprezTextureEntry* stxFallback = nullptr;
+
+        auto considerCandidate = [&](const UprezTextureEntry* cand,
+                                     bool enforceCategoryCompat) noexcept {
+            if (cand == nullptr) {
+                return;
+            }
+            const bool categoryCompatible =
+                !enforceCategoryCompat ||
+                (catHint == TextureVisualCategory::Unknown) ||
+                (cand->category == catHint);
+            if (cand->isUprez()) {
+                if (!categoryCompatible) {
+                    return;
+                }
+                if (bestUprez == nullptr ||
+                    detail::isBetterUprezCandidate(*cand, *bestUprez, catHint)) {
+                    bestUprez = cand;
+                }
+            } else if (stxFallback == nullptr) {
+                stxFallback = cand;
+            }
+        };
+
+        // 1. Exact relative path match.
+        //    Keep searching step 2/3 so a higher-resolution same-category uprez image
+        //    in another directory (e.g., flat topaz-out-clint/embedded/) or a non-v_
+        //    weapon uprez image is never shadowed by a lower-res exact-path file.
         if (!relStem.empty()) {
             const auto relIt = byRelStem_.find(relStem);
             if (relIt != byRelStem_.end() && !relIt->second.empty()) {
-                const UprezTextureEntry* best = &entries_[relIt->second[0]];
-                for (std::size_t k = 1u; k < relIt->second.size(); ++k) {
-                    const UprezTextureEntry& cand = entries_[relIt->second[k]];
-                    if (detail::isBetterUprezCandidate(cand, *best, TextureVisualCategory::Unknown)) {
-                        best = &cand;
-                    }
-                }
-                return best;
+                considerCandidate(pickBest(relIt->second, TextureVisualCategory::Unknown), false);
             }
         }
 
-        // 2. Basename stem match (disambiguated by category hint, then tier & format).
+        // 2. Basename stem match (disambiguated by category hint, then area/tier/format).
         if (!baseStem.empty()) {
             const auto baseIt = byBaseStem_.find(baseStem);
             if (baseIt != byBaseStem_.end() && !baseIt->second.empty()) {
-                const UprezTextureEntry* best = &entries_[baseIt->second[0]];
-                for (std::size_t k = 1u; k < baseIt->second.size(); ++k) {
-                    const UprezTextureEntry& cand = entries_[baseIt->second[k]];
-                    if (detail::isBetterUprezCandidate(cand, *best, catHint)) {
-                        best = &cand;
+                considerCandidate(pickBest(baseIt->second, catHint), true);
+            }
+            // 3. Viewmodel weapon stem fallback ("v_rifle" -> "rifle", "v_shotgun" -> "shotgun").
+            //    Still runs if step 1/2 only found a low-res .stx or lower-res v_ texture.
+            if (baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_') {
+                const std::string weaponStem = baseStem.substr(2u);
+                const auto wIt = byBaseStem_.find(weaponStem);
+                if (wIt != byBaseStem_.end() && !wIt->second.empty()) {
+                    const TextureVisualCategory weaponCatHint =
+                        (catHint != TextureVisualCategory::Unknown)
+                            ? catHint
+                            : resolveTextureVisualRoute(weaponStem).category;
+                    const UprezTextureEntry* wBest = pickBest(wIt->second, weaponCatHint);
+                    if (wBest != nullptr &&
+                        (weaponCatHint == TextureVisualCategory::Unknown ||
+                         wBest->category == weaponCatHint || !wBest->isUprez())) {
+                        considerCandidate(wBest, false);
                     }
                 }
-                return best;
             }
         }
-        return nullptr;
+        return (bestUprez != nullptr) ? bestUprez : stxFallback;
     }
 
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
@@ -411,7 +624,16 @@ private:
             entry.normalizedBaseStem = normBaseStem;
             entry.extension = ext;
             entry.tier = tier;
-            entry.category = detail::inferCategoryFromRelPath(normRelStem, normBaseStem);
+            const std::string rawNorm = detail::normalizeSlashesLower(relStr);
+            const std::size_t rawSlash = rawNorm.find_last_of('/');
+            const std::string rawFileStem =
+                detail::stripExtensionLower((rawSlash == std::string::npos)
+                                                ? std::string_view(rawNorm)
+                                                : std::string_view(rawNorm).substr(rawSlash + 1u));
+            entry.category = detail::inferCategoryFromRelPath(normRelStem, normBaseStem, rawFileStem);
+            if (entry.isUprez()) {
+                entry.dimensions = readUprezImageDimensions(entry.path);
+            }
             out.push_back(std::move(entry));
         }
     }

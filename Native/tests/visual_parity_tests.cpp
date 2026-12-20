@@ -1061,6 +1061,282 @@ object WeatherElementRain:WeatherElement
                       vmBakedRes.viewmodelBatchCount == 1u,
                   "submitLiveVisualsFrame accepts pre-baked viewmodel MVP with applyTransform=false and depth clear");
 
+            // All adapter batch builders must set texture.bound = true even for default TextureRef.
+            {
+                pp::DrawBatch checkBatch{};
+                WeatherParticleInstance wp{};
+                wp.headPos = {0.0f, 1.0f, 2.0f};
+                wp.tailPos = {0.0f, 0.4f, 2.0f};
+                wp.headRgba = {255u, 255u, 255u, 200u};
+                wp.tailRgba = {255u, 255u, 255u, 120u};
+                check(buildWeatherParticleBatch({wp}, pp::identityMatrix(), pp::TextureRef{},
+                                                0.02f, 4u, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildWeatherParticleBatch sets texture.bound = true");
+
+                TransientVisualFx tfx{};
+                tfx.kind = TransientFxKind::MuzzleFlash;
+                tfx.position = {0.0f, 0.0f, 2.0f};
+                tfx.scale = 0.5f;
+                tfx.remainingLifeSec = 0.1f;
+                tfx.initialLifeSec = 0.1f;
+                check(buildTransientFxBatch(tfx, pp::identityMatrix(),
+                                            {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                                            pp::TextureRef{}, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildTransientFxBatch sets texture.bound = true");
+
+                CelestialObjectDrawDesc cel{};
+                cel.type = CelestialObjectType::Sun;
+                cel.direction = {0.0f, 0.8f, 0.6f};
+                cel.opacity = 1.0f;
+                check(buildCelestialBillboardBatch(cel, {0.0f, 0.0f, 0.0f},
+                                                   {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                                                   pp::identityMatrix(), pp::TextureRef{},
+                                                   90.0f, 6.0f, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildCelestialBillboardBatch sets texture.bound = true");
+
+                OpticsOverlayDrawDesc opt{};
+                opt.active = true;
+                opt.kind = OpticsOverlayKind::WeaponScope;
+                opt.opacity01 = 1.0f;
+                check(buildOpticsOverlayBatch(opt, pp::TextureRef{}, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildOpticsOverlayBatch sets texture.bound = true");
+
+                D3D11VisualFrameBinding cloudB{};
+                check(buildCloudPlaneBatch(cloudB, {0.0f, 0.0f, 0.0f}, pp::identityMatrix(),
+                                           pp::TextureRef{}, 55.0f, 120.0f, 4.0f, checkBatch) &&
+                          checkBatch.texture.bound,
+                      "buildCloudPlaneBatch sets texture.bound = true");
+            }
+
+            // Offscreen pixel verification: rifle viewmodel rendered across all 4 horizontal
+            // barrel orientations (-X, +X, +Z, -Z) must point upward/forward toward the
+            // center crosshair (red muzzle tip pixels above & closer to center than blue stock).
+            {
+                auto makeRifleBox = [](const std::array<float, 3>& pMin,
+                                       const std::array<float, 3>& pMax,
+                                       std::array<std::uint8_t, 3> rgb,
+                                       pp::DrawBatch& batch) {
+                    const float x0 = pMin[0], y0 = pMin[1], z0 = pMin[2];
+                    const float x1 = pMax[0], y1 = pMax[1], z1 = pMax[2];
+                    const std::uint32_t base = static_cast<std::uint32_t>(batch.vertices.size());
+                    const std::array<std::array<float, 3>, 8> c{{
+                        {x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0},
+                        {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1},
+                    }};
+                    for (std::size_t i = 0u; i < 8u; ++i) {
+                        batch.vertices.push_back(pp::SceneVertex{
+                            {c[i][0], c[i][1], c[i][2]},
+                            (i & 1u) ? 1.0f : 0.0f,
+                            (i & 2u) ? 0.0f : 1.0f,
+                            rgb, 255u});
+                    }
+                    const std::array<std::uint32_t, 36> idx{{
+                        0, 2, 1, 0, 3, 2, // -Z
+                        4, 5, 6, 4, 6, 7, // +Z
+                        0, 1, 5, 0, 5, 4, // -Y
+                        3, 7, 6, 3, 6, 2, // +Y
+                        0, 4, 7, 0, 7, 3, // -X
+                        1, 2, 6, 1, 6, 5, // +X
+                    }};
+                    for (std::uint32_t k : idx) {
+                        batch.indices.push_back(base + k);
+                    }
+                };
+
+                auto rotateYQuarter = [](const pp::DrawBatch& src, int quarterTurns) {
+                    pp::DrawBatch dst = src;
+                    const float angle = static_cast<float>(quarterTurns) * 1.57079632679f;
+                    const float cs = std::cos(angle);
+                    const float sn = std::sin(angle);
+                    for (pp::SceneVertex& v : dst.vertices) {
+                        const float x = v.position.x;
+                        const float z = v.position.z;
+                        v.position.x = x * cs + z * sn;
+                        v.position.z = -x * sn + z * cs;
+                    }
+                    return dst;
+                };
+
+                pp::DrawBatch baseRifle{};
+                baseRifle.source = pp::BatchSourceKind::Custom;
+                baseRifle.world = pp::identityMatrix();
+                baseRifle.state.alpha = AlphaMode::Opaque;
+                baseRifle.state.depth = DepthMode::ReadWrite;
+                baseRifle.state.cull = CullMode::None;
+                baseRifle.state.vertexColor = VertexColorMode::ModulateRgb;
+                baseRifle.texture.bound = true;
+                // Wide blue buttstock at +X (+0.5..+1.0), tapered red barrel/muzzle at -X (-1.0..-0.4).
+                makeRifleBox({0.5f, -0.22f, -0.09f}, {1.0f, 0.16f, 0.09f}, {20u, 60u, 240u}, baseRifle);
+                makeRifleBox({-0.4f, -0.08f, -0.06f}, {0.5f, 0.08f, 0.06f}, {180u, 180u, 180u}, baseRifle);
+                makeRifleBox({-1.0f, -0.03f, -0.03f}, {-0.4f, 0.03f, 0.03f}, {245u, 30u, 30u}, baseRifle);
+
+                const char* orientLabels[6]{"-X barrel", "+Z barrel", "+X barrel", "-Z barrel", "-Y barrel", "+Y barrel"};
+                const int expectedAxes[6]{0, 2, 0, 2, 1, 1};
+                const int expectedSigns[6]{-1, 1, 1, -1, -1, 1};
+                for (int q = 0; q < 6; ++q) {
+                    pp::DrawBatch rifle = (q < 4) ? rotateYQuarter(baseRifle, q) : baseRifle;
+                    if (q >= 4) {
+                        const float sn = (q == 4) ? 1.0f : -1.0f;
+                        for (pp::SceneVertex& v : rifle.vertices) {
+                            const float x = v.position.x;
+                            const float y = v.position.y;
+                            v.position.x = -y * sn;
+                            v.position.y = x * sn;
+                        }
+                    }
+                    const ViewmodelBarrelOrientation orient =
+                        inferViewmodelBarrelOrientation({&rifle}, 0.58f);
+                    check(orient.valid && orient.axis == expectedAxes[q] && orient.sign == expectedSigns[q],
+                          (std::string("inferViewmodelBarrelOrientation detects ") + orientLabels[q]).c_str());
+
+                    ViewmodelCameraSpaceParams p{};
+                    p.boundsCenter = orient.center;
+                    p.scale = orient.normScale;
+                    p.barrelAxis = orient.axis;
+                    p.barrelSign = orient.sign;
+                    p.barrelHalfLength = orient.barrelHalfLength;
+                    p.aiming = false;
+                    p.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                    rifle.viewProjection = buildViewmodelCameraSpaceMvp(p);
+
+                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    d3d11::OffscreenPassTarget vmTarget = target;
+                    vmTarget.boundaryFog = nullptr;
+                    vmTarget.boundaryFogRangePolicy =
+                        d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+                    LiveViewmodelBatchEntry e{};
+                    e.batch = &rifle;
+                    e.textureSrv = whiteSrv.get();
+                    e.applyFog = false;
+                    e.blendMode = d3d11::BlendMode::Standard;
+                    e.applyTransform = false;
+                    const HRESULT subHr = submitViewmodelBatchWithVisualFrame(
+                        submitter, vmTarget, D3D11VisualFrameBinding{}, rifle, whiteSrv.get(),
+                        /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                    check(SUCCEEDED(subHr), (std::string("offscreen viewmodel render succeeded for ") + orientLabels[q]).c_str());
+
+                    context->CopyResource(stagingTex.get(), colorTex.get());
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    const HRESULT mapHr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                    check(SUCCEEDED(mapHr) && m.pData != nullptr, "map viewmodel orientation readback");
+                    if (SUCCEEDED(mapHr) && m.pData != nullptr) {
+                        double blueX = 0.0, blueY = 0.0;
+                        double redX = 0.0, redY = 0.0;
+                        std::size_t blueCount = 0u, redCount = 0u;
+                        const auto* baseBytes = static_cast<const std::uint8_t*>(m.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = baseBytes + static_cast<std::size_t>(y) * m.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > 120u && r < 80u && g < 120u) {
+                                    blueX += static_cast<double>(x);
+                                    blueY += static_cast<double>(y);
+                                    ++blueCount;
+                                } else if (r > 120u && b < 80u && g < 120u) {
+                                    redX += static_cast<double>(x);
+                                    redY += static_cast<double>(y);
+                                    ++redCount;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(blueCount > 0u && redCount > 0u,
+                              (std::string("offscreen rifle pixels show both stock and muzzle for ") + orientLabels[q]).c_str());
+                        if (blueCount > 0u && redCount > 0u) {
+                            const double stockMeanX = blueX / static_cast<double>(blueCount);
+                            const double stockMeanY = blueY / static_cast<double>(blueCount);
+                            const double muzzleMeanX = redX / static_cast<double>(redCount);
+                            const double muzzleMeanY = redY / static_cast<double>(redCount);
+                            const double centerX = static_cast<double>(kW) * 0.5;
+                            const double dx = muzzleMeanX - stockMeanX;
+                            const double dy = muzzleMeanY - stockMeanY;
+                            // Top-down pixel Y: muzzle must be strictly ABOVE stock (dy < 0),
+                            // closer to horizontal crosshair center, and angled upward (not flat).
+                            check(muzzleMeanY < stockMeanY &&
+                                      std::fabs(muzzleMeanX - centerX) < std::fabs(stockMeanX - centerX) &&
+                                      std::fabs(dy) > 0.25 * std::fabs(dx),
+                                  (std::string("offscreen rifle barrel points upward/forward toward crosshair for ") +
+                                      orientLabels[q]).c_str());
+                        }
+                    }
+                }
+
+                // ADS aiming mode: verify offscreen pixel muzzle sits centered near crosshair X
+                // and strictly above the buttstock.
+                {
+                    pp::DrawBatch adsRifle = baseRifle;
+                    const ViewmodelBarrelOrientation adsOrient =
+                        inferViewmodelBarrelOrientation({&adsRifle}, 0.58f);
+                    ViewmodelCameraSpaceParams adsParams{};
+                    adsParams.boundsCenter = adsOrient.center;
+                    adsParams.scale = adsOrient.normScale;
+                    adsParams.barrelAxis = adsOrient.axis;
+                    adsParams.barrelSign = adsOrient.sign;
+                    adsParams.barrelHalfLength = adsOrient.barrelHalfLength;
+                    adsParams.aiming = true;
+                    adsParams.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                    adsRifle.viewProjection = buildViewmodelCameraSpaceMvp(adsParams);
+
+                    const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                    context->ClearRenderTargetView(rtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    d3d11::OffscreenPassTarget vmTarget = target;
+                    vmTarget.boundaryFog = nullptr;
+                    vmTarget.boundaryFogRangePolicy =
+                        d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+                    const HRESULT subHr = submitViewmodelBatchWithVisualFrame(
+                        submitter, vmTarget, D3D11VisualFrameBinding{}, adsRifle, whiteSrv.get(),
+                        /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                    check(SUCCEEDED(subHr), "offscreen ADS rifle render succeeded");
+
+                    context->CopyResource(stagingTex.get(), colorTex.get());
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    const HRESULT mapHr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                    check(SUCCEEDED(mapHr) && m.pData != nullptr, "map ADS rifle orientation readback");
+                    if (SUCCEEDED(mapHr) && m.pData != nullptr) {
+                        double blueY = 0.0, redX = 0.0, redY = 0.0;
+                        std::size_t blueCount = 0u, redCount = 0u;
+                        const auto* baseBytes = static_cast<const std::uint8_t*>(m.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = baseBytes + static_cast<std::size_t>(y) * m.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > 120u && r < 80u && g < 120u) {
+                                    blueY += static_cast<double>(y);
+                                    ++blueCount;
+                                } else if (r > 120u && b < 80u && g < 120u) {
+                                    redX += static_cast<double>(x);
+                                    redY += static_cast<double>(y);
+                                    ++redCount;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(blueCount > 0u && redCount > 0u,
+                              "offscreen ADS rifle pixels show both stock and muzzle");
+                        if (blueCount > 0u && redCount > 0u) {
+                            const double stockMeanY = blueY / static_cast<double>(blueCount);
+                            const double muzzleMeanX = redX / static_cast<double>(redCount);
+                            const double muzzleMeanY = redY / static_cast<double>(redCount);
+                            const double centerX = static_cast<double>(kW) * 0.5;
+                            check(muzzleMeanY < stockMeanY &&
+                                      std::fabs(muzzleMeanX - centerX) <= 3.0,
+                                  "offscreen ADS rifle barrel points straight up/forward at crosshair");
+                        }
+                    }
+                }
+            }
+
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
             // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
             pp::DrawBatch todBatch =
@@ -14600,6 +14876,265 @@ static void testUprezTextureResolverSynthetic() {
     check(bg != nullptr && bg->tier == UprezTextureTier::HomeExternal &&
               bg->extension == ".bmp",
           "uprez resolver finds native Interface main menu BMP");
+
+    // 3. Verify chosen image dimensions are the full uprez'd dimensions across
+    //    world, dinosaur, weapon, and viewmodel textures (never low-res fallbacks).
+    {
+        auto writeFakePng = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            const unsigned char bytes[24]{
+                0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+                static_cast<unsigned char>((w >> 24u) & 0xFFu),
+                static_cast<unsigned char>((w >> 16u) & 0xFFu),
+                static_cast<unsigned char>((w >> 8u) & 0xFFu),
+                static_cast<unsigned char>(w & 0xFFu),
+                static_cast<unsigned char>((h >> 24u) & 0xFFu),
+                static_cast<unsigned char>((h >> 16u) & 0xFFu),
+                static_cast<unsigned char>((h >> 8u) & 0xFFu),
+                static_cast<unsigned char>(h & 0xFFu),
+            };
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
+        auto writeFakeBmp = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            unsigned char bytes[26]{};
+            bytes[0] = 'B';
+            bytes[1] = 'M';
+            bytes[18] = static_cast<unsigned char>(w & 0xFFu);
+            bytes[19] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+            bytes[20] = static_cast<unsigned char>((w >> 16u) & 0xFFu);
+            bytes[21] = static_cast<unsigned char>((w >> 24u) & 0xFFu);
+            bytes[22] = static_cast<unsigned char>(h & 0xFFu);
+            bytes[23] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+            bytes[24] = static_cast<unsigned char>((h >> 16u) & 0xFFu);
+            bytes[25] = static_cast<unsigned char>((h >> 24u) & 0xFFu);
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
+
+        const fs::path dimRoot = tempRoot / "dims";
+        const fs::path dimHome = dimRoot / "Home";
+        const fs::path dimTopaz = dimRoot / "topaz";
+
+        // World terrain: low-res .stx + 256x256 Home BMP + 1024x1024 Topaz PNG.
+        touch(dimHome / "2d art" / "Ground textures" / "0007-Dirt.stx");
+        writeFakeBmp(dimHome / "2d art" / "Ground textures" / "Dirt.bmp", 256u, 256u);
+        writeFakePng(dimTopaz / "2d art" / "Ground textures" / "Dirt.png", 1024u, 1024u);
+
+        // Downscaled PNG must NEVER beat a higher-resolution Home JPEG or TGA for the same asset.
+        auto writeFakeJpeg = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            const unsigned char bytes[13]{
+                0xFF, 0xD8, // SOI
+                0xFF, 0xC0, // SOF0
+                0x00, 0x0B, // segment length = 11
+                0x08,       // precision
+                static_cast<unsigned char>((h >> 8u) & 0xFFu),
+                static_cast<unsigned char>(h & 0xFFu),
+                static_cast<unsigned char>((w >> 8u) & 0xFFu),
+                static_cast<unsigned char>(w & 0xFFu),
+                0x03,       // components
+                0x00,
+            };
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
+        auto writeFakeTga = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+            std::error_code mkEc;
+            fs::create_directories(p.parent_path(), mkEc);
+            std::ofstream out(p, std::ios::binary);
+            unsigned char bytes[18]{};
+            bytes[2] = 2u; // uncompressed true-color
+            bytes[12] = static_cast<unsigned char>(w & 0xFFu);
+            bytes[13] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+            bytes[14] = static_cast<unsigned char>(h & 0xFFu);
+            bytes[15] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+            bytes[16] = 32u;
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+        };
+        touch(dimHome / "models" / "weapons" / "0279-shotgun.stx");
+        writeFakePng(dimTopaz / "models" / "weapons" / "shotgun.png", 256u, 256u);
+        writeFakeJpeg(dimHome / "models" / "weapons" / "shotgun.jpg", 1024u, 1024u);
+        writeFakePng(dimTopaz / "2d art" / "Ground textures" / "grass.png", 1024u, 1024u);
+        writeFakeTga(dimHome / "2d art" / "Ground textures" / "grass.tga", 2048u, 2048u);
+
+        // Dinosaur skin: low-res .stx + 1024x1024 Topaz PNG.
+        touch(dimHome / "models" / "animals" / "t_rex" / "0101-trex_m.stx");
+        writeFakePng(dimTopaz / "models" / "animals" / "t_rex" / "trex_m.png", 1024u, 1024u);
+
+        // Weapon / viewmodel: low-res .stx (including v_rifle.stx!) + 512x512 Home BMP.
+        // resolve("v_rifle") must NOT stop at the low-res v_rifle.stx fallback.
+        touch(dimHome / "models" / "weapons" / "0278-rifle.stx");
+        touch(dimHome / "models" / "weapons" / "v_rifle.stx");
+        writeFakeBmp(dimHome / "models" / "weapons" / "rifle.bmp", 512u, 512u);
+
+        // Exact relative lower-res uprez file must upgrade to a higher-res flat Topaz
+        // PNG of the same category (e.g. flat topaz-out-clint/embedded/ output).
+        writeFakeBmp(dimHome / "models" / "animals" / "t_rex" / "0103-trex_c.bmp", 512u, 512u);
+        writeFakePng(dimTopaz / "0103-trex_c.png", 2048u, 2048u);
+
+        // Exact relative .stx path in one subdir must upgrade to same-category Topaz PNG
+        // in another subdir, while never crossing categories (terrain vs particle).
+        touch(dimHome / "models" / "animals" / "alt" / "0102-trex_f.stx");
+        writeFakePng(dimTopaz / "models" / "animals" / "t_rex" / "trex_f.png", 1024u, 1024u);
+        touch(dimHome / "2d art" / "Ground textures" / "0099-mud.stx");
+        writeFakePng(dimTopaz / "2d art" / "Particles" / "mud.png", 1024u, 1024u);
+
+        // Corrupt/empty Topaz PNG must never shadow a valid full-res Home image.
+        touch(dimTopaz / "2d art" / "Ground textures" / "0010-rock.png");
+        writeFakeBmp(dimHome / "2d art" / "Ground textures" / "0010-rock.bmp", 1024u, 1024u);
+
+        // A non-weapon Particle PNG sharing the "rifle" stem must never shadow the
+        // Weapon uprez image when resolving models/weapons/v_rifle.stx.
+        writeFakePng(dimTopaz / "2d art" / "Particles" / "rifle.png", 2048u, 2048u);
+
+        UprezTextureIndex dimIdx;
+        dimIdx.buildFromDirectories(dimHome, dimTopaz);
+
+        const UprezTextureEntry* flatUpgradePick =
+            dimIdx.resolve("models/animals/t_rex/0103-trex_c.stx");
+        check(flatUpgradePick != nullptr && flatUpgradePick->isUprez() &&
+                  flatUpgradePick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  flatUpgradePick->dimensions.valid &&
+                  flatUpgradePick->dimensions.width == 2048u &&
+                  flatUpgradePick->dimensions.height == 2048u,
+              "uprez exact relative 512x512 Home BMP upgrades to flat 2048x2048 Topaz PNG");
+
+        const UprezTextureEntry* worldPick = dimIdx.resolve("2d art/Ground textures/0007-Dirt.stx");
+        const UprezImageDimensions worldDims =
+            worldPick ? readUprezImageDimensions(worldPick->path) : UprezImageDimensions{};
+        check(worldPick != nullptr && worldPick->isUprez() &&
+                  worldPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  worldDims.valid && worldDims.width == 1024u && worldDims.height == 1024u,
+              "uprez world terrain selects 1024x1024 Topaz PNG over 256x256 BMP and .stx");
+
+        const UprezTextureEntry* dinoPick = dimIdx.resolve("models/animals/t_rex/0101-trex_m.stx");
+        const UprezImageDimensions dinoDims =
+            dinoPick ? readUprezImageDimensions(dinoPick->path) : UprezImageDimensions{};
+        check(dinoPick != nullptr && dinoPick->isUprez() &&
+                  dinoPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoDims.valid && dinoDims.width == 1024u && dinoDims.height == 1024u,
+              "uprez dinosaur skin selects 1024x1024 Topaz PNG over .stx");
+
+        const UprezTextureEntry* dinoAltPick = dimIdx.resolve("models/animals/alt/0102-trex_f.stx");
+        const UprezImageDimensions dinoAltDims =
+            dinoAltPick ? readUprezImageDimensions(dinoAltPick->path) : UprezImageDimensions{};
+        check(dinoAltPick != nullptr && dinoAltPick->isUprez() &&
+                  dinoAltPick->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  dinoAltDims.valid && dinoAltDims.width == 1024u && dinoAltDims.height == 1024u,
+              "uprez dinosaur skin upgrades exact relative .stx to same-category 1024x1024 Topaz PNG");
+
+        const UprezTextureEntry* mudTerrainPick =
+            dimIdx.resolve("2d art/Ground textures/0099-mud.stx");
+        check(mudTerrainPick != nullptr &&
+                  mudTerrainPick->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  mudTerrainPick->category == TextureVisualCategory::Terrain,
+              "uprez exact relative terrain .stx does not cross-match a Particle PNG");
+
+        const UprezTextureEntry* wepPick = dimIdx.resolve("models/weapons/0278-rifle.stx");
+        const UprezImageDimensions wepDims =
+            wepPick ? readUprezImageDimensions(wepPick->path) : UprezImageDimensions{};
+        check(wepPick != nullptr && wepPick->isUprez() &&
+                  wepDims.valid && wepDims.width == 512u && wepDims.height == 512u,
+              "uprez weapon selects 512x512 Home BMP over .stx");
+
+        const UprezTextureEntry* vmPick = dimIdx.resolve("v_rifle");
+        const UprezImageDimensions vmDims =
+            vmPick ? readUprezImageDimensions(vmPick->path) : UprezImageDimensions{};
+        check(vmPick != nullptr && vmPick->isUprez() &&
+                  vmDims.valid && vmDims.width == 512u && vmDims.height == 512u,
+              "uprez viewmodel v_rifle skips v_rifle.stx and selects 512x512 rifle.bmp");
+
+        const UprezTextureEntry* shotgunPick = dimIdx.resolve("v_shotgun");
+        const UprezImageDimensions shotgunDims =
+            shotgunPick ? readUprezImageDimensions(shotgunPick->path) : UprezImageDimensions{};
+        check(shotgunPick != nullptr && shotgunPick->isUprez() &&
+                  shotgunPick->extension == ".jpg" &&
+                  shotgunDims.valid && shotgunDims.width == 1024u && shotgunDims.height == 1024u &&
+                  shotgunPick->dimensions.valid && shotgunPick->dimensions.width == 1024u &&
+                  shotgunPick->dimensions.height == 1024u,
+              "uprez viewmodel v_shotgun selects 1024x1024 shotgun.jpg over downscaled 256x256 png");
+
+        const UprezTextureEntry* grassPick = dimIdx.resolve("2d art/Ground textures/0008-grass.stx");
+        check(grassPick != nullptr && grassPick->isUprez() &&
+                  grassPick->extension == ".tga" &&
+                  grassPick->dimensions.valid && grassPick->dimensions.width == 2048u &&
+                  grassPick->dimensions.height == 2048u,
+              "uprez terrain grass selects cached 2048x2048 TGA over 1024x1024 PNG");
+
+        const UprezTextureEntry* rockPick = dimIdx.resolve("2d art/Ground textures/0010-rock.stx");
+        check(rockPick != nullptr && rockPick->isUprez() &&
+                  rockPick->extension == ".bmp" &&
+                  rockPick->dimensions.valid && rockPick->dimensions.width == 1024u &&
+                  rockPick->dimensions.height == 1024u,
+              "uprez skips empty/corrupt Topaz PNG and selects valid 1024x1024 Home BMP");
+
+        const UprezTextureEntry* vRiflePathPick = dimIdx.resolve("models/weapons/v_rifle.stx");
+        check(vRiflePathPick != nullptr && vRiflePathPick->isUprez() &&
+                  vRiflePathPick->category == TextureVisualCategory::Weapon &&
+                  vRiflePathPick->extension == ".bmp" &&
+                  vRiflePathPick->dimensions.valid && vRiflePathPick->dimensions.width == 512u &&
+                  vRiflePathPick->dimensions.height == 512u,
+              "uprez models/weapons/v_rifle.stx enforces Weapon category and ignores Particle rifle.png");
+
+        // Flat Topaz embedded directory preserves 4-digit archive prefix disambiguation
+        // for duplicate stems (Blood decal vs particle, Dirt terrain vs particle, Water
+        // particle vs surface) so particles never shadow terrain/decals/water surfaces.
+        const fs::path flatHome = tempRoot / "flat_home";
+        const fs::path flatTopaz = tempRoot / "flat_topaz";
+        writeFakePng(flatTopaz / "0030-Blood.png", 512u, 512u);   // ImpactDecal
+        writeFakePng(flatTopaz / "0047-Blood.png", 2048u, 2048u); // Particle
+        writeFakePng(flatTopaz / "0007-Dirt.png", 512u, 512u);    // Terrain
+        writeFakePng(flatTopaz / "0048-Dirt.png", 2048u, 2048u);  // Particle
+        writeFakePng(flatTopaz / "0054-Water.png", 2048u, 2048u); // Particle
+        writeFakePng(flatTopaz / "0096-water.png", 1024u, 1024u); // WaterSurface
+        UprezTextureIndex flatIdx;
+        flatIdx.buildFromDirectories(flatHome, flatTopaz);
+
+        const UprezTextureEntry* bloodDecalPick = flatIdx.resolve("0030-Blood.stx");
+        check(bloodDecalPick != nullptr &&
+                  bloodDecalPick->category == TextureVisualCategory::ImpactDecal &&
+                  bloodDecalPick->dimensions.width == 512u &&
+                  bloodDecalPick->dimensions.height == 512u,
+              "uprez flat Topaz preserves 0030-Blood as ImpactDecal over larger 0047-Blood Particle");
+        const UprezTextureEntry* bloodParticlePick = flatIdx.resolve("0047-Blood.stx");
+        check(bloodParticlePick != nullptr &&
+                  bloodParticlePick->category == TextureVisualCategory::Particle &&
+                  bloodParticlePick->dimensions.width == 2048u &&
+                  bloodParticlePick->dimensions.height == 2048u,
+              "uprez flat Topaz preserves 0047-Blood as Particle");
+
+        const UprezTextureEntry* dirtTerrainPick = flatIdx.resolve("0007-Dirt.stx");
+        check(dirtTerrainPick != nullptr &&
+                  dirtTerrainPick->category == TextureVisualCategory::Terrain &&
+                  dirtTerrainPick->dimensions.width == 512u &&
+                  dirtTerrainPick->dimensions.height == 512u,
+              "uprez flat Topaz preserves 0007-Dirt as Terrain over larger 0048-Dirt Particle");
+        const UprezTextureEntry* dirtParticlePick = flatIdx.resolve("0048-Dirt.stx");
+        check(dirtParticlePick != nullptr &&
+                  dirtParticlePick->category == TextureVisualCategory::Particle &&
+                  dirtParticlePick->dimensions.width == 2048u &&
+                  dirtParticlePick->dimensions.height == 2048u,
+              "uprez flat Topaz preserves 0048-Dirt as Particle");
+
+        const UprezTextureEntry* waterSurfacePick = flatIdx.resolve("0096-water.stx");
+        check(waterSurfacePick != nullptr &&
+                  waterSurfacePick->category == TextureVisualCategory::WaterSurface &&
+                  waterSurfacePick->dimensions.width == 1024u &&
+                  waterSurfacePick->dimensions.height == 1024u,
+              "uprez flat Topaz preserves 0096-water as WaterSurface over larger 0054-Water Particle");
+        const UprezTextureEntry* waterParticlePick = flatIdx.resolve("0054-Water.stx");
+        check(waterParticlePick != nullptr &&
+                  waterParticlePick->category == TextureVisualCategory::Particle &&
+                  waterParticlePick->dimensions.width == 2048u &&
+                  waterParticlePick->dimensions.height == 2048u,
+              "uprez flat Topaz preserves 0054-Water as Particle");
+    }
 
     fs::remove_all(tempRoot, ec);
 }
