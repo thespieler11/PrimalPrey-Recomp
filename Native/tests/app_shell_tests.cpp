@@ -37063,6 +37063,96 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     }
 #endif
 
+    // 39. Regression: Alt+Enter fullscreen/borderless toggle + WM_DISPLAYCHANGE
+    //     at 1920x1080 rescales authentic c_menu.bmp (2.0x -> 2.25x -> 2.0x),
+    //     keeps LiveGameHost::authenticMenuCursor() synced, restores saved 1280x960
+    //     windowed dimensions, and never leaks Enter into Menu navigation.
+#ifdef _WIN32
+    {
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path() / "pp_cursor_alt_enter_test";
+        const std::filesystem::path curDir = tmpRoot / "2d art" / "Interface" / "cursors";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpRoot, ec);
+        std::filesystem::create_directories(curDir, ec);
+        CHECK(!ec);
+        constexpr std::size_t kStride = ((11u * 3u) + 3u) & ~std::size_t{3u};
+        const std::size_t fileSize = 54u + kStride * 19u;
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u; bmp[14] = 40u; bmp[18] = 11u; bmp[22] = 19u; bmp[26] = 1u; bmp[28] = 24u;
+        {
+            std::ofstream out(curDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+        }
+
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.displayModeOverride = DisplayMode::Windowed;
+        cfg.enableCursorClip = false;
+        cfg.persistSettingsOnShutdown = false;
+        LiveGameHost host;
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+
+        DisplayConfig disp960{};
+        disp960.mode = DisplayMode::Windowed;
+        disp960.width = 1280;
+        disp960.height = 960;
+        disp960.refreshHz = 60;
+        disp960.vsync = true;
+        host.host().driver().controller().shell().setDisplay(disp960);
+
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(adapter.loadAuthenticCursor(tmpRoot));
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.0f, 1e-4));
+        const HCURSOR cursor960 = host.authenticMenuCursor();
+        CHECK(cursor960 != nullptr);
+
+        // Alt+Enter -> BorderlessFullscreen must not leak VK_RETURN as Enter.
+        const std::intptr_t kAltDownLParam = static_cast<std::intptr_t>(1) << 29;
+        const WindowPumpResult altEnterOn =
+            adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(altEnterOn.handled);
+        CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+        CHECK(!host.host().windowPump().accumulator().consumeFrameInput().hasKey(AppKey::Enter));
+
+        // WM_DISPLAYCHANGE to 1920x1080 rescales cursor from 2.0x to 2.25x.
+        adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, packClientPos(1920, 1080));
+        CHECK(adapter.lastAppliedWidth() == 1920);
+        CHECK(adapter.lastAppliedHeight() == 1080);
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.25f, 1e-4));
+        const HCURSOR cursor1080 = host.authenticMenuCursor();
+        CHECK(cursor1080 != nullptr);
+        CHECK(cursor1080 != cursor960);
+
+        // Alt+Enter back to Windowed restores 1280x960 and rescales cursor to 2.0x.
+        const WindowPumpResult altEnterOff =
+            adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDownLParam);
+        CHECK(altEnterOff.handled);
+        CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+        CHECK(adapter.lastAppliedWidth() == 1280);
+        CHECK(adapter.lastAppliedHeight() == 960);
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.0f, 1e-4));
+        CHECK(host.authenticMenuCursor() != nullptr);
+        CHECK(host.authenticMenuCursor() != cursor1080);
+        CHECK(!host.host().windowPump().accumulator().consumeFrameInput().hasKey(AppKey::Enter));
+
+        adapter.destroy();
+        CHECK(host.authenticMenuCursor() == nullptr);
+        (void)host.shutdown(false);
+        std::filesystem::remove_all(tmpRoot, ec);
+    }
+#endif
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
