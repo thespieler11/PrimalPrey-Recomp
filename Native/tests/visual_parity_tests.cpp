@@ -5215,6 +5215,219 @@ object WeatherElementRain:WeatherElement
                       "corpus dinosaur WARP pixels visible in Idle and animated in Run/Death");
             }
         }
+
+        // Corpus world/terrain/water/skybox/flora/FX texture uprez resolution &
+        // duplicate-stem disambiguation + multi-layer world offscreen WARP pixel test.
+        {
+            struct WorldTexCase {
+                const char* archiveName;
+                const char* homeRelPath;
+                const char* folderQuery;
+                TextureVisualCategory expectedCat;
+                std::uint32_t expectedW;
+                std::uint32_t expectedH;
+            };
+            const std::array<WorldTexCase, 19> kWorldCases{{
+                // Terrain
+                {"0007-Dirt.stx", "2D Art/Ground Textures/0007-Dirt.stx", "file;2D Art/Ground Textures/Dirt.stx", TextureVisualCategory::Terrain, 2048u, 2048u},
+                {"0009-forest.stx", "2D Art/Ground Textures/0009-forest.stx", "2D Art/Ground Textures/forest.stx", TextureVisualCategory::Terrain, 2048u, 2048u},
+                {"0029-white_marble2.stx", "2D Art/Ground Textures/0029-white_marble2.stx", "file;0029-white_marble2.stx", TextureVisualCategory::Terrain, 2048u, 2048u},
+                // Water
+                {"0095-swamp_water.stx", "2D Art/Water Textures/0095-swamp_water.stx", "2D Art/Water Textures/swamp_water.stx", TextureVisualCategory::WaterSurface, 2048u, 2048u},
+                {"0096-water.stx", "2D Art/Water Textures/0096-water.stx", "file;2D Art/Water Textures/water.stx", TextureVisualCategory::WaterSurface, 2048u, 2048u},
+                // Skybox
+                {"0074-day_top.stx", "2D Art/Skyboxes/0074-day_top.stx", "file;0074-day_top.stx", TextureVisualCategory::SkyboxFace, 4096u, 4096u},
+                {"0073-day_right.stx", "2D Art/Skyboxes/0073-day_right.stx", "2D Art/Skyboxes/day_right.stx", TextureVisualCategory::SkyboxFace, 4096u, 4096u},
+                {"0080-night_top.stx", "2D Art/Skyboxes/0080-night_top.stx", "0080-night_top.stx", TextureVisualCategory::SkyboxFace, 4096u, 4096u},
+                // Flora
+                {"0193-araucaria.stx", "Models/Plants/0193-araucaria.stx", "file;0193-araucaria.stx", TextureVisualCategory::Flora, 2048u, 2048u},
+                {"0195-conifer.stx", "Models/Plants/0195-conifer.stx", "0195-conifer.stx", TextureVisualCategory::Flora, 2048u, 2048u},
+                {"0213-seaweed02.stx", "Models/Plants/0213-seaweed02.stx", "0213-seaweed02.stx", TextureVisualCategory::AquaticFlora, 2048u, 2048u},
+                // Duplicate-stem particles vs decals/terrain/water
+                {"0047-Blood.stx", "2D Art/Particles/0047-Blood.stx", "file;2D Art/Particles/Blood.stx", TextureVisualCategory::Particle, 1024u, 1024u},
+                {"0048-Dirt.stx", "2D Art/Particles/0048-Dirt.stx", "2D Art/Particles/Dirt.stx", TextureVisualCategory::Particle, 1024u, 1024u},
+                {"0054-Water.stx", "2D Art/Particles/0054-Water.stx", "file;2D Art/Particles/Water.stx", TextureVisualCategory::Particle, 1024u, 1024u},
+                {"0030-Blood.stx", "2D Art/Overlays/0030-Blood.stx", "2D Art/Overlays/Blood.stx", TextureVisualCategory::ImpactDecal, 1024u, 1024u},
+                {"0034-footprint_gastonia.stx", "2D Art/Overlays/0034-footprint_gastonia.stx", "file;0034-footprint_gastonia.stx", TextureVisualCategory::FootprintDecal, 1024u, 1024u},
+                {"0046-ripple.stx", "2D Art/Overlays/0046-ripple.stx", "0046-ripple.stx", TextureVisualCategory::WaterRipple, 1024u, 1024u},
+                // Muzzle flash & rail trail
+                {"0252-flash_railgun.stx", "Models/Weapons/0252-flash_railgun.stx", "file;0252-flash_railgun.stx", TextureVisualCategory::MuzzleFlash, 1024u, 1024u},
+                {"0261-rail_trail0000.stx", "Models/Weapons/0261-rail_trail0000.stx", "0261-rail_trail0000.stx", TextureVisualCategory::RailTrail, 1024u, 1024u},
+            }};
+
+            auto writeMinimalPngHeader = [](const std::filesystem::path& path,
+                                            std::uint32_t w,
+                                            std::uint32_t h) {
+                std::error_code ec;
+                std::filesystem::create_directories(path.parent_path(), ec);
+                unsigned char hdr[24]{
+                    0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                    0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+                hdr[16] = static_cast<unsigned char>((w >> 24u) & 0xFFu);
+                hdr[17] = static_cast<unsigned char>((w >> 16u) & 0xFFu);
+                hdr[18] = static_cast<unsigned char>((w >> 8u) & 0xFFu);
+                hdr[19] = static_cast<unsigned char>(w & 0xFFu);
+                hdr[20] = static_cast<unsigned char>((h >> 24u) & 0xFFu);
+                hdr[21] = static_cast<unsigned char>((h >> 16u) & 0xFFu);
+                hdr[22] = static_cast<unsigned char>((h >> 8u) & 0xFFu);
+                hdr[23] = static_cast<unsigned char>(h & 0xFFu);
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            };
+
+            std::error_code tmpEc;
+            const std::filesystem::path tmpBase =
+                std::filesystem::temp_directory_path(tmpEc) / "pp_world_uprez_warp_test";
+            std::filesystem::remove_all(tmpBase, tmpEc);
+            const std::filesystem::path homeDir = tmpBase / "home";
+            const std::filesystem::path topazDir = tmpBase / "topaz";
+
+            for (const WorldTexCase& wc : kWorldCases) {
+                const std::filesystem::path stxPath = homeDir / wc.homeRelPath;
+                std::filesystem::create_directories(stxPath.parent_path(), tmpEc);
+                {
+                    std::ofstream stxOut(stxPath, std::ios::binary | std::ios::trunc);
+                    const char dummy[8]{'S', 'T', 'X', 0, 0, 0, 0, 0};
+                    stxOut.write(dummy, sizeof(dummy));
+                }
+                const std::string pngStem =
+                    pp::visuals::detail::stripExtensionLower(wc.archiveName);
+                writeMinimalPngHeader(topazDir / (pngStem + ".png"), wc.expectedW, wc.expectedH);
+            }
+
+            UprezTextureIndex worldUprez{};
+            worldUprez.buildFromDirectories(homeDir, topazDir);
+            for (const WorldTexCase& wc : kWorldCases) {
+                const TextureVisualRoute route = resolveTextureVisualRoute(wc.archiveName);
+                check(route.category == wc.expectedCat,
+                      "corpus world texture routes to expected category");
+
+                const UprezTextureEntry* resolved = worldUprez.resolveWorldTexture(wc.folderQuery);
+                const bool ok =
+                    resolved != nullptr &&
+                    resolved->tier == UprezTextureTier::TopazEmbeddedPng &&
+                    resolved->isUprez() &&
+                    resolved->category == wc.expectedCat &&
+                    resolved->dimensions.valid &&
+                    resolved->dimensions.width == wc.expectedW &&
+                    resolved->dimensions.height == wc.expectedH;
+                if (!ok) {
+                    std::fprintf(stderr,
+                                 "  [diag] world uprez failed query=%s archive=%s gotCat=%d tier=%d valid=%d (%ux%u)\n",
+                                 wc.folderQuery, wc.archiveName,
+                                 resolved ? static_cast<int>(resolved->category) : -1,
+                                 resolved ? static_cast<int>(resolved->tier) : -1,
+                                 resolved ? static_cast<int>(resolved->dimensions.valid) : 0,
+                                 resolved ? resolved->dimensions.width : 0u,
+                                 resolved ? resolved->dimensions.height : 0u);
+                }
+                check(ok,
+                      "corpus world texture resolves via resolveWorldTexture to full-res Topaz PNG (no .stx fallback)");
+            }
+            std::filesystem::remove_all(tmpBase, tmpEc);
+
+            // Multi-layer world + weather + flora + water + FX WARP pixel check.
+            auto countNonBlack = [&](std::size_t& outCount) {
+                outCount = 0u;
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (FAILED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) ||
+                    mapped.pData == nullptr) {
+                    return;
+                }
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                for (UINT y = 0u; y < kCH; ++y) {
+                    const auto* row = base + y * mapped.RowPitch;
+                    for (UINT x = 0u; x < kCW; ++x) {
+                        if (row[x * 4u + 0u] > 10u ||
+                            row[x * 4u + 1u] > 10u ||
+                            row[x * 4u + 2u] > 10u) {
+                            ++outCount;
+                        }
+                    }
+                }
+                context->Unmap(sTex.get(), 0u);
+            };
+
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache wMaterials{};
+            LiveVisualsFrameOutput wFrame{};
+            wFrame.celestial.daylightFactor = 1.0f;
+            wFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+            wFrame.fog.fogStart = 50.0f;
+            wFrame.fog.fogEnd = 100.0f;
+            wFrame.fog.farClip = 200.0f;
+
+            // Rain streak particles + cloud plane + water + flora wind sway + blood FX.
+            wFrame.weatherParticles.clear();
+            for (int i = 0; i < 6; ++i) {
+                const float x = static_cast<float>(i - 2) * 0.25f;
+                WeatherParticleInstance p{};
+                p.isSprite = false;
+                p.headPos = {x, 0.55f, 0.5f};
+                p.tailPos = {x + 0.02f, 0.20f, 0.5f};
+                p.lengthMeters = 0.35f;
+                p.headRgba = {200u, 220u, 255u, 255u};
+                p.tailRgba = {160u, 190u, 230u, 160u};
+                wFrame.weatherParticles.push_back(p);
+            }
+
+            pp::DrawBatch wWater{};
+            wWater.source = pp::BatchSourceKind::Custom;
+            wWater.world = pp::identityMatrix();
+            wWater.viewProjection = pp::identityMatrix();
+            wWater.state.cull = pp::CullMode::None;
+            wWater.state.depth = pp::DepthMode::ReadWrite;
+            wWater.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+            wWater.fog.enabled = false;
+            wWater.texture.id = 1u;
+            wWater.texture.bound = true;
+            wWater.texture.name = "water";
+            wWater.vertices = {
+                {{-0.8f, -0.7f, 0.5f}, 0.0f, 0.0f, {30u, 110u, 210u}, 220u},
+                {{ 0.8f, -0.7f, 0.5f}, 1.0f, 0.0f, {30u, 110u, 210u}, 220u},
+                {{ 0.8f, -0.2f, 0.5f}, 1.0f, 1.0f, {30u, 110u, 210u}, 220u},
+                {{-0.8f, -0.2f, 0.5f}, 0.0f, 1.0f, {30u, 110u, 210u}, 220u},
+            };
+            wWater.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+            TransientVisualFx bloodFx{};
+            bloodFx.kind = TransientFxKind::ImpactParticle;
+            bloodFx.assetStem = "Blood";
+            bloodFx.position = {0.0f, 0.0f, 0.5f};
+            bloodFx.scale = 0.25f;
+            bloodFx.remainingLifeSec = 0.5f;
+            bloodFx.initialLifeSec = 0.5f;
+            const std::vector<TransientVisualFx> fxList{bloodFx};
+
+            context->ClearRenderTargetView(cRtv.get(), clearBlack);
+            context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+
+            LiveVisualsFramePassInput wPass{};
+            wPass.frame = &wFrame;
+            wPass.materials = &wMaterials;
+            wPass.viewProjection = pp::identityMatrix();
+            wPass.cameraPos = {0.0f, 0.0f, 0.0f};
+            wPass.cameraRight = {1.0f, 0.0f, 0.0f};
+            wPass.cameraUp = {0.0f, 1.0f, 0.0f};
+            wPass.waterBatch = &wWater;
+            wPass.waterSrv = whiteSrv.get();
+            wPass.weatherSrv = whiteSrv.get();
+            wPass.weatherRibbonHalfWidth = 0.02f;
+            wPass.maxWeatherParticles = 16u;
+            wPass.submitCloudPlane = false;
+            wPass.transientFx = &fxList;
+            wPass.fxSrv = whiteSrv.get();
+
+            const LiveVisualsFramePassResult wRes =
+                submitLiveVisualsFrame(submitter, cTarget, wPass);
+            std::size_t worldPixels = 0u;
+            countNonBlack(worldPixels);
+            check(wRes.succeeded() && wRes.waterSubmitted && wRes.weatherSubmitted &&
+                      wRes.fxSubmitted == 1u && worldPixels >= 200u,
+                  "multi-layer world (water + weather rain + blood FX) renders visible WARP pixels");
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
