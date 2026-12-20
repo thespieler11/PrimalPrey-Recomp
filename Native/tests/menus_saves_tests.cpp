@@ -21312,6 +21312,43 @@ void testMenusSavesHookOwningMode() {
         hook.onShutdown();
     }
 
+    // Verify onAfterStep does not auto-fail when ctx.field has no active session,
+    // and buildTrophyRecordFromFieldRuntime returns nullopt for uninitialized runtimes.
+    {
+        pp::ui::MenusSavesGameLoopHook hook;
+        hook.setAutoRenderD3D11(false);
+        int completeCallbacks = 0;
+        hook.setHuntCompleteCallback(
+            [&](const pp::ui::LiveMenuStepResult&, const pp::GameLoopFrameContext&) {
+                ++completeCallbacks;
+            });
+        pp::GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        ctx.phase = pp::GameLoopPhase::Menu;
+        require(hook.onInit(ctx), "empty-field guard hook onInit succeeded");
+        auto* menu = hook.menu();
+        require(menu != nullptr && menu->openProfileSelect() &&
+                    menu->createAndSelectProfile("EmptyFieldGuardHunter") &&
+                    menu->openContractSelect() &&
+                    menu->selectContract("Hunt_TRex_01") &&
+                    menu->openHuntBriefing() &&
+                    menu->beginHuntLoad() &&
+                    menu->finishHuntLoad(),
+                "empty-field guard hook reached InHunt");
+        pp::FieldRuntime emptyField{};
+        require(!emptyField.hasSession(), "default FieldRuntime has no session");
+        require(!pp::ui::LiveMenuIntegration::buildTrophyRecordFromFieldRuntime(emptyField)
+                     .has_value(),
+                "buildTrophyRecordFromFieldRuntime returns nullopt without session");
+        ctx.phase = pp::GameLoopPhase::Playing;
+        ctx.field = &emptyField;
+        hook.onAfterStep(ctx);
+        require(completeCallbacks == 0 && menu->isInLiveHunt(),
+                "onAfterStep must not auto-complete/fail when ctx.field has no session");
+        hook.onShutdown();
+    }
+
     // Verify owning-mode setDinopedia() populates Dinopedia species cards.
     {
         pp::ui::MenusSavesGameLoopHook hook;

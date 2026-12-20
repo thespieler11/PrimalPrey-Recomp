@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -1126,6 +1127,98 @@ pp::FieldRuntime LiveMenuIntegration::startFieldRuntimeHunt(
     return runtime;
 }
 
+std::optional<TrophyRecord> LiveMenuIntegration::buildTrophyRecordFromFieldRuntime(
+    const pp::FieldRuntime& runtime,
+    std::string_view fallbackMapName) {
+    if (!runtime.hasSession()) {
+        return std::nullopt;
+    }
+    const pp::HuntSummary sum = runtime.summary();
+    const pp::FieldMissionSnapshot& snap = runtime.missionSnapshot();
+    const bool succeeded = (snap.status == pp::MissionStatus::Succeeded) ||
+                           (sum.status == pp::MissionStatus::Succeeded);
+    if (!succeeded) {
+        return std::nullopt;
+    }
+
+    auto resolveMap = [&]() -> std::string {
+        if (!snap.mapName.empty()) {
+            return snap.mapName;
+        }
+        if (!sum.mapName.empty()) {
+            return sum.mapName;
+        }
+        return std::string(fallbackMapName);
+    };
+    auto resolveMission = [&]() -> std::string {
+        return !snap.missionName.empty() ? snap.missionName : sum.missionName;
+    };
+    auto clampWeight = [](double raw) -> std::int32_t {
+        if (!std::isfinite(raw) || raw <= 0.0) {
+            return 0;
+        }
+        const double floored = std::floor(raw);
+        if (floored >= static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+            return std::numeric_limits<std::int32_t>::max();
+        }
+        return static_cast<std::int32_t>(floored);
+    };
+
+    // Prefer the heaviest recorded target take with a non-empty species tag.
+    const pp::RecordedTargetTake* bestTake = nullptr;
+    for (const pp::RecordedTargetTake& take : sum.recordedTakes) {
+        if (take.speciesTag.empty()) {
+            continue;
+        }
+        if (bestTake == nullptr || take.weight > bestTake->weight) {
+            bestTake = &take;
+        }
+    }
+    if (bestTake != nullptr) {
+        TrophyRecord rec{};
+        rec.species = bestTake->speciesTag;
+        switch (bestTake->sex) {
+            case pp::TargetSex::Male:
+                rec.sex = "male";
+                break;
+            case pp::TargetSex::Female:
+                rec.sex = "female";
+                break;
+            case pp::TargetSex::Unknown:
+            default:
+                rec.sex = "unknown";
+                break;
+        }
+        const double w = (std::isfinite(bestTake->weight) && bestTake->weight > 0.0f)
+                             ? static_cast<double>(bestTake->weight)
+                             : snap.totalWeightTaken;
+        rec.weight = clampWeight(w);
+        rec.mapName = resolveMap();
+        rec.missionName = resolveMission();
+        return rec;
+    }
+
+    // Fall back to the first incapacitated / non-awake actor in the runtime.
+    const pp::FieldActorSyncState* taken = nullptr;
+    for (const pp::FieldActorSyncState& fa : runtime.actors()) {
+        if ((fa.incapacitated || fa.vitalStatus != pp::ActorVitalStatus::Awake) &&
+            !fa.speciesName.empty()) {
+            taken = &fa;
+            break;
+        }
+    }
+    if (taken == nullptr) {
+        return std::nullopt;
+    }
+    TrophyRecord rec{};
+    rec.species = taken->speciesName;
+    rec.sex = "unknown";
+    rec.weight = clampWeight(snap.totalWeightTaken);
+    rec.mapName = resolveMap();
+    rec.missionName = resolveMission();
+    return rec;
+}
+
 LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     const pp::FieldRuntime& runtime,
     std::optional<TrophyRecord> trophy,
@@ -1141,11 +1234,28 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
         shell_->router().resume();
     }
 
+    const auto contract = menu_.flow().selectedContract();
+    if (!trophy.has_value() && succeeded) {
+        const std::string_view fallbackMap = contract.has_value()
+            ? std::string_view(contract->mapName)
+            : std::string_view{};
+        trophy = buildTrophyRecordFromFieldRuntime(runtime, fallbackMap);
+    }
+
     PostHuntOutcome outcome;
     outcome.succeeded = succeeded;
-    if (auto c = menu_.flow().selectedContract()) {
-        outcome.missionObjectName = c->objectName;
-        outcome.prizeMoney = succeeded ? c->rewardCredits : 0;
+    if (contract.has_value()) {
+        outcome.missionObjectName = contract->objectName;
+    }
+    if (succeeded) {
+        if (sum.earnedReward > 0) {
+            outcome.prizeMoney = (sum.earnedReward > static_cast<std::int64_t>(
+                                                          std::numeric_limits<std::int32_t>::max()))
+                ? std::numeric_limits<std::int32_t>::max()
+                : static_cast<std::int32_t>(sum.earnedReward);
+        } else if (contract.has_value()) {
+            outcome.prizeMoney = contract->rewardCredits;
+        }
     }
     outcome.elapsedSeconds = static_cast<std::int32_t>(
         sum.elapsedSeconds > 0.0 ? sum.elapsedSeconds : 0.0);
