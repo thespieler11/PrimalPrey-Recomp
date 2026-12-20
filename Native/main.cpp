@@ -1817,7 +1817,8 @@ struct LiveGameApp {
         }
     }
 
-    void reloadWorldForLaunch(const pp::ui::HuntLaunchDescriptor& launch) {
+    void reloadWorldForLaunch(const pp::ui::HuntLaunchDescriptor& launch,
+                              bool forceReload = false) {
         if (!launch.isValid()) {
             return;
         }
@@ -1865,7 +1866,7 @@ struct LiveGameApp {
             huntCompletionRouted ||
             (fieldRuntime.hasSession() &&
              fieldRuntime.missionSnapshot().status != MissionStatus::Active);
-        if (!zoneChanged && !missionChanged && !huntFinished) {
+        if (!forceReload && !zoneChanged && !missionChanged && !huntFinished) {
             if (weaponChanged) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
@@ -1875,7 +1876,7 @@ struct LiveGameApp {
             }
             return;
         }
-        if (homePath.empty()) {
+        if (homePath.empty() && !forceReload) {
             if (weaponChanged) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
@@ -1940,7 +1941,8 @@ static void applyMenuStepResult(LiveGameApp& app,
     }
     if (res.launchedHunt || menu.isInLiveHunt()) {
         if (const auto& pending = menu.pendingLaunch(); pending.has_value()) {
-            app.reloadWorldForLaunch(*pending);
+            const bool forceReload = (res.activatedId == "restart_hunt");
+            app.reloadWorldForLaunch(*pending, forceReload);
         }
         app.stepper.setPaused(false);
         app.stepper.setPhase(GameLoopPhase::Playing);
