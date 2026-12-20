@@ -114,8 +114,23 @@ public:
                 updateCursorClip(false, false);
             } else {
                 minimized_ = false;
+                const bool isMaximized =
+                    (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
+                const bool isRestored =
+                    (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeRestored);
+                if (isMaximized) {
+                    maximized_ = true;
+                } else if (isRestored) {
+                    maximized_ = false;
+                }
+                const std::int32_t prevSavedW = savedWindowedWidth_;
+                const std::int32_t prevSavedH = savedWindowedHeight_;
                 onResize(static_cast<std::uint32_t>(res.width),
                          static_cast<std::uint32_t>(res.height));
+                if (isMaximized) {
+                    savedWindowedWidth_ = prevSavedW;
+                    savedWindowedHeight_ = prevSavedH;
+                }
             }
         }
         if (res.displayChanged) {
@@ -177,13 +192,14 @@ public:
     void toggleFullscreenBorderless() noexcept {
         DisplayConfig next = display_;
         if (next.mode == DisplayMode::Windowed) {
-            if (next.width > 0 && next.height > 0) {
+            if (!maximized_ && next.width > 0 && next.height > 0) {
                 savedWindowedWidth_ = next.width;
                 savedWindowedHeight_ = next.height;
             }
             next.mode = DisplayMode::BorderlessFullscreen;
         } else {
             next.mode = DisplayMode::Windowed;
+            maximized_ = false;
             if (savedWindowedWidth_ > 0 && savedWindowedHeight_ > 0) {
                 next.width = savedWindowedWidth_;
                 next.height = savedWindowedHeight_;
@@ -263,6 +279,7 @@ public:
         pauseTogglePending_ = false;
         fullscreenTogglePending_ = false;
         minimized_ = false;
+        maximized_ = false;
         cursorClipped_ = false;
         pendingZoomDelta_ = 0.0f;
         clearCarriedInput();
@@ -556,6 +573,7 @@ private:
     bool carriedReloadPressed_ = false;
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
+    bool maximized_ = false;
     bool paused_ = false;
     bool pauseTogglePending_ = false;
     bool fullscreenTogglePending_ = false;

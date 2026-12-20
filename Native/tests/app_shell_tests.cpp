@@ -32424,6 +32424,19 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     CHECK(adapter.lastAppliedWidth() == 1600);
     CHECK(adapter.lastAppliedHeight() == 900);
 
+    // Maximize in Windowed mode -> Alt+Enter -> Alt+Enter must restore pre-maximize 1600x900.
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packWH(1920, 1040));
+    CHECK(adapter.lastAppliedWidth() == 1920);
+    CHECK(adapter.lastAppliedHeight() == 1040);
+    CHECK(adapter.savedWindowedWidth() == 1600);
+    CHECK(adapter.savedWindowedHeight() == 900);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+
     // Alt+Tab / Alt+Space / Alt+Esc must return handled=false for DefWindowProcW
     // and must not leak Tab, Space, or Escape into LiveGameHost input state.
     CHECK(!adapter.routeMessage(win32_msg::kSysKeyDown, 0x09u, altDown).handled);
@@ -32788,6 +32801,21 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
 
     const auto r3 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown);
     CHECK(r3.handled);
+    CHECK(hook.display().mode == DisplayMode::Windowed);
+    CHECK(hook.display().width == 1280);
+    CHECK(hook.display().height == 720);
+    CHECK(hook.consumeFullscreenToggle());
+
+    // Maximize in Windowed mode -> Alt+Enter -> Alt+Enter must restore pre-maximize 1280x720.
+    const std::intptr_t maxWinSize = static_cast<std::intptr_t>(
+        (std::uint32_t{1040} << 16) | std::uint32_t{1920});
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, maxWinSize);
+    CHECK(hook.display().width == 1920);
+    CHECK(hook.display().height == 1040);
+    CHECK(hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hook.consumeFullscreenToggle());
+    CHECK(hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown).handled);
     CHECK(hook.display().mode == DisplayMode::Windowed);
     CHECK(hook.display().width == 1280);
     CHECK(hook.display().height == 720);

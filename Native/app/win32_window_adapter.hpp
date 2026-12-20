@@ -51,6 +51,7 @@ public:
     void attachHost(LiveGameHost& host) noexcept {
         attachedHost_ = &host;
         destroyed_ = false;
+        windowMaximized_ = false;
         const DisplayConfig clean = sanitizeDisplayConfig(
             host.host().driver().controller().shell().display());
         lastDisplayMode_ = clean.mode;
@@ -102,6 +103,15 @@ public:
             res = attachedHost_->dispatchWindowMessage(msg, wParam, lParam);
         }
         if (res.sizeChanged && !res.minimized && res.width > 0 && res.height > 0) {
+            const bool isMaximized =
+                (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
+            const bool isRestored =
+                (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeRestored);
+            if (isMaximized) {
+                windowMaximized_ = true;
+            } else if (isRestored) {
+                windowMaximized_ = false;
+            }
             // Keep applied dimensions in sync with OS-driven WM_SIZE resizes so
             // syncDisplayIfChanged() does not call SetWindowPos and snap the window back.
             if (attachedHost_ != nullptr) {
@@ -109,14 +119,15 @@ public:
                     attachedHost_->host().driver().controller().shell().display());
                 lastAppliedWidth_ = clean.width;
                 lastAppliedHeight_ = clean.height;
-                if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
+                if (!isMaximized && clean.mode == DisplayMode::Windowed &&
+                    clean.width > 0 && clean.height > 0) {
                     savedWindowedWidth_ = clean.width;
                     savedWindowedHeight_ = clean.height;
                 }
             } else {
                 lastAppliedWidth_ = res.width;
                 lastAppliedHeight_ = res.height;
-                if (lastDisplayMode_ == DisplayMode::Windowed) {
+                if (!isMaximized && lastDisplayMode_ == DisplayMode::Windowed) {
                     savedWindowedWidth_ = res.width;
                     savedWindowedHeight_ = res.height;
                 }
@@ -176,6 +187,7 @@ public:
         (void)showWindow;
 #endif
         if (ok) {
+            windowMaximized_ = false;
             if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
                 savedWindowedWidth_ = clean.width;
                 savedWindowedHeight_ = clean.height;
@@ -210,13 +222,14 @@ public:
             next.vsync = lastAppliedVsync_;
         }
         if (next.mode == DisplayMode::Windowed) {
-            if (next.width > 0 && next.height > 0) {
+            if (!windowMaximized_ && next.width > 0 && next.height > 0) {
                 savedWindowedWidth_ = next.width;
                 savedWindowedHeight_ = next.height;
             }
             next.mode = DisplayMode::BorderlessFullscreen;
         } else {
             next.mode = DisplayMode::Windowed;
+            windowMaximized_ = false;
             if (savedWindowedWidth_ > 0 && savedWindowedHeight_ > 0) {
                 next.width = savedWindowedWidth_;
                 next.height = savedWindowedHeight_;
@@ -306,6 +319,7 @@ public:
 
         attachedHost_ = &host;
         destroyed_ = false;
+        windowMaximized_ = false;
         applyDisplayMode(clean, config.showWindow);
         host.bindWin32Window(hwnd_);
         const int dpi = queryWindowDpi(hwnd_);
@@ -348,6 +362,7 @@ public:
 #endif
         attachedHost_ = nullptr;
         hasAppliedDisplay_ = false;
+        windowMaximized_ = false;
         destroyed_ = true;
     }
 
@@ -455,6 +470,7 @@ private:
     bool lastAppliedVsync_ = true;
     std::int32_t savedWindowedWidth_ = 1280;
     std::int32_t savedWindowedHeight_ = 720;
+    bool windowMaximized_ = false;
     std::int32_t lastDpi_ = kWin32DefaultDpi;
     std::size_t displayApplyCount_ = 0;
     bool hasAppliedDisplay_ = false;
