@@ -4093,6 +4093,118 @@ object WeatherElementRain:WeatherElement
                             renderBarrelCentroid(vpZ, recoilTx, rsX, rsY, rsN, rbX, rbY, rbN);
                             check(rbN >= 4.0 && rbY < hbY,
                                   "submitLiveVisualsFrame recoil kick pitches +Z barrel upward in pixels");
+
+                            // 12) +Z rifle reload dip and recoiling muzzle flash tip alignment
+                            //     via computeViewmodelMuzzleTipCameraSpace.
+                            ViewmodelCameraSpaceParams vpRl = vpZ;
+                            vpRl.hipOffset = {0.22f, -0.14f, 0.70f};
+                            double rhSX = 0.0, rhSY = 0.0, rhSN = 0.0;
+                            double rhBX = 0.0, rhBY = 0.0, rhBN = 0.0;
+                            renderBarrelCentroid(vpRl, idleTx, rhSX, rhSY, rhSN, rhBX, rhBY, rhBN);
+
+                            LiveViewmodelState reloadState{};
+                            reloadState.reloading = true;
+                            reloadState.reloadProgress01 = 0.25f;
+                            const LiveViewmodelTransform reloadTx =
+                                computeViewmodelTransform(reloadState);
+                            double rlSX = 0.0, rlSY = 0.0, rlSN = 0.0;
+                            double rlBX = 0.0, rlBY = 0.0, rlBN = 0.0;
+                            renderBarrelCentroid(vpRl, reloadTx, rlSX, rlSY, rlSN, rlBX, rlBY, rlBN);
+                            check(rhBN >= 4.0 && rlSN >= 6.0 && rlBN >= 4.0 && rlBY > rhBY,
+                                  "submitLiveVisualsFrame reload dip lowers +Z barrel in pixels");
+
+                            {
+                                const pp::Matrix recoilMvp =
+                                    buildViewmodelCameraSpaceMvp(vpZ, recoilTx);
+                                pp::DrawBatch stockFx = stockRef;
+                                pp::DrawBatch barrelFx = barrelRef;
+                                stockFx.viewProjection = recoilMvp;
+                                barrelFx.viewProjection = recoilMvp;
+                                stockFx.state.vertexColor = VertexColorMode::ModulateRgb;
+                                barrelFx.state.vertexColor = VertexColorMode::ModulateRgb;
+
+                                const std::array<float, 3> recoilTipCam =
+                                    computeViewmodelMuzzleTipCameraSpace(vpZ, recoilTx);
+                                pp::CameraPose vmPose{};
+                                vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                                vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                                vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                                pp::PerspectiveParams vmPersp{};
+                                vmPersp.verticalFovRadians = vpZ.verticalFovRadians;
+                                vmPersp.aspectRatio = vpZ.aspectRatio;
+                                vmPersp.nearPlane = vpZ.nearPlane;
+                                vmPersp.farPlane = vpZ.farPlane;
+                                const pp::CameraMatrices vmCam =
+                                    pp::buildCameraMatrices(vmPose, vmPersp);
+
+                                TransientVisualFx muzzleFx{};
+                                muzzleFx.kind = TransientFxKind::MuzzleFlash;
+                                muzzleFx.position = recoilTipCam;
+                                muzzleFx.scale = 0.16f;
+                                muzzleFx.remainingLifeSec = 0.10f;
+                                muzzleFx.initialLifeSec = 0.10f;
+                                const std::vector<TransientVisualFx> fxList{muzzleFx};
+
+                                const std::vector<LiveViewmodelBatchEntry> vmList{
+                                    LiveViewmodelBatchEntry{
+                                        &stockFx, whiteSrv.get(), false,
+                                        d3d11::BlendMode::Standard, false},
+                                    LiveViewmodelBatchEntry{
+                                        &barrelFx, whiteSrv.get(), false,
+                                        d3d11::BlendMode::Standard, false},
+                                };
+
+                                const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                context->ClearDepthStencilView(
+                                    dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+
+                                LiveVisualsFramePassInput passIn{};
+                                passIn.frame = &vfZ;
+                                passIn.materials = &windPipe.session().rig.materials;
+                                passIn.viewProjection = vmCam.viewProjection;
+                                passIn.cameraPos = {0.0f, 0.0f, 0.0f};
+                                passIn.cameraRight = {1.0f, 0.0f, 0.0f};
+                                passIn.cameraUp = {0.0f, 1.0f, 0.0f};
+                                passIn.viewmodelBatches = &vmList;
+                                passIn.transientFx = &fxList;
+                                passIn.fxSrv = whiteSrv.get();
+                                passIn.submitCloudPlane = false;
+
+                                const LiveVisualsFramePassResult flashRes =
+                                    submitLiveVisualsFrame(submitter, target, passIn);
+                                check(flashRes.succeeded() &&
+                                          flashRes.viewmodelBatchCount == 2u &&
+                                          flashRes.fxSubmitted == 1u,
+                                      "submitLiveVisualsFrame submitted recoiling +Z viewmodel and muzzle flash");
+
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE mapped{};
+                                check(SUCCEEDED(context->Map(
+                                          stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                                      "map recoiling muzzle tip readback succeeded");
+                                double fX = 0.0, fY = 0.0, fN = 0.0;
+                                const auto* base =
+                                    static_cast<const std::uint8_t*>(mapped.pData);
+                                for (UINT y = 0u; y < kH; ++y) {
+                                    const auto* row = base + y * mapped.RowPitch;
+                                    for (UINT x = 0u; x < kW; ++x) {
+                                        const UINT r = row[x * 4u + 0u];
+                                        const UINT g = row[x * 4u + 1u];
+                                        const UINT b = row[x * 4u + 2u];
+                                        if (r > 180u && g > 180u && b > 180u) {
+                                            fX += static_cast<double>(x);
+                                            fY += static_cast<double>(y);
+                                            fN += 1.0;
+                                        }
+                                    }
+                                }
+                                context->Unmap(stagingTex.get(), 0u);
+                                fX /= std::max(1.0, fN);
+                                fY /= std::max(1.0, fN);
+                                check(fN >= 4.0 && fY < hbY && std::fabs(fY - rbY) < 12.0,
+                                      "recoiling +Z muzzle flash aligns at lifted barrel tip in pixels");
+                            }
                         }
                     }
                 }
