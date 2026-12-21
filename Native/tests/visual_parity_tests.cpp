@@ -22404,6 +22404,18 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                           prefixedScope != nullptr && prefixedScope->objectName == "WeaponScope",
                       "equip_visuals optics and asset binding resolvers strip file;/dir/archive-prefix/ext");
 
+                check(resolveModelVisualRoute("file;v_rifle.SSM").category ==
+                              ModelVisualCategory::WeaponViewmodel &&
+                          resolveModelVisualRoute("FILE;Models\\Weapons\\v_shotgun.SSM").category ==
+                              ModelVisualCategory::WeaponViewmodel &&
+                          resolveModelVisualRoute("file;Celestial Body.SSM").category ==
+                              ModelVisualCategory::CelestialBody &&
+                          resolveModelVisualRoute("file;Models/Animals/triceratops.SSM").category ==
+                              ModelVisualCategory::Dinosaur &&
+                          resolveModelVisualRoute("file;time portal.SSM").category ==
+                              ModelVisualCategory::Portal,
+                      "model_routing resolveModelVisualRoute strips file;/dir/ext prefixes");
+
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
                 const SpecialWeaponFxAsset* shockArcAlias = resolveSpecialWeaponFxAsset("shockarc");
