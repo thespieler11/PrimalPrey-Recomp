@@ -15361,6 +15361,23 @@ object WeatherElementRain:WeatherElement
               session.transientFx.active()[1].kind == TransientFxKind::SpecialArc,
           "emitWeaponFireFx spawns ShrinkRay flash and SpecialArc");
 
+    // 4b. StasisGun and SonicGun emit flash + SpecialArc projectile FX (2 each).
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "StasisGun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "stasis_projectile",
+          "emitWeaponFireFx spawns StasisGun flash and stasis_projectile FX");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "SonicGun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "sonic_projectile",
+          "emitWeaponFireFx spawns SonicGun flash and sonic_projectile FX");
+
     // 5. StasisMine / stasis_effect spawns StasisField (no muzzle flash).
     session.transientFx.clear();
     n = emitWeaponFireFx(session, "StasisMine", {5.0f, 0.0f, 5.0f});

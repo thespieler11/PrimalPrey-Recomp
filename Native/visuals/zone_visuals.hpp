@@ -403,7 +403,9 @@ inline std::size_t emitWeaponFireFx(
 
     if (const SpecialWeaponFxAsset* asset = resolveSpecialWeaponFxAsset(weaponOrProjectileKey)) {
         if (asset->kind == SpecialWeaponFxKind::ShockArc ||
-            asset->kind == SpecialWeaponFxKind::ShrinkArc) {
+            asset->kind == SpecialWeaponFxKind::ShrinkArc ||
+            asset->kind == SpecialWeaponFxKind::StasisProjectile ||
+            asset->kind == SpecialWeaponFxKind::SonicProjectile) {
             if (session.transientFx.spawnSpecialArc(
                     weaponOrProjectileKey, muzzlePos, yawRad, scale, -1.0f, cameraDistance)) {
                 ++spawned;
