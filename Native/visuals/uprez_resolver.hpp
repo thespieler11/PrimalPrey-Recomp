@@ -624,7 +624,7 @@ public:
         } else if (unprefixed == "stasismine" || unprefixed == "mine" ||
                    unprefixed == "sdestasismine" || unprefixed == "usestasismine") {
             canonicalEquipStem = "stasis_mine";
-        } else if (unprefixed == "coverscent") {
+        } else if (unprefixed == "coverscent" || unprefixed == "sdecoverscent") {
             canonicalEquipStem = "cover_scent";
         } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs" ||
                    unprefixed == "sdenightvision" || unprefixed == "usenightvision") {
@@ -638,7 +638,7 @@ public:
         } else if (unprefixed == "binoc" || unprefixed == "sdebinoc" ||
                    unprefixed == "usebinoculars") {
             canonicalEquipStem = "binoculars";
-        } else if (unprefixed == "mappingdevice") {
+        } else if (unprefixed == "mappingdevice" || unprefixed == "sdemappingdevice") {
             canonicalEquipStem = "tsu";
         }
 

@@ -12631,6 +12631,38 @@ void testEquipVisualsSynthetic() {
               tsuBind->beamModelStem == "tsu_hologram" && tsuBind->overlayMaterialStem == "tsu",
           "resolveEquipAssetBinding maps TSU to map/hologram and tsu material");
 
+    check(resolveEquipAssetBinding("usecallbox") == callboxBind &&
+              resolveEquipAssetBinding("SDECallBox") == callboxBind,
+          "resolveEquipAssetBinding maps usecallbox and SDECallBox to CallBox");
+
+    const EquipAssetBinding* baitBind = resolveEquipAssetBinding("DinoBait");
+    check(baitBind != nullptr &&
+              resolveEquipAssetBinding("usebait") == baitBind &&
+              resolveEquipAssetBinding("SDEDinoBait") == baitBind &&
+              resolveEquipAssetBinding("bait") == baitBind,
+          "resolveEquipAssetBinding maps usebait, SDEDinoBait, and bait to DinoBait");
+
+    const EquipAssetBinding* mineBind = resolveEquipAssetBinding("StasisMine");
+    check(mineBind != nullptr &&
+              resolveEquipAssetBinding("usestasismine") == mineBind &&
+              resolveEquipAssetBinding("SDEStasisMine") == mineBind &&
+              resolveEquipAssetBinding("mine") == mineBind,
+          "resolveEquipAssetBinding maps usestasismine, SDEStasisMine, and mine to StasisMine");
+
+    const EquipAssetBinding* binocBind = resolveEquipAssetBinding("Binoculars");
+    check(binocBind != nullptr &&
+              resolveEquipAssetBinding("SDEBinoc") == binocBind &&
+              resolveEquipAssetBinding("binoc") == binocBind,
+          "resolveEquipAssetBinding maps SDEBinoc and binoc to Binoculars");
+
+    check(resolveEquipAssetBinding("SDEMappingDevice") == tsuBind,
+          "resolveEquipAssetBinding maps SDEMappingDevice to MappingDevice");
+
+    const EquipAssetBinding* coverScentBind = resolveEquipAssetBinding("CoverScent");
+    check(coverScentBind != nullptr &&
+              resolveEquipAssetBinding("SDECoverScent") == coverScentBind,
+          "resolveEquipAssetBinding maps SDECoverScent to CoverScent");
+
     check(resolveEquipAssetBinding("UnknownGadget") == nullptr,
           "resolveEquipAssetBinding returns null for unknown equipment");
 

@@ -221,25 +221,38 @@ inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOr
             return &b;
         }
     }
-    // Common alias matching (e.g. viewmodel/script stems).
-    if (low == "call_box" || low == "v_call_box") return &kStockEquipAssetBindings[0];
-    if (low == "usebinoculars" || low == "crosshair_binoculars") return &kStockEquipAssetBindings[1];
+    // Common alias matching (e.g. viewmodel/script stems, class names, use* commands).
+    if (low == "call_box" || low == "v_call_box" || low == "callbox" ||
+        low == "sdecallbox" || low == "usecallbox") {
+        return &kStockEquipAssetBindings[0];
+    }
+    if (low == "binoc" || low == "sdebinoc" || low == "usebinoculars" ||
+        low == "crosshair_binoculars") {
+        return &kStockEquipAssetBindings[1];
+    }
     if (low == "usescope" || low == "crosshair_scope" || low == "normal_scope") {
         return &kStockEquipAssetBindings[2];
     }
-    if (low == "dino_bait" || low == "v_dino_bait") return &kStockEquipAssetBindings[3];
+    if (low == "dino_bait" || low == "v_dino_bait" || low == "dinobait" ||
+        low == "bait" || low == "sdedinobait" || low == "usebait") {
+        return &kStockEquipAssetBindings[3];
+    }
     if (low == "night_vision" || low == "usenightvision" || low == "sdenightvision") {
         return &kStockEquipAssetBindings[4];
     }
-    if (low == "stasis_mine" || low == "v_stasis_mine") return &kStockEquipAssetBindings[5];
+    if (low == "stasis_mine" || low == "v_stasis_mine" || low == "stasismine" ||
+        low == "mine" || low == "sdestasismine" || low == "usestasismine") {
+        return &kStockEquipAssetBindings[5];
+    }
     if (low == "thermal_optics" || low == "themal_optics" || low == "usethermal" ||
         low == "thermal") {
         return &kStockEquipAssetBindings[6];
     }
-    if (low == "v_tsu" || low == "tsu_map" || low == "tsu_hologram") {
+    if (low == "v_tsu" || low == "tsu_map" || low == "tsu_hologram" ||
+        low == "tsu" || low == "sdemappingdevice") {
         return &kStockEquipAssetBindings[7];
     }
-    if (low == "cover_scent" || low == "coverscent") {
+    if (low == "cover_scent" || low == "coverscent" || low == "sdecoverscent") {
         return &kStockEquipAssetBindings[8];
     }
     return nullptr;
