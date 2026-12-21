@@ -20976,6 +20976,18 @@ static void testCombatBannersAndOpticsToggle() {
             }
             check(!hasFailedHurtQuad,
                   "Failed transition emits no HurtFlash overlay quad for stale sim hurt flash");
+            check(!noLoopBridge.session().isPlayerHurtFlashActive(),
+                  "Failed transition with stale sim hurt flash does not arm session hurt flash");
+            bool hasPhantomPainEvent = false;
+            for (const auto& ev : failedStaleHurtRes.sessionStep.soundEvents) {
+                if (ev.stem.find("pain") != std::string::npos ||
+                    ev.stem.find("hurt") != std::string::npos ||
+                    ev.stem.find("death") != std::string::npos) {
+                    hasPhantomPainEvent = true;
+                }
+            }
+            check(!hasPhantomPainEvent,
+                  "Failed transition with stale sim hurt flash does not emit phantom pain/death cue");
             nlTick.sim.hurtFlash.active = false;
             nlTick.sim.hurtFlash.alpha = 0.0f;
         }

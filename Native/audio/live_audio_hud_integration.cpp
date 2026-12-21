@@ -759,16 +759,18 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
 
     // Trigger SPlayer::vtable[37] hurt flash inside AudioHudSession when a new
     // hurt event arrives from FieldRuntime (including consecutive hits while a
-    // previous hurt flash is still fading out). Skip on Succeeded ticks so
-    // stale damage or hurt-flash flags never play pain/death audio or arm an
-    // internal hurt flash over hunt victory.
+    // previous hurt flash is still fading out). Skip on Succeeded ticks, and
+    // skip stale hurtFlash.active (without newDamageTaken) on Failed ticks so
+    // timeout failures never play phantom pain/death audio or arm an internal
+    // hurt flash over Summary while still allowing a same-tick lethal hit cue.
     const bool newDamageTaken = (tick.sim.playerDamageTaken > 0.0f);
     const bool fieldHurtNow = tick.sim.hurtFlash.active || newDamageTaken;
     const bool missionSucceededNow = (tick.mission.status == pp::MissionStatus::Succeeded);
-    bool skipHurtCueThisFrame = missionSucceededNow;
-    bool skipDeathCueThisFrame = missionSucceededNow;
+    const bool missionFailedNow = (tick.mission.status == pp::MissionStatus::Failed);
+    bool skipHurtCueThisFrame = missionSucceededNow || (missionFailedNow && !newDamageTaken);
+    bool skipDeathCueThisFrame = missionSucceededNow || (missionFailedNow && !newDamageTaken);
     if (!missionSucceededNow &&
-        (newDamageTaken || (tick.sim.hurtFlash.active && !prevHurtFlashActive_))) {
+        (newDamageTaken || (!missionFailedNow && tick.sim.hurtFlash.active && !prevHurtFlashActive_))) {
         const float postHealth =
             std::isfinite(tick.sim.playerHealth) ? std::max(0.0f, tick.sim.playerHealth) : 0.0f;
         const float hitDamage = newDamageTaken ? tick.sim.playerDamageTaken : 10.0f;
