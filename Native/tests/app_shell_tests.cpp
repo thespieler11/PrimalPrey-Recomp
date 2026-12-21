@@ -55735,6 +55735,85 @@ void testLiveGameHostMinimizeClearsHeldKeysNoSpuriousEdges() {
     host.shutdown(false);
 }
 
+void testWin32WindowAdapterMinimizeClearsHeldKeysAndCursor() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    CHECK(adapter.hasAttachedHost());
+
+    // Focused MainMenu shows authentic menu cursor policy.
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    ContractSelection contract{};
+    contract.contractId = "m_adapter_min_keys";
+    contract.title = "Adapter Minimize Keys Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    const auto entryRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(entryRep.focused);
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+    CHECK(host.isCursorHidden());
+
+    // Hold W + Escape, then minimize through Win32WindowAdapter::routeMessage.
+    adapter.routeMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    adapter.routeMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.host().isMinimized());
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.isCursorHidden());
+
+    // Restore to 1280x720: no stuck forward motion or spurious pause toggle, cursor hidden again.
+    const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    CHECK(!host.host().isMinimized());
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 720);
+    const auto restoredRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(restoredRep.focused);
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+    CHECK(host.isCursorHidden());
+    CHECK(restoredRep.hostReport.session.controller.stateAfter == AppState::LiveHunt);
+    CHECK(approxEq(restoredRep.hostReport.session.controller.frame.input.moveForward, 0.0));
+    CHECK(!restoredRep.hostReport.session.controller.frame.input.pausePressed);
+
+    // Resize to 1280x960 via adapter: keeps client size synced and cursor hidden in LiveHunt.
+    const std::intptr_t wh960 = static_cast<std::intptr_t>((960u << 16) | 1280u);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 960);
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+    // Fresh Escape through adapter pauses cleanly and switches cursor to ShowAuthenticMenu.
+    adapter.routeMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    const auto pauseRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(pauseRep.hostReport.session.controller.stateAfter == AppState::PauseMenu);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(!host.isCursorHidden());
+
+    adapter.destroy();
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56193,6 +56272,7 @@ int main(int argc, char** argv) {
             testAppShellHooksMinimizeClearsHeldKeysNoSpuriousEdges();
             testAppShellWin32HostMinimizeClearsHeldKeysNoSpuriousEdges();
             testLiveGameHostMinimizeClearsHeldKeysNoSpuriousEdges();
+            testWin32WindowAdapterMinimizeClearsHeldKeysAndCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
