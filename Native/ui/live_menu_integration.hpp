@@ -267,9 +267,17 @@ public:
         const std::vector<pp::FieldLoadedActor>* loadedActorsOverride = nullptr,
         const pp::ZoneWalkFrame* initialWalkFrame = nullptr);
 
+    // Synthesize a TrophyRecord from a completed FieldRuntime's recorded takes
+    // (preferring the heaviest taken target) or incapacitated actors.
+    static std::optional<TrophyRecord> buildTrophyRecordFromFieldRuntime(
+        const pp::FieldRuntime& runtime,
+        std::string_view fallbackMapName = {});
+
     // Completes the active hunt using a live FieldRuntime's summary & status,
     // persists profile/trophies/episode marker strictly into the sandbox store,
     // and routes AppShell -> TrophySummary and MenuController -> PostHuntSummary.
+    // When trophy is omitted on a succeeded hunt, one is synthesized automatically
+    // via buildTrophyRecordFromFieldRuntime().
     LiveMenuStepResult completeHuntFromFieldRuntime(const pp::FieldRuntime& runtime,
                                                     std::optional<TrophyRecord> trophy = std::nullopt,
                                                     bool persistEpisodeMarker = true,

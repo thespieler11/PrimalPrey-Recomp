@@ -21312,6 +21312,109 @@ void testMenusSavesHookOwningMode() {
         hook.onShutdown();
     }
 
+    // Verify onAfterStep does not auto-fail when ctx.field has no active session,
+    // and buildTrophyRecordFromFieldRuntime returns nullopt for uninitialized runtimes.
+    {
+        pp::ui::MenusSavesGameLoopHook hook;
+        hook.setAutoRenderD3D11(false);
+        int completeCallbacks = 0;
+        hook.setHuntCompleteCallback(
+            [&](const pp::ui::LiveMenuStepResult&, const pp::GameLoopFrameContext&) {
+                ++completeCallbacks;
+            });
+        pp::GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        ctx.phase = pp::GameLoopPhase::Menu;
+        require(hook.onInit(ctx), "empty-field guard hook onInit succeeded");
+        auto* menu = hook.menu();
+        require(menu != nullptr && menu->openProfileSelect() &&
+                    menu->createAndSelectProfile("EmptyFieldGuardHunter") &&
+                    menu->openContractSelect() &&
+                    menu->selectContract("Hunt_TRex_01") &&
+                    menu->openHuntBriefing() &&
+                    menu->beginHuntLoad() &&
+                    menu->finishHuntLoad(),
+                "empty-field guard hook reached InHunt");
+        pp::FieldRuntime emptyField{};
+        require(!emptyField.hasSession(), "default FieldRuntime has no session");
+        require(!pp::ui::LiveMenuIntegration::buildTrophyRecordFromFieldRuntime(emptyField)
+                     .has_value(),
+                "buildTrophyRecordFromFieldRuntime returns nullopt without session");
+        ctx.phase = pp::GameLoopPhase::Playing;
+        ctx.field = &emptyField;
+        hook.onAfterStep(ctx);
+        require(completeCallbacks == 0 && menu->isInLiveHunt(),
+                "onAfterStep must not auto-complete/fail when ctx.field has no session");
+
+        // Verify failed completeHuntFromFieldRuntime leaves PauseMenu/Settings overlays and router intact.
+        require(menu->openPauseMenu() && menu->openSettings() && menu->isSettingsOpen(),
+                "opened PauseMenu -> Settings overlay before hunt completion");
+        const auto prefsPath =
+            hook.sandboxDir() / "profiles" / "EmptyFieldGuardHunter" / "DinoPrefs.txt";
+        const auto prefsBakPath =
+            hook.sandboxDir() / "profiles" / "EmptyFieldGuardHunter" / "DinoPrefs.txt.bak";
+        std::filesystem::rename(prefsPath, prefsBakPath);
+        std::filesystem::create_directory(prefsPath);
+        const auto failedComplete = menu->completeHuntFromFieldRuntime(emptyField);
+        std::filesystem::remove(prefsPath);
+        std::filesystem::rename(prefsBakPath, prefsPath);
+        require(!failedComplete.handled &&
+                    !failedComplete.stateChanged &&
+                    menu->currentScreen() == pp::ui::ScreenId::InHunt &&
+                    menu->isSettingsOpen() &&
+                    menu->router().state() == pp::app::AppState::PauseMenu,
+                "failed completeHuntFromFieldRuntime must not clear PauseMenu/Settings or resume router");
+        const auto completeFromOverlay = menu->completeHuntFromFieldRuntime(emptyField);
+        require(completeFromOverlay.handled &&
+                    menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary &&
+                    !menu->isPauseMenuOpen() &&
+                    !menu->isSettingsOpen(),
+                "completeHuntFromFieldRuntime clears PauseMenu/Settings overlays for PostHuntSummary");
+        // Calling completeHuntFromFieldRuntime a second time (e.g. host after onAfterStep)
+        // must be an idempotent no-op and preserve the PostHuntSummary status message.
+        const std::string statusAfterFirst = menu->menu().lastStatusMessage();
+        const std::string drawStatusAfterFirst =
+            menu->buildDrawList(1280.0f, 720.0f).statusLine;
+        const std::size_t trophiesAfterFirst =
+            menu->menu().flow().activeProfile().has_value()
+                ? menu->menu().flow().activeProfile()->trophies.size()
+                : 0u;
+        const std::int64_t creditsAfterFirst =
+            menu->menu().flow().activeProfile().has_value()
+                ? menu->menu().flow().activeProfile()->credits
+                : 0;
+        const auto secondComplete = menu->completeHuntFromFieldRuntime(emptyField);
+        require(secondComplete.handled && !secondComplete.stateChanged &&
+                    menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary &&
+                    menu->menu().lastStatusMessage() == statusAfterFirst &&
+                    menu->buildDrawList(1280.0f, 720.0f).statusLine == drawStatusAfterFirst &&
+                    secondComplete.message == drawStatusAfterFirst,
+                "duplicate completeHuntFromFieldRuntime on PostHuntSummary is idempotent");
+        require((menu->menu().flow().activeProfile().has_value()
+                     ? menu->menu().flow().activeProfile()->trophies.size()
+                     : 0u) == trophiesAfterFirst &&
+                    (menu->menu().flow().activeProfile().has_value()
+                         ? menu->menu().flow().activeProfile()->credits
+                         : 0) == creditsAfterFirst,
+                "duplicate completeHuntFromFieldRuntime must not double-award credits/trophies");
+        require(menu->returnToMainMenu() &&
+                    menu->currentScreen() == pp::ui::ScreenId::MainMenu &&
+                    !menu->isPauseMenuOpen() &&
+                    !menu->isSettingsOpen(),
+                "returnToMainMenu exits PostHuntSummary cleanly");
+        // Failed beginHuntLoad() from MainMenu must preserve an open Settings overlay.
+        require(menu->openSettings() && menu->isSettingsOpen(),
+                "openSettings opens overlay on MainMenu");
+        require(!menu->beginHuntLoad() &&
+                    menu->isSettingsOpen() &&
+                    menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                "failed beginHuntLoad must not clear Settings overlay");
+        require(menu->closeSettings(false) && !menu->isSettingsOpen(),
+                "closeSettings closes overlay after failed beginHuntLoad");
+        hook.onShutdown();
+    }
+
     // Verify owning-mode setDinopedia() populates Dinopedia species cards.
     {
         pp::ui::MenusSavesGameLoopHook hook;

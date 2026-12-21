@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -772,13 +773,14 @@ bool LiveMenuIntegration::openHuntBriefing() {
 }
 
 bool LiveMenuIntegration::beginHuntLoad() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::Loading);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     pendingLaunch_ = menu_.buildLaunchDescriptor();
     lastFieldConfig_ = buildFieldRuntimeConfig();
     syncRouterToScreen(ScreenId::Loading);
@@ -793,8 +795,6 @@ bool LiveMenuIntegration::setLoadProgress(float progress) {
 }
 
 bool LiveMenuIntegration::finishHuntLoad() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     if (menu_.currentScreen() == ScreenId::Loading) {
         const auto res = menu_.flow().transitionTo(ScreenId::InHunt);
         if (!res.ok) {
@@ -802,6 +802,9 @@ bool LiveMenuIntegration::finishHuntLoad() {
             return false;
         }
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     if (shell_->router().state() == pp::app::AppState::Loading) {
         shell_->router().completeLoad();
     }
@@ -1050,10 +1053,6 @@ bool LiveMenuIntegration::openCredits() {
 }
 
 bool LiveMenuIntegration::returnToMainMenu() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
-    inspectedTrophy_.reset();
-    inspectedSpecies_.reset();
     if (menu_.currentScreen() == ScreenId::Loading ||
         menu_.currentScreen() == ScreenId::HuntBriefing) {
         (void)menu_.flow().transitionTo(ScreenId::ContractSelect);
@@ -1063,6 +1062,11 @@ bool LiveMenuIntegration::returnToMainMenu() {
         lastStatus_ = tr.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
+    inspectedTrophy_.reset();
+    inspectedSpecies_.reset();
     syncRouterToScreen(ScreenId::MainMenu);
     lastStatus_ = "Main Menu";
     syncNavigation();
@@ -1126,26 +1130,161 @@ pp::FieldRuntime LiveMenuIntegration::startFieldRuntimeHunt(
     return runtime;
 }
 
+std::optional<TrophyRecord> LiveMenuIntegration::buildTrophyRecordFromFieldRuntime(
+    const pp::FieldRuntime& runtime,
+    std::string_view fallbackMapName) {
+    if (!runtime.hasSession()) {
+        return std::nullopt;
+    }
+    const pp::HuntSummary sum = runtime.summary();
+    const pp::FieldMissionSnapshot& snap = runtime.missionSnapshot();
+    const bool succeeded = (snap.status == pp::MissionStatus::Succeeded) ||
+                           (sum.status == pp::MissionStatus::Succeeded);
+    if (!succeeded) {
+        return std::nullopt;
+    }
+
+    auto resolveMap = [&]() -> std::string {
+        if (!snap.mapName.empty()) {
+            return snap.mapName;
+        }
+        if (!sum.mapName.empty()) {
+            return sum.mapName;
+        }
+        return std::string(fallbackMapName);
+    };
+    auto resolveMission = [&]() -> std::string {
+        return !snap.missionName.empty() ? snap.missionName : sum.missionName;
+    };
+    auto clampWeight = [](double raw) -> std::int32_t {
+        if (!std::isfinite(raw) || raw <= 0.0) {
+            return 0;
+        }
+        const double floored = std::floor(raw);
+        if (floored >= static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+            return std::numeric_limits<std::int32_t>::max();
+        }
+        return static_cast<std::int32_t>(floored);
+    };
+
+    // Prefer a valid (non-violated) credited take, then heaviest recorded target take
+    // with a non-empty species tag.
+    auto isBetterTake = [](const pp::RecordedTargetTake& candidate,
+                           const pp::RecordedTargetTake& current) noexcept -> bool {
+        const bool candValid = candidate.violatedObjectiveIndices.empty();
+        const bool currValid = current.violatedObjectiveIndices.empty();
+        if (candValid != currValid) {
+            return candValid;
+        }
+        const bool candCredited = !candidate.creditedObjectiveIndices.empty();
+        const bool currCredited = !current.creditedObjectiveIndices.empty();
+        if (candCredited != currCredited) {
+            return candCredited;
+        }
+        return candidate.weight > current.weight;
+    };
+    const pp::RecordedTargetTake* bestTake = nullptr;
+    for (const pp::RecordedTargetTake& take : sum.recordedTakes) {
+        if (take.speciesTag.empty()) {
+            continue;
+        }
+        if (bestTake == nullptr || isBetterTake(take, *bestTake)) {
+            bestTake = &take;
+        }
+    }
+    if (bestTake != nullptr) {
+        TrophyRecord rec{};
+        rec.species = bestTake->speciesTag;
+        switch (bestTake->sex) {
+            case pp::TargetSex::Male:
+                rec.sex = "male";
+                break;
+            case pp::TargetSex::Female:
+                rec.sex = "female";
+                break;
+            case pp::TargetSex::Unknown:
+            default:
+                rec.sex = "unknown";
+                break;
+        }
+        const double w = (std::isfinite(bestTake->weight) && bestTake->weight > 0.0f)
+                             ? static_cast<double>(bestTake->weight)
+                             : snap.totalWeightTaken;
+        rec.weight = clampWeight(w);
+        rec.mapName = resolveMap();
+        rec.missionName = resolveMission();
+        return rec;
+    }
+
+    // Fall back to a defeated actor first, otherwise the first incapacitated / non-awake actor.
+    const pp::FieldActorSyncState* taken = nullptr;
+    for (const pp::FieldActorSyncState& fa : runtime.actors()) {
+        if (fa.speciesName.empty()) {
+            continue;
+        }
+        if (fa.vitalStatus == pp::ActorVitalStatus::Defeated) {
+            taken = &fa;
+            break;
+        }
+        if (taken == nullptr &&
+            (fa.incapacitated || fa.vitalStatus != pp::ActorVitalStatus::Awake)) {
+            taken = &fa;
+        }
+    }
+    if (taken == nullptr) {
+        return std::nullopt;
+    }
+    TrophyRecord rec{};
+    rec.species = taken->speciesName;
+    rec.sex = "unknown";
+    rec.weight = clampWeight(snap.totalWeightTaken);
+    rec.mapName = resolveMap();
+    rec.missionName = resolveMission();
+    return rec;
+}
+
 LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     const pp::FieldRuntime& runtime,
     std::optional<TrophyRecord> trophy,
     bool persistEpisodeMarker,
     std::string_view episodeToken) {
     LiveMenuStepResult out;
+    // Hosts may call completeHuntFromFieldRuntime() after MenusSavesGameLoopHook::onAfterStep()
+    // already finalized the active hunt into PostHuntSummary in the same frame; treat that
+    // second call as an idempotent no-op instead of overwriting status with an error.
+    if (menu_.currentScreen() == ScreenId::PostHuntSummary &&
+        menu_.flow().lastOutcome().has_value()) {
+        out.handled = true;
+        out.stateChanged = false;
+        out.message = lastStatus_;
+        return out;
+    }
     const pp::HuntSummary sum = runtime.summary();
     const bool succeeded = (runtime.missionStatus() == pp::MissionStatus::Succeeded) ||
                            (sum.status == pp::MissionStatus::Succeeded);
 
-    if (shell_->router().state() == pp::app::AppState::PauseMenu) {
-        pauseMenuOpen_ = false;
-        shell_->router().resume();
+    const auto contract = menu_.flow().selectedContract();
+    if (!trophy.has_value() && succeeded) {
+        const std::string_view fallbackMap = contract.has_value()
+            ? std::string_view(contract->mapName)
+            : std::string_view{};
+        trophy = buildTrophyRecordFromFieldRuntime(runtime, fallbackMap);
     }
 
     PostHuntOutcome outcome;
     outcome.succeeded = succeeded;
-    if (auto c = menu_.flow().selectedContract()) {
-        outcome.missionObjectName = c->objectName;
-        outcome.prizeMoney = succeeded ? c->rewardCredits : 0;
+    if (contract.has_value()) {
+        outcome.missionObjectName = contract->objectName;
+    }
+    if (succeeded) {
+        if (sum.earnedReward > 0) {
+            outcome.prizeMoney = (sum.earnedReward > static_cast<std::int64_t>(
+                                                          std::numeric_limits<std::int32_t>::max()))
+                ? std::numeric_limits<std::int32_t>::max()
+                : static_cast<std::int32_t>(sum.earnedReward);
+        } else if (contract.has_value()) {
+            outcome.prizeMoney = contract->rewardCredits;
+        }
     }
     outcome.elapsedSeconds = static_cast<std::int32_t>(
         sum.elapsedSeconds > 0.0 ? sum.elapsedSeconds : 0.0);
@@ -1157,11 +1296,17 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
     lastStatus_ = out.message;
 
-    if (tr.ok && (shell_->router().state() == pp::app::AppState::LiveHunt ||
-                  shell_->router().state() == pp::app::AppState::PauseMenu)) {
-        shell_->router().completeHunt(sum);
-    }
     if (tr.ok) {
+        pauseMenuOpen_ = false;
+        settingsOpen_ = false;
+        settingsReturnToPause_ = false;
+        if (shell_->router().state() == pp::app::AppState::PauseMenu) {
+            shell_->router().resume();
+        }
+        if (shell_->router().state() == pp::app::AppState::LiveHunt ||
+            shell_->router().state() == pp::app::AppState::PauseMenu) {
+            shell_->router().completeHunt(sum);
+        }
         syncNavigation();
     }
     return out;

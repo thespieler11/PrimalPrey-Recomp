@@ -655,6 +655,7 @@ public:
             integration_->isInLiveHunt() &&
             !activeHuntCompleted_ &&
             ctx.field != nullptr &&
+            ctx.field->hasSession() &&
             ctx.field->missionStatus() != pp::MissionStatus::Active) {
             const LiveMenuStepResult res =
                 integration_->completeHuntFromFieldRuntime(*ctx.field);
