@@ -19923,6 +19923,55 @@ static void testCombatBannersAndOpticsToggle() {
                   delayQueue.pendingCount() == 0u,
               "scheduleDinoDeathDrop resolves Dinosaurs.sss delay for numbered and aliased names");
     }
+
+    // 12i. Mixed-case weapon reload/noammo and player footstep water cues
+    // fall back to their proper AudioCueCategory instead of firing WeaponFire or FootstepDirt.
+    {
+        LiveAudioHudConfig caseCfg{};
+        caseCfg.useWasapiIfAvailable = false;
+        caseCfg.enableAmbientLoop = false;
+        caseCfg.enableWeatherAudio = false;
+        caseCfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration caseBridge(caseCfg);
+        auto& bank = caseBridge.session().sound().bank();
+        auto makeClip = [](const char* stem, AudioCueCategory cat) {
+            AudioClip clip{};
+            clip.stem = stem;
+            clip.basename = std::string(stem) + ".wav";
+            clip.sampleRate = 22050u;
+            clip.category = cat;
+            clip.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            clip.decodedFrames = 160u;
+            return clip;
+        };
+        bank.addClip(makeClip("ws-test-fire", AudioCueCategory::WeaponFire));
+        bank.addClip(makeClip("ws-test-reload", AudioCueCategory::WeaponReload));
+        bank.addClip(makeClip("ws-test-noammo", AudioCueCategory::WeaponNoAmmo));
+        bank.addClip(makeClip("ps-test-water", AudioCueCategory::FootstepWater));
+        bank.addClip(makeClip("ps-test-dirt", AudioCueCategory::FootstepDirt));
+
+        pp::FieldTickResult tick{};
+        pp::FieldAudioCueEvent reloadCue{};
+        reloadCue.soundGroup = pp::kWeaponSoundGroup;
+        reloadCue.soundName = "WS-Unknown-Reload";
+        pp::FieldAudioCueEvent dryCue{};
+        dryCue.soundGroup = pp::kWeaponSoundGroup;
+        dryCue.soundName = "WS-Unknown-NoAmmo";
+        pp::FieldAudioCueEvent waterCue{};
+        waterCue.soundGroup = pp::kPlayerSoundGroup;
+        waterCue.soundSlot = pp::kPlayerFootstepSlotFirst;
+        waterCue.soundName = "Foot_Water";
+        tick.sim.audioCues = {reloadCue, dryCue, waterCue};
+
+        LiveAudioHudFrameInputs inputs{};
+        inputs.dtSec = 1.0 / 60.0;
+        const auto res = caseBridge.updateFromFieldTick(tick, {}, inputs);
+        check(res.fieldSoundEvents.size() == 3u &&
+                  res.fieldSoundEvents[0].stem == "ws-test-reload" &&
+                  res.fieldSoundEvents[1].stem == "ws-test-noammo" &&
+                  res.fieldSoundEvents[2].stem == "ps-test-water",
+              "mixed-case weapon reload/noammo and player water footstep cues classify case-insensitively");
+    }
 }
 
 int main(int argc, char** argv) {
