@@ -5294,6 +5294,11 @@ object WeatherElementRain:WeatherElement
                                                           staleBindPx[0] > staleBindPx[1] &&
                                                           staleBindPx[1] > staleBindPx[2],
                                                       "standalone submitOpticsOverlayWithVisualFrame overrides stale binding.nightVisionActive for ThermalOptics");
+
+                                                submitter.setNightVisionActive(true);
+                                                applyVisualFrameToSubmitter(submitter, staleNvBind);
+                                                check(!submitter.nightVisionActive(),
+                                                      "applyVisualFrameToSubmitter overrides stale binding.nightVisionActive for ThermalOptics");
                                             }
 
                                             // LiveVisualsHook setter contract: explicit optics setters

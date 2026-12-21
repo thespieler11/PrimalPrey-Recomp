@@ -44,7 +44,10 @@ namespace pp::visuals::d3d11_adapter {
 inline void applyVisualFrameToSubmitter(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const D3D11VisualFrameBinding& binding) noexcept {
-    submitter.setNightVisionActive(binding.nightVisionActive);
+    const bool thermalActive =
+        binding.hasActiveOpticOverlay &&
+        binding.activeOptic == OpticsOverlayKind::ThermalOptics;
+    submitter.setNightVisionActive(binding.nightVisionActive && !thermalActive);
 }
 
 // Submits the sky pass (5-face skybox when any face SRV is bound, otherwise the
