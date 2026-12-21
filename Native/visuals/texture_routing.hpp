@@ -114,8 +114,15 @@ inline std::string normalizeTextureStem(std::string_view nameOrPath, int* outArc
     if (low.size() >= 5u && low.compare(0u, 5u, "file;") == 0) {
         low.erase(0u, 5u);
     }
-    if (low.size() > 4u && low.substr(low.size() - 4u) == ".stx") {
-        low.resize(low.size() - 4u);
+    if (low.size() > 4u) {
+        const std::string_view ext4(low.data() + low.size() - 4u, 4u);
+        if (ext4 == ".stx" || ext4 == ".png" || ext4 == ".tga" ||
+            ext4 == ".bmp" || ext4 == ".jpg" || ext4 == ".ssm") {
+            low.resize(low.size() - 4u);
+        }
+    }
+    if (low.size() > 5u && low.compare(low.size() - 5u, 5u, ".jpeg") == 0) {
+        low.resize(low.size() - 5u);
     }
     if (low.size() > 5u && low[4] == '-' &&
         std::isdigit(static_cast<unsigned char>(low[0])) &&

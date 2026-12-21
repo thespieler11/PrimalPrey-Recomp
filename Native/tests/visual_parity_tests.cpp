@@ -22453,6 +22453,20 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                               dinoIt->second.modelStem == "t_rex" &&
                               dinoIt->second.modelRoute.category == ModelVisualCategory::Dinosaur,
                           "LiveVisualsPipeline normalizes file;/dir/ext prefixes in dino speciesName to modelStem");
+
+                    check(resolveTextureVisualRoute("file;Models\\Animals\\0148-trex_m.PNG").category ==
+                              TextureVisualCategory::DinoSkin &&
+                          resolveTextureVisualRoute("2D Art/Water Textures/0096-water.jpg").category ==
+                              TextureVisualCategory::WaterSurface &&
+                          resolveTextureVisualRoute("2D Art/Particles/0048-Dirt.jpeg").category ==
+                              TextureVisualCategory::Particle &&
+                          resolveTextureVisualRoute("2D Art/Ground Textures/0007-Dirt.bmp").category ==
+                              TextureVisualCategory::Terrain &&
+                          resolveTextureVisualRoute("0273-rifle.tga").category ==
+                              TextureVisualCategory::Weapon &&
+                          resolveTextureVisualRoute("0074-day_top.png").category ==
+                              TextureVisualCategory::SkyboxFace,
+                          "resolveTextureVisualRoute strips uprez image extensions (.png/.jpg/.jpeg/.bmp/.tga)");
                 }
 
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
