@@ -45003,9 +45003,16 @@ static void testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden() {
     const WindowPumpResult dcMenu = hooks.routeWindowMessage(
         win32_window_msg::kDisplayChange, 32u, packXY(1280, 720));
     CHECK(dcMenu.displayChanged);
+    CHECK(hooks.consumeFullscreenToggle());
     CHECK(!hooks.isCursorHidden());
     CHECK(hooks.display().width == 1280);
     CHECK(hooks.display().height == 720);
+    // Pillarbox offset at 1280x720 is 160px on each side (640 * 1.5 = 960).
+    CHECK(std::fabs(hooks.canvasViewport().offsetX - 160.0f) < 0.01f);
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::MainMenu, 100, 300) == nullptr);
+    const ScreenButtonRect* hitHunt720 =
+        hooks.hitTestScreenPoint(AuthenticScreen::MainMenu, 640, 305);
+    CHECK(hitHunt720 != nullptr && hitHunt720->name == "hunt");
 #ifdef _WIN32
     if (haveRealCursor) {
         CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);

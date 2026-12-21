@@ -196,6 +196,15 @@ public:
             }
         }
         if (res.displayChanged) {
+            if (res.width > 0 && res.height > 0 &&
+                display_.mode != DisplayMode::Windowed) {
+                DisplayConfig next = display_;
+                next.width = res.width;
+                next.height = res.height;
+                setDisplay(next);
+                windowPump_.resetCursorAnchor();
+                fullscreenTogglePending_ = true;
+            }
             const bool keepHidden =
                 (lastSeenPhase_ == GameLoopPhase::Playing) &&
                 !paused_ && effectiveFocused_ && !minimized_;
@@ -208,15 +217,6 @@ public:
                     SetCursor(authenticCursor_);
                 }
 #endif
-            }
-            if (res.width > 0 && res.height > 0 &&
-                display_.mode != DisplayMode::Windowed) {
-                DisplayConfig next = display_;
-                next.width = res.width;
-                next.height = res.height;
-                setDisplay(next);
-                windowPump_.resetCursorAnchor();
-                fullscreenTogglePending_ = true;
             }
         }
         if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
