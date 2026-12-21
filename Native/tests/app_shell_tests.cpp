@@ -46582,6 +46582,108 @@ static void testHooksOnInitUsesFreshFocusBeforeCursorRescale() {
 #endif
 }
 
+static void testHooksOnInitFromHiddenPlayingRescalesAndRestoresCursor() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path() / "pp_hooks_oninit_hidden_playing_cursor_test";
+    const std::filesystem::path bmpDir = tmpRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpRoot, ec);
+    std::filesystem::create_directories(bmpDir, ec);
+    const std::filesystem::path bmpPath = bmpDir / "c_menu.bmp";
+    {
+        std::uint8_t bmp[70]{};
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        bmp[2] = 70;
+        bmp[10] = 54;
+        bmp[14] = 40;
+        bmp[18] = 2;
+        bmp[22] = 2;
+        bmp[26] = 1;
+        bmp[28] = 24;
+        bmp[54] = 255; bmp[55] = 0; bmp[56] = 255;
+        bmp[57] = 0;   bmp[58] = 0; bmp[59] = 0;
+        bmp[62] = 255; bmp[63] = 255; bmp[64] = 255;
+        bmp[65] = 255; bmp[66] = 0;   bmp[67] = 255;
+        std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmp), sizeof(bmp));
+    }
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    CHECK(hooks.onInit(ctx));
+    CHECK(hooks.loadAuthenticCursor(tmpRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+
+    // Enter focused Playing so cursorHidden_ is true and OS cursor is hidden (nullptr).
+    FieldTickInput tickIn{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    hooks.onBeforeStep(ctx, tickIn);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+    CHECK(hooks.handleSetCursor());
+
+    // 1. Re-init focused into Menu with viewport rescale 1280x960 -> 1280x720 (scale 1.5x):
+    //    must unhide cursor, rescale to 1.5x, and show the authentic menu cursor.
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    CHECK(hooks.onInit(ctx));
+    CHECK(!hooks.isCursorHidden());
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+    const HCURSOR cursor15x = GetCursor();
+    CHECK(cursor15x != nullptr && cursor15x != arrowCursor);
+    CHECK(hooks.handleSetCursor());
+
+    // Enter focused Playing again to hide cursor at 1.5x.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.focused = true;
+    hooks.onBeforeStep(ctx, tickIn);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    // 2. Re-init unfocused into Menu with viewport rescale 1280x720 -> 1280x960 (scale 2.0x):
+    //    must unhide cursor, rescale to 2.0x, and restore IDC_ARROW (not custom cursor).
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    ctx.focused = false;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    CHECK(hooks.onInit(ctx));
+    CHECK(!hooks.isCursorHidden());
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(GetCursor() == arrowCursor);
+    CHECK(!hooks.handleSetCursor());
+
+    hooks.onShutdown();
+    CHECK(GetCursor() == arrowCursor);
+    std::filesystem::remove_all(tmpRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46979,6 +47081,7 @@ int main(int argc, char** argv) {
             testFailedCursorLoadAndRescaleRestoreOsArrowFromNull();
             testHooksSetDisplaySameScaleEnforcesActiveCursor();
             testHooksOnInitUsesFreshFocusBeforeCursorRescale();
+            testHooksOnInitFromHiddenPlayingRescalesAndRestoresCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
