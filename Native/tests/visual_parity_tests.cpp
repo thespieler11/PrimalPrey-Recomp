@@ -4154,6 +4154,116 @@ object WeatherElementRain:WeatherElement
                         applyDinoAnimTransformToBatch(deathBatch, deathInst);
                         check(deathBatch.world[3][1] < -0.05f && std::fabs(deathBatch.world[3][0]) < 0.01f,
                               "applyDinoAnimTransformToBatch applies death slump along world Y when rolled");
+
+                        // Offscreen WARP pixel verification: submitLiveVisualsFrame resolves
+                        // dinoAnims by actorId (animInstance == nullptr), shrinking pixel coverage
+                        // on shrinkScale=0.5 and shifting centroid downward on Death slump.
+                        pp::CameraPose dPose{};
+                        dPose.eye = {0.0f, 0.0f, -3.0f};
+                        dPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        dPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams dPersp{};
+                        dPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        dPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        dPersp.nearPlane = 0.1f;
+                        dPersp.farPlane = 100.0f;
+                        const pp::CameraMatrices dCam = pp::buildCameraMatrices(dPose, dPersp);
+
+                        pp::DrawBatch dinoQuad{};
+                        dinoQuad.source = pp::BatchSourceKind::Custom;
+                        dinoQuad.texture.bound = true;
+                        dinoQuad.world = pp::identityMatrix();
+                        dinoQuad.viewProjection = dCam.viewProjection;
+                        dinoQuad.state.alpha = pp::AlphaMode::Opaque;
+                        dinoQuad.state.depth = pp::DepthMode::ReadWrite;
+                        dinoQuad.state.cull = pp::CullMode::None;
+                        dinoQuad.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                        dinoQuad.vertices = {
+                            pp::SceneVertex{{-0.60f, -0.60f, 0.0f}, 0.0f, 1.0f, {30u, 220u, 40u}, 255u},
+                            pp::SceneVertex{{ 0.60f, -0.60f, 0.0f}, 1.0f, 1.0f, {30u, 220u, 40u}, 255u},
+                            pp::SceneVertex{{ 0.60f,  0.60f, 0.0f}, 1.0f, 0.0f, {30u, 220u, 40u}, 255u},
+                            pp::SceneVertex{{-0.60f,  0.60f, 0.0f}, 0.0f, 0.0f, {30u, 220u, 40u}, 255u},
+                        };
+                        dinoQuad.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                        auto measureDinoMask = [&](const LiveDinoAnimInstance& inst,
+                                                   std::size_t& outCount,
+                                                   double& outMeanY) {
+                            std::unordered_map<ActorId, LiveDinoAnimInstance> map;
+                            map.emplace(static_cast<ActorId>(77u), inst);
+
+                            LiveDinoBatchEntry de{};
+                            de.actorId = static_cast<ActorId>(77u);
+                            de.batch = &dinoQuad;
+                            de.textureSrv = whiteSrv.get();
+                            de.materialStem = "no_fog";
+                            de.animInstance = nullptr;
+                            const std::vector<LiveDinoBatchEntry> dList{de};
+
+                            LiveVisualsFrameOutput df = snowFrame;
+                            df.submission.celestialDraws.clear();
+                            df.celestial.daylightFactor = 1.0f;
+                            df.submission.uniforms.weather.lightningFlash = 0.0f;
+                            df.weatherParticles.clear();
+                            df.viewmodel.opticsOverlay.reset();
+
+                            LiveVisualsFramePassInput di{};
+                            di.frame = &df;
+                            di.materials = &windPipe.session().rig.materials;
+                            di.dinoBatches = &dList;
+                            di.dinoAnims = &map;
+
+                            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, di);
+                            check(pr.succeeded() && pr.dinoSubmitted == 1u,
+                                  "submitLiveVisualsFrame actorId dinoAnims lookup succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE dm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &dm)),
+                                  "map dinoAnims actorId readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(dm.pData);
+                            std::size_t n = 0u;
+                            double sumY = 0.0;
+                            for (UINT y = 0u; y < kH; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * dm.RowPitch;
+                                for (UINT x = 0u; x < kW; ++x) {
+                                    if (row[x * 4u + 1u] > 150u && row[x * 4u + 0u] < 90u &&
+                                        row[x * 4u + 2u] < 90u) {
+                                        sumY += static_cast<double>(y);
+                                        ++n;
+                                    }
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outCount = n;
+                            outMeanY = (n > 0u) ? (sumY / static_cast<double>(n)) : 0.0;
+                        };
+
+                        LiveDinoAnimInstance idleDino{};
+                        idleDino.actorId = static_cast<ActorId>(77u);
+                        idleDino.machine.current = DinoAnimState::Idle;
+                        idleDino.lastShrinkScale = 1.0f;
+
+                        LiveDinoAnimInstance shrunkDino = idleDino;
+                        shrunkDino.lastShrinkScale = 0.5f;
+
+                        LiveDinoAnimInstance deadDino = idleDino;
+                        deadDino.machine.current = DinoAnimState::Death;
+                        deadDino.machine.clipTimeSec = 1.5f;
+                        deadDino.lastRollRad = 1.57f;
+
+                        std::size_t idlePx = 0u, shrunkPx = 0u, deadPx = 0u;
+                        double idleY = 0.0, shrunkY = 0.0, deadY = 0.0;
+                        measureDinoMask(idleDino, idlePx, idleY);
+                        measureDinoMask(shrunkDino, shrunkPx, shrunkY);
+                        measureDinoMask(deadDino, deadPx, deadY);
+                        check(idlePx > 200u && shrunkPx > 40u && shrunkPx * 2u < idlePx &&
+                                  deadPx > 100u && deadY > idleY + 2.0,
+                              "submitLiveVisualsFrame dinoAnims lookup shrinks pixel area and slumps death centroid downward");
                     }
 
                     // Verify viewmodelDepthClearContext prevents a close foreground wall from
@@ -25655,6 +25765,60 @@ static void testUprezTextureResolverSynthetic() {
                   hook.resolveWeaponOrViewmodel("v_rifle") == nullptr &&
                   hook.pipeline().viewmodel().uprezTextureTier == UprezTextureTier::None,
               "LiveVisualsHook::attachUprezIndex(nullptr) clears cached uprez metadata and resolver lookups");
+
+        // Verify live dinosaur uprezSkinPath / dimensions across spawn, retroactive attach,
+        // and Defeated/Death corpse skin transition (never falling back to low-res .stx).
+        const fs::path dinoHome = tempRoot / "dino_home";
+        const fs::path dinoTopaz = tempRoot / "dino_topaz";
+        const fs::path utaMaleStx = dinoHome / "Models/Dinosaurs/uta_m_body.stx";
+        const fs::path utaCorpseStx = dinoHome / "Models/Dinosaurs/uta_c_body.stx";
+        const fs::path utaMalePng = dinoTopaz / "Models/Dinosaurs/uta_m_body.png";
+        const fs::path utaCorpsePng = dinoTopaz / "Models/Dinosaurs/uta_c_body.png";
+        touch(utaMaleStx);
+        touch(utaCorpseStx);
+        writeFakePng(utaMalePng, 2048u, 2048u);
+        writeFakePng(utaCorpsePng, 2048u, 2048u);
+
+        UprezTextureIndex dinoIdx;
+        check(dinoIdx.buildFromDirectories(dinoHome, dinoTopaz) >= 2u,
+              "build dino uprez index with male and corpse Topaz PNGs");
+
+        LiveVisualsPipeline dinoPipe{};
+        pp::FieldActorSyncState utaActor{};
+        utaActor.actorId = static_cast<pp::ActorId>(101u);
+        utaActor.speciesName = "utahraptor";
+        utaActor.vitalStatus = pp::ActorVitalStatus::Awake;
+        utaActor.behavior = pp::WildlifeBehaviorState::Wander;
+        utaActor.position = {10.0f, 0.0f, 20.0f};
+        utaActor.velocity = {2.0f, 0.0f, 0.0f};
+
+        std::vector<pp::FieldActorSyncState> actorList{utaActor};
+        LiveVisualsFrameInput dinoIn{};
+        dinoIn.dtSec = 1.0f / 30.0f;
+        (void)dinoPipe.stepFrame(dinoIn, nullptr, &actorList);
+        dinoPipe.attachUprezIndex(&dinoIdx);
+        const auto aliveIt = dinoPipe.dinoAnims().find(utaActor.actorId);
+        check(aliveIt != dinoPipe.dinoAnims().end() &&
+                  aliveIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  aliveIt->second.uprezSkinPath.find("uta_m_body.png") != std::string::npos &&
+                  aliveIt->second.uprezSkinDimensions.valid &&
+                  aliveIt->second.uprezSkinDimensions.width == 2048u &&
+                  aliveIt->second.uprezSkinDimensions.height == 2048u,
+              "LiveVisualsPipeline::attachUprezIndex retroactively resolves alive dino skin to 2048x2048 Topaz PNG");
+
+        actorList[0].defeated = true;
+        actorList[0].vitalStatus = pp::ActorVitalStatus::Defeated;
+        actorList[0].velocity = {0.0f, 0.0f, 0.0f};
+        (void)dinoPipe.stepFrame(dinoIn, nullptr, &actorList);
+        const auto deadIt = dinoPipe.dinoAnims().find(utaActor.actorId);
+        check(deadIt != dinoPipe.dinoAnims().end() &&
+                  deadIt->second.machine.current == DinoAnimState::Death &&
+                  deadIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  deadIt->second.uprezSkinPath.find("uta_c_body.png") != std::string::npos &&
+                  deadIt->second.uprezSkinDimensions.valid &&
+                  deadIt->second.uprezSkinDimensions.width == 2048u &&
+                  deadIt->second.uprezSkinDimensions.height == 2048u,
+              "LiveVisualsPipeline swaps defeated dino skin to 2048x2048 corpse Topaz PNG on Death");
     }
 
     fs::remove_all(tempRoot, ec);
