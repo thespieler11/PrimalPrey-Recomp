@@ -20089,6 +20089,9 @@ static void testCombatBannersAndOpticsToggle() {
         check(classifyWavStem("callbox-roar.wav") == AudioCueCategory::DinoVocal &&
                   classifyWavStem("callbox-trex-roar.wav") == AudioCueCategory::DinoVocal,
               "classifyWavStem maps callbox roar/vocal stems to DinoVocal");
+        check(classifyWavStem("ws-rifle-dry.wav") == AudioCueCategory::WeaponNoAmmo &&
+                  classifyWavStem("wp-shotgun-dry.wav") == AudioCueCategory::WeaponNoAmmo,
+              "classifyWavStem maps weapon dry stems to WeaponNoAmmo");
         check(classifyWavStem("ws-electron-rod-humloop.wav") == AudioCueCategory::AmbientLoop &&
                   classifyWavStem("ws-railgun-loop.wav") == AudioCueCategory::AmbientLoop &&
                   classifyWavStem("ws-shrinkray-hum-loop.wav") == AudioCueCategory::AmbientLoop,

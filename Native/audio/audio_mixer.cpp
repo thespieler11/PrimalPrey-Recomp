@@ -150,7 +150,9 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
     }
     if (contains(s, "noammo") || contains(s, "no-ammo") || contains(s, "no_ammo") ||
         contains(s, "empty") || contains(s, "dryfire") ||
-        contains(s, "dry-fire") || contains(s, "dry_fire")) {
+        contains(s, "dry-fire") || contains(s, "dry_fire") ||
+        ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+         contains(s, "dry"))) {
         return AudioCueCategory::WeaponNoAmmo;
     }
     if (contains(s, "reload") || contains(s, "cock") || contains(s, "pump") ||
