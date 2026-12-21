@@ -222,6 +222,15 @@ public:
                 attachedHost_->host().syncFrameLimiterFromDisplay();
             }
             refreshAuthenticCursorScale();
+#ifdef _WIN32
+            const WindowCursorAction action = cursorAction();
+            if (action == WindowCursorAction::HideCursor) {
+                SetCursor(nullptr);
+            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                       authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         return ok;
     }

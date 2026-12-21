@@ -45447,6 +45447,67 @@ static void testHooksOnResizeRestoresMenuCursorWithoutMinimize() {
 #endif
 }
 
+static void testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"--headless", "--width", "1280", "--height", "960", "--mode", "windowed"};
+    CHECK(host.startup(cfg));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.loadAuthenticCursor(playtestRoot));
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(host.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == host.authenticMenuCursor());
+
+    // Same-scale Alt+Enter toggle (1280x960 Windowed -> BorderlessFullscreen) restores
+    // c_menu.bmp immediately even when the OS reset the cursor to IDC_ARROW.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
+    const WindowPumpResult altEnterOn =
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(altEnterOn.handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(GetCursor() == host.authenticMenuCursor());
+
+    // Same-scale Alt+Enter back to Windowed also restores c_menu.bmp immediately.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const WindowPumpResult altEnterOff =
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(altEnterOff.handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(GetCursor() == host.authenticMenuCursor());
+
+    // While unfocused, applyDisplayMode / Alt+Enter must not overwrite IDC_ARROW.
+    adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    SetCursor(osArrow);
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(GetCursor() == osArrow);
+
+    adapter.destroy();
+    host.shutdown(false);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45833,6 +45894,7 @@ int main(int argc, char** argv) {
             testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow();
             testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd();
             testHooksOnResizeRestoresMenuCursorWithoutMinimize();
+            testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
