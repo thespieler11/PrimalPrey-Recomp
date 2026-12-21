@@ -20487,6 +20487,20 @@ static void testCombatBannersAndOpticsToggle() {
         zeroStepOutcomeHook.onAfterStep(zCtx);
         check(zOptics.mode() == pp::hud::OpticsMode::None && !zOptics.isNightVisionActive(),
               "Active mission retry clears optics mode and night vision state");
+
+        // Regression: queued equipment-use events (e.g. usestasismine / usebait)
+        // must clear on Active mission retry so they do not deploy/play in the next hunt.
+        auto& zHud = zeroStepOutcomeHook.integration().session().hud();
+        check(zHud.executeConsoleCommand("usestasismine"),
+              "usestasismine console command queues equipment event");
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        zTick.mission.status = pp::MissionStatus::Active;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.lastFrameResult().sessionStep.hudFrame.equipmentUseEvents.empty(),
+              "Active mission retry clears queued equipment-use events");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

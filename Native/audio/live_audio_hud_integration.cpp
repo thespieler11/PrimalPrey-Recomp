@@ -871,6 +871,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 session_->resetPlayerLifeState();
                 session_->resetDeployables();
                 session_->hud().optics().clearOptics();
+                session_->hud().clearPendingEquipmentEvents();
                 session_->hud().callBox().unequip(&session_->hud().screens());
                 (void)session_->hud().callBox().drainAudioEvents();
                 session_->sound().resetHudDispatcher();

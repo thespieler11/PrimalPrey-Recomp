@@ -110,6 +110,8 @@ public:
     void setShowTsuKeyLegend(bool show) noexcept { showTsuKeyLegend_ = show; }
     bool showTsuKeyLegend() const noexcept { return showTsuKeyLegend_; }
 
+    void clearPendingEquipmentEvents() noexcept { pendingEquipmentEvents_.clear(); }
+
     std::string formatStatus() const;
     std::string formatHelp() const;
     std::string formatStats() const;
