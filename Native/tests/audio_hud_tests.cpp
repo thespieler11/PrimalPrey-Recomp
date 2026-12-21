@@ -20306,6 +20306,34 @@ static void testCombatBannersAndOpticsToggle() {
                   zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText.empty() &&
                   zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Active,
               "Transitioning back to Active clears stale Summary outcome banner immediately");
+
+        // Returning to Active after a fatal player death must also clear
+        // AudioHudSession::playerAnimState_ so the retried hunt is not stuck dead.
+        zTick.sim.playerHealth = 0.0f;
+        zTick.sim.playerDamageTaken = 50.0f;
+        zTick.sim.hurtFlash.active = true;
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zCtx.simStepsThisFrame = 1u;
+        zCtx.simDtSeconds = 1.0 / 60.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.integration().session().isPlayerDead() &&
+                  !zeroStepOutcomeHook.lastFrameResult().sessionStep.playerAlive,
+              "Fatal player damage on Failed transition marks AudioHudSession player dead");
+
+        zTick.sim.playerHealth = 2000.0f;
+        zTick.sim.playerDamageTaken = 0.0f;
+        zTick.sim.hurtFlash.active = false;
+        zTick.mission.status = pp::MissionStatus::Active;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zCtx.simStepsThisFrame = 1u;
+        zCtx.simDtSeconds = 1.0 / 60.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(!zeroStepOutcomeHook.integration().session().isPlayerDead() &&
+                  zeroStepOutcomeHook.lastFrameResult().sessionStep.playerAlive &&
+                  zeroStepOutcomeHook.lastFrameResult().sessionStep.hurtFlashAlpha == 0.0f &&
+                  zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Active,
+              "Transitioning back to Active after fatal death clears dead/hurt-flash state for retry");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

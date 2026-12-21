@@ -660,14 +660,21 @@ std::string AudioHudSession::formatStatus() const {
     return oss.str();
 }
 
-void AudioHudSession::reset() {
-    hud_.reset();
-    sound_.reset();
-    stats_ = AudioHudSessionStats{};
+void AudioHudSession::resetPlayerLifeState() noexcept {
     playerAnimState_ = PlayerAnimState::Stand;
     playerStunTimerSec_ = 0.0f;
     playerHurtFlash_ = PlayerHurtFlashParams{};
     playerHurtFlashRemainingSec_ = 0.0f;
+    lastItemUsedDialogKey_ = nullptr;
+    lastItemUsedDialogMs_ = 0u;
+    itemUsedDialogAccumMs_ = 0.0;
+}
+
+void AudioHudSession::reset() {
+    hud_.reset();
+    sound_.reset();
+    stats_ = AudioHudSessionStats{};
+    resetPlayerLifeState();
     lastCollisionToast_ = pp::hud::PlayerCollisionToastPlan{};
     lastAttachmentPose_ = PlayerAttachmentPose{};
     playerEquipFrame_ = 0;
