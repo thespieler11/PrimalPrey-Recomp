@@ -1032,7 +1032,10 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
                  static_cast<std::uint32_t>(nvDesc.tintRgb[c])) / 255u);
         }
     }
-    submitter.setNightVisionActive(binding.nightVisionActive);
+    const bool effectiveNightVision =
+        binding.nightVisionActive &&
+        desc.kind != OpticsOverlayKind::ThermalOptics;
+    submitter.setNightVisionActive(effectiveNightVision);
     pp::DrawBatch batch{};
     if (!buildOpticsOverlayBatch(effectiveDesc, texture, batch)) {
         return S_OK;

@@ -5266,6 +5266,34 @@ object WeatherElementRain:WeatherElement
                                                           standalonePx[0] > standalonePx[1] &&
                                                           standalonePx[1] > standalonePx[2],
                                                       "standalone submitOpticsOverlayWithVisualFrame clears stale submitter NightVision for ThermalOptics");
+
+                                                // Even if a caller passes a binding with stale nightVisionActive=true,
+                                                // ThermalOptics must force NightVision off on the submitter.
+                                                D3D11VisualFrameBinding staleNvBind = thermalNvBind;
+                                                staleNvBind.nightVisionActive = true;
+                                                context->ClearRenderTargetView(rtv.get(), clearZero);
+                                                context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                                const HRESULT staleBindHr = submitOpticsOverlayWithVisualFrame(
+                                                    submitter, target, staleNvBind,
+                                                    *thermalNvFrame.viewmodel.opticsOverlay,
+                                                    thermalPassIn.opticsOverlayTexture, whiteSrv.get(),
+                                                    pp::d3d11::BlendMode::Standard);
+                                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                                D3D11_MAPPED_SUBRESOURCE staleBindMap{};
+                                                std::array<std::uint8_t, 4> staleBindPx{0u, 0u, 0u, 0u};
+                                                if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &staleBindMap))) {
+                                                    const auto* row = static_cast<const std::uint8_t*>(staleBindMap.pData) +
+                                                                      static_cast<std::size_t>(kH / 2u) * staleBindMap.RowPitch;
+                                                    const std::size_t off = static_cast<std::size_t>(kW / 2u) * 4u;
+                                                    staleBindPx = {row[off + 0u], row[off + 1u], row[off + 2u], row[off + 3u]};
+                                                    context->Unmap(stagingTex.get(), 0u);
+                                                }
+                                                check(SUCCEEDED(staleBindHr) &&
+                                                          !submitter.nightVisionActive() &&
+                                                          staleBindPx[0] > 200u &&
+                                                          staleBindPx[0] > staleBindPx[1] &&
+                                                          staleBindPx[1] > staleBindPx[2],
+                                                      "standalone submitOpticsOverlayWithVisualFrame overrides stale binding.nightVisionActive for ThermalOptics");
                                             }
 
                                             // LiveVisualsHook setter contract: explicit optics setters
