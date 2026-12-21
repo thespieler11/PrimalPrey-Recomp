@@ -52296,14 +52296,15 @@ void testSuppressedReleaseReclickInPausedAndSysKeyIsolation() {
     hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
 
     // 3. Same-frame up -> down re-click in Paused while suppressMenuMouseRelease_
-    //    is armed must emit BOTH click edges and hit QuickQuitDialog "no".
+    //    is armed must emit mouseLeftPressed and suppress the stale Playing
+    //    release edge (mouseLeftReleased == false) while hitting QuickQuitDialog "no".
     hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, noLp);
     hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, noLp);
     step();
     CHECK(hooks.lastMenuInput().cursorInsideCanvas);
     CHECK(hooks.lastMenuInput().mouseLeftDown);
     CHECK(hooks.lastMenuInput().mouseLeftPressed);
-    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
     const ScreenButtonRect* hitNo = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
     CHECK(hitNo != nullptr && hitNo->name == "no");
 #ifdef _WIN32
@@ -52725,6 +52726,110 @@ void testStrayLButtonUpBeforeClickDoesNotEmitFalseRelease() {
     CHECK(!hooks.lastMenuInput().mouseLeftDown);
     CHECK(!hooks.lastMenuInput().mouseLeftPressed);
     CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
+void testSuppressedReleaseSameFrameUpDownReclickSuppressesStaleRelease() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput tickInput{};
+    const CanvasViewport640x480 vp = computeCanvasViewport640x480(1280, 720);
+    const ScreenButtonRect* quitYes = findButtonByName(AuthenticScreen::QuickQuitDialog, "yes");
+    const ScreenButtonRect* huntBtn = findButtonByName(AuthenticScreen::MainMenu, "hunt");
+    CHECK(quitYes != nullptr);
+    CHECK(huntBtn != nullptr);
+    const CanvasPoint yesPt = vp.virtualToClient(quitYes->rect.x + 10.0f, quitYes->rect.y + 10.0f);
+    const std::intptr_t yesLp = static_cast<std::intptr_t>(
+        (static_cast<std::uint32_t>(std::lround(yesPt.y)) << 16) |
+        static_cast<std::uint32_t>(std::lround(yesPt.x)));
+    const CanvasPoint huntPt = vp.virtualToClient(huntBtn->rect.x + 12.0f, huntBtn->rect.y + 12.0f);
+    const std::intptr_t huntLp = static_cast<std::intptr_t>(
+        (static_cast<std::uint32_t>(std::lround(huntPt.y)) << 16) |
+        static_cast<std::uint32_t>(std::lround(huntPt.x)));
+
+    // --- Case A: Playing (LMB held) -> Paused -> same-frame up->down re-click ---
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, yesLp);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, yesLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    hooks.onAfterStep(ctx);
+
+    ctx.phase = GameLoopPhase::Paused;
+    ctx.paused = true;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // Same-frame up -> down re-click while suppressMenuMouseRelease_ is armed:
+    // mouseLeftReleased belongs to the suppressed Playing press and must be false.
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, yesLp);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, yesLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // Releasing the new Paused click emits mouseLeftReleased cleanly.
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, yesLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // --- Case B: Playing (LMB held) -> Menu -> same-frame up->down re-click ---
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, yesLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    hooks.onAfterStep(ctx);
+
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, yesLp);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, huntLp);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, huntLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, huntLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
     hooks.onAfterStep(ctx);
 
     hooks.onShutdown();
@@ -53165,6 +53270,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterAltEnterSysKeyUpSymmetry();
             testPausedToMenuSameFrameReclickDoesNotSuppressNewRelease();
             testStrayLButtonUpBeforeClickDoesNotEmitFalseRelease();
+            testSuppressedReleaseSameFrameUpDownReclickSuppressesStaleRelease();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

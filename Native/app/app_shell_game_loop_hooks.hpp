@@ -530,6 +530,11 @@ public:
             } else if (suppressMenuMouseRelease_) {
                 if (lastMenuInput_.mouseLeftPressed ||
                     (sameFrameLeftPress && sameFrameLeftRelease)) {
+                    if (lastMenuInput_.mouseLeftDown) {
+                        // The release in a same-frame up->down re-click belongs to the
+                        // suppressed prior press, not the new Menu click.
+                        lastMenuInput_.mouseLeftReleased = false;
+                    }
                     suppressMenuMouseRelease_ = false;
                 } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     lastMenuInput_.mouseLeftReleased = false;
@@ -563,6 +568,11 @@ public:
             } else if (suppressMenuMouseRelease_) {
                 if (lastMenuInput_.mouseLeftPressed ||
                     (sameFrameLeftPress && sameFrameLeftRelease)) {
+                    if (lastMenuInput_.mouseLeftDown) {
+                        // The release in a same-frame up->down re-click belongs to the
+                        // suppressed prior press, not the new Menu click.
+                        lastMenuInput_.mouseLeftReleased = false;
+                    }
                     suppressMenuMouseRelease_ = false;
                 } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     lastMenuInput_.mouseLeftReleased = false;
