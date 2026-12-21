@@ -866,15 +866,20 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
         viewmodel_.opticsOverlay = resolveSessionOpticsOverlay(sess, clamp01(input.opticsIntensity01));
     }
 
-    const bool opticHidesWeapon = viewmodel_.opticsOverlay.has_value() &&
-                                  viewmodel_.opticsOverlay->active &&
-                                  (viewmodel_.opticsOverlay->kind == OpticsOverlayKind::Binoculars ||
-                                   viewmodel_.opticsOverlay->kind == OpticsOverlayKind::WeaponScope);
+    const bool opticHidesWeapon =
+        input.activeOptic == OpticsOverlayKind::Binoculars ||
+        input.activeOptic == OpticsOverlayKind::WeaponScope ||
+        (viewmodel_.opticsOverlay.has_value() &&
+         viewmodel_.opticsOverlay->active &&
+         (viewmodel_.opticsOverlay->kind == OpticsOverlayKind::Binoculars ||
+          viewmodel_.opticsOverlay->kind == OpticsOverlayKind::WeaponScope));
     viewmodel_.visible = input.showWeaponViewmodel && !opticHidesWeapon;
 
-    const bool thermalActive = viewmodel_.opticsOverlay.has_value() &&
-                               viewmodel_.opticsOverlay->active &&
-                               viewmodel_.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics;
+    const bool thermalActive =
+        input.activeOptic == OpticsOverlayKind::ThermalOptics ||
+        (viewmodel_.opticsOverlay.has_value() &&
+         viewmodel_.opticsOverlay->active &&
+         viewmodel_.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics);
     const bool opticNightVision = viewmodel_.opticsOverlay.has_value() &&
                                   viewmodel_.opticsOverlay->active &&
                                   viewmodel_.opticsOverlay->kind == OpticsOverlayKind::NightVision;

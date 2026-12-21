@@ -24570,6 +24570,24 @@ void testLiveVisualsHookAndMotionsSynthetic() {
         check(!staleThermalBind.nightVisionActive,
               "buildD3D11VisualFrameBinding suppresses stale nightVisionActive under ThermalOptics");
 
+        opticSess.equip.reset();
+        LiveVisualsFrameInput zeroThermalIn{};
+        zeroThermalIn.dtSec = 1.0f / 60.0f;
+        zeroThermalIn.showWeaponViewmodel = true;
+        zeroThermalIn.activeOptic = OpticsOverlayKind::ThermalOptics;
+        zeroThermalIn.opticsIntensity01 = 0.0f;
+        zeroThermalIn.nightVisionActive = true;
+        const LiveVisualsFrameOutput zeroThermalOut = opticPipe.stepFrame(zeroThermalIn);
+        check(zeroThermalOut.viewmodel.visible && !zeroThermalOut.viewmodel.nightVisionActive,
+              "LiveVisualsPipeline suppresses stale nightVisionActive under ThermalOptics even at zero opacity");
+
+        LiveVisualsFrameInput zeroBinocIn = zeroThermalIn;
+        zeroBinocIn.activeOptic = OpticsOverlayKind::Binoculars;
+        zeroBinocIn.nightVisionActive = false;
+        const LiveVisualsFrameOutput zeroBinocOut = opticPipe.stepFrame(zeroBinocIn);
+        check(!zeroBinocOut.viewmodel.visible,
+              "LiveVisualsPipeline hides weapon viewmodel under Binoculars even at zero opacity");
+
         opticSess.equip.handleCommand("loadscope");
         opticSess.equip.handleCommand("usescope");
         const LiveVisualsFrameOutput sessScopeOut = opticPipe.stepFrame(sessBinocIn);
