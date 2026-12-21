@@ -46823,6 +46823,109 @@ static void testLiveGameHostUnfocusedLiveHuntKeepsCursorVisible() {
 #endif
 }
 
+static void testHooksMenuSameFrameKeyTapsAndUnfocusedDrop() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    // Confirm uniform 640x480 pillarbox math at 1280x720.
+    const CanvasViewport640x480 vp = hooks.canvasViewport();
+    CHECK(std::fabs(vp.scale - 1.5f) < 0.001f);
+    CHECK(std::fabs(vp.offsetX - 160.0f) < 0.001f);
+    CHECK(std::fabs(vp.offsetY) < 0.001f);
+
+    FieldTickInput in{};
+
+    // Rapid same-frame taps (WM_KEYDOWN + WM_KEYUP before onBeforeStep) for all six
+    // menu navigation keys must still deliver rising edges in Menu phase without
+    // accidentally pausing or leaving Menu.
+    struct TapCase {
+        std::uintptr_t vk;
+        bool (*check)(const MenuInputSnapshot&);
+    };
+    const TapCase taps[] = {
+        {0x26u /* VK_UP */,     [](const MenuInputSnapshot& m) { return m.upPressed; }},
+        {0x28u /* VK_DOWN */,   [](const MenuInputSnapshot& m) { return m.downPressed; }},
+        {0x25u /* VK_LEFT */,   [](const MenuInputSnapshot& m) { return m.leftPressed; }},
+        {0x27u /* VK_RIGHT */,  [](const MenuInputSnapshot& m) { return m.rightPressed; }},
+        {0x0Du /* VK_RETURN */, [](const MenuInputSnapshot& m) { return m.confirmPressed; }},
+        {0x1Bu /* VK_ESCAPE */, [](const MenuInputSnapshot& m) { return m.cancelPressed; }},
+    };
+    for (const auto& tc : taps) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, tc.vk, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, tc.vk, 0);
+        hooks.onBeforeStep(ctx, in);
+        CHECK(tc.check(hooks.lastMenuInput()));
+        CHECK(ctx.phase == GameLoopPhase::Menu);
+        CHECK(!hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+        hooks.onAfterStep(ctx);
+
+        // Next idle frame must clear the one-shot edge.
+        hooks.onBeforeStep(ctx, in);
+        CHECK(!tc.check(hooks.lastMenuInput()));
+        hooks.onAfterStep(ctx);
+    }
+
+    // Focus loss drops any queued unfocused key taps so refocus does not leak them.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+
+    // Same-frame Escape tap during Playing opens Pause and restores menu cursor.
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(GetCursor() == arrowCursor);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -47223,6 +47326,7 @@ int main(int argc, char** argv) {
             testHooksOnInitFromHiddenPlayingRescalesAndRestoresCursor();
             testLiveGameHostUnfocusedResizeAndDisplayChangeKeepOsArrow();
             testLiveGameHostUnfocusedLiveHuntKeepsCursorVisible();
+            testHooksMenuSameFrameKeyTapsAndUnfocusedDrop();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
