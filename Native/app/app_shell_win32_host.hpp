@@ -601,7 +601,10 @@ public:
         Win32HostFrameReport report{};
         consumePendingWindowEvents(report);
 
-        const RawFrameInput rawInput = windowPump_.consumeFrameInput();
+        RawFrameInput rawInput = windowPump_.consumeFrameInput();
+        if (minimized_) {
+            rawInput.focused = false;
+        }
         report.session = driver_.advanceFrame(
             rawFrameDtSeconds,
             rawInput,

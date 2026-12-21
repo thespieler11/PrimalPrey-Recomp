@@ -2897,7 +2897,8 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
             const auto minRep = host.stepFrame(1.0 / 144.0, 0.003, noopStep);
             CHECK(minRep.session.controller.stateAfter == AppState::LiveHunt);
-            CHECK(!minRep.session.controller.frame.inputReleased);
+            CHECK(minRep.session.controller.frame.inputReleased);
+            CHECK(approxEq(minRep.session.controller.frame.input.moveForward, 0.0f, 1e-5f));
             CHECK(!minRep.session.controller.frame.input.primaryFire);
             CHECK(approxEq(minRep.session.controller.frame.input.lookYawDeltaRad, 0.0f, 1e-5f));
             CHECK(approxEq(minRep.session.controller.frame.input.lookPitchDeltaRad, 0.0f, 1e-5f));
