@@ -20171,6 +20171,51 @@ static void testCombatBannersAndOpticsToggle() {
         check(ambVoice != kInvalidVoice &&
                   ambHook.integration().backend().isVoicePaused(ambVoice),
               "Summary transition pauses ambient loop started on transition frame");
+
+        // Also verify a looping map sound emitter started on a Summary
+        // mission-outcome transition is paused while claimvortex stays unpaused.
+        AudioHudHookConfig emitCfg = ambCfg;
+        emitCfg.live.enableAmbientLoop = true;
+        emitCfg.live.enableWeatherAudio = false;
+        AudioHudGameLoopHook emitHook(emitCfg);
+        auto& eSr = emitHook.integration().session().sound();
+        eSr.bank().addClip(aClaim);
+        eSr.bank().addClip(aAmb);
+        eSr.cues().bind(kWorldCueVortexClaim, "claimvortex");
+        eSr.cues().bind("emitter_loop", "amb-wildlife-loop");
+        AmbientEmitter emitter{};
+        emitter.id = "camp_stream";
+        emitter.cueOrStem = "emitter_loop";
+        emitter.params.loop = true;
+        emitter.params.positional = true;
+        emitter.params.maxDistance = 500.0f;
+        emitter.params.minDistance = 5.0f;
+        emitter.params.baseGain = 0.5f;
+        emitter.active = true;
+        eSr.addEmitter(emitter);
+        pp::FieldTickResult eTick = aTick;
+        eTick.mission.status = pp::MissionStatus::Active;
+        pp::GameLoopFrameContext eCtx = aCtx;
+        eCtx.phase = pp::GameLoopPhase::Playing;
+        eCtx.lastTick = &eTick;
+        eSr.setSoundEnabled(false);
+        emitHook.onAfterStep(eCtx);
+        eSr.setSoundEnabled(true);
+        eTick.mission.status = pp::MissionStatus::Succeeded;
+        eCtx.phase = pp::GameLoopPhase::Summary;
+        emitHook.onAfterStep(eCtx);
+        VoiceHandle eClaimVoice = kInvalidVoice;
+        for (const auto& ev : emitHook.lastFrameResult().sessionStep.soundEvents) {
+            if (ev.stem == "claimvortex") eClaimVoice = ev.handle;
+        }
+        const auto* campEmitter = eSr.findEmitter("camp_stream");
+        check(eClaimVoice != kInvalidVoice &&
+                  !emitHook.integration().backend().isVoicePaused(eClaimVoice),
+              "Summary transition with map emitter leaves claimvortex unpaused");
+        check(campEmitter != nullptr &&
+                  campEmitter->activeVoice != kInvalidVoice &&
+                  emitHook.integration().backend().isVoicePaused(campEmitter->activeVoice),
+              "Summary transition pauses map emitter loop started on transition frame");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
