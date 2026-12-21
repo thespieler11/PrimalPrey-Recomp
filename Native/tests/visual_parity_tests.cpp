@@ -4940,6 +4940,47 @@ object WeatherElementRain:WeatherElement
                                               intHook.lastFrame().viewmodel.opticsOverlay->kind ==
                                                   OpticsOverlayKind::NightVision,
                                           "LiveVisualsHook preserves NightVision from ctx.lastTick opticsVisionMode");
+
+                                    // When binoculars or weapon scope are active at night,
+                                    // LiveVisualsHook must keep the FieldSession nightVisionActive
+                                    // flag while selecting the Binoculars / WeaponScope overlay.
+                                    intHook.setBinocularsActive(true);
+                                    intHook.onAfterStep(nvCtx);
+                                    check(intHook.lastFrame().viewmodel.nightVisionActive &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                                  OpticsOverlayKind::Binoculars,
+                                          "LiveVisualsHook preserves NightVision flag when Binoculars overlay is active");
+
+                                    intHook.clearOpticsState();
+                                    intHook.setScopeActive(true);
+                                    intHook.onAfterStep(nvCtx);
+                                    check(intHook.lastFrame().viewmodel.nightVisionActive &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                                  OpticsOverlayKind::WeaponScope,
+                                          "LiveVisualsHook preserves NightVision flag when WeaponScope overlay is active");
+
+                                    intHook.clearOpticsState();
+                                    intHook.setThermalActive(true);
+                                    intHook.onAfterStep(nvCtx);
+                                    check(!intHook.lastFrame().viewmodel.nightVisionActive &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                                  OpticsOverlayKind::ThermalOptics,
+                                          "LiveVisualsHook clears NightVision flag when ThermalOptics overrides it");
+
+                                    // Also verify sim.nightVisionActive alone propagates.
+                                    pp::FieldTickResult nvFlagTick{};
+                                    nvFlagTick.sim.nightVisionActive = true;
+                                    pp::GameLoopFrameContext nvFlagCtx{};
+                                    nvFlagCtx.lastTick = &nvFlagTick;
+                                    const LiveVisualsFrameInput nvFlagIn =
+                                        buildLiveVisualsFrameInputFromContext(nvFlagCtx);
+                                    check(nvFlagIn.activeOptic == OpticsOverlayKind::NightVision &&
+                                              nvFlagIn.nightVisionActive,
+                                          "buildLiveVisualsFrameInputFromContext propagates sim.nightVisionActive");
+                                    intHook.clearOpticsState();
                                 }
                             }
                             intStepper.shutdown();

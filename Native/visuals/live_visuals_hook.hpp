@@ -73,7 +73,8 @@ namespace pp::visuals {
             in.playerMoveSpeedMps =
                 static_cast<float>(ctx.walk->session().controller().config().ground.walkSpeed);
         }
-        if (ctx.lastTick->sim.opticsVisionMode == kPlayerOpticsModeNightVision) {
+        if (ctx.lastTick->sim.nightVisionActive ||
+            ctx.lastTick->sim.opticsVisionMode == kPlayerOpticsModeNightVision) {
             in.activeOptic = OpticsOverlayKind::NightVision;
             in.nightVisionActive = true;
         }
@@ -201,10 +202,8 @@ public:
         }
         if (binocularsActive_) {
             input.activeOptic = OpticsOverlayKind::Binoculars;
-            input.nightVisionActive = false;
         } else if (scopeActive_) {
             input.activeOptic = OpticsOverlayKind::WeaponScope;
-            input.nightVisionActive = false;
         } else if (thermalActive_) {
             input.activeOptic = OpticsOverlayKind::ThermalOptics;
             input.nightVisionActive = false;
