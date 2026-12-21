@@ -5786,6 +5786,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 }
                 if (bestIdx < liveActors.size()) {
                     const auto& targetActor = liveActors[bestIdx];
+                    const float initialAimOffsetY = bestCenter.y - targetActor.position.y;
                     const auto& sampler = app.walkRuntime.sampler();
                     {
                         const auto& frStats = app.fieldRuntime.stats();
@@ -5922,8 +5923,40 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             if (liveCur.incapacitated || liveCur.defeated) {
                                 break;
                             }
-                            Point kAim = liveCur.position;
-                            kAim.y += (bestCenter.y - targetActor.position.y);
+                            auto computeLiveAimPoint = [&](const auto& actorRef) -> Point {
+                                Point aim = actorRef.position;
+                                aim.y += initialAimOffsetY;
+                                const auto& curPbActors = app.actorPlayback.actors();
+                                for (const auto& pba : curPbActors) {
+                                    if (pba.spec.huntSpawnIndex == actorRef.huntSpawnIndex) {
+                                        bool hasB = false;
+                                        Point mn{}, mx{};
+                                        for (const auto& ab : pba.batches) {
+                                            if (!ab.hasWorldBounds) continue;
+                                            if (!hasB) {
+                                                mn = ab.worldBounds.min;
+                                                mx = ab.worldBounds.max;
+                                                hasB = true;
+                                            } else {
+                                                mn.x = (std::min)(mn.x, ab.worldBounds.min.x);
+                                                mn.y = (std::min)(mn.y, ab.worldBounds.min.y);
+                                                mn.z = (std::min)(mn.z, ab.worldBounds.min.z);
+                                                mx.x = (std::max)(mx.x, ab.worldBounds.max.x);
+                                                mx.y = (std::max)(mx.y, ab.worldBounds.max.y);
+                                                mx.z = (std::max)(mx.z, ab.worldBounds.max.z);
+                                            }
+                                        }
+                                        if (hasB) {
+                                            aim.x = 0.5f * (mn.x + mx.x);
+                                            aim.y = 0.5f * (mn.y + mx.y);
+                                            aim.z = 0.5f * (mn.z + mx.z);
+                                        }
+                                        break;
+                                    }
+                                }
+                                return aim;
+                            };
+                            Point kAim = computeLiveAimPoint(liveCur);
                             {
                                 float adx = kAim.x - walkState.x;
                                 float ady = kAim.y - walkState.eyeY;
@@ -5987,8 +6020,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                 if (livePostSettle.incapacitated || livePostSettle.defeated) {
                                     break;
                                 }
-                                Point sAim = livePostSettle.position;
-                                sAim.y += (bestCenter.y - targetActor.position.y);
+                                Point sAim = computeLiveAimPoint(livePostSettle);
                                 const float sdx = sAim.x - walkState.x;
                                 const float sdy = sAim.y - walkState.eyeY;
                                 const float sdz = sAim.z - walkState.z;
