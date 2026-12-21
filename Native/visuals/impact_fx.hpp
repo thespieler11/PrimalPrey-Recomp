@@ -628,7 +628,11 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         eqLower(weaponOrProjectileName, "shock") ||
         eqLower(weaponOrProjectileName, "shockrod") ||
         eqLower(weaponOrProjectileName, "shock_rod") ||
-        eqLower(weaponOrProjectileName, "electroproj")) {
+        eqLower(weaponOrProjectileName, "electro") ||
+        eqLower(weaponOrProjectileName, "electroproj") ||
+        eqLower(weaponOrProjectileName, "sdwshock") ||
+        eqLower(weaponOrProjectileName, "sdwshockrod") ||
+        eqLower(weaponOrProjectileName, "v_shock_rod")) {
         return &kStockSpecialWeaponFxAssets[0];
     }
     if (eqLower(weaponOrProjectileName, "shrink_arc") ||
@@ -636,14 +640,16 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         eqLower(weaponOrProjectileName, "shrinkray") ||
         eqLower(weaponOrProjectileName, "shrink_ray") ||
         eqLower(weaponOrProjectileName, "shrinkproj") ||
-        eqLower(weaponOrProjectileName, "sdwshrink")) {
+        eqLower(weaponOrProjectileName, "sdwshrink") ||
+        eqLower(weaponOrProjectileName, "v_shrink_ray")) {
         return &kStockSpecialWeaponFxAssets[1];
     }
     if (eqLower(weaponOrProjectileName, "stasis_effect") ||
         eqLower(weaponOrProjectileName, "stasiseffect") ||
         eqLower(weaponOrProjectileName, "stasismine") ||
         eqLower(weaponOrProjectileName, "stasis_mine") ||
-        eqLower(weaponOrProjectileName, "sdestasismine")) {
+        eqLower(weaponOrProjectileName, "sdestasismine") ||
+        eqLower(weaponOrProjectileName, "v_stasis_mine")) {
         return &kStockSpecialWeaponFxAssets[2];
     }
     if (eqLower(weaponOrProjectileName, "stasis_effect_ring")) {
@@ -651,23 +657,42 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
     }
     if (eqLower(weaponOrProjectileName, "stasis_projectile") ||
         eqLower(weaponOrProjectileName, "stasisproj") ||
+        eqLower(weaponOrProjectileName, "stasis") ||
         eqLower(weaponOrProjectileName, "stasisgun") ||
         eqLower(weaponOrProjectileName, "stasis_gun") ||
-        eqLower(weaponOrProjectileName, "sdwstasis")) {
+        eqLower(weaponOrProjectileName, "sdwstasis") ||
+        eqLower(weaponOrProjectileName, "v_stasis_gun")) {
         return &kStockSpecialWeaponFxAssets[4];
     }
     if (eqLower(weaponOrProjectileName, "sonic_projectile") ||
         eqLower(weaponOrProjectileName, "sonicproj") ||
         eqLower(weaponOrProjectileName, "sonicvisible") ||
+        eqLower(weaponOrProjectileName, "sonic") ||
         eqLower(weaponOrProjectileName, "sonicgun") ||
         eqLower(weaponOrProjectileName, "sonic_gun") ||
-        eqLower(weaponOrProjectileName, "sdwsonic")) {
+        eqLower(weaponOrProjectileName, "sdwsonic") ||
+        eqLower(weaponOrProjectileName, "v_sonic_gun")) {
         return &kStockSpecialWeaponFxAssets[5];
     }
     if (eqLower(weaponOrProjectileName, "dart") ||
         eqLower(weaponOrProjectileName, "trankproj") ||
         eqLower(weaponOrProjectileName, "trankrifleproj") ||
         eqLower(weaponOrProjectileName, "tranq") ||
+        eqLower(weaponOrProjectileName, "trank") ||
+        eqLower(weaponOrProjectileName, "tranqpistol") ||
+        eqLower(weaponOrProjectileName, "trankpistol") ||
+        eqLower(weaponOrProjectileName, "tranq_pistol") ||
+        eqLower(weaponOrProjectileName, "trank_pistol") ||
+        eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
+        eqLower(weaponOrProjectileName, "tranqrifle") ||
+        eqLower(weaponOrProjectileName, "trankrifle") ||
+        eqLower(weaponOrProjectileName, "tranq_rifle") ||
+        eqLower(weaponOrProjectileName, "trank_rifle") ||
+        eqLower(weaponOrProjectileName, "tranquilizer_rifle") ||
+        eqLower(weaponOrProjectileName, "v_tranquilizer_pistol") ||
+        eqLower(weaponOrProjectileName, "v_tranquilizer_rifle") ||
+        eqLower(weaponOrProjectileName, "sdwtranq") ||
+        eqLower(weaponOrProjectileName, "sdwtranqr") ||
         eqLower(weaponOrProjectileName, "tranquilizer")) {
         return &kStockSpecialWeaponFxAssets[6];
     }
@@ -778,6 +803,8 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         eqLower(weaponOrProjectileName, "shock_rod") ||
         eqLower(weaponOrProjectileName, "electro") ||
         eqLower(weaponOrProjectileName, "electroproj") ||
+        eqLower(weaponOrProjectileName, "sdwshock") ||
+        eqLower(weaponOrProjectileName, "sdwshockrod") ||
         eqLower(weaponOrProjectileName, "v_shock_rod") ||
         eqLower(weaponOrProjectileName, "flash_shock")) {
         return "flash_shock";
@@ -785,6 +812,7 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
     if (eqLower(weaponOrProjectileName, "shotgun") ||
         eqLower(weaponOrProjectileName, "shotgunproj") ||
         eqLower(weaponOrProjectileName, "v_shotgun") ||
+        eqLower(weaponOrProjectileName, "sdwshotgun") ||
         eqLower(weaponOrProjectileName, "flash_shotgun")) {
         return "flash_shotgun";
     }
@@ -802,6 +830,7 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         eqLower(weaponOrProjectileName, "sonic_gun") ||
         eqLower(weaponOrProjectileName, "sonicproj") ||
         eqLower(weaponOrProjectileName, "v_sonic_gun") ||
+        eqLower(weaponOrProjectileName, "sdwsonic") ||
         eqLower(weaponOrProjectileName, "flash_sonic")) {
         return "flash_sonic";
     }
@@ -815,10 +844,17 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         return "flash_stasis";
     }
     if (eqLower(weaponOrProjectileName, "tranq") ||
+        eqLower(weaponOrProjectileName, "trank") ||
         eqLower(weaponOrProjectileName, "tranquilizer") ||
         eqLower(weaponOrProjectileName, "tranqpistol") ||
+        eqLower(weaponOrProjectileName, "trankpistol") ||
+        eqLower(weaponOrProjectileName, "tranq_pistol") ||
+        eqLower(weaponOrProjectileName, "trank_pistol") ||
         eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
         eqLower(weaponOrProjectileName, "tranqrifle") ||
+        eqLower(weaponOrProjectileName, "trankrifle") ||
+        eqLower(weaponOrProjectileName, "tranq_rifle") ||
+        eqLower(weaponOrProjectileName, "trank_rifle") ||
         eqLower(weaponOrProjectileName, "tranquilizer_rifle") ||
         eqLower(weaponOrProjectileName, "trankproj") ||
         eqLower(weaponOrProjectileName, "trankrifleproj") ||
@@ -871,6 +907,7 @@ inline std::size_t evaluateRailTrailFrame(float elapsedSec,
 
 struct TransientVisualFx {
     TransientFxKind kind = TransientFxKind::ImpactParticle;
+    ImpactSurfaceKind surface = ImpactSurfaceKind::Generic;
     std::string assetStem;
     std::array<float, 3> position{0.0f, 0.0f, 0.0f};
     float yawRad = 0.0f;
@@ -1069,6 +1106,7 @@ public:
             TransientVisualFx p{};
             p.kind = desc.hasWaterSplash ? TransientFxKind::WaterSplash
                                          : TransientFxKind::ImpactParticle;
+            p.surface = desc.surface;
             p.assetStem = desc.particleTexture;
             p.position = position;
             p.yawRad = safeYaw;
@@ -1086,6 +1124,7 @@ public:
             std::isfinite(desc.decalLifeSpanSec) && desc.decalLifeSpanSec > 0.0f) {
             TransientVisualFx d{};
             d.kind = TransientFxKind::ImpactDecal;
+            d.surface = desc.surface;
             d.assetStem = desc.decalClassId;
             d.position = position;
             d.yawRad = safeYaw;
@@ -1101,6 +1140,7 @@ public:
         if (!desc.impactModel.empty()) {
             TransientVisualFx m{};
             m.kind = TransientFxKind::ImpactModel;
+            m.surface = desc.surface;
             m.assetStem = desc.impactModel;
             m.position = position;
             m.yawRad = safeYaw;

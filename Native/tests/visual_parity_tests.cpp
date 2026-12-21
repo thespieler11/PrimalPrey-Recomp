@@ -550,6 +550,43 @@ object WeatherElementRain:WeatherElement
         check(!isUnfoggedTransientFxKind(footprint.kind) && !isAdditiveTransientFxKind(footprint.kind),
               "footprint decal is fogged and standard-blended");
 
+        // Animal-surface ImpactDecal billboards toward camera (visible on dinosaur flanks);
+        // Generic-surface ImpactDecal (e.g., ground blood drops) stays horizontal on XZ with Y lift.
+        {
+            TransientFxQueue surfQueue(8u);
+            ImpactFxSpawnDesc animalDesc{};
+            animalDesc.surface = ImpactSurfaceKind::Animal;
+            animalDesc.decalClassId = "Blood";
+            animalDesc.decalScale = 0.6f;
+            animalDesc.decalLifeSpanSec = 5.0f;
+            check(surfQueue.spawnImpact(animalDesc, {0.0f, 1.5f, 4.0f}, 0.0f, 4.0f) == 1u &&
+                      surfQueue.active()[0].surface == ImpactSurfaceKind::Animal,
+                  "spawnImpact preserves Animal surface on ImpactDecal");
+            check(buildTransientFxBatch(surfQueue.active()[0], identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+                  "buildTransientFxBatch emitted Animal ImpactDecal billboard");
+            const float animalYSpan = std::fabs(fxTestBatch.vertices[2].position.y - fxTestBatch.vertices[0].position.y);
+            check(animalYSpan > 0.5f,
+                  "Animal ImpactDecal billboards vertically toward camera");
+            const float animalCenterY = 0.5f * (fxTestBatch.vertices[0].position.y + fxTestBatch.vertices[2].position.y);
+            check(std::fabs(animalCenterY - 1.5f) < 1e-4f,
+                  "Animal ImpactDecal omits ground Y lift");
+
+            ImpactFxSpawnDesc groundDesc{};
+            groundDesc.surface = ImpactSurfaceKind::Generic;
+            groundDesc.decalClassId = "Blood";
+            groundDesc.decalScale = 0.6f;
+            groundDesc.decalLifeSpanSec = 5.0f;
+            check(surfQueue.spawnImpact(groundDesc, {0.0f, 0.0f, 4.0f}, 0.0f, 4.0f) == 1u &&
+                      surfQueue.active()[1].surface == ImpactSurfaceKind::Generic,
+                  "spawnImpact preserves Generic surface on ground ImpactDecal");
+            check(buildTransientFxBatch(surfQueue.active()[1], identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+                  "buildTransientFxBatch emitted horizontal ground ImpactDecal");
+            check(std::fabs(fxTestBatch.vertices[2].position.y - fxTestBatch.vertices[0].position.y) < 1e-5f,
+                  "Generic ground ImpactDecal lies horizontally on XZ plane");
+            check(fxTestBatch.vertices[0].position.y > 0.01f,
+                  "Generic ground ImpactDecal is lifted above ground to avoid z-fighting");
+        }
+
         // Expired FX produces no batch
         TransientVisualFx expired = muzzle;
         expired.remainingLifeSec = 0.0f;
@@ -798,6 +835,30 @@ object WeatherElementRain:WeatherElement
                                         bloodBatch, /*hasTextureSrv=*/false) &&
                       bloodBatch.vertices[0].color[0] > bloodBatch.vertices[0].color[1] * 3u,
                   "buildTransientFxBatch tints untextured Blood FX crimson");
+
+            // Untextured wound and bullet-hole decal fallback tint checks.
+            TransientVisualFx woundFx = bloodFx;
+            woundFx.kind = TransientFxKind::ImpactDecal;
+            woundFx.surface = ImpactSurfaceKind::Animal;
+            woundFx.assetStem = "bullet_entry_wound";
+            DrawBatch woundBatch{};
+            check(buildTransientFxBatch(woundFx, identityMatrix(), camRight, camUp, fxTex,
+                                        woundBatch, /*hasTextureSrv=*/false) &&
+                      woundBatch.vertices[0].color[0] > woundBatch.vertices[0].color[1] * 3u &&
+                      woundBatch.vertices[0].color[0] < 200u,
+                  "buildTransientFxBatch tints untextured bullet wound decals dark crimson");
+
+            TransientVisualFx holeFx = bloodFx;
+            holeFx.kind = TransientFxKind::ImpactDecal;
+            holeFx.surface = ImpactSurfaceKind::Dirt;
+            holeFx.assetStem = "bullet hole ground";
+            DrawBatch holeBatch{};
+            check(buildTransientFxBatch(holeFx, identityMatrix(), camRight, camUp, fxTex,
+                                        holeBatch, /*hasTextureSrv=*/false) &&
+                      holeBatch.vertices[0].color[0] < 64u &&
+                      holeBatch.vertices[0].color[1] < 64u &&
+                      holeBatch.vertices[0].color[2] < 64u,
+                  "buildTransientFxBatch tints untextured bullet hole decals dark charcoal");
 
             // Optics overlay pass check (inactive vs active Binoculars/Thermal).
             DrawBatch opticBatch{};
@@ -15300,6 +15361,88 @@ object WeatherElementRain:WeatherElement
               session.transientFx.active()[1].kind == TransientFxKind::SpecialArc,
           "emitWeaponFireFx spawns ShrinkRay flash and SpecialArc");
 
+    // 4b. StasisGun and SonicGun emit flash + SpecialArc projectile FX (2 each).
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "StasisGun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "stasis_projectile",
+          "emitWeaponFireFx spawns StasisGun flash and stasis_projectile FX");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "SonicGun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "sonic_projectile",
+          "emitWeaponFireFx spawns SonicGun flash and sonic_projectile FX");
+
+    // 4c. Viewmodel stems and short names emit matching muzzle flash + special FX.
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_stasis_gun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_stasis" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "stasis_projectile",
+          "emitWeaponFireFx handles v_stasis_gun alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_sonic_gun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_sonic" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "sonic_projectile",
+          "emitWeaponFireFx handles v_sonic_gun alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_shock_rod", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_shock" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shock_arc",
+          "emitWeaponFireFx handles v_shock_rod alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "SDWShock", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_shock" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shock_arc",
+          "emitWeaponFireFx handles SDWShock alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_shrink_ray", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_shrink" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shrink_arc",
+          "emitWeaponFireFx handles v_shrink_ray alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "stasis", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "stasis_projectile",
+          "emitWeaponFireFx handles short stasis alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "sonic", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "sonic_projectile",
+          "emitWeaponFireFx handles short sonic alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_stasis_mine", {5.0f, 0.0f, 5.0f});
+    check(n == 1u && session.transientFx.size() == 1u &&
+              session.transientFx.active()[0].kind == TransientFxKind::StasisField,
+          "emitWeaponFireFx handles v_stasis_mine alias");
+
+    const SpecialWeaponFxAsset* trankDartAsset = resolveSpecialWeaponFxAsset("v_tranquilizer_rifle");
+    check(trankDartAsset != nullptr && trankDartAsset->kind == SpecialWeaponFxKind::TrankDart,
+          "resolveSpecialWeaponFxAsset handles v_tranquilizer_rifle");
+
     // 5. StasisMine / stasis_effect spawns StasisField (no muzzle flash).
     session.transientFx.clear();
     n = emitWeaponFireFx(session, "StasisMine", {5.0f, 0.0f, 5.0f});
@@ -21784,14 +21927,19 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             dmgIn.weaponIsSleepPayload = false;
             (void)payloadPipe.stepFrame(dmgIn, nullptr, &hitVec);
             bool sawScaledHitBlood = false;
+            bool sawScaledHitBloodParticle = false;
             for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
                 if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood" &&
                     std::abs(fx.scale - 0.4f) < 1e-4f) {
                     sawScaledHitBlood = true;
                 }
+                if (fx.kind == TransientFxKind::ImpactParticle && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.4f) < 1e-4f) {
+                    sawScaledHitBloodParticle = true;
+                }
             }
-            check(sawScaledHitBlood,
-                  "Damage hit fallback Blood decal scales by actor shrinkScale");
+            check(sawScaledHitBlood && sawScaledHitBloodParticle,
+                  "Damage hit fallback Blood decal and particle scale by actor shrinkScale");
 
             payloadPipe.session().transientFx.clear();
             pp::FieldTickResult dmgShotTick{};
@@ -21803,6 +21951,7 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             (void)payloadPipe.stepFrame(dmgIn, &dmgShotTick, &hitVec);
             std::size_t bloodDecalCount = 0u;
             bool exactRayPointScaled = false;
+            bool exactRayParticleScaled = false;
             for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
                 if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
                     ++bloodDecalCount;
@@ -21813,9 +21962,58 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                         exactRayPointScaled = true;
                     }
                 }
+                if (fx.kind == TransientFxKind::ImpactParticle && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.4f) < 1e-4f) {
+                    exactRayParticleScaled = true;
+                }
             }
-            check(bloodDecalCount == 1u && exactRayPointScaled,
-                  "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales by shrinkScale");
+            check(bloodDecalCount == 1u && exactRayPointScaled && exactRayParticleScaled,
+                  "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales decal/particle by shrinkScale");
+
+            // Blood drops landing on water emit WaterSplash with no floating ground ImpactDecal.
+            payloadPipe.session().transientFx.clear();
+            payloadPipe.setWaterElevation(5.0f);
+            pp::FieldTickResult waterBloodTick{};
+            pp::FieldBloodDropEvent wbDrop{};
+            wbDrop.position = pp::Point{2.0f, 3.5f, 8.0f};
+            wbDrop.scale = 0.75f;
+            waterBloodTick.sim.bloodDrops.push_back(wbDrop);
+            pp::FieldFootprintEvent wbFootprint{};
+            wbFootprint.position = pp::Point{3.0f, 3.1f, 9.0f};
+            wbFootprint.scale = 1.0f;
+            wbFootprint.isHunter = true;
+            waterBloodTick.sim.footprints.push_back(wbFootprint);
+            waterBloodTick.sim.weapon.fired = true;
+            waterBloodTick.sim.weapon.shotResolved = true;
+            waterBloodTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::World;
+            waterBloodTick.sim.weapon.shot.trace.hitPoint = pp::Point{4.0f, 3.2f, 10.0f};
+            (void)payloadPipe.stepFrame(dmgIn, &waterBloodTick, nullptr);
+            bool sawWaterBloodSplash = false;
+            bool sawWaterBloodDecal = false;
+            bool sawSnappedWorldWaterSplash = false;
+            bool sawSnappedWaterRipple = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::WaterSplash && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.75f) < 1e-4f &&
+                    std::abs(fx.position[1] - 5.0f) < 1e-4f) {
+                    sawWaterBloodSplash = true;
+                }
+                if (fx.kind == TransientFxKind::WaterSplash && fx.assetStem == "Water" &&
+                    std::abs(fx.position[1] - 5.0f) < 1e-4f) {
+                    sawSnappedWorldWaterSplash = true;
+                }
+                if (fx.kind == TransientFxKind::WaterRipple &&
+                    std::abs(fx.position[1] - 5.0f) < 1e-4f) {
+                    sawSnappedWaterRipple = true;
+                }
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    sawWaterBloodDecal = true;
+                }
+            }
+            check(sawWaterBloodSplash && !sawWaterBloodDecal &&
+                  sawSnappedWorldWaterSplash && sawSnappedWaterRipple,
+                  "Submerged water shot hit, blood drop, and footprint snap WaterSplash/WaterRipple to water elevation without Blood decal");
+            payloadPipe.setWaterElevation(0.0f);
 
             // Verify Projectiles.sss-backed animal hit FX resolves the weapon's own
             // projectile key (RailProj rather than default RifleProj), scales by actor
@@ -21858,6 +22056,183 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             check(sawScaledProjDecal,
                   "file;v_railgun.SSM resolves RailProj and scales Projectiles.sss animal hit decal by shrinkScale");
             payloadPipe.session().projectiles = nullptr;
+
+            // Non-lethal weapons (tranq / shrink / stasis / sonic / foam / shock)
+            // must not emit synthetic fallback Blood decals even when weaponIsSleepPayload
+            // is left false and Projectiles.sss is unloaded.
+            payloadPipe.session().transientFx.clear();
+            LiveVisualsFrameInput tranqVmIn = dmgIn;
+            tranqVmIn.weaponKey = "v_tranquilizer_rifle";
+            tranqVmIn.weaponIsSleepPayload = false;
+            (void)payloadPipe.stepFrame(tranqVmIn, &dmgShotTick, &hitVec);
+            bool sawNonLethalBlood = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    sawNonLethalBlood = true;
+                }
+            }
+            payloadPipe.session().transientFx.clear();
+            LiveVisualsFrameInput shrinkVmIn = dmgIn;
+            shrinkVmIn.weaponKey = "v_shrink_ray";
+            shrinkVmIn.weaponIsSleepPayload = false;
+            (void)payloadPipe.stepFrame(shrinkVmIn, nullptr, &hitVec);
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    sawNonLethalBlood = true;
+                }
+            }
+            check(!sawNonLethalBlood,
+                  "Non-lethal weapons suppress synthetic fallback Blood decals even when weaponIsSleepPayload is false");
+
+            // Spaced/hyphenated/prefixed weapon keys emit muzzle flashes, RailTrail,
+            // and special weapon arcs (Foam Gun emits no flash).
+            {
+                pp::FieldTickResult fireOnlyTick{};
+                fireOnlyTick.sim.weapon.fired = true;
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput spacedRailIn = dmgIn;
+                spacedRailIn.weaponKey = "Rail Gun";
+                (void)payloadPipe.stepFrame(spacedRailIn, &fireOnlyTick, nullptr);
+                bool sawSpacedRailFlash = false;
+                bool sawSpacedRailTrail = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                        sawSpacedRailFlash = true;
+                    } else if (fx.kind == TransientFxKind::RailTrail) {
+                        sawSpacedRailTrail = true;
+                    }
+                }
+                check(sawSpacedRailFlash && sawSpacedRailTrail,
+                      "Spaced weapon key 'Rail Gun' emits flash_railgun and RailTrail");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shockIn = dmgIn;
+                shockIn.weaponKey = "Shock Rod";
+                (void)payloadPipe.stepFrame(shockIn, &fireOnlyTick, nullptr);
+                bool sawShockFlash = false;
+                bool sawShockArc = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shock") {
+                        sawShockFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shock_arc") {
+                        sawShockArc = true;
+                    }
+                }
+                check(sawShockFlash && sawShockArc,
+                      "Spaced weapon key 'Shock Rod' emits flash_shock and shock_arc");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shrinkVmFireIn = dmgIn;
+                shrinkVmFireIn.weaponKey = "v_shrink_ray";
+                (void)payloadPipe.stepFrame(shrinkVmFireIn, &fireOnlyTick, nullptr);
+                bool sawShrinkFlash = false;
+                bool sawShrinkArc = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shrink") {
+                        sawShrinkFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shrink_arc") {
+                        sawShrinkArc = true;
+                    }
+                }
+                check(sawShrinkFlash && sawShrinkArc,
+                      "Viewmodel weapon key 'v_shrink_ray' emits flash_shrink and shrink_arc");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput foamIn = dmgIn;
+                foamIn.weaponKey = "Foam Gun";
+                (void)payloadPipe.stepFrame(foamIn, &fireOnlyTick, nullptr);
+                bool sawFoamFlash = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash) {
+                        sawFoamFlash = true;
+                    }
+                }
+                check(!sawFoamFlash,
+                      "Spaced weapon key 'Foam Gun' emits no MuzzleFlash");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput trankRifleIn = dmgIn;
+                trankRifleIn.weaponKey = "Trank Rifle";
+                trankRifleIn.weaponIsSleepPayload = false;
+                pp::FieldTickResult trankHitTick = fireOnlyTick;
+                trankHitTick.sim.weapon.shotResolved = true;
+                trankHitTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::Actor;
+                trankHitTick.sim.weapon.shot.trace.hitActorId = hitDino.actorId;
+                trankHitTick.sim.weapon.shot.trace.hitPoint = hitDino.position;
+                const LiveVisualsFrameOutput trankRifleOut =
+                    payloadPipe.stepFrame(trankRifleIn, &trankHitTick, &hitVec);
+                bool sawTrankRifleFlash = false;
+                bool sawTrankRifleBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_tranquilizer") {
+                        sawTrankRifleFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawTrankRifleBlood = true;
+                    }
+                }
+                check(trankRifleOut.viewmodel.modelStem == "v_tranquilizer_rifle" &&
+                          sawTrankRifleFlash && !sawTrankRifleBlood,
+                      "Stock 'Trank Rifle' spelling routes to v_tranquilizer_rifle, flash_tranquilizer, and no fallback Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput trankPistolIn = trankRifleIn;
+                trankPistolIn.weaponKey = "Trank Pistol";
+                const LiveVisualsFrameOutput trankPistolOut =
+                    payloadPipe.stepFrame(trankPistolIn, &trankHitTick, &hitVec);
+                bool sawTrankPistolFlash = false;
+                bool sawTrankPistolBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_tranquilizer") {
+                        sawTrankPistolFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawTrankPistolBlood = true;
+                    }
+                }
+                check(trankPistolOut.viewmodel.modelStem == "v_tranquilizer_pistol" &&
+                          sawTrankPistolFlash && !sawTrankPistolBlood,
+                      "Stock 'Trank Pistol' spelling routes to v_tranquilizer_pistol, flash_tranquilizer, and no fallback Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput sonicClassIn = trankRifleIn;
+                sonicClassIn.weaponKey = "SDWSonic";
+                const LiveVisualsFrameOutput sonicClassOut =
+                    payloadPipe.stepFrame(sonicClassIn, &trankHitTick, &hitVec);
+                bool sawSonicClassFlash = false;
+                bool sawSonicClassBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_sonic") {
+                        sawSonicClassFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawSonicClassBlood = true;
+                    }
+                }
+                check(sonicClassOut.viewmodel.modelStem == "v_sonic_gun" &&
+                          sawSonicClassFlash && !sawSonicClassBlood,
+                      "Class alias 'SDWSonic' routes to v_sonic_gun, flash_sonic, and no fallback Blood");
+
+                check(resolveMuzzleFlashTextureStem("SDWShotgun") == "flash_shotgun" &&
+                          resolveMuzzleFlashTextureStem("SDWSonic") == "flash_sonic" &&
+                          resolveMuzzleFlashTextureStem("trank") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("trankpistol") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer",
+                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/trank aliases");
+
+                const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
+                const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
+                check(trankAsset != nullptr && trankAsset->modelStem == "dart" &&
+                          trankRifleAsset != nullptr && trankRifleAsset->modelStem == "dart",
+                      "resolveSpecialWeaponFxAsset routes SDWTranq/trank_rifle aliases to dart");
+
+                check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
+                          resolveWeaponTextureStem("trank_pistol") == "tranquilizer_pistol" &&
+                          resolveWeaponTextureStem("trankrifle") == "tranquilizer_rifle" &&
+                          resolveWeaponTextureStem("shockrod") == "shock_rod" &&
+                          resolveWeaponTextureStem("shrinkray") == "shrink_ray" &&
+                          resolveWeaponTextureStem("sonicgun") == "sonic_gun" &&
+                          resolveWeaponTextureStem("stasisgun") == "stasis_gun",
+                      "resolveWeaponTextureStem handles SDWSonic/trank/collapsed weapon aliases");
+            }
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
         const auto slowIt = fxPipe.dinoAnims().find(702u);

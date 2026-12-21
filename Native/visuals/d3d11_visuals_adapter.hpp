@@ -779,6 +779,10 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
             const std::string stemLow = detail::toLowerAscii(fx.assetStem);
             if (stemLow.find("blood") != std::string::npos) {
                 rgb = {196u, 28u, 28u};
+            } else if (stemLow.find("wound") != std::string::npos) {
+                rgb = {168u, 24u, 24u};
+            } else if (stemLow.find("hole") != std::string::npos) {
+                rgb = {42u, 38u, 34u};
             } else if (fx.kind == TransientFxKind::WaterSplash ||
                        fx.kind == TransientFxKind::WaterRipple) {
                 rgb = {190u, 225u, 245u};
@@ -792,11 +796,14 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
         break;
     }
 
+    // Keep ground/static decals flat on the XZ plane, but billboard Animal-surface
+    // impact decals toward the camera so dinosaur wounds remain visible side-on.
     const bool horizontal =
         fx.kind == TransientFxKind::FootprintDecal ||
         fx.kind == TransientFxKind::WaterRipple ||
         fx.kind == TransientFxKind::GroundShadow ||
-        fx.kind == TransientFxKind::ImpactDecal;
+        (fx.kind == TransientFxKind::ImpactDecal &&
+         fx.surface != ImpactSurfaceKind::Animal);
 
     std::array<float, 3> c = fx.position;
     std::array<float, 3> axisU{};

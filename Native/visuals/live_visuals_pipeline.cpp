@@ -70,6 +70,57 @@ inline std::string normalizeWeaponFxKey(std::string_view weaponKey) {
     return low;
 }
 
+inline std::string resolveWeaponFireFxKey(std::string_view weaponKey) {
+    if (weaponKey.empty()) {
+        return {};
+    }
+    std::string low = normalizeWeaponFxKey(weaponKey);
+    if (low.rfind("v_", 0) == 0) {
+        low.erase(0, 2u);
+    }
+    const std::string key = stripSeparatorsLower(low);
+    if (key == "railgun" || key == "rail" || key == "sdwrail" ||
+        key == "railproj" || key == "railtrail") {
+        return "railgun";
+    }
+    if (key == "rifle" || key == "sdwrifle" || key == "rifleproj") {
+        return "rifle";
+    }
+    if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
+        return "shotgun";
+    }
+    if (key == "shockrod" || key == "shock" || key == "electro" ||
+        key == "electroproj" || key == "shockarc") {
+        return "shockrod";
+    }
+    if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" ||
+        key == "shrinkproj" || key == "shrinkarc") {
+        return "shrinkray";
+    }
+    if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
+        key == "sonicproj") {
+        return "sonicgun";
+    }
+    if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
+        key == "stasisproj") {
+        return "stasisgun";
+    }
+    if (key == "tranquilizerrifle" || key == "tranqrifle" ||
+        key == "trankrifle" || key == "sdwtranqr" || key == "trankrifleproj") {
+        return "tranqrifle";
+    }
+    if (key == "tranquilizerpistol" || key == "tranqpistol" ||
+        key == "trankpistol" || key == "tranq" || key == "trank" ||
+        key == "tranquilizer" || key == "sdwtranq" || key == "trankproj") {
+        return "tranqpistol";
+    }
+    if (key == "foamgun" || key == "foam" || key == "sdwfoam" ||
+        key == "foamproj") {
+        return "foamgun";
+    }
+    return normalizeWeaponFxKey(weaponKey);
+}
+
 inline std::string_view resolveWeaponProjectileKey(
     std::string_view weaponKey,
     bool isSleepPayload,
@@ -82,11 +133,12 @@ inline std::string_view resolveWeaponProjectileKey(
         }
         const std::string key = stripSeparatorsLower(low);
         if (key == "tranquilizerrifle" || key == "tranqrifle" ||
-            key == "sdwtranqr" || key == "trankrifleproj") {
+            key == "trankrifle" || key == "sdwtranqr" || key == "trankrifleproj") {
             return "TrankRifleProj";
         }
         if (key == "tranquilizerpistol" || key == "tranqpistol" ||
-            key == "tranq" || key == "sdwtranq" || key == "trankproj") {
+            key == "trankpistol" || key == "tranq" || key == "trank" ||
+            key == "tranquilizer" || key == "sdwtranq" || key == "trankproj") {
             return "TrankProj";
         }
         if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
@@ -104,7 +156,8 @@ inline std::string_view resolveWeaponProjectileKey(
             key == "shrinkproj") {
             return "ShrinkProj";
         }
-        if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
+        if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
+            key == "sonicproj") {
             return "SonicProj";
         }
         if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
@@ -122,6 +175,13 @@ inline std::string_view resolveWeaponProjectileKey(
     return isSleepPayload ? defaultSleepKey : defaultDamageKey;
 }
 
+inline bool isNonLethalProjectileKey(std::string_view projKey) noexcept {
+    return projKey == "TrankProj" || projKey == "TrankRifleProj" ||
+           projKey == "ShrinkProj" || projKey == "StasisProj" ||
+           projKey == "SonicProj" || projKey == "FoamProj" ||
+           projKey == "ElectroProj";
+}
+
 inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (weaponKey.empty()) {
         return "v_rifle";
@@ -131,12 +191,13 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     const std::string_view matchInput =
         hadVPrefix ? std::string_view(low).substr(2u) : std::string_view(low);
     const std::string key = stripSeparatorsLower(matchInput);
-    if (key == "tranquilizerrifle" || key == "tranqrifle" || key == "sdwtranqr" ||
-        key == "trankrifleproj") {
+    if (key == "tranquilizerrifle" || key == "tranqrifle" ||
+        key == "trankrifle" || key == "sdwtranqr" || key == "trankrifleproj") {
         return "v_tranquilizer_rifle";
     }
-    if (key == "tranquilizerpistol" || key == "tranqpistol" || key == "tranq" ||
-        key == "sdwtranq" || key == "trankproj") {
+    if (key == "tranquilizerpistol" || key == "tranqpistol" ||
+        key == "trankpistol" || key == "tranq" || key == "trank" ||
+        key == "tranquilizer" || key == "sdwtranq" || key == "trankproj") {
         return "v_tranquilizer_pistol";
     }
     if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
@@ -151,7 +212,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" || key == "shrinkproj") {
         return "v_shrink_ray";
     }
-    if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
+    if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" || key == "sonicproj") {
         return "v_sonic_gun";
     }
     if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" || key == "stasisproj") {
@@ -497,10 +558,12 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                     actor.yawRadians, false, camDist, nullptr,
                     inst.lastShrinkScale);
             }
-            if (spawned == 0u && !isSleepPayload) {
+            if (spawned == 0u && !isSleepPayload &&
+                !isNonLethalProjectileKey(projectileKey)) {
                 ImpactFxSpawnDesc fallback{};
                 fallback.surface = ImpactSurfaceKind::Animal;
                 fallback.particleTexture = "Blood";
+                fallback.trailParticleScale = config_.bloodImpactScale * inst.lastShrinkScale;
                 fallback.decalClassId = "Blood";
                 fallback.decalScale = config_.bloodImpactScale * inst.lastShrinkScale;
                 fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
@@ -581,7 +644,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
                 right[2] * muzzleRightOffsetMeters - camUp[2] * muzzleDownOffsetMeters,
         };
-        const std::string weaponFxKey = normalizeWeaponFxKey(weaponKey);
+        const std::string weaponFxKey = resolveWeaponFireFxKey(weaponKey);
         spawned += emitWeaponFireFx(
             sess, weaponFxKey, muzzlePos, input.cameraYawRad, 1.0f, true,
             kMuzzleForwardOffsetMeters);
@@ -614,10 +677,12 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                     input.cameraYawRad, false, camDist, nullptr,
                     hitShrinkScale);
                 spawned += impactCount;
-                if (impactCount == 0u && !input.weaponIsSleepPayload) {
+                if (impactCount == 0u && !input.weaponIsSleepPayload &&
+                    !isNonLethalProjectileKey(projKey)) {
                     ImpactFxSpawnDesc fallback{};
                     fallback.surface = ImpactSurfaceKind::Animal;
                     fallback.particleTexture = "Blood";
+                    fallback.trailParticleScale = config_.bloodImpactScale * hitShrinkScale;
                     fallback.decalClassId = "Blood";
                     fallback.decalScale = config_.bloodImpactScale * hitShrinkScale;
                     fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
@@ -626,11 +691,15 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                 }
             } else if (trace.hitKind == ShotHitKind::World) {
                 const bool hitWater = hitPos[1] <= sess.rig.water.elevationRaw + 0.05f;
+                const std::array<float, 3> fxHitPos = hitWater
+                    ? std::array<float, 3>{hitPos[0], sess.rig.water.elevationRaw, hitPos[2]}
+                    : hitPos;
+                const float fxCamDist = hitWater ? vec3Dist(fxHitPos, input.cameraPos) : camDist;
                 const ImpactSurfaceKind worldSurface =
                     hitWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Dirt;
                 const std::size_t impactCount = emitProjectileImpactFx(
-                    sess, projKey, worldSurface, hitPos,
-                    input.cameraYawRad, !hitWater, camDist);
+                    sess, projKey, worldSurface, fxHitPos,
+                    input.cameraYawRad, !hitWater, fxCamDist);
                 spawned += impactCount;
                 if (impactCount == 0u) {
                     ImpactFxSpawnDesc fallback{};
@@ -641,12 +710,13 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                         fallback.trailParticleScale = config_.dustImpactScale;
                     } else {
                         fallback.particleTexture = "Dirt";
+                        fallback.trailParticleScale = config_.dustImpactScale;
                         fallback.decalClassId = "Dirt";
                         fallback.decalScale = config_.dustImpactScale;
                         fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                     }
                     spawned += sess.transientFx.spawnImpact(
-                        fallback, hitPos, input.cameraYawRad, camDist);
+                        fallback, fxHitPos, input.cameraYawRad, fxCamDist);
                 }
             }
         }
@@ -656,27 +726,42 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         (void)reloadSessionWeapon(sess);
     }
 
-    // Bridge blood drops into transient FX.
+    // Bridge blood drops into transient FX (avoid floating ground decals over water,
+    // and snap splashes up to the water surface when the drop is submerged).
     for (const FieldBloodDropEvent& drop : tick.sim.bloodDrops) {
-        const std::array<float, 3> pos{
+        std::array<float, 3> pos{
             drop.position.x, drop.position.y, drop.position.z};
-        const float camDist = vec3Dist(pos, input.cameraPos);
         const float rawScale =
             (std::isfinite(drop.scale) && drop.scale > 0.0f) ? drop.scale : 1.0f;
+        const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
+        if (inWater) {
+            pos[1] = sess.rig.water.elevationRaw;
+        }
+        const float camDist = vec3Dist(pos, input.cameraPos);
         ImpactFxSpawnDesc blood{};
-        blood.surface = ImpactSurfaceKind::Animal;
+        // Ground blood drips lie flat on the terrain (Generic surface), while
+        // submerged drips spawn water splashes without a ground decal.
+        blood.surface = inWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Generic;
         blood.particleTexture = "Blood";
-        blood.decalClassId = "Blood";
-        blood.decalScale = config_.bloodImpactScale * rawScale;
-        blood.decalLifeSpanSec = kPlaceholderFootprintLifeSec;
+        blood.trailParticleScale = config_.bloodImpactScale * rawScale;
+        if (inWater) {
+            blood.hasWaterSplash = true;
+        } else {
+            blood.decalClassId = "Blood";
+            blood.decalScale = config_.bloodImpactScale * rawScale;
+            blood.decalLifeSpanSec = kPlaceholderFootprintLifeSec;
+        }
         spawned += sess.transientFx.spawnImpact(blood, pos, 0.0f, camDist);
     }
 
-    // Bridge footprints into grounded decals / water ripples.
+    // Bridge footprints into grounded decals / water ripples (snapped to water surface).
     for (const FieldFootprintEvent& fp : tick.sim.footprints) {
-        const std::array<float, 3> pos{
+        std::array<float, 3> pos{
             fp.position.x, fp.position.y, fp.position.z};
         const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
+        if (inWater) {
+            pos[1] = sess.rig.water.elevationRaw;
+        }
         DinoTriggeredEvent stepEv{};
         stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
         const float rawScale =
