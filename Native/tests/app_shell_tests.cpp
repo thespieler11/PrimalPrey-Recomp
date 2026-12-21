@@ -56937,6 +56937,30 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     CHECK(roRes2.filesExtracted == 2u);
     CHECK(roRes2.uprezFilesApplied == 1u);
 
+    // Directory pruning: /Crack/ and shouldSkip directories must not recurse into children.
+    const fs::path pruneSrc = baseTmp / "prune_src";
+    const fs::path pruneOut = baseTmp / "prune_out";
+    fs::create_directories(pruneSrc / "Home", ec);
+    fs::create_directories(pruneSrc / "Crack" / "sub", ec);
+    fs::create_directories(pruneSrc / "SkipDir" / "nested", ec);
+    {
+        std::ofstream(pruneSrc / "Dino.cat", std::ios::binary) << "CAT";
+        std::ofstream(pruneSrc / "Crack" / "a.exe", std::ios::binary) << "BAD";
+        std::ofstream(pruneSrc / "Crack" / "sub" / "b.dll", std::ios::binary) << "BAD";
+        std::ofstream(pruneSrc / "SkipDir" / "nested" / "c.txt", std::ios::binary) << "SKIP";
+    }
+    SetupPrepareOptions pruneOpts{};
+    pruneOpts.sourcePath = pruneSrc;
+    pruneOpts.destRoot = pruneOut;
+    pruneOpts.shouldSkip = [](std::string_view rel) { return rel == "SkipDir"; };
+    const auto pruneRes = prepareGameData(pruneOpts);
+    CHECK(pruneRes.ok);
+    CHECK(pruneRes.filesExtracted == 1u);
+    CHECK(pruneRes.filesSkipped == 2u);
+    CHECK(!fs::exists(pruneOut / "Crack", ec));
+    CHECK(!fs::exists(pruneOut / "SkipDir", ec));
+    CHECK(fs::exists(pruneOut / "Dino.cat", ec));
+
     // Restore write permission so remove_all can clean up roSrc on Windows.
     fs::permissions(roSrc / "Home" / "hud.tga",
                     fs::perms::owner_read | fs::perms::owner_write,

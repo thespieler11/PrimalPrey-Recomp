@@ -787,12 +787,19 @@ inline bool copyDirectoryTree(const std::filesystem::path& srcRoot,
         errorOut = "Source directory is missing or unreadable.";
         return false;
     }
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(
-             srcRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
+    std::filesystem::recursive_directory_iterator it(
+        srcRoot, std::filesystem::directory_options::skip_permission_denied, ec);
+    if (ec) {
+        errorOut = "Error iterating source directory.";
+        return false;
+    }
+    const std::filesystem::recursive_directory_iterator end;
+    for (; it != end; it.increment(ec)) {
         if (ec) {
             errorOut = "Error iterating source directory.";
             return false;
         }
+        const auto& entry = *it;
         std::error_code relEc;
         const auto rel = std::filesystem::relative(entry.path(), srcRoot, relEc);
         if (relEc) {
@@ -804,22 +811,36 @@ inline bool copyDirectoryTree(const std::filesystem::path& srcRoot,
             errorOut = "Unsafe relative path rejected during copy.";
             return false;
         }
+        std::error_code typeEc;
+        const bool isDir = entry.is_directory(typeEc);
+        if (typeEc) {
+            continue;
+        }
         if (isCrackPath(relStr)) {
+            if (isDir) {
+                it.disable_recursion_pending();
+            }
             ++skippedOut;
             continue;
         }
         if (shouldSkip && shouldSkip(relStr)) {
+            if (isDir) {
+                it.disable_recursion_pending();
+            }
             ++skippedOut;
             continue;
         }
-        std::error_code typeEc;
-        if (entry.is_directory(typeEc)) {
+        if (isDir) {
             if (!dryRun) {
                 std::filesystem::create_directories(dstRoot / rel, typeEc);
+                if (typeEc) {
+                    errorOut = "Failed to create destination directory.";
+                    return false;
+                }
             }
             continue;
         }
-        if (!entry.is_regular_file(typeEc)) continue;
+        if (!entry.is_regular_file(typeEc) || typeEc) continue;
         if (!copyFileChecked(entry.path(), dstRoot / rel, preserveExisting, dryRun,
                              filesOut, skippedOut, bytesOut, errorOut)) {
             return false;
@@ -892,6 +913,9 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             }
             foundAnySetupEntry = true;
             const std::string relStr = e.path.substr(kSetupPrefix.size());
+            if (relStr.empty()) {
+                continue;
+            }
             if (!detail::isSafeRelativePath(relStr)) {
                 res.error = "Unsafe relative path inside ISO /Setup/.";
                 return res;
@@ -905,6 +929,10 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 if (!opts.dryRun) {
                     std::error_code ec;
                     std::filesystem::create_directories(dstPath, ec);
+                    if (ec) {
+                        res.error = "Failed to create destination directory.";
+                        return res;
+                    }
                 }
                 continue;
             }
