@@ -52573,6 +52573,97 @@ void testWin32WindowAdapterAltEnterSysKeyUpSymmetry() {
     host.shutdown();
 }
 
+void testPausedToMenuSameFrameReclickDoesNotSuppressNewRelease() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Paused;
+    ctx.paused = true;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput tickInput{};
+    const CanvasViewport640x480 vp = computeCanvasViewport640x480(1280, 720);
+    const ScreenButtonRect* quitYes = findButtonByName(AuthenticScreen::QuickQuitDialog, "yes");
+    CHECK(quitYes != nullptr);
+    const CanvasPoint yesPt = vp.virtualToClient(quitYes->rect.x + 10.0f, quitYes->rect.y + 10.0f);
+    const std::intptr_t yesLp = static_cast<std::intptr_t>(
+        (static_cast<std::uint32_t>(std::lround(yesPt.y)) << 16) |
+        static_cast<std::uint32_t>(std::lround(yesPt.x)));
+
+    // 1. Hold LMB down in Paused on QuickQuitDialog "yes".
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, yesLp);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, yesLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog) == quitYes);
+    hooks.onAfterStep(ctx);
+
+    // 2. Return Paused -> Menu while releasing the held LMB (no re-click):
+    //    trailing mouseLeftReleased must be suppressed.
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, yesLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // 3. Re-enter Paused, hold LMB down again.
+    ctx.phase = GameLoopPhase::Paused;
+    ctx.paused = true;
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, yesLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    hooks.onAfterStep(ctx);
+
+    // 4. Return Paused -> Menu with a same-frame up -> down re-click (leaving LMB held)
+    //    on MainMenu "hunt": must emit mouseLeftPressed and MUST NOT arm
+    //    suppressMenuMouseRelease_, so releasing on the next frame emits mouseLeftReleased.
+    const ScreenButtonRect* huntBtn = findButtonByName(AuthenticScreen::MainMenu, "hunt");
+    CHECK(huntBtn != nullptr);
+    const CanvasPoint huntPt = vp.virtualToClient(huntBtn->rect.x + 12.0f, huntBtn->rect.y + 12.0f);
+    const std::intptr_t huntLp = static_cast<std::intptr_t>(
+        (static_cast<std::uint32_t>(std::lround(huntPt.y)) << 16) |
+        static_cast<std::uint32_t>(std::lround(huntPt.x)));
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, yesLp);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, huntLp);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, huntLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
+    hooks.onAfterStep(ctx);
+
+    // 5. Release the new Menu click on the following frame -> must emit mouseLeftReleased!
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, huntLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -53006,6 +53097,7 @@ int main(int argc, char** argv) {
             testSuppressedReleaseReclickInPausedAndSysKeyIsolation();
             testAltEnterSysKeyUpAndMenuScreensRoundTrip();
             testWin32WindowAdapterAltEnterSysKeyUpSymmetry();
+            testPausedToMenuSameFrameReclickDoesNotSuppressNewRelease();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

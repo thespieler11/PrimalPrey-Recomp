@@ -517,7 +517,7 @@ public:
                     // not leak the trailing mouseLeftReleased edge into MainMenu.
                     lastMenuInput_.mouseLeftReleased = false;
                     suppressMenuMouseRelease_ = false;
-                } else if (lastMenuInput_.mouseLeftDown) {
+                } else if (lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     suppressMenuMouseRelease_ = true;
                 } else {
                     suppressMenuMouseRelease_ = false;
