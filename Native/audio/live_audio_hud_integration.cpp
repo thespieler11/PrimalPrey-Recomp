@@ -573,7 +573,24 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
         params = sr.buses().applyBusGain(AudioBus::Sfx, params);
 
         CuePlayResult played{};
-        if (!cueId.empty()) {
+        if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
+            const char* rawName = pp::resolveCueSoundName(cue);
+            if (rawName == nullptr || *rawName == '\0') {
+                const bool isSplash =
+                    (cue.soundGroup != nullptr &&
+                     std::string_view(cue.soundGroup).find("Splash") != std::string_view::npos);
+                played = playDinoCue(
+                    *activeBackend_,
+                    sr.bank(),
+                    sr.cues(),
+                    {},
+                    isSplash ? DinoCueKind::Splash : DinoCueKind::Foot,
+                    listener,
+                    params,
+                    static_cast<std::size_t>(cue.animalIndex));
+            }
+        }
+        if (played.handle == kInvalidVoice && !cueId.empty()) {
             played = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, params);
             if (played.handle == kInvalidVoice) {
                 // Direct WAV stem lookup for raw stems emitted by FieldSession::step()

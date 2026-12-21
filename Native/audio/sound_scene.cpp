@@ -32,10 +32,62 @@ std::string normalizeSpeciesToken(std::string_view sv) {
     return out;
 }
 
+bool isSmallDinoSpecies(std::string_view species) noexcept {
+    return species == "troodon" ||
+           species == "utahraptor" ||
+           species == "raptor" ||
+           species == "velociraptor" ||
+           species == "quetzalcoatlus" ||
+           species == "oviraptor" ||
+           species == "coelophysis" ||
+           species == "compsognathus" ||
+           species == "compy" ||
+           species == "microraptor" ||
+           species == "smalldino";
+}
+
+const AudioClip* findDinoFootstepClip(const AudioBank& bank,
+                                      std::string_view dinoName,
+                                      bool splash,
+                                      std::size_t variantIndex) {
+    const std::string species = normalizeSpeciesToken(dinoName);
+    const bool preferSmall = !species.empty() && isSmallDinoSpecies(species);
+
+    auto collect = [&](bool small) {
+        std::vector<const AudioClip*> matches;
+        const std::string prefix = small
+                                       ? (splash ? "as-footstep-small-water" : "as-footstep-small")
+                                       : (splash ? "as-footstep-big-water" : "as-footstep-big");
+        for (const AudioClip& clip : bank.clips()) {
+            const std::string stem = toLowerAscii(clip.stem);
+            if (stem.rfind(prefix, 0) != 0) {
+                continue;
+            }
+            if (!splash && stem.find("water") != std::string::npos) {
+                continue;
+            }
+            matches.push_back(&clip);
+        }
+        return matches;
+    };
+
+    std::vector<const AudioClip*> matches = collect(preferSmall);
+    if (matches.empty()) {
+        matches = collect(!preferSmall);
+    }
+    if (matches.empty()) {
+        return nullptr;
+    }
+    return matches[variantIndex % matches.size()];
+}
+
 const AudioClip* findSpeciesDinoClip(const AudioBank& bank,
                                      std::string_view dinoName,
                                      DinoCueKind kind,
                                      std::size_t variantIndex) {
+    if (kind == DinoCueKind::Foot || kind == DinoCueKind::Splash) {
+        return findDinoFootstepClip(bank, dinoName, kind == DinoCueKind::Splash, variantIndex);
+    }
     if (dinoName.empty() ||
         (kind != DinoCueKind::Vocal &&
          kind != DinoCueKind::Pain &&

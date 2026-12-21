@@ -2621,6 +2621,29 @@ void testSoundScene() {
           "playDinoCue cycles species roar variants and skips *old");
     check(rUnknownDeath.ok() && rUnknownDeath.stem == "dyno-death-drop",
           "playDinoCue falls back to DinoDeath category when species WAV is absent");
+
+    // Dino footsteps select authentic big/small land/water WAVs instead of player footsteps.
+    addStem("footstep01", AudioCueCategory::FootstepDirt);
+    addStem("footstep-water01", AudioCueCategory::FootstepWater);
+    addStem("As-footstep-big01", AudioCueCategory::FootstepDirt);
+    addStem("As-footstep-big-water01", AudioCueCategory::FootstepWater);
+    addStem("As-footstep-small01", AudioCueCategory::FootstepDirt);
+    addStem("As-footstep-small-water01", AudioCueCategory::FootstepWater);
+    const auto rBigFoot = playDinoCue(mixer, spBank, spCues, "Triceratops", DinoCueKind::Foot, listener, p, 0);
+    const auto rBigSplash = playDinoCue(mixer, spBank, spCues, "T-Rex", DinoCueKind::Splash, listener, p, 0);
+    const auto rSmallFoot = playDinoCue(mixer, spBank, spCues, "Troodon", DinoCueKind::Foot, listener, p, 0);
+    const auto rSmallSplash = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Splash, listener, p, 0);
+    const auto rUnnamedFoot = playDinoCue(mixer, spBank, spCues, {}, DinoCueKind::Foot, listener, p, 0);
+    check(rBigFoot.ok() && rBigFoot.stem == "as-footstep-big01",
+          "playDinoCue selects big land footstep WAV for Triceratops");
+    check(rBigSplash.ok() && rBigSplash.stem == "as-footstep-big-water01",
+          "playDinoCue selects big water footstep WAV for T-Rex splash");
+    check(rSmallFoot.ok() && rSmallFoot.stem == "as-footstep-small01",
+          "playDinoCue selects small land footstep WAV for Troodon");
+    check(rSmallSplash.ok() && rSmallSplash.stem == "as-footstep-small-water01",
+          "playDinoCue selects small water footstep WAV for Utah Raptor splash");
+    check(rUnnamedFoot.ok() && rUnnamedFoot.stem == "as-footstep-big01",
+          "playDinoCue selects authentic dino footstep WAV when species is empty");
 }
 
 void testSoundRuntimeAndWindConstants() {
