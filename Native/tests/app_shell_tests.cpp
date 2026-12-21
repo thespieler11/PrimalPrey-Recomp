@@ -53043,6 +53043,105 @@ void testMenuSameFrameKeyTapsAutoRepeatAndEscapePauseToggle() {
     hooks.onShutdown();
 }
 
+void testMenuSameFrameKeyReTapAndEscapeRePressPause() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput tickInput{};
+
+    // 1. In Menu phase (1280x720 pillarboxed), holding a nav key suppresses
+    //    auto-repeat, and a same-frame WM_KEYUP -> WM_KEYDOWN re-tap emits a
+    //    fresh rising edge without double-firing on the subsequent held frame.
+    struct NavKeyCase {
+        std::uintptr_t vk;
+        bool MenuInputSnapshot::* flag;
+    };
+    const NavKeyCase kCases[] = {
+        {0x26u /* VK_UP */, &MenuInputSnapshot::upPressed},
+        {0x28u /* VK_DOWN */, &MenuInputSnapshot::downPressed},
+        {0x25u /* VK_LEFT */, &MenuInputSnapshot::leftPressed},
+        {0x27u /* VK_RIGHT */, &MenuInputSnapshot::rightPressed},
+        {0x0Du /* VK_RETURN */, &MenuInputSnapshot::confirmPressed},
+    };
+    for (const auto& c : kCases) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, c.vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().*c.flag);
+        hooks.onAfterStep(ctx);
+
+        // Same-frame release + re-press while key stays down at frame end.
+        hooks.routeWindowMessage(win32_msg::kKeyUp, c.vk, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyDown, c.vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().*c.flag);
+        hooks.onAfterStep(ctx);
+
+        // Next frame still held: must not re-fire.
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(!(hooks.lastMenuInput().*c.flag));
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kKeyUp, c.vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(!(hooks.lastMenuInput().*c.flag));
+        hooks.onAfterStep(ctx);
+    }
+
+    // 2. Entering Playing externally while Escape is held must not pause frame 1.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // 3. Same-frame Escape WM_KEYUP -> WM_KEYDOWN re-press pauses Playing without
+    //    leaking cancelPressed onto Paused, and restores cursor visibility.
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    // 4. Same-frame Escape WM_KEYUP -> WM_KEYDOWN re-press resumes Playing and
+    //    hides the cursor again.
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -53481,6 +53580,7 @@ int main(int argc, char** argv) {
             testSuppressedReleaseSameFrameUpDownReclickSuppressesStaleRelease();
             testDuplicateLButtonDownDoesNotBypassFireSuppression();
             testMenuSameFrameKeyTapsAutoRepeatAndEscapePauseToggle();
+            testMenuSameFrameKeyReTapAndEscapeRePressPause();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

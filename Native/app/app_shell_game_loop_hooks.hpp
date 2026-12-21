@@ -590,6 +590,18 @@ public:
             RawFrameInput latchRaw = raw;
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
                 latchRaw.keyMask &= ~sameFrameKeyPressMask;
+                // Never let an Escape / Pause key pressed on the exact transition
+                // frame from Menu/Loading into Playing immediately pause frame 1.
+                const ActionBinding& pauseBind = controls_.bindings().get(AppAction::Pause);
+                if (raw.hasKey(AppKey::Escape)) {
+                    latchRaw.setKey(AppKey::Escape, true);
+                }
+                if (pauseBind.primaryKey != AppKey::None && raw.hasKey(pauseBind.primaryKey)) {
+                    latchRaw.setKey(pauseBind.primaryKey, true);
+                }
+                if (pauseBind.secondaryKey != AppKey::None && raw.hasKey(pauseBind.secondaryKey)) {
+                    latchRaw.setKey(pauseBind.secondaryKey, true);
+                }
             }
             if (!sameFrameLeftPress &&
                 controls_.actionHeld(raw, AppAction::PrimaryFire)) {
