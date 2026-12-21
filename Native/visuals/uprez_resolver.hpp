@@ -850,6 +850,23 @@ public:
             } else if (baseStem == "bars_solid_full") {
                 tryAlias("hud_bar_solid_full");
                 tryAlias("hud_bars_solid_full");
+            } else if (baseStem == "hud_bar_unavailable" || baseStem == "hud_bars_unavailable") {
+                tryAlias("bars_unavailable");
+            } else if (baseStem == "bars_unavailable") {
+                tryAlias("hud_bar_unavailable");
+                tryAlias("hud_bars_unavailable");
+            } else if (baseStem == "hud_bar_solid_unavailable" ||
+                       baseStem == "hud_bars_solid_unavailable") {
+                tryAlias("bars_solid_unavailable");
+            } else if (baseStem == "bars_solid_unavailable") {
+                tryAlias("hud_bar_solid_unavailable");
+                tryAlias("hud_bars_solid_unavailable");
+            } else if (baseStem == "hud_bar_solid_empty" || baseStem == "hud_bars_solid_empty") {
+                tryAlias("bar_solid_empty");
+                tryAlias("bars_solid_empty");
+            } else if (baseStem == "bar_solid_empty" || baseStem == "bars_solid_empty") {
+                tryAlias("hud_bar_solid_empty");
+                tryAlias("hud_bars_solid_empty");
             } else if (baseStem.rfind("hud_icon_", 0u) == 0u) {
                 tryAlias(std::string_view(baseStem).substr(4u)); // "icon_*"
             } else if (baseStem.rfind("icon_", 0u) == 0u) {

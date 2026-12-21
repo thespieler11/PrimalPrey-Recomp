@@ -27144,10 +27144,12 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     // when queried without a folder prefix.
     const char* const kIsoHudStems[] = {
         "bars_a.jpg", "bars_empty.jpg", "bars_full.jpg",
+        "bars_unavailable.jpg",
         "bars_solid_a.jpg", "bars_solid_full.jpg",
+        "bars_solid_unavailable.jpg", "bar_solid_empty.jpg",
         "compass.jpg", "compass_a.jpg",
         "icon_0_a.jpg", "icon_4_a.jpg", "icon_9_a.jpg",
-        "icon_back.jpg", "icon_red.jpg", "icon_yellow.jpg",
+        "icon_back.jpg", "icon_back_a.jpg", "icon_red.jpg", "icon_yellow.jpg",
         "icon_bullet_a.jpg", "icon_health_a.jpg",
         "icon_shell_a.jpg", "icon_tranq_a.jpg", "icon_battery_a.jpg",
     };
@@ -27224,6 +27226,10 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     writeFakePng(chTopaz / "bars_solid_a.png", 512u, 128u);
     touch(chHome / "bars_empty.stx");
     writeFakePng(chTopaz / "hud_bars_empty.png", 512u, 128u);
+    writeFakePng(chTopaz / "bars_unavailable.png", 512u, 128u);
+    writeFakePng(chTopaz / "bars_solid_unavailable.png", 512u, 128u);
+    writeFakePng(chTopaz / "bar_solid_empty.png", 512u, 128u);
+    writeFakePng(chTopaz / "icon_back_a.png", 128u, 128u);
     touch(chHome / "icon_bullet_a.stx");
     writeFakePng(chTopaz / "icon_bullet_a.png", 256u, 256u);
     touch(chHome / "icon_health.stx");
@@ -27335,6 +27341,35 @@ static void testAuthenticIsoHudRoutingAndUprez() {
               isoBarsEmpty->dimensions.height == 128u &&
               isoBarsEmpty->normalizedBaseStem == "hud_bars_empty",
           "resolveHudOverlay aliases bars_empty to uprez hud_bars_empty.png over bars_empty.stx");
+
+    const UprezTextureEntry* hudBarUnavail = idx.resolveHudOverlay("hud_bar_unavailable");
+    check(hudBarUnavail != nullptr && hudBarUnavail->isUprez() &&
+              hudBarUnavail->dimensions.width == 512u &&
+              hudBarUnavail->dimensions.height == 128u &&
+              hudBarUnavail->normalizedBaseStem == "bars_unavailable",
+          "resolveHudOverlay aliases hud_bar_unavailable to uprez bars_unavailable.png");
+
+    const UprezTextureEntry* hudSolidUnavail =
+        idx.resolveHudOverlay("hud_bar_solid_unavailable");
+    check(hudSolidUnavail != nullptr && hudSolidUnavail->isUprez() &&
+              hudSolidUnavail->dimensions.width == 512u &&
+              hudSolidUnavail->dimensions.height == 128u &&
+              hudSolidUnavail->normalizedBaseStem == "bars_solid_unavailable",
+          "resolveHudOverlay aliases hud_bar_solid_unavailable to uprez bars_solid_unavailable.png");
+
+    const UprezTextureEntry* hudSolidEmpty = idx.resolveHudOverlay("hud_bar_solid_empty");
+    check(hudSolidEmpty != nullptr && hudSolidEmpty->isUprez() &&
+              hudSolidEmpty->dimensions.width == 512u &&
+              hudSolidEmpty->dimensions.height == 128u &&
+              hudSolidEmpty->normalizedBaseStem == "bar_solid_empty",
+          "resolveHudOverlay aliases hud_bar_solid_empty to uprez bar_solid_empty.png");
+
+    const UprezTextureEntry* hudIconBackA = idx.resolveHudOverlay("hud_icon_back_a");
+    check(hudIconBackA != nullptr && hudIconBackA->isUprez() &&
+              hudIconBackA->dimensions.width == 128u &&
+              hudIconBackA->dimensions.height == 128u &&
+              hudIconBackA->normalizedBaseStem == "icon_back_a",
+          "resolveHudOverlay aliases hud_icon_back_a to uprez icon_back_a.png");
 
     // Verify LiveVisualsHook forwards resolveHudOverlay cleanly.
     LiveVisualsHook hook;
