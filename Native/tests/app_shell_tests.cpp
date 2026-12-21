@@ -55167,6 +55167,182 @@ void testMenuAndPauseTransitionDropsStaleLookWheelAndZoom() {
     hooks.onShutdown();
 }
 
+void testMenuGamepadAndStickNavigationWithFocusAndPause() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableCursorClip = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280;
+    ctx.viewportHeight = 960;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    ctx.simStepsThisFrame = 1;
+    CHECK(hooks.onInit(ctx));
+    CHECK(approxEq(hooks.canvasViewport().scale, 2.0f, 1e-4f));
+    CHECK(approxEq(hooks.canvasViewport().offsetX, 0.0f, 1e-3f));
+
+    FieldTickInput tickInput{};
+
+    // 1. D-pad directions fire once on rising edge and do not repeat while held.
+    RawFrameInput pad{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.setPad(AppPadBtn::DPadDown, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().focused);
+    CHECK(hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    hooks.onAfterStep(ctx);
+
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    hooks.onAfterStep(ctx);
+
+    // Release DPadDown, press DPadUp + DPadLeft + DPadRight.
+    pad.padMask = 0;
+    pad.setPad(AppPadBtn::DPadUp, true);
+    pad.setPad(AppPadBtn::DPadLeft, true);
+    pad.setPad(AppPadBtn::DPadRight, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().upPressed);
+    CHECK(hooks.lastMenuInput().leftPressed);
+    CHECK(hooks.lastMenuInput().rightPressed);
+    hooks.onAfterStep(ctx);
+
+    // 2. Non-finite stick values and sub-threshold (0.5f) deflections must not fire.
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.moveStickX = std::numeric_limits<float>::quiet_NaN();
+    pad.moveStickY = std::numeric_limits<float>::infinity();
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().leftPressed);
+    CHECK(!hooks.lastMenuInput().rightPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.moveStickX = 0.5f;
+    pad.moveStickY = -0.5f;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().rightPressed);
+    hooks.onAfterStep(ctx);
+
+    // 3. Above-threshold analog stick (> 0.6 / < -0.6) fires rising edge once.
+    pad.moveStickX = -0.85f;
+    pad.moveStickY = 0.85f;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().leftPressed);
+    CHECK(hooks.lastMenuInput().upPressed);
+    hooks.onAfterStep(ctx);
+
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().leftPressed);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    hooks.onAfterStep(ctx);
+
+    // 4. Confirm (South) and Cancel (East) rising edges in Menu at 1280x720 pillarbox.
+    hooks.onResize(1280, 720);
+    CHECK(hooks.canvasViewport().isPillarboxed());
+    CHECK(approxEq(hooks.canvasViewport().scale, 1.5f, 1e-4f));
+    CHECK(approxEq(hooks.canvasViewport().offsetX, 160.0f, 1e-3f));
+
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.setPad(AppPadBtn::South, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.padMask = 0;
+    pad.setPad(AppPadBtn::East, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+
+    // 5. Enter Playing, verify cursor hidden, then Start opens Paused and suppresses cancel edge.
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    pad.setPad(AppPadBtn::Start, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    // 6. WM_ACTIVATE(WA_INACTIVE) clears focus and menu input edges; WA_ACTIVE restores focus.
+    hooks.clearRawInputOverride();
+    hooks.routeWindowMessage(win32_window_msg::kActivate, 0 /* WA_INACTIVE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
+    hooks.onAfterStep(ctx);
+
+    // WA_ACTIVE while minimized (HIWORD(wParam) != 0) must keep window unfocused.
+    hooks.routeWindowMessage(win32_window_msg::kActivate,
+                             static_cast<std::uintptr_t>((1u << 16) | 1u), 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().focused);
+    hooks.onAfterStep(ctx);
+
+    // Non-minimized WA_ACTIVE restores focus.
+    hooks.routeWindowMessage(win32_window_msg::kActivate, 1 /* WA_ACTIVE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().focused);
+    hooks.onAfterStep(ctx);
+
+    // 7. Start resumes Playing and hides cursor again.
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.setPad(AppPadBtn::Start, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -55618,6 +55794,7 @@ int main(int argc, char** argv) {
             testMenuFallbackCursorPillarboxAndQuickQuitYesOverlap();
             testMenuFullFlowCursorFocusAndQuickQuitNoResume();
             testMenuAndPauseTransitionDropsStaleLookWheelAndZoom();
+            testMenuGamepadAndStickNavigationWithFocusAndPause();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
