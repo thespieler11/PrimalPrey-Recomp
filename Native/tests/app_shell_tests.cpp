@@ -55914,6 +55914,29 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
     CHECK(!host.isCursorHidden());
 
+    // Minimize while inside a modal loop: exiting the modal loop while still
+    // minimized must keep the OS default cursor released.
+    adapter.routeMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.host().isMinimized());
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.isCursorHidden());
+    adapter.routeMessage(win32_window_msg::kExitSizeMove, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.isCursorHidden());
+
+    // Restore from minimize and confirm WM_CLOSE during a modal loop keeps OS cursor released.
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    adapter.routeMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    const auto closeRes = adapter.routeMessage(win32_window_msg::kClose, 0, 0);
+    CHECK(closeRes.closeRequested);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.isCursorHidden());
+
     adapter.destroy();
     host.shutdown(false);
 }

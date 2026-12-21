@@ -202,6 +202,17 @@ public:
             enforceActiveCursor();
 #endif
         }
+        if (res.closeRequested) {
+            modalLoopCursorReleased_ = false;
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        }
+        if (res.sizeChanged && res.minimized) {
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        }
         if (res.destroyReceived) {
             modalLoopCursorReleased_ = false;
 #ifdef _WIN32
@@ -451,7 +462,8 @@ public:
     // state/settings flags (independent of enableCursorClip so LiveHunt still hides
     // the OS cursor even when clip is disabled).
     WindowCursorAction cursorAction() const noexcept {
-        if (attachedHost_ == nullptr || attachedHost_->host().isMinimized() ||
+        if (attachedHost_ == nullptr || attachedHost_->host().shouldQuit() ||
+            attachedHost_->host().isMinimized() ||
             modalLoopCursorReleased_ ||
             !attachedHost_->host().windowPump().accumulator().isFocused()) {
             return WindowCursorAction::UseOsDefault;
