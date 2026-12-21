@@ -4878,6 +4878,46 @@ object WeatherElementRain:WeatherElement
                                           stormDarkRgb[0] + stormDarkRgb[1] + stormDarkRgb[2] >
                                               preOverlayLuma + 20.0,
                                       "integrated LiveVisualsHook transitions cleanly from NightVision to clear noon daylight");
+
+                                // Switch to Binoculars overlay and verify split world/overlay execution.
+                                intHook.clearOpticsState();
+                                intHook.setBinocularsActive(true);
+                                measureOverlay = true;
+                                stormDarkRgb = {0.0, 0.0, 0.0};
+                                stormScopedRgb = {0.0, 0.0, 0.0};
+                                intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                    [](const pp::GameLoopFrameContext&) {},
+                                                    [](const pp::GameLoopFrameContext&) {});
+                                const double binoPreLuma =
+                                    stormDarkRgb[0] + stormDarkRgb[1] + stormDarkRgb[2];
+                                const double binoPostLuma =
+                                    stormScopedRgb[0] + stormScopedRgb[1] + stormScopedRgb[2];
+                                check(stormRes.succeeded() && !stormRes.opticsOverlaySubmitted &&
+                                          intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                          intHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                              OpticsOverlayKind::Binoculars &&
+                                          binoPostLuma != binoPreLuma,
+                                      "integrated LiveVisualsHook renders Binoculars overlay separately in onRenderOverlay");
+
+                                // Switch to ThermalOptics overlay and verify split world/overlay execution
+                                // shifts red/heat luminance relative to the un-overlaid world frame.
+                                intHook.clearOpticsState();
+                                intHook.setThermalActive(true);
+                                stormDarkRgb = {0.0, 0.0, 0.0};
+                                stormScopedRgb = {0.0, 0.0, 0.0};
+                                intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                    [](const pp::GameLoopFrameContext&) {},
+                                                    [](const pp::GameLoopFrameContext&) {});
+                                const double thermalPreLuma =
+                                    stormDarkRgb[0] + stormDarkRgb[1] + stormDarkRgb[2];
+                                const double thermalPostLuma =
+                                    stormScopedRgb[0] + stormScopedRgb[1] + stormScopedRgb[2];
+                                check(stormRes.succeeded() && !stormRes.opticsOverlaySubmitted &&
+                                          intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                          intHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                              OpticsOverlayKind::ThermalOptics &&
+                                          thermalPostLuma != thermalPreLuma,
+                                      "integrated LiveVisualsHook renders ThermalOptics overlay separately in onRenderOverlay");
                             }
                             intStepper.shutdown();
                         }
