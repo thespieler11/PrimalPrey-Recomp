@@ -20649,6 +20649,27 @@ static void testCombatBannersAndOpticsToggle() {
                       pp::hud::OpticsMode::None,
               "Player death clears hook optics toggles, OpticsState, and night vision tint on Playing frame");
 
+        // Regression: Summary Succeeded transition with playerHealth > 0 and
+        // stale tick.sim.nightVisionActive == true must not keep night vision tint active.
+        zTick.mission.status = pp::MissionStatus::Active;
+        zTick.sim.playerHealth = 100.0f;
+        zTick.sim.nightVisionActive = true;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zCtx.simStepsThisFrame = 1u;
+        zCtx.simDtSeconds = 1.0 / 60.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.lastFrameResult().nightVisionActive,
+              "Night vision tint is active before Succeeded transition");
+
+        zTick.mission.status = pp::MissionStatus::Succeeded;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zCtx.simStepsThisFrame = 0u;
+        zCtx.simDtSeconds = 0.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(!zeroStepOutcomeHook.lastFrameResult().nightVisionActive &&
+                  !zeroStepOutcomeHook.nightVisionActive(),
+              "Summary Succeeded transition suppresses stale sim nightVisionActive tint");
+
         // Regression: one-shot thunderTrigger must not fire unpaused on a
         // mission-outcome transition frame over the hunt-complete / fail cue.
         LiveAudioHudConfig thCfg{};

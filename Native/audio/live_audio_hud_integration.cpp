@@ -1203,6 +1203,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     out.nightVisionActive = out.sessionStep.playerAlive &&
+                            tick.mission.status == pp::MissionStatus::Active &&
                             (inputs.nightVisionActive || tick.sim.nightVisionActive);
     out.hurtFlashActive = out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active;
     if (out.nightVisionActive) {
