@@ -64,6 +64,7 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
+        modalLoopCursorReleased_ = false;
         const DisplayConfig clean = sanitizeDisplayConfig(
             host.host().driver().controller().shell().display());
         lastDisplayMode_ = clean.mode;
@@ -190,7 +191,19 @@ public:
                 lastDpi_ = nextDpi;
             }
         }
+        if (res.modalLoopEntered) {
+            modalLoopCursorReleased_ = true;
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        } else if (res.modalLoopExited) {
+            modalLoopCursorReleased_ = false;
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        }
         if (res.destroyReceived) {
+            modalLoopCursorReleased_ = false;
 #ifdef _WIN32
             if (attachedHost_ != nullptr) {
                 attachedHost_->unbindWin32Window();
@@ -356,6 +369,7 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
+        modalLoopCursorReleased_ = false;
 #ifdef _WIN32
         attachedHost_->setAuthenticMenuCursor(authenticCursor_);
 #endif
@@ -438,6 +452,7 @@ public:
     // the OS cursor even when clip is disabled).
     WindowCursorAction cursorAction() const noexcept {
         if (attachedHost_ == nullptr || attachedHost_->host().isMinimized() ||
+            modalLoopCursorReleased_ ||
             !attachedHost_->host().windowPump().accumulator().isFocused()) {
             return WindowCursorAction::UseOsDefault;
         }
@@ -478,6 +493,7 @@ public:
         attachedHost_ = nullptr;
         hasAppliedDisplay_ = false;
         windowMaximized_ = false;
+        modalLoopCursorReleased_ = false;
         destroyed_ = true;
     }
 
@@ -564,7 +580,8 @@ private:
             }
             if (msg == WM_INPUT || msg == WM_SIZE || msg == WM_DPICHANGED ||
                 msg == WM_DISPLAYCHANGE || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP ||
-                msg == WM_ENTERSIZEMOVE || msg == WM_ENTERMENULOOP) {
+                msg == WM_ENTERSIZEMOVE || msg == WM_EXITSIZEMOVE ||
+                msg == WM_ENTERMENULOOP || msg == WM_EXITMENULOOP) {
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
             }
             if (res.handled) {
@@ -640,6 +657,7 @@ private:
     std::int32_t savedWindowedWidth_ = 1280;
     std::int32_t savedWindowedHeight_ = 720;
     bool windowMaximized_ = false;
+    bool modalLoopCursorReleased_ = false;
     std::int32_t lastDpi_ = kWin32DefaultDpi;
     std::size_t displayApplyCount_ = 0;
     bool hasAppliedDisplay_ = false;

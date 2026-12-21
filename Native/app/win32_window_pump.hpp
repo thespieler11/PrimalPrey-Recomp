@@ -24,7 +24,9 @@ inline constexpr std::uintptr_t kSizeMaximized = SIZE_MAXIMIZED;
 inline constexpr std::uint32_t kClose = WM_CLOSE;
 inline constexpr std::uint32_t kDisplayChange = WM_DISPLAYCHANGE;
 inline constexpr std::uint32_t kEnterMenuLoop = WM_ENTERMENULOOP;
+inline constexpr std::uint32_t kExitMenuLoop = WM_EXITMENULOOP;
 inline constexpr std::uint32_t kEnterSizeMove = WM_ENTERSIZEMOVE;
+inline constexpr std::uint32_t kExitSizeMove = WM_EXITSIZEMOVE;
 #ifdef WM_DPICHANGED
 inline constexpr std::uint32_t kDpiChanged = WM_DPICHANGED;
 #else
@@ -41,7 +43,9 @@ inline constexpr std::uintptr_t kSizeMaximized = 2u;
 inline constexpr std::uint32_t kClose = 0x0010u;
 inline constexpr std::uint32_t kDisplayChange = 0x007Eu;
 inline constexpr std::uint32_t kEnterMenuLoop = 0x0211u;
+inline constexpr std::uint32_t kExitMenuLoop = 0x0212u;
 inline constexpr std::uint32_t kEnterSizeMove = 0x0231u;
+inline constexpr std::uint32_t kExitSizeMove = 0x0232u;
 inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
 #endif
 } // namespace win32_window_msg
@@ -55,6 +59,7 @@ struct WindowPumpResult {
     bool displayChanged = false;
     bool dpiChanged = false;
     bool modalLoopEntered = false;
+    bool modalLoopExited = false;
     std::int32_t width = 0;
     std::int32_t height = 0;
     std::int32_t dpiX = 0;
@@ -182,6 +187,14 @@ public:
             // window focus intact, and let DefWindowProcW process the message.
             accumulator_.clearTransientState();
             res.modalLoopEntered = true;
+            return res;
+
+        case win32_window_msg::kExitMenuLoop:
+        case win32_window_msg::kExitSizeMove:
+            // Reset any stale cursor anchor from the modal drag/resize/menu loop
+            // and let DefWindowProcW process the message.
+            accumulator_.resetCursorAnchor();
+            res.modalLoopExited = true;
             return res;
 
         case win32_msg::kInput:

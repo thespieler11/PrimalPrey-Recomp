@@ -55814,6 +55814,99 @@ void testWin32WindowAdapterMinimizeClearsHeldKeysAndCursor() {
     host.shutdown(false);
 }
 
+void testWin32WindowAdapterModalLoopCursorLifecycle() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Menu modal loop: OS default cursor during loop, authentic menu cursor restored on exit.
+    const auto menuEnter = adapter.routeMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(menuEnter.modalLoopEntered);
+    CHECK(!menuEnter.handled);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    const auto menuExit = adapter.routeMessage(win32_window_msg::kExitMenuLoop, 0, 0);
+    CHECK(menuExit.modalLoopExited);
+    CHECK(!menuExit.handled);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Transition to LiveHunt.
+    ContractSelection contract{};
+    contract.contractId = "m_adapter_modal_loop";
+    contract.title = "Adapter Modal Loop Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    const auto entryRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(entryRep.focused);
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+    CHECK(host.isCursorHidden());
+
+    // Hold W + Escape, then enter title-bar drag/resize modal loop.
+    adapter.routeMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    adapter.routeMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    const auto sizeEnter = adapter.routeMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(sizeEnter.modalLoopEntered);
+    CHECK(!sizeEnter.handled);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.isCursorHidden());
+
+    // Intermediate WM_SIZE during modal drag updates dimensions but keeps OS cursor visible.
+    const std::intptr_t wh960 = static_cast<std::intptr_t>((960u << 16) | 1280u);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 960);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+    // Exit modal drag/resize: cursor hides again, no stuck W or spurious Escape.
+    const auto sizeExit = adapter.routeMessage(win32_window_msg::kExitSizeMove, 0, 0);
+    CHECK(sizeExit.modalLoopExited);
+    CHECK(!sizeExit.handled);
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+    CHECK(host.isCursorHidden());
+    const auto postDragRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(postDragRep.hostReport.session.controller.stateAfter == AppState::LiveHunt);
+    CHECK(approxEq(postDragRep.hostReport.session.controller.frame.input.moveForward, 0.0));
+    CHECK(!postDragRep.hostReport.session.controller.frame.input.pausePressed);
+
+    // System menu modal loop in LiveHunt toggles HideCursor -> UseOsDefault -> HideCursor.
+    adapter.routeMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.isCursorHidden());
+    adapter.routeMessage(win32_window_msg::kExitMenuLoop, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+    CHECK(host.isCursorHidden());
+
+    // Fresh Escape pauses cleanly and switches cursor to ShowAuthenticMenu.
+    adapter.routeMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    const auto pauseRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(pauseRep.hostReport.session.controller.stateAfter == AppState::PauseMenu);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(!host.isCursorHidden());
+
+    adapter.destroy();
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56273,6 +56366,7 @@ int main(int argc, char** argv) {
             testAppShellWin32HostMinimizeClearsHeldKeysNoSpuriousEdges();
             testLiveGameHostMinimizeClearsHeldKeysNoSpuriousEdges();
             testWin32WindowAdapterMinimizeClearsHeldKeysAndCursor();
+            testWin32WindowAdapterModalLoopCursorLifecycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
