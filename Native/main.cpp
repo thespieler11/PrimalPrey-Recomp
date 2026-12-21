@@ -6281,6 +6281,17 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(menu->flow().activeProfile() &&
                         menu->flow().activeProfile()->trophies.size() == trophiesBefore + 1u,
                     "trophy record was not persisted into profile");
+            // Mirror the live hunt completion transition (lines ~3900-3911) so the in-hunt HUD
+            // overlay is hidden while PostHuntSummary is displayed.
+            app.huntCompletionRouted = true;
+            app.binocularsActive = false;
+            app.nightVisionActive = false;
+            app.muzzleFlashTimer = 0.0f;
+            app.audioHudHook.resetForHuntTransition();
+            app.visualsHook.clearOpticsState();
+            app.stepper.setPaused(false);
+            app.stepper.setPhase(GameLoopPhase::Menu);
+            app.walkDevice.setCursorEngaged(false);
             // Render PostHuntSummary and verify authentic dialog font has no magenta color-key leaks.
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
