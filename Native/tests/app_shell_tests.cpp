@@ -55343,6 +55343,70 @@ void testMenuGamepadAndStickNavigationWithFocusAndPause() {
     hooks.onShutdown();
 }
 
+void testClearCarriedInputDropsPendingZoomOnFocusMinimizeModalAndSetPaused() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableCursorClip = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280;
+    ctx.viewportHeight = 720;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    ctx.simStepsThisFrame = 1;
+    CHECK(hooks.onInit(ctx));
+    FieldTickInput tickInput{};
+
+    // Baseline: pendingZoomDelta reaches Playing when no lifecycle reset happens.
+    hooks.setPendingZoomDelta(2.5f);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(approxEq(tickInput.weapon.zoomDelta, 2.5f, 1e-4f));
+    hooks.onAfterStep(ctx);
+
+    // 1. WM_KILLFOCUS drops queued pendingZoomDelta before next focused Playing frame.
+    hooks.setPendingZoomDelta(3.0f);
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(tickInput.weapon.zoomDelta == 0.0f);
+    hooks.onAfterStep(ctx);
+
+    // 2. WM_SIZE(SIZE_MINIMIZED) drops queued pendingZoomDelta before restore.
+    hooks.setPendingZoomDelta(-2.0f);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(tickInput.weapon.zoomDelta == 0.0f);
+    hooks.onAfterStep(ctx);
+
+    // 3. WM_ENTERSIZEMOVE modal loop drops queued pendingZoomDelta.
+    hooks.setPendingZoomDelta(1.5f);
+    hooks.routeWindowMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(tickInput.weapon.zoomDelta == 0.0f);
+    hooks.onAfterStep(ctx);
+
+    // 4. External setPaused(true) -> setPaused(false) drops queued pendingZoomDelta.
+    hooks.setPaused(true);
+    hooks.setPendingZoomDelta(-4.0f);
+    hooks.setPaused(false);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(tickInput.weapon.zoomDelta == 0.0f);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -55795,6 +55859,7 @@ int main(int argc, char** argv) {
             testMenuFullFlowCursorFocusAndQuickQuitNoResume();
             testMenuAndPauseTransitionDropsStaleLookWheelAndZoom();
             testMenuGamepadAndStickNavigationWithFocusAndPause();
+            testClearCarriedInputDropsPendingZoomOnFocusMinimizeModalAndSetPaused();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -1108,6 +1108,7 @@ private:
     }
 
     void clearCarriedInput() noexcept {
+        pendingZoomDelta_ = 0.0f;
         carriedLookYawRad_ = 0.0f;
         carriedLookPitchRad_ = 0.0f;
         carriedZoomDelta_ = 0.0f;
