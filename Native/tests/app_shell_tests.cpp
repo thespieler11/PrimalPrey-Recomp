@@ -55539,6 +55539,83 @@ void testAppShellWin32HostMinimizedReleasesInputAndRestores() {
     host.shutdown(false);
 }
 
+void testAppShellHooksMinimizeClearsHeldKeysNoSpuriousEdges() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    pp::GameLoopFrameContext ctx{};
+    ctx.phase = pp::GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    pp::FieldTickInput input{};
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+
+    // 1. Menu phase: hold Down/Enter/Escape, minimize via WM_SIZE, then restore.
+    //    No stale rising edge may fire on the first frame after restore.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, input);
+    CHECK(hooks.lastMenuInput().downPressed);
+    CHECK(hooks.lastMenuInput().confirmPressed);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+    const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    CHECK(!hooks.isMinimized());
+
+    hooks.onBeforeStep(ctx, input);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.isCursorHidden());
+
+    // 2. Playing phase: hold W + Escape, minimize, then restore.
+    //    Must not carry stale forward motion or fire a spurious pause toggle.
+    ctx.phase = pp::GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, input);
+    CHECK(hooks.isCursorHidden());
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    hooks.onBeforeStep(ctx, input);
+    CHECK(input.walk.forward > 0.5f);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+    CHECK(!hooks.isCursorHidden());
+
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    CHECK(!hooks.isMinimized());
+    hooks.onBeforeStep(ctx, input);
+    CHECK(!hooks.paused());
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(approxEq(input.walk.forward, 0.0));
+    CHECK(hooks.isCursorHidden());
+
+    // Fresh Escape press after restore pauses cleanly.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, input);
+    CHECK(hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.isCursorHidden());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -55994,6 +56071,7 @@ int main(int argc, char** argv) {
             testClearCarriedInputDropsPendingZoomOnFocusMinimizeModalAndSetPaused();
             testLiveGameHostMinimizedReleasesInputAndCarriedZoom();
             testAppShellWin32HostMinimizedReleasesInputAndRestores();
+            testAppShellHooksMinimizeClearsHeldKeysNoSpuriousEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

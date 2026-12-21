@@ -158,6 +158,7 @@ public:
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
                 effectiveFocused_ = false;
+                windowPump_.clearTransientState();
                 controls_.releaseAll();
                 suppressFireUntilRelease_ = false;
                 resetMenuInputState();
