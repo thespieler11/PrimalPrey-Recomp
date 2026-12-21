@@ -46033,6 +46033,57 @@ static void testHooksEnforceActiveCursorRestoresOsArrowWithoutCustomCursor() {
 #endif
 }
 
+static void testLiveGameHostEnforceActiveCursorRestoresOsArrowWithoutCustomCursor() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(arrowCursor != nullptr);
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.loadAudioHudCorpus = false;
+    cfg.loadVisualAssetPack = false;
+    cfg.enableZoneVisuals = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"PreyNative", "--headless", "--width", "1280", "--height", "720"};
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+    CHECK(host.authenticMenuCursor() == nullptr);
+
+    // WM_SETFOCUS in MainMenu without a loaded authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(GetCursor() == arrowCursor);
+
+    // WM_ACTIVATE (WA_ACTIVE) in MainMenu without a loaded authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    host.dispatchWindowMessage(win32_window_msg::kActivate, WA_ACTIVE, 0);
+    CHECK(GetCursor() == arrowCursor);
+
+    // WM_SIZE in MainMenu without a loaded authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                               static_cast<std::intptr_t>((960u << 16) | 1280u));
+    CHECK(GetCursor() == arrowCursor);
+
+    // WM_DISPLAYCHANGE in MainMenu without a loaded authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32,
+                               static_cast<std::intptr_t>((720u << 16) | 1280u));
+    CHECK(GetCursor() == arrowCursor);
+
+    // Clean shutdown leaves OS cursor visible.
+    host.shutdown(false);
+    CHECK(GetCursor() == arrowCursor);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46424,6 +46475,7 @@ int main(int argc, char** argv) {
             testLiveGameHostStepFrameRefocusRestoresAuthenticMenuCursor();
             testWin32WindowAdapterEnforcesOsArrowOnUnfocusedOrMinimizedDisplayChange();
             testHooksEnforceActiveCursorRestoresOsArrowWithoutCustomCursor();
+            testLiveGameHostEnforceActiveCursorRestoresOsArrowWithoutCustomCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

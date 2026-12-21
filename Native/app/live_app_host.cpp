@@ -448,27 +448,9 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
         clearCarriedInput();
         updateCursorClipState(false);
     } else if (res.sizeChanged || res.displayChanged) {
-        const bool focused = host_.windowPump().accumulator().isFocused();
-        if (shouldHideCursor(focused)) {
-            keepCursorHiddenNoClip();
-        } else {
-            updateCursorClipState(focused);
-#ifdef _WIN32
-            if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
-                SetCursor(authenticMenuCursor_);
-            }
-#endif
-        }
+        enforceActiveCursor(host_.windowPump().accumulator().isFocused());
     } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
-        const bool focused = host_.windowPump().accumulator().isFocused();
-        if (shouldHideCursor(focused)) {
-            keepCursorHiddenNoClip();
-        }
-#ifdef _WIN32
-        else if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
-            SetCursor(authenticMenuCursor_);
-        }
-#endif
+        enforceActiveCursor(host_.windowPump().accumulator().isFocused());
     }
     return res;
 }
@@ -555,6 +537,22 @@ void LiveGameHost::keepCursorHiddenNoClip() noexcept {
     }
 #ifdef _WIN32
     SetCursor(nullptr);
+#endif
+}
+
+void LiveGameHost::enforceActiveCursor(bool focused) noexcept {
+    if (shouldHideCursor(focused)) {
+        keepCursorHiddenNoClip();
+        return;
+    }
+    updateCursorClipState(focused);
+#ifdef _WIN32
+    if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
+        SetCursor(authenticMenuCursor_);
+    } else if ((authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_) ||
+               GetCursor() == nullptr) {
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+    }
 #endif
 }
 
