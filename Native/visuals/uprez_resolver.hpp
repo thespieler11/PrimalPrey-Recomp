@@ -238,6 +238,18 @@ inline std::string stripExtensionLower(std::string_view path) {
     return std::string(path);
 }
 
+inline std::string extractRawFileStemLower(std::string_view path) {
+    const std::string rawNorm = normalizeSlashesLower(path);
+    const std::size_t rawSlash = rawNorm.find_last_of('/');
+    std::string_view filePart = (rawSlash == std::string::npos)
+                                    ? std::string_view(rawNorm)
+                                    : std::string_view(rawNorm).substr(rawSlash + 1u);
+    if (filePart.size() >= 5u && filePart.compare(0u, 5u, "file;") == 0) {
+        filePart.remove_prefix(5u);
+    }
+    return stripExtensionLower(filePart);
+}
+
 inline std::string lowercaseExtension(const std::filesystem::path& p) {
     return toLowerAscii(p.extension().string());
 }
@@ -488,12 +500,7 @@ public:
         }
         const std::string relStem = detail::normalizeRelativeTextureStem(stxOrRelPath);
         const std::string baseStem = detail::normalizeBaseTextureStem(stxOrRelPath);
-        const std::string rawNorm = detail::normalizeSlashesLower(stxOrRelPath);
-        const std::size_t rawSlash = rawNorm.find_last_of('/');
-        const std::string rawFileStem =
-            detail::stripExtensionLower((rawSlash == std::string::npos)
-                                            ? std::string_view(rawNorm)
-                                            : std::string_view(rawNorm).substr(rawSlash + 1u));
+        const std::string rawFileStem = detail::extractRawFileStemLower(stxOrRelPath);
         const TextureVisualCategory catHint =
             (preferredCategory != TextureVisualCategory::Unknown)
                 ? preferredCategory
@@ -729,12 +736,7 @@ public:
         if (cat == TextureVisualCategory::Unknown) {
             const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
             const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
-            const std::string rawNorm = detail::normalizeSlashesLower(stemOrRelPath);
-            const std::size_t rawSlash = rawNorm.find_last_of('/');
-            const std::string rawFileStem =
-                detail::stripExtensionLower((rawSlash == std::string::npos)
-                                                ? std::string_view(rawNorm)
-                                                : std::string_view(rawNorm).substr(rawSlash + 1u));
+            const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
             cat = detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
         }
         return resolve(stemOrRelPath, cat);
@@ -802,12 +804,7 @@ private:
             entry.normalizedBaseStem = normBaseStem;
             entry.extension = ext;
             entry.tier = tier;
-            const std::string rawNorm = detail::normalizeSlashesLower(relStr);
-            const std::size_t rawSlash = rawNorm.find_last_of('/');
-            const std::string rawFileStem =
-                detail::stripExtensionLower((rawSlash == std::string::npos)
-                                                ? std::string_view(rawNorm)
-                                                : std::string_view(rawNorm).substr(rawSlash + 1u));
+            const std::string rawFileStem = detail::extractRawFileStemLower(relStr);
             entry.category = detail::inferCategoryFromRelPath(normRelStem, normBaseStem, rawFileStem);
             if (entry.isUprez()) {
                 entry.dimensions = readUprezImageDimensions(entry.path);

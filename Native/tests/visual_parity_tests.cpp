@@ -13167,6 +13167,20 @@ void testSurfaceFloraSynthetic() {
     check(detail::stripAssetStemPrefixAndExt("2D Art/Overlays/file;0252-flash_railgun.stx") ==
               "flash_railgun",
           "stripAssetStemPrefixAndExt strips dir, post-dir file; prefix, archive index, and ext");
+    check(detail::extractRawFileStemLower("2D Art/Particles/file;0048-Dirt.stx") == "0048-dirt",
+          "extractRawFileStemLower strips dir, post-dir file; prefix, and ext");
+    check(detail::inferCategoryFromRelPath(
+              "embedded/blood",
+              "blood",
+              detail::extractRawFileStemLower("embedded/file;0030-Blood.stx")) ==
+              TextureVisualCategory::ImpactDecal,
+          "post-dir file; archive index preserves duplicate Blood decal category");
+    check(detail::inferCategoryFromRelPath(
+              "embedded/blood",
+              "blood",
+              detail::extractRawFileStemLower("embedded/file;0047-Blood.stx")) ==
+              TextureVisualCategory::Particle,
+          "post-dir file; archive index preserves duplicate Blood particle category");
 
     // Flora rules & material tag routing
     const auto* lily = resolveFloraAssetRule("0205-Lilly_pad.stx");
