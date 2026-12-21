@@ -55957,6 +55957,7 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     postCloseSyncCfg.width = 1600;
     postCloseSyncCfg.height = 900;
     CHECK(!adapter.syncDisplayIfChanged(postCloseSyncCfg, false));
+    CHECK(!adapter.applyDisplayMode(postCloseSyncCfg, false));
     CHECK(adapter.lastDisplayMode() == modeBeforePostCloseAltEnter);
     CHECK(adapter.displayApplyCount() == appliesBeforePostCloseAltEnter);
     CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);

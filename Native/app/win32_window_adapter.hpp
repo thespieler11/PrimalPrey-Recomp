@@ -231,6 +231,9 @@ public:
     // Applies a DisplayConfig to the OS window (when present) and syncs the
     // host's FrameLimiter to the sanitized refresh/vsync configuration.
     bool applyDisplayMode(const DisplayConfig& config, bool showWindow = false) noexcept {
+        if (destroyed_ || (attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
+            return false;
+        }
         const DisplayConfig clean = sanitizeDisplayConfig(config);
         bool ok = true;
 #ifdef _WIN32
