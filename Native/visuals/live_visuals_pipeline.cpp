@@ -875,9 +875,13 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     const bool thermalActive = viewmodel_.opticsOverlay.has_value() &&
                                viewmodel_.opticsOverlay->active &&
                                viewmodel_.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics;
+    const bool opticNightVision = viewmodel_.opticsOverlay.has_value() &&
+                                  viewmodel_.opticsOverlay->active &&
+                                  viewmodel_.opticsOverlay->kind == OpticsOverlayKind::NightVision;
     viewmodel_.nightVisionActive =
         !thermalActive &&
-        (input.nightVisionActive || input.activeOptic == OpticsOverlayKind::NightVision);
+        (input.nightVisionActive || input.activeOptic == OpticsOverlayKind::NightVision ||
+         opticNightVision);
 }
 
 LiveFogWallParams LiveVisualsPipeline::resolveFogWall(
@@ -1193,6 +1197,7 @@ D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
     out.daylightFactor = output.celestial.daylightFactor;
     out.nightVisionActive = output.viewmodel.nightVisionActive ||
                             (output.viewmodel.opticsOverlay.has_value() &&
+                             output.viewmodel.opticsOverlay->active &&
                              output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision);
     out.cloudUvOffset = {
         output.submission.uniforms.clouds.uvOffsetU,

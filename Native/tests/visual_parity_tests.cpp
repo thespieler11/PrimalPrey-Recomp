@@ -24537,6 +24537,16 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                   sessBinocOut.viewmodel.opticsOverlay.has_value() &&
                   sessBinocOut.viewmodel.opticsOverlay->kind == OpticsOverlayKind::Binoculars,
               "LiveVisualsPipeline hides weapon viewmodel when ZoneVisualSession activates binoculars");
+
+        opticSess.equip.handleCommand("usenightvision");
+        const LiveVisualsFrameOutput sessNvOut = opticPipe.stepFrame(sessBinocIn);
+        const D3D11VisualFrameBinding sessNvBind = buildD3D11VisualFrameBinding(sessNvOut);
+        check(sessNvOut.viewmodel.visible &&
+                  sessNvOut.viewmodel.opticsOverlay.has_value() &&
+                  sessNvOut.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision &&
+                  sessNvOut.viewmodel.nightVisionActive &&
+                  sessNvBind.nightVisionActive,
+              "LiveVisualsPipeline propagates session-driven NightVision to viewmodel and D3D11 binding");
     }
 
     // Verify snake_case, kebab-case, and spaced weapon/dino names route cleanly.
