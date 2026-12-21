@@ -136,6 +136,15 @@ public:
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
+        } else if (quitRequested_) {
+            effectiveFocused_ = false;
+            windowPump_.accumulator().handleMessage(win32_msg::kKillFocus, 0, 0);
+            windowPump_.clearTransientState();
+            controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
+            resetMenuInputState();
+            clearCarriedInput();
+            updateCursorClip(false, false);
         }
         if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
             effectiveFocused_ = false;

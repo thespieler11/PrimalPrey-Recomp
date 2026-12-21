@@ -55950,6 +55950,8 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     const std::intptr_t wh1080 = static_cast<std::intptr_t>((1080u << 16) | 1920u);
     const std::uintptr_t dpi192 = static_cast<std::uintptr_t>((192u << 16) | 192u);
     adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    adapter.routeMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+    CHECK(!host.host().windowPump().isFocused());
     adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh1080);
     adapter.routeMessage(win32_window_msg::kDpiChanged, dpi192, 0);
     CHECK(adapter.lastAppliedWidth() == widthBeforePostCloseResize);
@@ -56083,6 +56085,8 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     const std::uintptr_t dpi192 = static_cast<std::uintptr_t>((192u << 16) | 192u);
     hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
     hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hooks.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+    CHECK(!hooks.windowPump().isFocused());
     hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh1080);
     hooks.routeWindowMessage(win32_window_msg::kDpiChanged, dpi192, 0);
     hooks.onResize(1920u, 1080u);

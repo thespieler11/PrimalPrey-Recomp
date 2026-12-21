@@ -545,6 +545,9 @@ public:
                 driver_.controller().shell().router().requestExit();
             }
             driver_.controller().syncAfterExternalTransition();
+        } else if (closeRequested_) {
+            windowPump_.accumulator().handleMessage(win32_msg::kKillFocus, 0, 0);
+            windowPump_.clearTransientState();
         }
 
         if (res.sizeChanged) {
@@ -603,7 +606,7 @@ public:
         consumePendingWindowEvents(report);
 
         RawFrameInput rawInput = windowPump_.consumeFrameInput();
-        if (minimized_) {
+        if (minimized_ || closeRequested_) {
             rawInput.focused = false;
         }
         report.session = driver_.advanceFrame(
