@@ -50528,6 +50528,199 @@ static void testMenuEscapePauseToggleWhileHeldLmbAndAltEnterCursorSync() {
 #endif
 }
 
+static void testHeldHuntLmbSuppressesFrame1FireAndPauseQuickQuitPillarbox() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.focused = true;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+#ifdef _WIN32
+    HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_held_hunt_lmb_quickquit_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::filesystem::create_directories(cursorDir, ec);
+    {
+        constexpr std::int32_t kW = 11;
+        constexpr std::int32_t kH = 19;
+        constexpr std::size_t kStride =
+            ((static_cast<std::size_t>(kW) * 3u) + 3u) & ~static_cast<std::size_t>(3u);
+        std::vector<std::uint8_t> bmp(54u + kStride * static_cast<std::size_t>(kH), 0u);
+        auto putU32 = [&](std::size_t off, std::uint32_t v) {
+            bmp[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+            bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+            bmp[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+            bmp[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+        };
+        bmp[0u] = 'B';
+        bmp[1u] = 'M';
+        putU32(2u, static_cast<std::uint32_t>(bmp.size()));
+        putU32(10u, 54u);
+        putU32(14u, 40u);
+        putU32(18u, static_cast<std::uint32_t>(kW));
+        putU32(22u, static_cast<std::uint32_t>(kH));
+        bmp[26u] = 1u;
+        bmp[28u] = 24u;
+        for (std::int32_t y = 0; y < kH; ++y) {
+            for (std::int32_t x = 0; x < kW; ++x) {
+                const std::size_t p =
+                    54u + static_cast<std::size_t>(y) * kStride + static_cast<std::size_t>(x) * 3u;
+                if (x == 0 && y == kH - 1) {
+                    bmp[p + 0u] = 0u; bmp[p + 1u] = 0u; bmp[p + 2u] = 0u;
+                } else {
+                    bmp[p + 0u] = 255u; bmp[p + 1u] = 0u; bmp[p + 2u] = 255u;
+                }
+            }
+        }
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bmp.data()),
+                  static_cast<std::streamsize>(bmp.size()));
+    }
+    CHECK(hooks.loadAuthenticCursor(tempRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+#endif
+
+    // 1. Click and HOLD ChooseEquipment "hunt" (id=175) inside 1280x720 pillarboxed canvas.
+    const CanvasViewport640x480 vp = hooks.canvasViewport();
+    CHECK(vp.isPillarboxed());
+    CHECK(std::fabs(vp.offsetX - 160.0f) < 0.01f);
+    CHECK(std::fabs(vp.scale - 1.5f) < 0.01f);
+
+    FieldTickInput in{};
+    const ScreenButtonRect* huntBtn = findButtonByName(AuthenticScreen::ChooseEquipment, "hunt");
+    CHECK(huntBtn != nullptr && huntBtn->id == 175);
+    const CanvasPoint huntPt = vp.virtualToClient(
+        huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+        huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+    hooks.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        packXY(static_cast<std::int16_t>(std::lround(huntPt.x)),
+               static_cast<std::int16_t>(std::lround(huntPt.y))));
+    hooks.routeWindowMessage(
+        win32_msg::kLButtonDown, 0u,
+        packXY(static_cast<std::int16_t>(std::lround(huntPt.x)),
+               static_cast<std::int16_t>(std::lround(huntPt.y))));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    const ScreenButtonRect* huntHit = hooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment);
+    CHECK(huntHit != nullptr && huntHit->id == 175 && huntHit->name == "hunt");
+    hooks.onAfterStep(ctx);
+
+    // 2. Transition directly to Playing while LMB is STILL held down from clicking HUNT.
+    //    Frame-1 weapon fire MUST be suppressed so the player does not discharge a shot on spawn.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!in.weapon.fireHeld);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    // 3. Press Escape while LMB is still held: enters Paused, suppresses cancel & LMB release,
+    //    and restores authentic c_menu.bmp at 1.5x scale.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+#endif
+    hooks.onAfterStep(ctx);
+
+    // Releasing held LMB inside Paused must also stay suppressed.
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(
+        win32_msg::kLButtonUp, 0u,
+        packXY(static_cast<std::int16_t>(std::lround(huntPt.x)),
+               static_cast<std::int16_t>(std::lround(huntPt.y))));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // 4. Hit-test QuickQuitDialog "yes" and "no" (id==0) inside 1280x720 pillarbox canvas,
+    //    and verify left pillarbox margin misses.
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::QuickQuitDialog, 50, 360) == nullptr);
+    const ScreenButtonRect* qqYes = findButtonByName(AuthenticScreen::QuickQuitDialog, "yes");
+    const ScreenButtonRect* qqNo = findButtonByName(AuthenticScreen::QuickQuitDialog, "no");
+    CHECK(qqYes != nullptr && qqYes->id == 0);
+    CHECK(qqNo != nullptr && qqNo->id == 0);
+    const CanvasPoint qqYesPt = vp.virtualToClient(
+        qqYes->rect.x + qqYes->rect.w * 0.5f,
+        qqYes->rect.y + qqYes->rect.h * 0.5f);
+    const CanvasPoint qqNoPt = vp.virtualToClient(
+        qqNo->rect.x + qqNo->rect.w * 0.5f,
+        qqNo->rect.y + qqNo->rect.h * 0.5f);
+    hooks.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        packXY(static_cast<std::int16_t>(std::lround(qqYesPt.x)),
+               static_cast<std::int16_t>(std::lround(qqYesPt.y))));
+    const ScreenButtonRect* hitYes = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+    CHECK(hitYes != nullptr && hitYes->name == "yes" && hitYes->id == 0);
+    hooks.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        packXY(static_cast<std::int16_t>(std::lround(qqNoPt.x)),
+               static_cast<std::int16_t>(std::lround(qqNoPt.y))));
+    const ScreenButtonRect* hitNo = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+    CHECK(hitNo != nullptr && hitNo->name == "no" && hitNo->id == 0);
+
+    // 5. Resume Playing via Escape hides cursor; a fresh LMB click now fires; shutdown restores OS arrow.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(!hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(640, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(in.weapon.fireHeld);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+#ifdef _WIN32
+    CHECK(GetCursor() == osArrow);
+    std::filesystem::remove_all(tempRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -50948,6 +51141,7 @@ int main(int argc, char** argv) {
             testMenuFullFlowKeyboardEscapePauseAndCursorRestore();
             testMenuFullscreenMaximizeRestoreAndAllScreenBounds();
             testMenuEscapePauseToggleWhileHeldLmbAndAltEnterCursorSync();
+            testHeldHuntLmbSuppressesFrame1FireAndPauseQuickQuitPillarbox();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
