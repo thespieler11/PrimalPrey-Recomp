@@ -6102,62 +6102,6 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                   << " maxY=" << endMaxY
                                   << " postHunt=" << (menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary ? 1 : 0)
                                   << "\n";
-                        for (std::size_t di = 0u; di < app.actorPlayback.actors().size(); ++di) {
-                            const auto& da = app.actorPlayback.actors()[di];
-                            if (da.spec.actorName.find("Gastonia") == std::string::npos &&
-                                da.spec.actorName.find("gastonia") == std::string::npos) {
-                                continue;
-                            }
-                            for (std::size_t bi = 0u; bi < da.batches.size(); ++bi) {
-                                const auto& ab = da.batches[bi];
-                                if (!ab.hasWorldBounds) continue;
-                                const float sx = ab.worldBounds.max.x - ab.worldBounds.min.x;
-                                const float sy = ab.worldBounds.max.y - ab.worldBounds.min.y;
-                                const float sz = ab.worldBounds.max.z - ab.worldBounds.min.z;
-                                if (sx > 6.0f || sy > 6.0f || sz > 6.0f) {
-                                    const auto& verts = ab.pmb.batch.vertices;
-                                    const auto& srcIds = ab.pmb.batch.sourceVertexIndices;
-                                    const Point center{
-                                        0.5f * (ab.worldBounds.min.x + ab.worldBounds.max.x),
-                                        0.5f * (ab.worldBounds.min.y + ab.worldBounds.max.y),
-                                        0.5f * (ab.worldBounds.min.z + ab.worldBounds.max.z),
-                                    };
-                                    std::size_t farIdx = 0u;
-                                    float farDistSq = -1.0f;
-                                    Point farWorld{};
-                                    for (std::size_t vi = 0u; vi < verts.size(); ++vi) {
-                                        const Point wp = transformPoint(verts[vi].position, ab.pmb.batch.world);
-                                        const float dx = wp.x - center.x;
-                                        const float dy = wp.y - center.y;
-                                        const float dz = wp.z - center.z;
-                                        const float d2 = dx * dx + dy * dy + dz * dz;
-                                        if (d2 > farDistSq) {
-                                            farDistSq = d2;
-                                            farIdx = vi;
-                                            farWorld = wp;
-                                        }
-                                    }
-                                    const std::int64_t farSrc =
-                                        (farIdx < srcIds.size()) ? static_cast<std::int64_t>(srcIds[farIdx]) : -1;
-                                    std::cerr << "[dino_bounds_outlier] actor=" << da.spec.actorName
-                                              << " batch=" << bi
-                                              << " span=(" << sx << "," << sy << "," << sz << ")"
-                                              << " min=(" << ab.worldBounds.min.x << "," << ab.worldBounds.min.y << "," << ab.worldBounds.min.z << ")"
-                                              << " max=(" << ab.worldBounds.max.x << "," << ab.worldBounds.max.y << "," << ab.worldBounds.max.z << ")"
-                                              << " verts=" << verts.size()
-                                              << " srcIds=" << srcIds.size()
-                                              << " farIdx=" << farIdx
-                                              << " farSrc=" << farSrc
-                                              << " farLocal=(" << (farIdx < verts.size() ? verts[farIdx].position.x : 0.f)
-                                              << "," << (farIdx < verts.size() ? verts[farIdx].position.y : 0.f)
-                                              << "," << (farIdx < verts.size() ? verts[farIdx].position.z : 0.f) << ")"
-                                              << " farWorld=(" << farWorld.x << "," << farWorld.y << "," << farWorld.z << ")"
-                                              << " clip=" << da.clip.resolvedName
-                                              << " grp=" << ab.pmb.batch.materialGroup
-                                              << "\n";
-                                }
-                            }
-                        }
                     }
                 }
             }
