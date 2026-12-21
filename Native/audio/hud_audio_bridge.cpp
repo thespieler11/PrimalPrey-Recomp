@@ -290,7 +290,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             current.vitals.health < previous_.vitals.health) {
             const bool lethal = !(current.vitals.health > 0.0f);
             events.push_back(HudAudioEvent{
-                AudioCueCategory::Unknown,
+                lethal ? AudioCueCategory::PlayerDeath : AudioCueCategory::PlayerPain,
                 std::string(lethal ? kPlayerCueDeath : kPlayerCuePain),
                 makeNonPositionalParams(pos, lethal ? 1.0f : 0.9f),
             });

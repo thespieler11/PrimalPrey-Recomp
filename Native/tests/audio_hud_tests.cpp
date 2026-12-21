@@ -20178,6 +20178,35 @@ static void testCombatBannersAndOpticsToggle() {
         check(pain.ok() && pain.stem == "as-triceratops-pain" &&
                   death.ok() && death.stem == "dyno-death-drop",
               "playDinoCue fallback never selects player-pain or player-death");
+
+        // HudAudioDispatcher::diff emits PlayerPain / PlayerDeath fallback categories
+        // so health drops and lethal drops play authentic player clips even without
+        // explicit player:pain / player:death cue-table bindings.
+        HudAudioDispatcher dispatcher;
+        pp::hud::HudSnapshot snap{};
+        snap.vitals.health = 100.0f;
+        snap.vitals.maxHealth = 100.0f;
+        (void)dispatcher.diff(snap, {});
+
+        snap.vitals.health = 70.0f;
+        const auto hurtEvents = dispatcher.diff(snap, {});
+        const bool hasHurtFallback =
+            std::any_of(hurtEvents.begin(), hurtEvents.end(), [](const HudAudioEvent& ev) {
+                return ev.cueId == kPlayerCuePain &&
+                       ev.category == AudioCueCategory::PlayerPain;
+            });
+        check(hasHurtFallback,
+              "HudAudioDispatcher::diff maps non-lethal health drop to PlayerPain fallback");
+
+        snap.vitals.health = 0.0f;
+        const auto deathEvents = dispatcher.diff(snap, {});
+        const bool hasDeathFallback =
+            std::any_of(deathEvents.begin(), deathEvents.end(), [](const HudAudioEvent& ev) {
+                return ev.cueId == kPlayerCueDeath &&
+                       ev.category == AudioCueCategory::PlayerDeath;
+            });
+        check(hasDeathFallback,
+              "HudAudioDispatcher::diff maps lethal health drop to PlayerDeath fallback");
     }
 }
 
