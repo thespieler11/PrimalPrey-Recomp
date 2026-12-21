@@ -1812,7 +1812,13 @@ public:
                         if (hasKey(smallStarKey)) {
                             drawImg(smallStarKey, 248.0f, ry + 6.0f);
                         }
-                        drawText(fSmall, p.text.substr(0u, 24u), 44.0f, ry + 6.0f, false);
+                        const std::string rowLabel = p.text.substr(0u, 24u);
+                        const float rowTextW = fSmall.measureWidth(rowLabel);
+                        const float maxRowTextW = 144.0f;
+                        const float rowScale = (rowTextW > maxRowTextW && rowTextW > 1.0f)
+                            ? std::clamp(maxRowTextW / rowTextW, 0.75f, 1.0f)
+                            : 1.0f;
+                        drawText(fSmall, rowLabel, 44.0f, ry + 6.0f, false, rowScale);
                         ++row;
                     }
                 }
