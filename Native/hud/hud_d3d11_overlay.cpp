@@ -1086,7 +1086,16 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
             const std::string stem = HudSpriteCatalog::normalizeStxStem(name);
             const std::filesystem::path p = equipmentDir / name;
             if (std::filesystem::is_regular_file(p, ec)) {
-                if (registerImageFile(stem, p, {}, nullptr, true) == S_OK) {
+                std::unique_ptr<pp::StexTexture> stexAlpha;
+                const auto sit = stxIndex.find(stem);
+                if (sit != stxIndex.end()) {
+                    try {
+                        pp::Reader reader(sit->second);
+                        stexAlpha = std::make_unique<pp::StexTexture>(reader);
+                    } catch (...) {
+                    }
+                }
+                if (registerImageFile(stem, p, {}, stexAlpha.get(), true) == S_OK) {
                     ++loaded;
                 }
             }

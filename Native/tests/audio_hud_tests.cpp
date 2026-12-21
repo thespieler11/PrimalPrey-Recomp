@@ -20691,14 +20691,17 @@ static void testCombatBannersAndOpticsToggle() {
               "Night vision tint and hurt flash are active before Succeeded transition");
 
         zTick.mission.status = pp::MissionStatus::Succeeded;
+        zTick.sim.playerDamageTaken = 25.0f;
         zCtx.phase = pp::GameLoopPhase::Summary;
         zCtx.simStepsThisFrame = 0u;
         zCtx.simDtSeconds = 0.0;
         zeroStepOutcomeHook.onAfterStep(zCtx);
         check(!zeroStepOutcomeHook.lastFrameResult().nightVisionActive &&
                   !zeroStepOutcomeHook.nightVisionActive() &&
-                  !zeroStepOutcomeHook.lastFrameResult().hurtFlashActive,
-              "Summary Succeeded transition suppresses stale night vision tint and hurt flash");
+                  !zeroStepOutcomeHook.lastFrameResult().hurtFlashActive &&
+                  !zeroStepOutcomeHook.lastFrameResult().sessionStep.hasHurtFlashOverlay,
+              "Summary Succeeded transition suppresses stale night vision tint, hurt flash, and damage hit overlay");
+        zTick.sim.playerDamageTaken = 0.0f;
         zTick.sim.nightVisionActive = false;
         zTick.sim.hurtFlash.active = false;
         zTick.sim.hurtFlash.alpha = 0.0f;

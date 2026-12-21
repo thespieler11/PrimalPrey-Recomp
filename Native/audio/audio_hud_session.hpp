@@ -166,6 +166,7 @@ public:
     // Clear player death/hurt/stun/flash/dialog state when retrying or starting
     // a new mission without wiping loaded corpus, buses, emitters, or stats.
     void resetPlayerLifeState() noexcept;
+    void clearPlayerHurtFlash() noexcept;
 
     SoundRuntime& sound() noexcept { return sound_; }
     const SoundRuntime& sound() const noexcept { return sound_; }

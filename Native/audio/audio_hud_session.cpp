@@ -672,6 +672,11 @@ void AudioHudSession::resetPlayerLifeState() noexcept {
     itemUsedDialogAccumMs_ = 0.0;
 }
 
+void AudioHudSession::clearPlayerHurtFlash() noexcept {
+    playerHurtFlash_ = PlayerHurtFlashParams{};
+    playerHurtFlashRemainingSec_ = 0.0f;
+}
+
 void AudioHudSession::reset() {
     hud_.reset();
     sound_.reset();

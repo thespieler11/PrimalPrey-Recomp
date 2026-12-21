@@ -759,12 +759,16 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
 
     // Trigger SPlayer::vtable[37] hurt flash inside AudioHudSession when a new
     // hurt event arrives from FieldRuntime (including consecutive hits while a
-    // previous hurt flash is still fading out).
+    // previous hurt flash is still fading out). Skip on Succeeded ticks so
+    // stale damage or hurt-flash flags never play pain/death audio or arm an
+    // internal hurt flash over hunt victory.
     const bool newDamageTaken = (tick.sim.playerDamageTaken > 0.0f);
     const bool fieldHurtNow = tick.sim.hurtFlash.active || newDamageTaken;
-    bool skipHurtCueThisFrame = false;
-    bool skipDeathCueThisFrame = false;
-    if (newDamageTaken || (tick.sim.hurtFlash.active && !prevHurtFlashActive_)) {
+    const bool missionSucceededNow = (tick.mission.status == pp::MissionStatus::Succeeded);
+    bool skipHurtCueThisFrame = missionSucceededNow;
+    bool skipDeathCueThisFrame = missionSucceededNow;
+    if (!missionSucceededNow &&
+        (newDamageTaken || (tick.sim.hurtFlash.active && !prevHurtFlashActive_))) {
         const float postHealth =
             std::isfinite(tick.sim.playerHealth) ? std::max(0.0f, tick.sim.playerHealth) : 0.0f;
         const float hitDamage = newDamageTaken ? tick.sim.playerDamageTaken : 10.0f;
@@ -789,7 +793,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             triggers.suppressHealthDropCues = true;
         }
     }
-    prevHurtFlashActive_ = fieldHurtNow;
+    prevHurtFlashActive_ = !missionSucceededNow && fieldHurtNow;
 
     const double dtSec = (std::isfinite(inputs.dtSec) && inputs.dtSec >= 0.0)
                              ? inputs.dtSec
@@ -850,6 +854,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             prevInputBinocActive_ = false;
             prevInputNightVisionActive_ = false;
             if (session_) {
+                session_->clearPlayerHurtFlash();
                 session_->resetDeployables();
                 session_->hud().optics().clearOptics();
                 session_->hud().clearPendingEquipmentEvents();
