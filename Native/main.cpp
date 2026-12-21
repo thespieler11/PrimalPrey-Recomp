@@ -709,6 +709,7 @@ struct LiveGameApp {
     std::uint64_t lastCombatSedated = 0u;
     std::uint64_t lastCombatReloads = 0u;
     std::uint64_t lastCombatCharges = 0u;
+    std::uint64_t lastCombatAudioCues = 0u;
     double lastCombatPlayerDamage = 0.0;
     std::uint64_t lastCombatDiagLines = 0u;
     std::uint64_t lastFootprintDiagLines = 0u;
@@ -3099,6 +3100,8 @@ struct LiveGameApp {
         const FieldRuntimeStats& st = fieldRuntime.stats();
         const FieldMissionSnapshot& snap = fieldRuntime.missionSnapshot();
         const MissionStatus ms = snap.status;
+        const std::uint64_t audioCues = audioHudHook.audioCuesDispatched();
+        const bool firstAudioCue = (audioCues > 0u && lastCombatAudioCues == 0u);
         const bool combatEventChanged =
             st.shotsFired != lastCombatShotsFired ||
             st.shotsHitActor != lastCombatHits ||
@@ -3110,7 +3113,8 @@ struct LiveGameApp {
             st.reloadsCompleted != lastCombatReloads ||
             st.chargeContacts != lastCombatCharges ||
             st.totalPlayerDamageTaken > lastCombatPlayerDamage + 1e-6 ||
-            ms != lastCombatMissionStatus;
+            ms != lastCombatMissionStatus ||
+            firstAudioCue;
         const bool footprintMilestone =
             st.footprintsEmitted >= lastCombatFootprints + 25u &&
             lastFootprintDiagLines < 20u;
@@ -3130,6 +3134,7 @@ struct LiveGameApp {
         lastCombatSedated = st.actorsSedated;
         lastCombatReloads = st.reloadsCompleted;
         lastCombatCharges = st.chargeContacts;
+        lastCombatAudioCues = audioCues;
         lastCombatPlayerDamage = st.totalPlayerDamageTaken;
         lastCombatMissionStatus = ms;
         if (combatEventChanged) {
@@ -3160,7 +3165,7 @@ struct LiveGameApp {
             << " chargeContacts=" << st.chargeContacts
             << " playerDmg=" << st.totalPlayerDamageTaken
             << " weightTaken=" << snap.totalWeightTaken
-            << " audioCues=" << audioHudHook.audioCuesDispatched()
+            << " audioCues=" << audioCues
             << " wasapi=" << (audioHudHook.isOutputInitialized() ? 1 : 0)
             << " audioPaused=" << (audioHudHook.isAudioPaused() ? 1 : 0)
             << " mission=" << fieldMissionStatusLabel(ms) << "\n";
@@ -4032,6 +4037,7 @@ struct LiveGameApp {
         lastCombatSedated = 0u;
         lastCombatReloads = 0u;
         lastCombatCharges = 0u;
+        lastCombatAudioCues = 0u;
         lastCombatPlayerDamage = 0.0;
         lastCombatDiagLines = 0u;
         lastFootprintDiagLines = 0u;
