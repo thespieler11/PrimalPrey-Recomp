@@ -31,11 +31,11 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
     std::string_view group = (cue.soundGroup != nullptr) ? std::string_view(cue.soundGroup) : std::string_view{};
 
     if (pp::isPlayerHurtSoundSlot(cue.soundGroup, cue.soundSlot)) {
-        outCategory = AudioCueCategory::Unknown;
+        outCategory = AudioCueCategory::PlayerPain;
         return std::string(kPlayerCuePain);
     }
     if (pp::isPlayerDeathSoundSlot(cue.soundGroup, cue.soundSlot)) {
-        outCategory = AudioCueCategory::Unknown;
+        outCategory = AudioCueCategory::PlayerDeath;
         return std::string(kPlayerCueDeath);
     }
     if (pp::isPlayerFootstepCue(cue.soundGroup, cue.soundSlot)) {
