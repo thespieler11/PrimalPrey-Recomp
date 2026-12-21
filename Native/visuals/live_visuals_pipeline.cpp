@@ -122,6 +122,13 @@ inline std::string_view resolveWeaponProjectileKey(
     return isSleepPayload ? defaultSleepKey : defaultDamageKey;
 }
 
+inline bool isNonLethalProjectileKey(std::string_view projKey) noexcept {
+    return projKey == "TrankProj" || projKey == "TrankRifleProj" ||
+           projKey == "ShrinkProj" || projKey == "StasisProj" ||
+           projKey == "SonicProj" || projKey == "FoamProj" ||
+           projKey == "ElectroProj";
+}
+
 inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (weaponKey.empty()) {
         return "v_rifle";
@@ -497,7 +504,8 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                     actor.yawRadians, false, camDist, nullptr,
                     inst.lastShrinkScale);
             }
-            if (spawned == 0u && !isSleepPayload) {
+            if (spawned == 0u && !isSleepPayload &&
+                !isNonLethalProjectileKey(projectileKey)) {
                 ImpactFxSpawnDesc fallback{};
                 fallback.surface = ImpactSurfaceKind::Animal;
                 fallback.particleTexture = "Blood";
@@ -614,7 +622,8 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                     input.cameraYawRad, false, camDist, nullptr,
                     hitShrinkScale);
                 spawned += impactCount;
-                if (impactCount == 0u && !input.weaponIsSleepPayload) {
+                if (impactCount == 0u && !input.weaponIsSleepPayload &&
+                    !isNonLethalProjectileKey(projKey)) {
                     ImpactFxSpawnDesc fallback{};
                     fallback.surface = ImpactSurfaceKind::Animal;
                     fallback.particleTexture = "Blood";

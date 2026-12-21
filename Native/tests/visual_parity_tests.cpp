@@ -21858,6 +21858,33 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             check(sawScaledProjDecal,
                   "file;v_railgun.SSM resolves RailProj and scales Projectiles.sss animal hit decal by shrinkScale");
             payloadPipe.session().projectiles = nullptr;
+
+            // Non-lethal weapons (tranq / shrink / stasis / sonic / foam / shock)
+            // must not emit synthetic fallback Blood decals even when weaponIsSleepPayload
+            // is left false and Projectiles.sss is unloaded.
+            payloadPipe.session().transientFx.clear();
+            LiveVisualsFrameInput tranqVmIn = dmgIn;
+            tranqVmIn.weaponKey = "v_tranquilizer_rifle";
+            tranqVmIn.weaponIsSleepPayload = false;
+            (void)payloadPipe.stepFrame(tranqVmIn, &dmgShotTick, &hitVec);
+            bool sawNonLethalBlood = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    sawNonLethalBlood = true;
+                }
+            }
+            payloadPipe.session().transientFx.clear();
+            LiveVisualsFrameInput shrinkVmIn = dmgIn;
+            shrinkVmIn.weaponKey = "v_shrink_ray";
+            shrinkVmIn.weaponIsSleepPayload = false;
+            (void)payloadPipe.stepFrame(shrinkVmIn, nullptr, &hitVec);
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    sawNonLethalBlood = true;
+                }
+            }
+            check(!sawNonLethalBlood,
+                  "Non-lethal weapons suppress synthetic fallback Blood decals even when weaponIsSleepPayload is false");
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
         const auto slowIt = fxPipe.dinoAnims().find(702u);
