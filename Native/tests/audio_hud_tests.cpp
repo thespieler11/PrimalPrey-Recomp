@@ -19668,9 +19668,14 @@ void testAudioHudGameLoopHook() {
         pp::hud::HudSnapshot loopSnap{};
         loopSnap.weapon.name = "Railgun";
         sr.update(loopSnap, 0.016);
+        SpatialSoundParams dropParams{};
+        dropParams.positional = true;
+        dropParams.baseGain = 0.8f;
+        sr.scheduleDinoDeathDrop("TRex", dropParams, 0u);
         check(sr.activeCallBoxLoop() != kInvalidVoice &&
-                  sr.activeWeaponLoop() != kInvalidVoice,
-              "Callbox and weapon loops start cleanly on software_mixer before backend switch");
+                  sr.activeWeaponLoop() != kInvalidVoice &&
+                  sr.scheduler().pendingCount() > 0u,
+              "Callbox, weapon loops, and scheduled drop start cleanly on software_mixer before backend switch");
 
         owningHook.setUseWasapiIfAvailable(true);
         const AmbientEmitter* emAfter = sr.findEmitter("test_river");
@@ -19679,10 +19684,11 @@ void testAudioHudGameLoopHook() {
                   sr.weather().loopVoice() == kInvalidVoice &&
                   sr.activeCallBoxLoop() == kInvalidVoice &&
                   sr.activeWeaponLoop() == kInvalidVoice &&
+                  sr.scheduler().pendingCount() == 0u &&
                   emAfter != nullptr && emAfter->activeVoice == kInvalidVoice &&
                   sr.stats().activeEmitters == 0u &&
                   owningHook.integration().backendStatus() == "wasapi_pending_init",
-              "Switching software_mixer -> WASAPI resets ambient, weather, emitter, callbox, and weapon loop state before init");
+              "Switching software_mixer -> WASAPI resets persistent loops and clears scheduled sounds before init");
         check(std::fabs(owningHook.integration().backend().masterGain() - 0.42f) < 1e-4f &&
                   owningHook.integration().backend().isMuted() &&
                   owningHook.integration().backend().limiterMode() == OutputLimiterMode::SoftClip &&

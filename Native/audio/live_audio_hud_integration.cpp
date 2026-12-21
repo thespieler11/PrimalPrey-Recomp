@@ -447,6 +447,28 @@ void copyBackendOutputSettings(const IAudioBackend& src, IAudioBackend& dst) noe
     dst.setOutputMono(src.isOutputMono());
 }
 
+void stopPersistentAudioAndScheduled(IAudioBackend* activeBackend,
+                                     AudioHudSession* session,
+                                     VoiceHandle& ambientLoopVoice,
+                                     float& ambientLoopGain,
+                                     LiveAudioHudStats& stats) noexcept {
+    if (ambientLoopVoice != kInvalidVoice && activeBackend) {
+        activeBackend->stop(ambientLoopVoice);
+    }
+    ambientLoopVoice = kInvalidVoice;
+    ambientLoopGain = -1.0f;
+    stats.ambientLoopActive = false;
+    if (session) {
+        SoundRuntime& sr = session->sound();
+        sr.stopWeather();
+        sr.stopAllEmitters();
+        sr.stopCallBoxLoop();
+        sr.stopWeaponLoop();
+        sr.scheduler().clear();
+    }
+    stats.weatherLoopActive = false;
+}
+
 void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
     config_.useWasapiIfAvailable = enable;
     const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
@@ -454,19 +476,8 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
         return;
     }
     if (!enable) {
-        if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
-            activeBackend_->stop(ambientLoopVoice_);
-        }
-        ambientLoopVoice_ = kInvalidVoice;
-        ambientLoopGain_ = -1.0f;
-        stats_.ambientLoopActive = false;
-        if (session_) {
-            session_->sound().stopWeather();
-            session_->sound().stopAllEmitters();
-            session_->sound().stopCallBoxLoop();
-            session_->sound().stopWeaponLoop();
-        }
-        stats_.weatherLoopActive = false;
+        stopPersistentAudioAndScheduled(
+            activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
         if (!ownedSoftware_) {
             ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
         }
@@ -488,19 +499,8 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
             ownedWasapi_ = std::make_unique<WasapiAudioBackend>(config_.sampleRate);
         }
         if (!ownedWasapi_->isInitialized()) {
-            if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
-                activeBackend_->stop(ambientLoopVoice_);
-            }
-            ambientLoopVoice_ = kInvalidVoice;
-            ambientLoopGain_ = -1.0f;
-            stats_.ambientLoopActive = false;
-            if (session_) {
-                session_->sound().stopWeather();
-                session_->sound().stopAllEmitters();
-                session_->sound().stopCallBoxLoop();
-                session_->sound().stopWeaponLoop();
-            }
-            stats_.weatherLoopActive = false;
+            stopPersistentAudioAndScheduled(
+                activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
             if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
                 copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
             }
@@ -518,19 +518,8 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
 bool LiveAudioHudIntegration::initializeOutput() {
     const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
     if (isOwning && !config_.useWasapiIfAvailable) {
-        if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
-            activeBackend_->stop(ambientLoopVoice_);
-        }
-        ambientLoopVoice_ = kInvalidVoice;
-        ambientLoopGain_ = -1.0f;
-        stats_.ambientLoopActive = false;
-        if (session_) {
-            session_->sound().stopWeather();
-            session_->sound().stopAllEmitters();
-            session_->sound().stopCallBoxLoop();
-            session_->sound().stopWeaponLoop();
-        }
-        stats_.weatherLoopActive = false;
+        stopPersistentAudioAndScheduled(
+            activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
         if (!ownedSoftware_) {
             ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
         }
@@ -556,19 +545,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     if (ownedWasapi_->isInitialized()) {
         if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
-            if (ambientLoopVoice_ != kInvalidVoice) {
-                activeBackend_->stop(ambientLoopVoice_);
-            }
-            ambientLoopVoice_ = kInvalidVoice;
-            ambientLoopGain_ = -1.0f;
-            stats_.ambientLoopActive = false;
-            if (session_) {
-                session_->sound().stopWeather();
-                session_->sound().stopAllEmitters();
-                session_->sound().stopCallBoxLoop();
-                session_->sound().stopWeaponLoop();
-            }
-            stats_.weatherLoopActive = false;
+            stopPersistentAudioAndScheduled(
+                activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
             copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
         }
         activeBackend_ = ownedWasapi_.get();
@@ -581,19 +559,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     if (ownedWasapi_->initialize()) {
         if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
-            if (ambientLoopVoice_ != kInvalidVoice) {
-                activeBackend_->stop(ambientLoopVoice_);
-            }
-            ambientLoopVoice_ = kInvalidVoice;
-            ambientLoopGain_ = -1.0f;
-            stats_.ambientLoopActive = false;
-            if (session_) {
-                session_->sound().stopWeather();
-                session_->sound().stopAllEmitters();
-                session_->sound().stopCallBoxLoop();
-                session_->sound().stopWeaponLoop();
-            }
-            stats_.weatherLoopActive = false;
+            stopPersistentAudioAndScheduled(
+                activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
             copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
         }
         activeBackend_ = ownedWasapi_.get();
@@ -607,19 +574,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     // Gracefully fall back to a deterministic software mixer so the live game
     // loop continues dispatching cues and updating telemetry without an endpoint.
-    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
-        activeBackend_->stop(ambientLoopVoice_);
-    }
-    ambientLoopVoice_ = kInvalidVoice;
-    ambientLoopGain_ = -1.0f;
-    stats_.ambientLoopActive = false;
-    if (session_) {
-        session_->sound().stopWeather();
-        session_->sound().stopAllEmitters();
-        session_->sound().stopCallBoxLoop();
-        session_->sound().stopWeaponLoop();
-    }
-    stats_.weatherLoopActive = false;
+    stopPersistentAudioAndScheduled(
+        activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
     if (!ownedSoftware_) {
         ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
     }
@@ -637,19 +593,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
 }
 
 void LiveAudioHudIntegration::shutdownOutput() noexcept {
-    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
-        activeBackend_->stop(ambientLoopVoice_);
-    }
-    ambientLoopVoice_ = kInvalidVoice;
-    ambientLoopGain_ = -1.0f;
-    stats_.ambientLoopActive = false;
-    if (session_) {
-        session_->sound().stopWeather();
-        session_->sound().stopAllEmitters();
-        session_->sound().stopCallBoxLoop();
-        session_->sound().stopWeaponLoop();
-    }
-    stats_.weatherLoopActive = false;
+    stopPersistentAudioAndScheduled(
+        activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
     if (ownedWasapi_) {
         ownedWasapi_->shutdown();
         stats_.wasapiInitialized = false;
