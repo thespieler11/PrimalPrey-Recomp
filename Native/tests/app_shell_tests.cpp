@@ -54115,6 +54115,155 @@ void testMenuFlow1280x960To720PillarboxCursorAndAltTab() {
     std::filesystem::remove_all(tmpRoot, ec);
 }
 
+void testMenuAllKeysMidPlayResizeCursorRescaleAndPause() {
+    using namespace pp::app;
+
+    auto makeLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+
+    std::error_code ec;
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path(ec) / "pp_menu_keys_midplay_resize_cursor_test";
+    std::filesystem::remove_all(tmpRoot, ec);
+    const std::filesystem::path cursorDir = tmpRoot / "2d art" / "Interface" / "cursors";
+    std::filesystem::create_directories(cursorDir, ec);
+    CHECK(!ec);
+
+    // 24-bit bottom-up 11x19 BMP matching c_menu.bmp dimensions:
+    // magenta (255,0,255) colorkey background + opaque black outline pixel.
+    {
+        const std::int32_t w = kAuthenticCursorWidth;
+        const std::int32_t h = kAuthenticCursorHeight;
+        const std::size_t rowBytes = static_cast<std::size_t>(w) * 3u;
+        const std::size_t rowStride = (rowBytes + 3u) & ~static_cast<std::size_t>(3u);
+        const std::size_t pixelBytes = rowStride * static_cast<std::size_t>(h);
+        const std::uint32_t fileSize = static_cast<std::uint32_t>(54u + pixelBytes);
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u;
+        bmp[14] = 40u;
+        bmp[18] = static_cast<std::uint8_t>(w);
+        bmp[22] = static_cast<std::uint8_t>(h);
+        bmp[26] = 1u;
+        bmp[28] = 24u;
+        for (std::int32_t y = 0; y < h; ++y) {
+            std::uint8_t* row = bmp.data() + 54u + static_cast<std::size_t>(y) * rowStride;
+            for (std::int32_t x = 0; x < w; ++x) {
+                const bool isOutline = (x == 0 && y == h - 1);
+                row[x * 3 + 0] = isOutline ? 0u : 255u;
+                row[x * 3 + 1] = 0u;
+                row[x * 3 + 2] = isOutline ? 0u : 255u;
+            }
+        }
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+    }
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+#ifdef _WIN32
+    CHECK(hooks.loadAuthenticCursor(tmpRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 1e-3f);
+    CHECK(hooks.handleSetCursor());
+#endif
+
+    FieldTickInput tickInput{};
+    auto tapKeyAndCheck = [&](std::uint32_t vk, auto predicate) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(predicate(hooks.lastMenuInput()));
+        CHECK(ctx.phase == GameLoopPhase::Menu);
+        CHECK(!hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+        hooks.onAfterStep(ctx);
+    };
+
+    // 1. All 6 menu navigation keys reach MenuInputSnapshot on focused Menu frames.
+    tapKeyAndCheck(0x26u /* VK_UP */, [](const MenuInputSnapshot& m) { return m.upPressed; });
+    tapKeyAndCheck(0x28u /* VK_DOWN */, [](const MenuInputSnapshot& m) { return m.downPressed; });
+    tapKeyAndCheck(0x25u /* VK_LEFT */, [](const MenuInputSnapshot& m) { return m.leftPressed; });
+    tapKeyAndCheck(0x27u /* VK_RIGHT */, [](const MenuInputSnapshot& m) { return m.rightPressed; });
+    tapKeyAndCheck(0x0Du /* VK_RETURN */, [](const MenuInputSnapshot& m) { return m.confirmPressed; });
+    tapKeyAndCheck(0x1Bu /* VK_ESCAPE */, [](const MenuInputSnapshot& m) { return m.cancelPressed; });
+
+    // 2. Enter Playing at 1280x960 (scale=2.0) -> cursor hidden cleanly.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    // 3. Mid-Playing resize to 1280x720 (pillarboxed, scale=1.5):
+    //    cursor must STAY hidden without flashing, while authentic cursor rescales to 1.5f.
+    hooks.routeWindowMessage(win32_window_msg::kSize,
+                             win32_window_msg::kSizeRestored,
+                             makeLParam(1280, 720));
+    CHECK(hooks.canvasViewport().isPillarboxed());
+    CHECK(std::fabs(hooks.canvasViewport().offsetX - 160.0f) < 1e-3f);
+    CHECK(std::fabs(hooks.canvasViewport().scale - 1.5f) < 1e-3f);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 1e-3f);
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+
+    // 4. Escape in Playing opens Paused with cursor visible at the new 1.5f scale.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 1e-3f);
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() != nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    // 5. Alt-Tab (WM_KILLFOCUS) in Paused releases ownership so OS cursor restores.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+    std::filesystem::remove_all(tmpRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -54560,6 +54709,7 @@ int main(int argc, char** argv) {
             testMenuRawMouseAndPillarboxCursorLifecycle();
             testMenuKeyboardAltEnterAndCaptureLifecycle();
             testMenuFlow1280x960To720PillarboxCursorAndAltTab();
+            testMenuAllKeysMidPlayResizeCursorRescaleAndPause();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
