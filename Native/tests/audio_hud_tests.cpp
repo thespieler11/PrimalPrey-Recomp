@@ -20787,6 +20787,39 @@ static void testCombatBannersAndOpticsToggle() {
         const auto nlActiveRes = noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
         check(nlActiveRes.ambientLoopActive && nlActiveRes.weatherLoopActive,
               "Active play resumes starting ambient and weather loops after retry");
+
+        // Regression: mission-outcome transition (Active -> Succeeded/Failed)
+        // must disarm any deployed stasis mine and clear pending equipment use
+        // events so ws-mine-beep / ws-stasis-mine cannot fire on the outcome frame.
+        {
+            AudioClip mineBeep = makeConstClip("ws-mine-beep", 22050, 64, 4000);
+            mineBeep.category = AudioCueCategory::UiClick;
+            nlSr.bank().addClip(mineBeep);
+            AudioClip stasisDeploy = makeConstClip("ws-stasis-mine", 22050, 64, 4000);
+            stasisDeploy.category = AudioCueCategory::WeaponFire;
+            nlSr.bank().addClip(stasisDeploy);
+            nlSr.cues().populateDefaultsFromBank(nlSr.bank());
+
+            noLoopBridge.session().resetDeployables(2, 1);
+            const auto deployRes = noLoopBridge.session().deployStasisMine(77u);
+            check(deployRes.plan.allowed &&
+                      noLoopBridge.session().stasisMineState().handle != 0u,
+                  "Stasis mine arms before mission-outcome transition");
+
+            nlTick.mission.status = pp::MissionStatus::Succeeded;
+            nlInputs.dtSec = 5.0; // Exceeds stasis mine beep interval.
+            const auto mineOutcomeRes = noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            check(noLoopBridge.session().stasisMineState().handle == 0u,
+                  "Mission-outcome transition disarms deployed stasis mine");
+            bool firedMineBeep = false;
+            for (const auto& ev : mineOutcomeRes.sessionStep.soundEvents) {
+                if (ev.stem == "ws-mine-beep" || ev.stem == "ws-stasis-mine") {
+                    firedMineBeep = true;
+                }
+            }
+            check(!firedMineBeep,
+                  "Mission-outcome transition does not emit stasis mine beep or deploy cue");
+        }
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

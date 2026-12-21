@@ -847,6 +847,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             missionOutcomeTriggered = true;
             triggers.vortexClaim = true;
             if (session_) {
+                session_->resetDeployables();
+                session_->hud().clearPendingEquipmentEvents();
                 session_->sound().scheduler().clear();
                 session_->sound().stopCallBoxLoop();
                 session_->sound().stopWeaponLoop();
@@ -859,6 +861,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             missionOutcomeTriggered = true;
             playMissionFailedCue = true;
             if (session_) {
+                session_->resetDeployables();
+                session_->hud().clearPendingEquipmentEvents();
                 session_->sound().scheduler().clear();
                 session_->sound().stopCallBoxLoop();
                 session_->sound().stopWeaponLoop();
