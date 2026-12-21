@@ -142,8 +142,16 @@ public:
             updateCursorClip(false, false);
         } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
             effectiveFocused_ = !minimized_;
-            if (effectiveFocused_ && lastSeenPhase_ == GameLoopPhase::Playing && !paused_) {
-                keepCursorHiddenNoClip();
+            if (effectiveFocused_) {
+                if (lastSeenPhase_ == GameLoopPhase::Playing && !paused_) {
+                    keepCursorHiddenNoClip();
+                } else {
+#ifdef _WIN32
+                    if (authenticCursor_ != nullptr) {
+                        SetCursor(authenticCursor_);
+                    }
+#endif
+                }
             }
         }
         if (res.modalLoopEntered) {
@@ -201,9 +209,8 @@ public:
                 DisplayConfig next = display_;
                 next.width = res.width;
                 next.height = res.height;
-                display_ = sanitizeDisplayConfig(next);
+                setDisplay(next);
                 windowPump_.resetCursorAnchor();
-                refreshAuthenticCursorScale();
                 fullscreenTogglePending_ = true;
             }
         }
@@ -236,6 +243,7 @@ public:
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
+                suppressFireUntilRelease_ = false;
                 if (lastSeenPhase_ == GameLoopPhase::Playing && lastMenuInput_.mouseLeftDown) {
                     suppressMenuMouseRelease_ = true;
                 }
@@ -244,6 +252,10 @@ public:
                 suppressMenuMouseRelease_ = false;
                 if (lastMenuInput_.mouseLeftDown) {
                     suppressFireUntilRelease_ = true;
+                }
+                if (lastSeenPhase_ == GameLoopPhase::Playing &&
+                    effectiveFocused_ && !minimized_) {
+                    keepCursorHiddenNoClip();
                 }
             }
         }
@@ -334,10 +346,15 @@ public:
 
 #ifdef _WIN32
     bool attachWindow(HWND hwnd) noexcept {
-        hwnd_ = hwnd;
-        if (hwnd_ == nullptr) {
+        if (hwnd == nullptr) {
+            detachWindow();
             return false;
         }
+        if (hwnd_ != nullptr && hwnd_ != hwnd) {
+            updateCursorClip(false, false);
+            windowPump_.detachRawMouse();
+        }
+        hwnd_ = hwnd;
         const int queriedDpi = queryWindowDpi(hwnd_);
         if (queriedDpi > 0) {
             dpi_ = queriedDpi;
@@ -454,6 +471,11 @@ public:
             keepCursorHiddenNoClip();
         } else {
             updateCursorClip(false, false);
+#ifdef _WIN32
+            if (wasMinimized && effectiveFocused_ && authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         refreshAuthenticCursorScale();
     }

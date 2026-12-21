@@ -56,6 +56,11 @@ public:
 
     // Attaches a LiveGameHost without creating an OS window (headless routing).
     void attachHost(LiveGameHost& host) noexcept {
+#ifdef _WIN32
+        if (attachedHost_ != nullptr && attachedHost_ != &host) {
+            attachedHost_->setAuthenticMenuCursor(nullptr);
+        }
+#endif
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
