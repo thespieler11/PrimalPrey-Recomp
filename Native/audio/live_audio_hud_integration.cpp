@@ -463,6 +463,8 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
         if (session_) {
             session_->sound().stopWeather();
             session_->sound().stopAllEmitters();
+            session_->sound().stopCallBoxLoop();
+            session_->sound().stopWeaponLoop();
         }
         stats_.weatherLoopActive = false;
         if (!ownedSoftware_) {
@@ -495,6 +497,8 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
             if (session_) {
                 session_->sound().stopWeather();
                 session_->sound().stopAllEmitters();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
             }
             stats_.weatherLoopActive = false;
             if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
@@ -523,6 +527,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
         if (session_) {
             session_->sound().stopWeather();
             session_->sound().stopAllEmitters();
+            session_->sound().stopCallBoxLoop();
+            session_->sound().stopWeaponLoop();
         }
         stats_.weatherLoopActive = false;
         if (!ownedSoftware_) {
@@ -559,6 +565,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
             if (session_) {
                 session_->sound().stopWeather();
                 session_->sound().stopAllEmitters();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
             }
             stats_.weatherLoopActive = false;
             copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
@@ -582,6 +590,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
             if (session_) {
                 session_->sound().stopWeather();
                 session_->sound().stopAllEmitters();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
             }
             stats_.weatherLoopActive = false;
             copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
@@ -606,6 +616,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
     if (session_) {
         session_->sound().stopWeather();
         session_->sound().stopAllEmitters();
+        session_->sound().stopCallBoxLoop();
+        session_->sound().stopWeaponLoop();
     }
     stats_.weatherLoopActive = false;
     if (!ownedSoftware_) {
@@ -634,6 +646,8 @@ void LiveAudioHudIntegration::shutdownOutput() noexcept {
     if (session_) {
         session_->sound().stopWeather();
         session_->sound().stopAllEmitters();
+        session_->sound().stopCallBoxLoop();
+        session_->sound().stopWeaponLoop();
     }
     stats_.weatherLoopActive = false;
     if (ownedWasapi_) {

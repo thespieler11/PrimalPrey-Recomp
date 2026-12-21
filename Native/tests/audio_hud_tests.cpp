@@ -19642,15 +19642,47 @@ void testAudioHudGameLoopHook() {
         check(emAdded && emBefore != nullptr && emBefore->activeVoice != kInvalidVoice,
               "Ambient map emitter starts cleanly on software_mixer before backend switch");
 
+        AudioClip cbClip{};
+        cbClip.stem = pp::hud::kCallBoxLoopSoundStem;
+        cbClip.channels = 1u;
+        cbClip.sampleRate = 44100u;
+        cbClip.pcm.assign(4410u, 5000);
+        cbClip.decodedFrames = cbClip.pcm.size();
+        sr.bank().addClip(std::move(cbClip));
+        AudioClip railLoopClip{};
+        railLoopClip.stem = "ws-railgun-loop";
+        railLoopClip.channels = 1u;
+        railLoopClip.sampleRate = 44100u;
+        railLoopClip.pcm.assign(4410u, 5000);
+        railLoopClip.decodedFrames = railLoopClip.pcm.size();
+        sr.bank().addClip(std::move(railLoopClip));
+        sr.populateDefaultCues();
+        std::vector<pp::hud::CallBoxAudioEvent> cbStart = {
+            {pp::hud::CallBoxAudioEventKind::LoopStart,
+             pp::hud::kCallBoxLoopSoundStem,
+             "TRex",
+             true,
+             150.0f},
+        };
+        sr.dispatchCallBoxEvents(cbStart);
+        pp::hud::HudSnapshot loopSnap{};
+        loopSnap.weapon.name = "Railgun";
+        sr.update(loopSnap, 0.016);
+        check(sr.activeCallBoxLoop() != kInvalidVoice &&
+                  sr.activeWeaponLoop() != kInvalidVoice,
+              "Callbox and weapon loops start cleanly on software_mixer before backend switch");
+
         owningHook.setUseWasapiIfAvailable(true);
         const AmbientEmitter* emAfter = sr.findEmitter("test_river");
         check(!owningHook.integration().stats().ambientLoopActive &&
                   !owningHook.integration().stats().weatherLoopActive &&
                   sr.weather().loopVoice() == kInvalidVoice &&
+                  sr.activeCallBoxLoop() == kInvalidVoice &&
+                  sr.activeWeaponLoop() == kInvalidVoice &&
                   emAfter != nullptr && emAfter->activeVoice == kInvalidVoice &&
                   sr.stats().activeEmitters == 0u &&
                   owningHook.integration().backendStatus() == "wasapi_pending_init",
-              "Switching software_mixer -> WASAPI resets ambient, weather, and emitter loop state before init");
+              "Switching software_mixer -> WASAPI resets ambient, weather, emitter, callbox, and weapon loop state before init");
         check(std::fabs(owningHook.integration().backend().masterGain() - 0.42f) < 1e-4f &&
                   owningHook.integration().backend().isMuted() &&
                   owningHook.integration().backend().limiterMode() == OutputLimiterMode::SoftClip &&
