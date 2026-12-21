@@ -132,9 +132,12 @@ struct EquipVisualTable {
     }
 
     const EquipVisualSpec* findBySsmName(std::string_view ssmName) const noexcept {
-        const std::string want = detail::toLowerAscii(ssmName);
+        const std::string want = detail::normalizeEquipAssetKey(ssmName);
+        if (want.empty()) {
+            return nullptr;
+        }
         for (const auto& e : entries) {
-            if (!e.ssmName.empty() && detail::toLowerAscii(e.ssmName) == want) {
+            if (!e.ssmName.empty() && detail::normalizeEquipAssetKey(e.ssmName) == want) {
                 return &e;
             }
         }

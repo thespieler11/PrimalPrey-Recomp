@@ -12624,6 +12624,13 @@ void testEquipVisualsSynthetic() {
     check(nv != nullptr && nv->objectName == "Nightvision" &&
               nv->opticsKind == OpticsOverlayKind::NightVision,
           "findBySsmName matches NightVisionBinocs and classifies NightVision optics");
+    const EquipVisualSpec* nvPath =
+        table.findBySsmName("file;Models\\Equipment\\0178-NightVisionBinocs.SSM");
+    check(nvPath != nullptr && nvPath->objectName == "Nightvision" &&
+              nvPath->opticsKind == OpticsOverlayKind::NightVision,
+          "findBySsmName normalizes file;, directory, archive prefix, and extension");
+    check(table.findBySsmName("file;") == nullptr,
+          "findBySsmName returns nullptr for empty normalized asset key");
 
     check(classifyOpticsOverlay("usebinoculars") == OpticsOverlayKind::Binoculars,
           "usebinoculars classifies to Binoculars");
