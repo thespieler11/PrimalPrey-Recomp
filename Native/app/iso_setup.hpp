@@ -197,11 +197,23 @@ inline bool isSafeRelativePath(std::string_view rel) noexcept {
 }
 
 inline bool isCrackPath(std::string_view normalizedPath) noexcept {
-    std::string_view p = normalizedPath;
-    if (!p.empty() && p.front() == '/') p.remove_prefix(1);
-    const std::size_t slash = p.find('/');
-    const std::string_view first = (slash == std::string_view::npos) ? p : p.substr(0, slash);
-    return iequalsAscii(first, "crack");
+    std::size_t start = 0;
+    while (start < normalizedPath.size()) {
+        while (start < normalizedPath.size() &&
+               (normalizedPath[start] == '/' || normalizedPath[start] == '\\')) {
+            ++start;
+        }
+        if (start >= normalizedPath.size()) break;
+        const std::size_t slash = normalizedPath.find_first_of("/\\", start);
+        const std::size_t end =
+            (slash == std::string_view::npos) ? normalizedPath.size() : slash;
+        if (iequalsAscii(normalizedPath.substr(start, end - start), "crack")) {
+            return true;
+        }
+        if (slash == std::string_view::npos) break;
+        start = slash + 1;
+    }
+    return false;
 }
 
 inline bool findChildCaseInsensitive(const std::filesystem::path& dir,
@@ -809,6 +821,14 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         detail::pathIsEqualOrInside(opts.destRoot, opts.sourcePath)) {
         res.error = "Destination root must not equal or lie inside the source folder.";
         return res;
+    }
+    if (!opts.uprezOverlayDir.empty()) {
+        std::error_code overlayEc;
+        if (std::filesystem::is_directory(opts.uprezOverlayDir, overlayEc) && !overlayEc &&
+            detail::pathIsEqualOrInside(opts.destRoot, opts.uprezOverlayDir)) {
+            res.error = "Destination root must not equal or lie inside the uprez overlay folder.";
+            return res;
+        }
     }
 
     if (!opts.dryRun) {

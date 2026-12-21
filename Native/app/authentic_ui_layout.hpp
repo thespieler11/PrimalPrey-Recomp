@@ -114,6 +114,64 @@ inline CanvasViewport640x480 computeCanvasViewport640x480(std::int32_t clientWid
                                         static_cast<float>(clientHeight));
 }
 
+// Uniform HUD scaling transform anchored to the full client viewport's
+// bottom-center (for the compact compass + left health strip + right ammo strip)
+// and screen center (for the reticle). Always uses a uniform scale derived from
+// the 640x480 authored layout so HUD art is never stretched or left tiny at
+// high resolutions (e.g. 1280x720 -> 1.5x, 1280x960 -> 2.0x, 1920x1080 -> 2.25x).
+struct HudScaleTransform {
+    float clientWidth = kAuthenticCanvasWidth;
+    float clientHeight = kAuthenticCanvasHeight;
+    float scale = 1.0f;
+    float centerX = kAuthenticCanvasWidth * 0.5f;
+    float centerY = kAuthenticCanvasHeight * 0.5f;
+    float bottomY = kAuthenticCanvasHeight;
+
+    // Offsets in authored 640x480 units relative to bottom-center (320, 480).
+    // Negative dy moves upward from the bottom screen edge.
+    CanvasPoint bottomCenterToClient(float dx, float dy) const noexcept {
+        return {centerX + dx * scale, bottomY + dy * scale};
+    }
+
+    CanvasRect bottomCenterRectToClient(float dx, float dy, float w, float h) const noexcept {
+        return {centerX + dx * scale, bottomY + dy * scale, w * scale, h * scale};
+    }
+
+    // Offsets in authored 640x480 units relative to screen center.
+    CanvasPoint centerToClient(float dx, float dy) const noexcept {
+        return {centerX + dx * scale, centerY + dy * scale};
+    }
+
+    CanvasRect centerRectToClient(float w, float h) const noexcept {
+        const float sw = w * scale;
+        const float sh = h * scale;
+        return {centerX - sw * 0.5f, centerY - sh * 0.5f, sw, sh};
+    }
+};
+
+inline HudScaleTransform computeHudScaleTransform(float clientWidth,
+                                                  float clientHeight) noexcept {
+    HudScaleTransform t{};
+    if (!std::isfinite(clientWidth) || !std::isfinite(clientHeight) ||
+        clientWidth <= 0.0f || clientHeight <= 0.0f) {
+        return t;
+    }
+    t.clientWidth = clientWidth;
+    t.clientHeight = clientHeight;
+    t.scale = std::min(clientWidth / kAuthenticCanvasWidth,
+                       clientHeight / kAuthenticCanvasHeight);
+    t.centerX = clientWidth * 0.5f;
+    t.centerY = clientHeight * 0.5f;
+    t.bottomY = clientHeight;
+    return t;
+}
+
+inline HudScaleTransform computeHudScaleTransform(std::int32_t clientWidth,
+                                                  std::int32_t clientHeight) noexcept {
+    return computeHudScaleTransform(static_cast<float>(clientWidth),
+                                    static_cast<float>(clientHeight));
+}
+
 // --- screens.scr authentic button rectangles ---
 
 enum class AuthenticScreen : std::uint8_t {

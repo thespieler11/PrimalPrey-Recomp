@@ -56855,6 +56855,130 @@ void testIsoSetupRealIsoReadOnly() {
     CHECK(!fs::exists(dryOpts.destRoot, ec));
 }
 
+void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
+    using namespace pp::app::iso_setup;
+    namespace fs = std::filesystem;
+
+    // Nested /Crack/ segments must be rejected at any path depth (case-insensitively).
+    CHECK(pp::app::iso_setup::detail::isCrackPath("/Crack/PrimalPrey.crk-nocd.exe"));
+    CHECK(pp::app::iso_setup::detail::isCrackPath("/Setup/Crack/foo.exe"));
+    CHECK(pp::app::iso_setup::detail::isCrackPath("Setup/CRACK/bar.dll"));
+    CHECK(pp::app::iso_setup::detail::isCrackPath("foo\\crack\\baz.txt"));
+    CHECK(!pp::app::iso_setup::detail::isCrackPath("/Setup/Home/textures/cracker.tga"));
+    CHECK(!pp::app::iso_setup::detail::isCrackPath("/Setup/Dino.cat"));
+
+    // prepareGameData must reject destRoot equal to or inside uprezOverlayDir.
+    const fs::path baseTmp = fs::temp_directory_path() / "pp_iso_overlay_guard_test";
+    std::error_code ec;
+    fs::remove_all(baseTmp, ec);
+    const fs::path srcDir = baseTmp / "installed";
+    const fs::path overlayDir = baseTmp / "uprez";
+    fs::create_directories(srcDir / "Home", ec);
+    fs::create_directories(overlayDir / "sub", ec);
+    {
+        std::ofstream(srcDir / "Dino.cat", std::ios::binary) << "CAT";
+        std::ofstream(overlayDir / "Home" / "hud.tga", std::ios::binary);
+    }
+
+    SetupPrepareOptions sameOpts{};
+    sameOpts.sourcePath = srcDir;
+    sameOpts.destRoot = overlayDir;
+    sameOpts.uprezOverlayDir = overlayDir;
+    sameOpts.dryRun = true;
+    const auto sameRes = prepareGameData(sameOpts);
+    CHECK(!sameRes.ok);
+    CHECK(sameRes.error.find("uprez overlay") != std::string::npos);
+
+    SetupPrepareOptions insideOpts = sameOpts;
+    insideOpts.destRoot = overlayDir / "sub";
+    const auto insideRes = prepareGameData(insideOpts);
+    CHECK(!insideRes.ok);
+    CHECK(insideRes.error.find("uprez overlay") != std::string::npos);
+
+    // Valid separate destRoot succeeds in dry-run.
+    SetupPrepareOptions okOpts = sameOpts;
+    okOpts.destRoot = baseTmp / "out";
+    const auto okRes = prepareGameData(okOpts);
+    CHECK(okRes.ok);
+
+    fs::remove_all(baseTmp, ec);
+}
+
+void testHudScaleTransformAcrossResolutions() {
+    using namespace pp::app;
+
+    // 640x480 base
+    {
+        const auto t = computeHudScaleTransform(640, 480);
+        CHECK(approxEq(t.scale, 1.0f));
+        CHECK(approxEq(t.centerX, 320.0f));
+        CHECK(approxEq(t.centerY, 240.0f));
+        CHECK(approxEq(t.bottomY, 480.0f));
+        const auto compass = t.bottomCenterRectToClient(-32.0f, -48.0f, 64.0f, 48.0f);
+        CHECK(approxEq(compass.x, 288.0f));
+        CHECK(approxEq(compass.y, 432.0f));
+        CHECK(approxEq(compass.w, 64.0f));
+        CHECK(approxEq(compass.h, 48.0f));
+        const auto ret = t.centerRectToClient(32.0f, 32.0f);
+        CHECK(approxEq(ret.x, 304.0f));
+        CHECK(approxEq(ret.y, 224.0f));
+        CHECK(approxEq(ret.w, 32.0f));
+        CHECK(approxEq(ret.h, 32.0f));
+    }
+
+    // 1280x720 (16:9) -> uniform 1.5x, anchored to full viewport bottom-center
+    {
+        const auto t = computeHudScaleTransform(1280, 720);
+        CHECK(approxEq(t.scale, 1.5f));
+        CHECK(approxEq(t.centerX, 640.0f));
+        CHECK(approxEq(t.centerY, 360.0f));
+        CHECK(approxEq(t.bottomY, 720.0f));
+        const auto compass = t.bottomCenterRectToClient(-32.0f, -48.0f, 64.0f, 48.0f);
+        CHECK(approxEq(compass.x, 592.0f));
+        CHECK(approxEq(compass.y, 648.0f));
+        CHECK(approxEq(compass.w, 96.0f));
+        CHECK(approxEq(compass.h, 72.0f));
+        CHECK(approxEq(compass.y + compass.h, 720.0f));
+    }
+
+    // 1280x960 (4:3) -> uniform 2.0x
+    {
+        const auto t = computeHudScaleTransform(1280, 960);
+        CHECK(approxEq(t.scale, 2.0f));
+        const auto leftBar = t.bottomCenterRectToClient(-160.0f, -24.0f, 128.0f, 20.0f);
+        CHECK(approxEq(leftBar.x, 320.0f));
+        CHECK(approxEq(leftBar.y, 912.0f));
+        CHECK(approxEq(leftBar.w, 256.0f));
+        CHECK(approxEq(leftBar.h, 40.0f));
+    }
+
+    // 1920x1080 -> 2.25x, 2560x1440 -> 3.0x, 3840x2160 -> 4.5x
+    CHECK(approxEq(computeHudScaleTransform(1920, 1080).scale, 2.25f));
+    CHECK(approxEq(computeHudScaleTransform(2560, 1440).scale, 3.0f));
+    CHECK(approxEq(computeHudScaleTransform(3840, 2160).scale, 4.5f));
+
+    // Portrait 720x1280 stays width-limited so bottom-center HUD never clips horizontally.
+    {
+        const auto t = computeHudScaleTransform(720, 1280);
+        CHECK(approxEq(t.scale, 720.0f / 640.0f));
+        CHECK(approxEq(t.centerX, 360.0f));
+        CHECK(approxEq(t.bottomY, 1280.0f));
+    }
+
+    // Invalid / non-finite dimensions fall back cleanly to 640x480 @ 1.0x.
+    for (const auto& bad : std::vector<std::pair<float, float>>{
+             {0.0f, 720.0f},
+             {1280.0f, 0.0f},
+             {-640.0f, 480.0f},
+             {std::numeric_limits<float>::quiet_NaN(), 720.0f},
+             {1280.0f, std::numeric_limits<float>::infinity()}}) {
+        const auto t = computeHudScaleTransform(bad.first, bad.second);
+        CHECK(approxEq(t.scale, 1.0f));
+        CHECK(approxEq(t.clientWidth, 640.0f));
+        CHECK(approxEq(t.clientHeight, 480.0f));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -57322,6 +57446,8 @@ int main(int argc, char** argv) {
             testLiveGameHostModalExitImplicitCursorRestore();
             testIsoSetupSyntheticIsoAndFolders();
             testIsoSetupRealIsoReadOnly();
+            testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard();
+            testHudScaleTransformAcrossResolutions();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
