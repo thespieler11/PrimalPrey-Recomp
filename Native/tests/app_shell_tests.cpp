@@ -49271,6 +49271,178 @@ static void testBmpParserHardeningAndMenuNavEdges() {
     hooks.onShutdown();
 }
 
+static void testBmp32BitPremulMaskAndMenuPillarboxClickLifecycle() {
+    using namespace pp::app;
+
+    auto putU16 = [](std::vector<std::uint8_t>& buf, std::size_t off, std::uint16_t v) {
+        buf[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        buf[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto putU32 = [](std::vector<std::uint8_t>& buf, std::size_t off, std::uint32_t v) {
+        buf[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        buf[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        buf[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        buf[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    auto putI32 = [&](std::vector<std::uint8_t>& buf, std::size_t off, std::int32_t v) {
+        putU32(buf, off, static_cast<std::uint32_t>(v));
+    };
+
+    // 1. 32-bit top-down BGRA BMP: check Magenta, Black, and None color-key modes.
+    {
+        std::vector<std::uint8_t> bmp(54u + 16u, 0u);
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        putU32(bmp, 2u, static_cast<std::uint32_t>(bmp.size()));
+        putU32(bmp, 10u, 54u);
+        putU32(bmp, 14u, 40u);
+        putI32(bmp, 18u, 2);
+        putI32(bmp, 22u, -2); // top-down
+        putU16(bmp, 26u, 1u);
+        putU16(bmp, 28u, 32u);
+        putU32(bmp, 30u, 0u); // BI_RGB
+
+        // (0,0): magenta (255,0,255,255)
+        bmp[54u + 0u] = 255u; bmp[54u + 1u] = 0u;   bmp[54u + 2u] = 255u; bmp[54u + 3u] = 255u;
+        // (1,0): black outline (0,0,0,255)
+        bmp[54u + 4u] = 0u;   bmp[54u + 5u] = 0u;   bmp[54u + 6u] = 0u;   bmp[54u + 7u] = 255u;
+        // (0,1): semi-transparent blue (200,0,0,128) in BGRA
+        bmp[54u + 8u] = 200u; bmp[54u + 9u] = 0u;   bmp[54u + 10u] = 0u;  bmp[54u + 11u] = 128u;
+        // (1,1): opaque red (0,0,255,255) in BGRA
+        bmp[54u + 12u] = 0u;  bmp[54u + 13u] = 0u;  bmp[54u + 14u] = 255u; bmp[54u + 15u] = 255u;
+
+        RgbaBitmap mag{};
+        CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), mag, BmpColorKey::Magenta));
+        CHECK(mag.rgba[3u] == 0u);   // magenta keyed out
+        CHECK(mag.rgba[7u] == 255u); // black outline stays opaque
+        CHECK(mag.rgba[11u] == 128u && mag.rgba[10u] == 200u); // semi-transparent blue preserved
+        CHECK(mag.rgba[12u] == 255u && mag.rgba[15u] == 255u); // red preserved
+
+        RgbaBitmap blk{};
+        CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), blk, BmpColorKey::Black));
+        CHECK(blk.rgba[3u] == 255u); // magenta stays opaque
+        CHECK(blk.rgba[7u] == 0u);   // black keyed out
+
+        RgbaBitmap none{};
+        CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), none, BmpColorKey::None));
+        CHECK(none.rgba[3u] == 255u && none.rgba[7u] == 255u);
+
+        // Verify premultiplied BGRA + 1bpp AND mask conversion (no magenta halo, opaque black kept).
+        std::vector<std::uint8_t> bgra(16u, 0xCCu);
+        std::vector<std::uint8_t> mask;
+        authentic_cursor_detail::toPremultipliedBgraAndMask(mag, bgra.data(), mask);
+        // (0,0) keyed-out magenta -> zeroed BGRA + mask bit 0x80 set
+        CHECK(bgra[0u] == 0u && bgra[1u] == 0u && bgra[2u] == 0u && bgra[3u] == 0u);
+        CHECK(mask.size() == 4u);
+        CHECK((mask[0u] & 0x80u) != 0u);
+        // (1,0) opaque black -> alpha=255 + mask bit 0x40 clear
+        CHECK(bgra[4u] == 0u && bgra[5u] == 0u && bgra[6u] == 0u && bgra[7u] == 255u);
+        CHECK((mask[0u] & 0x40u) == 0u);
+        // (0,1) semi-transparent blue (200 * 128 + 127) / 255 = 100
+        CHECK(bgra[8u] == 100u && bgra[9u] == 0u && bgra[10u] == 0u && bgra[11u] == 128u);
+        CHECK((mask[2u] & 0x80u) == 0u);
+        // (1,1) opaque red -> BGRA (0,0,255,255)
+        CHECK(bgra[12u] == 0u && bgra[13u] == 0u && bgra[14u] == 255u && bgra[15u] == 255u);
+    }
+
+    // 2. Reject 8-bit BMP with colorsUsed > 256 and out-of-range palette index.
+    {
+        std::vector<std::uint8_t> badPal(54u + 16u, 0u);
+        badPal[0] = 'B';
+        badPal[1] = 'M';
+        putU32(badPal, 2u, static_cast<std::uint32_t>(badPal.size()));
+        putU32(badPal, 10u, 54u + 8u);
+        putU32(badPal, 14u, 40u);
+        putI32(badPal, 18u, 2);
+        putI32(badPal, 22u, 2);
+        putU16(badPal, 26u, 1u);
+        putU16(badPal, 28u, 8u);
+        putU32(badPal, 30u, 0u);
+        putU32(badPal, 46u, 257u);
+        RgbaBitmap out{};
+        CHECK(!parseUncompressedBmpToRgba(badPal.data(), badPal.size(), out, BmpColorKey::Magenta));
+
+        putU32(badPal, 46u, 2u);
+        badPal[54u + 8u] = 2u; // index 2 >= paletteEntries(2)
+        CHECK(!parseUncompressedBmpToRgba(badPal.data(), badPal.size(), out, BmpColorKey::Magenta));
+    }
+
+    // 3. Menu pillarbox click exclusion + Playing -> Escape -> Paused -> Menu cursor cycle at 1280x720.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint16_t>(x));
+    };
+
+    FieldTickInput in{};
+    // Click inside left pillarbox margin (x=100 < offsetX=160).
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(100, 300));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(100, 300));
+    hooks.onBeforeStep(ctx, in);
+    hooks.onAfterStep(ctx);
+
+    // Click inside MainMenu "hunt" at 1280x720 (offsetX=160, scale=1.5 -> virtual (320, 206) => (640, 309)).
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(640, 309));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    const ScreenButtonRect* huntHit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(huntHit != nullptr && huntHit->name == "hunt");
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(640, 309));
+
+    // Enter Playing: cursor hidden.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // Press Escape: transitions to Paused and restores visible cursor.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(ctx.paused);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+
+    // Focus loss while paused keeps cursor visible and drops focus.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -49684,6 +49856,7 @@ int main(int argc, char** argv) {
             testMenuEpisodeTabsBuyDeleteAndPadNeutralEdges();
             testMenuLetterboxUltrawideRealCursorPixelsAndScaleCycle();
             testBmpParserHardeningAndMenuNavEdges();
+            testBmp32BitPremulMaskAndMenuPillarboxClickLifecycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
