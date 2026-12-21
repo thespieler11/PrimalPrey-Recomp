@@ -5831,6 +5831,102 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                   << " incap=" << (app.fieldRuntime.actors()[bestIdx].incapacitated ? 1 : 0)
                                   << " defeated=" << (app.fieldRuntime.actors()[bestIdx].defeated ? 1 : 0)
                                   << "\n";
+                        // Continue firing at the same living dinosaur until incapacitated/defeated
+                        // to prove lethal combat, death/sleep animation clip switch, and counters.
+                        int extraShots = 0;
+                        constexpr int kMaxExtraShots = 25;
+                        while (extraShots < kMaxExtraShots) {
+                            const auto& curActor = app.fieldRuntime.actors()[bestIdx];
+                            if (curActor.incapacitated || curActor.defeated) {
+                                break;
+                            }
+                            const auto& wcfg = app.fieldRuntime.session().weaponConfig();
+                            FieldWeaponState readyState = app.fieldRuntime.session().weaponState();
+                            if (readyState.ammoInMagazine == 0u || readyState.reloading) {
+                                readyState = makeFieldWeaponState(wcfg);
+                            }
+                            readyState.cooldownRemainingSeconds = 0.0f;
+                            readyState.reloading = false;
+                            readyState.reloadRemainingSeconds = 0.0f;
+                            (void)app.fieldRuntime.setWeapon(wcfg, readyState);
+                            const auto& liveCur = app.fieldRuntime.actors()[bestIdx];
+                            if (liveCur.incapacitated || liveCur.defeated) {
+                                break;
+                            }
+                            Point kAim = liveCur.position;
+                            kAim.y += (bestCenter.y - targetActor.position.y);
+                            {
+                                const float adx = kAim.x - walkState.x;
+                                const float ady = kAim.y - walkState.eyeY;
+                                const float adz = kAim.z - walkState.z;
+                                const float ah = std::sqrt(adx * adx + adz * adz);
+                                walkState.yaw = std::atan2(adx, adz);
+                                walkState.pitch = std::clamp(std::atan2(ady, (std::max)(ah, 0.01f)), -1.2f, 1.2f);
+                            }
+                            // Step one settle frame with aim updated before pulling the trigger.
+                            app.stepOneFrame(app.config.fixedDtSeconds);
+                            pp::app::RawFrameInput kPad{};
+                            kPad.padConnected = true;
+                            kPad.setPad(pp::app::AppPadBtn::RT, true);
+                            app.appShellHook.setExternalControllerInput(kPad);
+                            app.stepOneFrame(app.config.fixedDtSeconds);
+                            app.appShellHook.clearExternalControllerInput();
+                            app.stepOneFrame(app.config.fixedDtSeconds);
+                            ++extraShots;
+                        }
+                        // Advance a few frames so death/sleep animation visibly progresses.
+                        for (int af = 0; af < 12; ++af) {
+                            app.stepOneFrame(app.config.fixedDtSeconds);
+                        }
+                        if (!smokeCapDir.empty()) {
+                            std::vector<std::uint8_t> dinoKillBgra;
+                            if (readbackOffscreenBgra(
+                                    app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                    dinoKillBgra, fbW, fbH)) {
+                                (void)saveBgraBmp(smokeCapDir / "04d_hunt_dino_kill.bmp", dinoKillBgra, fbW, fbH);
+                            }
+                        }
+                        const FieldRuntimeStats statsKill = app.fieldRuntime.stats();
+                        const auto& endActor = app.fieldRuntime.actors()[bestIdx];
+                        const std::string endClip =
+                            (bestIdx < app.actorPlayback.actors().size())
+                                ? app.actorPlayback.actors()[bestIdx].clip.resolvedName
+                                : std::string("none");
+                        std::cerr << "[dino_kill_smoke] idx=" << bestIdx
+                                  << " extraShots=" << extraShots
+                                  << " shots=" << statsAfter.shotsFired << "->" << statsKill.shotsFired
+                                  << " actorHits=" << statsAfter.shotsHitActor << "->" << statsKill.shotsHitActor
+                                  << " bloodDrops=" << statsAfter.bloodDropsEmitted << "->" << statsKill.bloodDropsEmitted
+                                  << " hp=" << hpAfter << "->" << endActor.health
+                                  << " incap=" << (endActor.incapacitated ? 1 : 0)
+                                  << " defeated=" << (endActor.defeated ? 1 : 0)
+                                  << " totalDefeated=" << statsKill.actorsDefeated
+                                  << " totalIncap=" << statsKill.actorsIncapacitated
+                                  << " clip=" << endClip
+                                  << " postHunt=" << (menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary ? 1 : 0)
+                                  << "\n";
+                        for (std::size_t di = 0u; di < app.actorPlayback.actors().size(); ++di) {
+                            const auto& da = app.actorPlayback.actors()[di];
+                            if (da.spec.actorName.find("Gastonia") == std::string::npos &&
+                                da.spec.actorName.find("gastonia") == std::string::npos) {
+                                continue;
+                            }
+                            for (std::size_t bi = 0u; bi < da.batches.size(); ++bi) {
+                                const auto& ab = da.batches[bi];
+                                if (!ab.hasWorldBounds) continue;
+                                const float sx = ab.worldBounds.max.x - ab.worldBounds.min.x;
+                                const float sy = ab.worldBounds.max.y - ab.worldBounds.min.y;
+                                const float sz = ab.worldBounds.max.z - ab.worldBounds.min.z;
+                                if (sx > 6.0f || sy > 6.0f || sz > 6.0f) {
+                                    std::cerr << "[dino_bounds_outlier] actor=" << da.spec.actorName
+                                              << " batch=" << bi
+                                              << " span=(" << sx << "," << sy << "," << sz << ")"
+                                              << " clip=" << da.clip.resolvedName
+                                              << " grp=" << ab.pmb.batch.materialGroup
+                                              << "\n";
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -5845,6 +5941,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 activeLaunch.weaponId = "rifleproj";
                 activeLaunch.equippedWeaponIds = {"rifleproj", "shotgunproj"};
                 app.reloadWorldForLaunch(activeLaunch);
+                if (menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary) {
+                    (void)menu->returnToMainMenu();
+                    (void)menu->openContractSelect();
+                    (void)menu->openHuntBriefing();
+                    if (menu->beginHuntLoad()) {
+                        (void)menu->finishHuntLoad();
+                    }
+                }
+                app.stepper.setPaused(false);
+                app.stepper.setPhase(GameLoopPhase::Playing);
                 require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) before pause failed");
                 app.stepOneFrame(app.config.fixedDtSeconds);
                 require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
