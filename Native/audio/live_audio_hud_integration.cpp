@@ -460,6 +460,10 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
         ambientLoopVoice_ = kInvalidVoice;
         ambientLoopGain_ = -1.0f;
         stats_.ambientLoopActive = false;
+        if (session_) {
+            session_->sound().stopWeather();
+        }
+        stats_.weatherLoopActive = false;
         if (!ownedSoftware_) {
             ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
         }
@@ -487,6 +491,10 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
             ambientLoopVoice_ = kInvalidVoice;
             ambientLoopGain_ = -1.0f;
             stats_.ambientLoopActive = false;
+            if (session_) {
+                session_->sound().stopWeather();
+            }
+            stats_.weatherLoopActive = false;
             if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
                 copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
             }
@@ -504,6 +512,16 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
 bool LiveAudioHudIntegration::initializeOutput() {
     const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
     if (isOwning && !config_.useWasapiIfAvailable) {
+        if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+            activeBackend_->stop(ambientLoopVoice_);
+        }
+        ambientLoopVoice_ = kInvalidVoice;
+        ambientLoopGain_ = -1.0f;
+        stats_.ambientLoopActive = false;
+        if (session_) {
+            session_->sound().stopWeather();
+        }
+        stats_.weatherLoopActive = false;
         if (!ownedSoftware_) {
             ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
         }
@@ -554,6 +572,16 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     // Gracefully fall back to a deterministic software mixer so the live game
     // loop continues dispatching cues and updating telemetry without an endpoint.
+    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+        activeBackend_->stop(ambientLoopVoice_);
+    }
+    ambientLoopVoice_ = kInvalidVoice;
+    ambientLoopGain_ = -1.0f;
+    stats_.ambientLoopActive = false;
+    if (session_) {
+        session_->sound().stopWeather();
+    }
+    stats_.weatherLoopActive = false;
     if (!ownedSoftware_) {
         ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
     }
@@ -577,6 +605,10 @@ void LiveAudioHudIntegration::shutdownOutput() noexcept {
     ambientLoopVoice_ = kInvalidVoice;
     ambientLoopGain_ = -1.0f;
     stats_.ambientLoopActive = false;
+    if (session_) {
+        session_->sound().stopWeather();
+    }
+    stats_.weatherLoopActive = false;
     if (ownedWasapi_) {
         ownedWasapi_->shutdown();
         stats_.wasapiInitialized = false;

@@ -19603,10 +19603,37 @@ void testAudioHudGameLoopHook() {
               owningHook.integration().backendStatus() == "software_mixer",
           "AudioHudGameLoopHook::onInit does not open WASAPI after setUseWasapiIfAvailable(false)");
     if (WasapiAudioBackend::isCompiledIn()) {
+        // Seed a looping weather clip and start rain on the software backend so
+        // we verify switching backends stops and resets the weather loop handle
+        // instead of leaking a stale VoiceHandle onto WASAPI.
+        AudioClip rainClip{};
+        rainClip.stem = "rain_loop";
+        rainClip.channels = 1u;
+        rainClip.sampleRate = 44100u;
+        rainClip.pcm.assign(4410u, 8000);
+        rainClip.decodedFrames = rainClip.pcm.size();
+        auto& sr = owningHook.integration().session().sound();
+        sr.bank().addClip(std::move(rainClip));
+        WeatherAudioConfig weatherCfg = sr.weather().config();
+        WeatherElementAudio rainElem{};
+        rainElem.name = "rain";
+        rainElem.loopSoundStem = "rain_loop";
+        rainElem.maxElements = 100;
+        rainElem.loopMinVolumeMb = -2000;
+        weatherCfg.elements.push_back(rainElem);
+        sr.weather().setConfig(std::move(weatherCfg));
+        const bool rainStarted = sr.setWeather("rain", 50.0f);
+        check(rainStarted &&
+                  sr.weather().loopVoice() != kInvalidVoice &&
+                  owningHook.integration().backend().activeVoiceCount() > 0u,
+              "Weather loop starts cleanly on software_mixer before backend switch");
+
         owningHook.setUseWasapiIfAvailable(true);
         check(!owningHook.integration().stats().ambientLoopActive &&
+                  !owningHook.integration().stats().weatherLoopActive &&
+                  sr.weather().loopVoice() == kInvalidVoice &&
                   owningHook.integration().backendStatus() == "wasapi_pending_init",
-              "Switching software_mixer -> WASAPI resets ambient loop state before init");
+              "Switching software_mixer -> WASAPI resets ambient and weather loop state before init");
         check(std::fabs(owningHook.integration().backend().masterGain() - 0.42f) < 1e-4f &&
                   owningHook.integration().backend().isMuted() &&
                   owningHook.integration().backend().limiterMode() == OutputLimiterMode::SoftClip &&
