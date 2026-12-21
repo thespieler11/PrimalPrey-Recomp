@@ -798,6 +798,22 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
             : 0.0f;
 
+    // Left strip: dark green translucent backing behind the red '+' cross,
+    // meeting the segmented health bar flush so the left HUD is one strip.
+    const double iconStripPadX = 4.0 * uiScale;
+    {
+        HudSpriteCommand healthIconBg;
+        healthIconBg.id = "hud_health_icon_bg";
+        healthIconBg.textureStem = "hud_icon_back";
+        healthIconBg.rect = {clampToFloat(healthIconX - iconStripPadX),
+                             clampToFloat(stripY + innerPad + barH * 0.13),
+                             clampToFloat(leftBarX - (healthIconX - iconStripPadX)),
+                             clampToFloat(barH * 0.71)};
+        healthIconBg.tint = {255, 255, 255, 190};
+        healthIconBg.layer = 2;
+        layout.sprites.push_back(std::move(healthIconBg));
+    }
+
     // Left strip: red '+' cross on the far left.
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
@@ -911,6 +927,20 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const float ammoRight = clampToFloat(static_cast<double>(digitsStartX) + digitsTotalW);
     double eqY = stripY - static_cast<double>(safeLineSpacing) - 20.0;
     if (showWeapon) {
+        // Right strip: dark green translucent backing behind the bullet icon
+        // and numeric ammo digits, meeting the segmented bar flush so the
+        // right HUD is one continuous strip.
+        HudSpriteCommand ammoStripBg;
+        ammoStripBg.id = "hud_ammo_strip_bg";
+        ammoStripBg.textureStem = "hud_icon_back";
+        ammoStripBg.rect = {clampToFloat(rightBarRight),
+                            clampToFloat(stripY + innerPad + barH * 0.13),
+                            clampToFloat((static_cast<double>(ammoRight) + iconStripPadX) - rightBarRight),
+                            clampToFloat(barH * 0.71)};
+        ammoStripBg.tint = {255, 255, 255, 190};
+        ammoStripBg.layer = 2;
+        layout.sprites.push_back(std::move(ammoStripBg));
+
         // cl_lgunimage (VA 0x005EEE24) toggles the HUD weapon/ammo image.
         if (config.clLgunImage) {
             HudSpriteCommand ammoIcon;

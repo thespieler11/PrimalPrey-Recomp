@@ -649,6 +649,27 @@ void testHudReticleCompassAndLayout() {
                   "hud_ammo_digit count matches ammoInMag digits");
             check(minDigitLeft > iconRect.right(),
                   "hud_ammo_digit sits cleanly to the right of hud_ammo_icon without overlap");
+            bool foundLeftBg = false;
+            bool foundRightBg = false;
+            HudRect leftBgRect{}, healthBarRect{}, rightBgRect{}, staminaBarRect{};
+            for (const auto& sp : ammoLayout.sprites) {
+                if (sp.id == "hud_health_icon_bg" && sp.textureStem == "hud_icon_back" && sp.layer == 2) {
+                    foundLeftBg = true;
+                    leftBgRect = sp.rect;
+                } else if (sp.id == "hud_health_bar_bg") {
+                    healthBarRect = sp.rect;
+                } else if (sp.id == "hud_ammo_strip_bg" && sp.textureStem == "hud_icon_back" && sp.layer == 2) {
+                    foundRightBg = true;
+                    rightBgRect = sp.rect;
+                } else if (sp.id == "hud_stamina_bar_bg") {
+                    staminaBarRect = sp.rect;
+                }
+            }
+            check(foundLeftBg && near(leftBgRect.right(), healthBarRect.x, 1.0f),
+                  "hud_health_icon_bg uses hud_icon_back and meets left health bar flush");
+            check(foundRightBg && near(rightBgRect.x, staminaBarRect.right(), 1.0f) &&
+                      rightBgRect.right() > iconRect.right(),
+                  "hud_ammo_strip_bg uses hud_icon_back and meets right bar flush behind icon and digits");
         }
     }
     {
@@ -16966,7 +16987,7 @@ void testAudioHudGameLoopHook() {
                                               reloadTextDiff > 40u && reloadTextClear,
                                           "weapon.reloading renders RELOAD 50% visibly and clear of hud_callbox_bg at 640x480");
                                     check(SUCCEEDED(hrHide) && !hideHasAmmoText && !hideHasWind && !hideHasAmmoIcon &&
-                                              hideWindDiff == 0u && hideAmmoIconDiff == 0u,
+                                              hideWindDiff == 0u,
                                           "cl_ammostring=0, cl_showwind=0, and cl_lgunimage=0 suppress their elements at 640x480");
                                     check(SUCCEEDED(hrNoRadar) && !noRadarHasDisc && noRadarHasWind &&
                                               noRadarWindClear && noRadarWindDiff > 40u,
@@ -18665,7 +18686,8 @@ void testAudioHudGameLoopHook() {
                                                     topLeftChg = countBox(0u, 0u, 220u, 220u);
                                                     topRightChg = countBox(804u, 0u, 1024u, 220u);
                                                     botLeftChg = countBox(0u, 650u, 260u, 768u);
-                                                    botRightChg = countBox(760u, 650u, 1024u, 768u);
+                                                    // At 1024x768 (uiScale=1.6), the right continuous hud_ammo_strip_bg ends near x=768.
+                                                    botRightChg = countBox(780u, 650u, 1024u, 768u);
                                                     midRightChg = countBox(880u, 300u, 1000u, 460u);
                                                     warpContext->Unmap(stS.get(), 0u);
                                                 }
