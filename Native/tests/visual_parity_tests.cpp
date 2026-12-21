@@ -12660,6 +12660,10 @@ void testEquipVisualsSynthetic() {
               resolveEquipAssetBinding("SDEBinoc") == binocBind &&
               resolveEquipAssetBinding("binoc") == binocBind,
           "resolveEquipAssetBinding maps SDEBinoc and binoc to Binoculars");
+    check(classifyOpticsOverlay("binoc") == OpticsOverlayKind::Binoculars &&
+              classifyOpticsOverlay("SDEBinoc") == OpticsOverlayKind::Binoculars &&
+              classifyOpticsOverlay("themal_optics") == OpticsOverlayKind::ThermalOptics,
+          "classifyOpticsOverlay maps binoc, SDEBinoc, and themal_optics aliases");
 
     check(resolveEquipAssetBinding("SDEMappingDevice") == tsuBind,
           "resolveEquipAssetBinding maps SDEMappingDevice to MappingDevice");

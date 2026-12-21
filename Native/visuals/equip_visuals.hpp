@@ -47,7 +47,8 @@ inline constexpr const char* opticsOverlayKey(OpticsOverlayKind kind) noexcept {
 
 inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) noexcept {
     const std::string low = detail::toLowerAscii(nameOrCommand);
-    if (low == "binoculars" || low == "usebinoculars" || low == "crosshair_binoculars") {
+    if (low == "binoculars" || low == "binoc" || low == "sdebinoc" ||
+        low == "usebinoculars" || low == "crosshair_binoculars") {
         return OpticsOverlayKind::Binoculars;
     }
     if (low == "weaponscope" || low == "scope" || low == "usescope" || low == "normal_scope" ||
@@ -58,8 +59,8 @@ inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) n
         low == "usenightvision" || low == "sdenightvision") {
         return OpticsOverlayKind::NightVision;
     }
-    if (low == "thermaloptics" || low == "thermal_optics" || low == "thermal" ||
-        low == "usethermal") {
+    if (low == "thermaloptics" || low == "thermal_optics" || low == "themal_optics" ||
+        low == "thermal" || low == "usethermal") {
         return OpticsOverlayKind::ThermalOptics;
     }
     return OpticsOverlayKind::None;
