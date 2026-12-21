@@ -21792,6 +21792,30 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             }
             check(sawScaledHitBlood,
                   "Damage hit fallback Blood decal scales by actor shrinkScale");
+
+            payloadPipe.session().transientFx.clear();
+            pp::FieldTickResult dmgShotTick{};
+            dmgShotTick.sim.weapon.fired = true;
+            dmgShotTick.sim.weapon.shotResolved = true;
+            dmgShotTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::Actor;
+            dmgShotTick.sim.weapon.shot.trace.hitActorId = hitDino.actorId;
+            dmgShotTick.sim.weapon.shot.trace.hitPoint = pp::Point{1.25f, 11.4f, 12.1f};
+            (void)payloadPipe.stepFrame(dmgIn, &dmgShotTick, &hitVec);
+            std::size_t bloodDecalCount = 0u;
+            bool exactRayPointScaled = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    ++bloodDecalCount;
+                    if (std::abs(fx.scale - 0.4f) < 1e-4f &&
+                        std::abs(fx.position[0] - 1.25f) < 1e-4f &&
+                        std::abs(fx.position[1] - 11.4f) < 1e-4f &&
+                        std::abs(fx.position[2] - 12.1f) < 1e-4f) {
+                        exactRayPointScaled = true;
+                    }
+                }
+            }
+            check(bloodDecalCount == 1u && exactRayPointScaled,
+                  "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales by shrinkScale");
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
         const auto slowIt = fxPipe.dinoAnims().find(702u);

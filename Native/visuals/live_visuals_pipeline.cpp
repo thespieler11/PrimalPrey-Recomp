@@ -333,7 +333,8 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
     float dtSec,
     const std::array<float, 3>& cameraPos,
     std::string_view projectileKey,
-    bool isSleepPayload) {
+    bool isSleepPayload,
+    ActorId shotHitActorId) {
     ZoneVisualSession& sess = session();
     std::size_t transitions = 0u;
 
@@ -427,8 +428,9 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                 : 1.0f;
 
         // Bridge actor hit flags into impact FX (routing sleep payloads through
-        // the sleep projectile spec and avoiding synthetic Blood fallback on tranq hits).
-        if (actor.hitThisTick) {
+        // the sleep projectile spec, avoiding synthetic Blood fallback on tranq hits,
+        // and deferring to consumeFieldEvents when this actor already gets exact ray-hit FX).
+        if (actor.hitThisTick && actor.actorId != shotHitActorId) {
             const float camDist = vec3Dist(inst.lastWorldPos, cameraPos);
             std::size_t spawned = 0u;
             if (sess.projectiles != nullptr) {
@@ -455,7 +457,7 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
 
 std::size_t LiveVisualsPipeline::consumeFieldEvents(
     const FieldTickResult& tick,
-    const std::vector<FieldActorSyncState>* /*actors*/,
+    const std::vector<FieldActorSyncState>* actors,
     const LiveVisualsFrameInput& input,
     bool& outFired,
     bool& outReloadStarted,
@@ -535,11 +537,28 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                     input.cameraYawRad, false, camDist);
                 spawned += impactCount;
                 if (impactCount == 0u && !input.weaponIsSleepPayload) {
+                    float hitShrinkScale = 1.0f;
+                    if (trace.hitActorId != kInvalidActorId) {
+                        if (actors != nullptr) {
+                            for (const FieldActorSyncState& a : *actors) {
+                                if (a.actorId == trace.hitActorId) {
+                                    hitShrinkScale =
+                                        (std::isfinite(a.shrinkScale) && a.shrinkScale > 0.0f)
+                                            ? std::clamp(a.shrinkScale, 0.1f, 1.0f)
+                                            : 1.0f;
+                                    break;
+                                }
+                            }
+                        } else if (const auto it = dinoAnims_.find(trace.hitActorId);
+                                   it != dinoAnims_.end()) {
+                            hitShrinkScale = it->second.lastShrinkScale;
+                        }
+                    }
                     ImpactFxSpawnDesc fallback{};
                     fallback.surface = ImpactSurfaceKind::Animal;
                     fallback.particleTexture = "Blood";
                     fallback.decalClassId = "Blood";
-                    fallback.decalScale = config_.bloodImpactScale;
+                    fallback.decalScale = config_.bloodImpactScale * hitShrinkScale;
                     fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                     spawned += sess.transientFx.spawnImpact(
                         fallback, hitPos, input.cameraYawRad, camDist);
@@ -748,10 +767,15 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
     const std::string_view activeProjKey = input.weaponIsSleepPayload
         ? std::string_view(config_.defaultSleepProjectileKey)
         : std::string_view(config_.defaultDamageProjectileKey);
+    ActorId shotHitActorId = kInvalidActorId;
+    if (tick != nullptr && tick->sim.weapon.fired && tick->sim.weapon.shotResolved &&
+        tick->sim.weapon.shot.trace.hitKind == ShotHitKind::Actor) {
+        shotHitActorId = tick->sim.weapon.shot.trace.hitActorId;
+    }
     if (actors != nullptr) {
         out.dinoStateTransitionsThisFrame =
             syncFieldActors(*actors, dt, input.cameraPos, activeProjKey,
-                            input.weaponIsSleepPayload);
+                            input.weaponIsSleepPayload, shotHitActorId);
     }
 
     // 2. Consume gameplay tick events (shots, reloads, blood drops, footprints).

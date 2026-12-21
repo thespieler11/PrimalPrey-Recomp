@@ -326,7 +326,8 @@ private:
                                 float dtSec,
                                 const std::array<float, 3>& cameraPos,
                                 std::string_view projectileKey,
-                                bool isSleepPayload);
+                                bool isSleepPayload,
+                                ActorId shotHitActorId = kInvalidActorId);
     std::size_t consumeFieldEvents(const FieldTickResult& tick,
                                    const std::vector<FieldActorSyncState>* actors,
                                    const LiveVisualsFrameInput& input,
