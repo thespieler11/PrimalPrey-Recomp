@@ -1210,6 +1210,9 @@ struct LiveGameApp {
                             modelCorpus,
                             actorSpecs,
                             actorLighting);
+                        // Pose frame 0 immediately so AnimatedActorBatch::hasWorldBounds/worldBounds
+                        // are populated before building FieldLoadedActor hitboxes below.
+                        actorPlayback.evaluateAtTime(0.0);
                     }
                 }
                 if (liveChosenMission.has_value() && liveDinos.has_value() &&
