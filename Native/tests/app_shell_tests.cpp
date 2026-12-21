@@ -46501,6 +46501,87 @@ static void testHooksSetDisplaySameScaleEnforcesActiveCursor() {
 #endif
 }
 
+static void testHooksOnInitUsesFreshFocusBeforeCursorRescale() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path() / "pp_hooks_oninit_focus_cursor_test";
+    const std::filesystem::path bmpDir = tmpRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpRoot, ec);
+    std::filesystem::create_directories(bmpDir, ec);
+    const std::filesystem::path bmpPath = bmpDir / "c_menu.bmp";
+    {
+        std::uint8_t bmp[70]{};
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        bmp[2] = 70;
+        bmp[10] = 54;
+        bmp[14] = 40;
+        bmp[18] = 2;
+        bmp[22] = 2;
+        bmp[26] = 1;
+        bmp[28] = 24;
+        bmp[54] = 255; bmp[55] = 0; bmp[56] = 255;
+        bmp[57] = 0;   bmp[58] = 0; bmp[59] = 0;
+        bmp[62] = 255; bmp[63] = 255; bmp[64] = 255;
+        bmp[65] = 255; bmp[66] = 0;   bmp[67] = 255;
+        std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmp), sizeof(bmp));
+    }
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    CHECK(hooks.onInit(ctx));
+    CHECK(hooks.loadAuthenticCursor(tmpRoot));
+    CHECK(hooks.hasAuthenticCursor());
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+    const HCURSOR cursor2x = GetCursor();
+    CHECK(cursor2x != nullptr && cursor2x != arrowCursor);
+
+    // 1. Re-init unfocused with viewport rescale 1280x960 -> 1280x720 (scale 1.5x):
+    //    must rescale cursor to 1.5x and leave OS arrow active (not custom cursor).
+    ctx.focused = false;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    CHECK(hooks.onInit(ctx));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+    CHECK(GetCursor() == arrowCursor);
+    CHECK(!hooks.handleSetCursor());
+
+    // 2. Re-init focused in Menu with viewport rescale 1280x720 -> 1280x960 (scale 2.0x):
+    //    must rescale cursor to 2.0x and show the authentic menu cursor immediately.
+    ctx.focused = true;
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    CHECK(hooks.onInit(ctx));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+    const HCURSOR cursorRescaled = GetCursor();
+    CHECK(cursorRescaled != nullptr && cursorRescaled != arrowCursor);
+    CHECK(hooks.handleSetCursor());
+
+    hooks.onShutdown();
+    CHECK(GetCursor() == arrowCursor);
+    std::filesystem::remove_all(tmpRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46897,6 +46978,7 @@ int main(int argc, char** argv) {
             testSteadyStateFocusedMenuRestoresAuthenticCursorFromNull();
             testFailedCursorLoadAndRescaleRestoreOsArrowFromNull();
             testHooksSetDisplaySameScaleEnforcesActiveCursor();
+            testHooksOnInitUsesFreshFocusBeforeCursorRescale();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

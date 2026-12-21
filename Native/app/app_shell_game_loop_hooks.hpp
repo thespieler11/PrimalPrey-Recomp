@@ -408,7 +408,8 @@ public:
     // --- IGameLoopHooks ---
 
     bool onInit(const GameLoopFrameContext& ctx) override {
-        if (ctx.viewportWidth > 0u && ctx.viewportHeight > 0u) {
+        const bool viewportChanged = (ctx.viewportWidth > 0u && ctx.viewportHeight > 0u);
+        if (viewportChanged) {
             DisplayConfig next = display_;
             next.width = static_cast<std::int32_t>(ctx.viewportWidth);
             next.height = static_cast<std::int32_t>(ctx.viewportHeight);
@@ -417,7 +418,6 @@ public:
                 savedWindowedWidth_ = display_.width;
                 savedWindowedHeight_ = display_.height;
             }
-            refreshAuthenticCursorScale();
         }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
@@ -427,6 +427,9 @@ public:
         minimized_ = false;
         maximized_ = false;
         effectiveFocused_ = ctx.focused && windowPump_.accumulator().isFocused();
+        if (viewportChanged) {
+            refreshAuthenticCursorScale();
+        }
         updateCursorClip(false, false);
         pendingZoomDelta_ = 0.0f;
         resetMenuInputState();
