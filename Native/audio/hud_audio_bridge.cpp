@@ -243,8 +243,11 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             if (sameSlot && !previous_.weapon.reloading &&
                 current.weapon.ammoInMag < previous_.weapon.ammoInMag) {
                 const std::string_view fireCue = weaponFireCueForName(current.weapon.name);
+                const AudioCueCategory fireCat = (fireCue == kWeaponCueMineBeep)
+                    ? AudioCueCategory::UiClick
+                    : AudioCueCategory::WeaponFire;
                 events.push_back(HudAudioEvent{
-                    AudioCueCategory::WeaponFire,
+                    fireCat,
                     fireCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponFire) : std::string(fireCue),
                     makeNonPositionalParams(pos, 1.0f),
                 });

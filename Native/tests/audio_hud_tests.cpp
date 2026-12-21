@@ -2020,6 +2020,18 @@ void testHudAudioBridge() {
         check(stasisFireEv.size() == 1 && stasisFireEv[0].cueId == kWeaponCueStasisMine,
               "HudAudioDispatcher emits weapon:stasis:mine on stasis deploy");
 
+        wSnap.weapon.slotIndex = 4;
+        wSnap.weapon.name = "Proximity Mine";
+        wSnap.weapon.ammoInMag = 2;
+        (void)wDisp.diff(wSnap);
+
+        wSnap.weapon.ammoInMag = 1;
+        auto mineDeployEv = wDisp.diff(wSnap);
+        check(mineDeployEv.size() == 1 &&
+                  mineDeployEv[0].cueId == kWeaponCueMineBeep &&
+                  mineDeployEv[0].category == AudioCueCategory::UiClick,
+              "HudAudioDispatcher emits weapon:mine:beep with UiClick fallback on mine deploy");
+
         wSnap.weapon.slotIndex = 1;
         wSnap.weapon.name = "Tranq Rifle";
         wSnap.weapon.ammoInMag = 4;
