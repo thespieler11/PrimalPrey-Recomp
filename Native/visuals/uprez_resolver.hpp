@@ -365,7 +365,11 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         return TextureVisualCategory::CrosshairOverlay;
     }
     if (normBaseStem.find("reticle_") == 0u ||
-        normBaseStem.find("v_reticle_") == 0u) {
+        normBaseStem.find("v_reticle_") == 0u ||
+        normBaseStem.find("bar_right_") == 0u ||
+        normBaseStem.find("v_bar_right_") == 0u ||
+        normBaseStem.find("bar_left_") == 0u ||
+        normBaseStem.find("v_bar_left_") == 0u) {
         return TextureVisualCategory::HudOverlay;
     }
     if (normRelStem.find("models/weapons/") != std::string_view::npos) {
@@ -702,7 +706,11 @@ public:
             cat = TextureVisualCategory::CrosshairOverlay;
         } else if (baseCat == TextureVisualCategory::Unknown &&
                    (baseStem.rfind("reticle_", 0u) == 0u ||
-                    (hasViewmodelPrefix && unprefixed.rfind("reticle_", 0u) == 0u))) {
+                    (hasViewmodelPrefix && unprefixed.rfind("reticle_", 0u) == 0u) ||
+                    baseStem.rfind("bar_right_", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("bar_right_", 0u) == 0u) ||
+                    baseStem.rfind("bar_left_", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("bar_left_", 0u) == 0u))) {
             cat = TextureVisualCategory::HudOverlay;
         } else if (hasViewmodelPrefix &&
                    resolveTextureVisualRoute(unprefixed).category ==

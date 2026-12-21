@@ -23442,6 +23442,8 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "2D Art/Overlays/0140-thermal.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Weapons/Crosshair/crosshair_scope.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Weapons/Crosshair/reticle_red.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "bar_right_10.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "bar_left_10.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/tsu_map.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/tsu_beam.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Weapons/0252-flash_railgun.png", 512u, 512u);
@@ -23888,6 +23890,30 @@ static void testUprezTextureResolverSynthetic() {
                   reticleFlatWeaponKey->dimensions.width == 512u &&
                   reticleFlatWeaponKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves flat reticle_* to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* barRightFlatWorld =
+            pipeline.resolveWorldTexture("bar_right_10.stx");
+        check(barRightFlatWorld != nullptr &&
+                  barRightFlatWorld->category == TextureVisualCategory::HudOverlay &&
+                  barRightFlatWorld->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  barRightFlatWorld->dimensions.width == 512u &&
+                  barRightFlatWorld->dimensions.height == 512u,
+              "resolveWorldTexture resolves flat bar_right_* to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* vBarRightFlatWeapon =
+            pipeline.resolveWeaponOrViewmodel("v_bar_right_10.stx");
+        check(vBarRightFlatWeapon != nullptr &&
+                  vBarRightFlatWeapon->category == TextureVisualCategory::HudOverlay &&
+                  vBarRightFlatWeapon->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vBarRightFlatWeapon->dimensions.width == 512u &&
+                  vBarRightFlatWeapon->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves flat v_bar_right_* to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* barLeftFlatWeapon =
+            pipeline.resolveWeaponOrViewmodel("bar_left_10.stx");
+        check(barLeftFlatWeapon != nullptr &&
+                  barLeftFlatWeapon->category == TextureVisualCategory::HudOverlay &&
+                  barLeftFlatWeapon->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  barLeftFlatWeapon->dimensions.width == 512u &&
+                  barLeftFlatWeapon->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves flat bar_left_* to 512x512 HudOverlay Topaz PNG");
         const UprezTextureEntry* tsuMapKey =
             pipeline.resolveWeaponOrViewmodel("tsu_map");
         check(tsuMapKey != nullptr &&
