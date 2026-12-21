@@ -163,7 +163,8 @@ private:
         std::size_t& outStoppedCount,
         bool skipPlayerHurtCue = false,
         bool skipPlayerDeathCue = false,
-        const std::vector<pp::FieldActorSyncState>* actors = nullptr);
+        const std::vector<pp::FieldActorSyncState>* actors = nullptr,
+        bool skipLoopStart = false);
 
     LiveAudioHudConfig config_{};
     std::unique_ptr<WasapiAudioBackend> ownedWasapi_;

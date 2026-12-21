@@ -608,7 +608,8 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     std::size_t& outStoppedCount,
     bool skipPlayerHurtCue,
     bool skipPlayerDeathCue,
-    const std::vector<pp::FieldActorSyncState>* actors) {
+    const std::vector<pp::FieldActorSyncState>* actors,
+    bool skipLoopStart) {
     std::vector<CuePlayResult> results;
     outStoppedCount = 0u;
     if (cues.empty() || !activeBackend_) {
@@ -636,6 +637,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
             continue;
         }
         if (!sr.soundEnabled()) {
+            continue;
+        }
+        if (skipLoopStart && cue.looping) {
             continue;
         }
 
@@ -977,7 +981,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         out.stoppedLoopCount,
         skipHurtCueThisFrame,
         skipDeathCueThisFrame,
-        &actors);
+        &actors,
+        missionOutcomeTriggered);
 
     // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();

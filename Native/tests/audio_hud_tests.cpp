@@ -20236,6 +20236,27 @@ static void testCombatBannersAndOpticsToggle() {
                   !ambHook.integration().backend().isVoicePaused(ambVoice),
               "Active mission retry resumes persistent ambient loop unpaused");
 
+        // Regression: looping FieldAudioCueEvents (e.g. continuous weapon loops)
+        // must not start on a mission-outcome transition frame and leak behind Summary.
+        AudioClip aRailLoop{};
+        aRailLoop.stem = "ws-railgun-loop";
+        aRailLoop.channels = 1u;
+        aRailLoop.sampleRate = 44100u;
+        aRailLoop.pcm.assign(2205u, 4000);
+        aRailLoop.decodedFrames = aRailLoop.pcm.size();
+        ambHook.integration().session().sound().bank().addClip(aRailLoop);
+        pp::FieldAudioCueEvent railLoopCue{};
+        railLoopCue.soundGroup = "weapon";
+        railLoopCue.soundName = "ws-railgun-loop";
+        railLoopCue.looping = true;
+        aTick.sim.audioCues = {railLoopCue};
+        aTick.mission.status = pp::MissionStatus::Succeeded;
+        aCtx.phase = pp::GameLoopPhase::Summary;
+        ambHook.onAfterStep(aCtx);
+        check(ambHook.integration().backend().activeStemCount("ws-railgun-loop") == 0u,
+              "Mission-outcome transition suppresses looping field audio cues");
+        aTick.sim.audioCues.clear();
+
         // Also verify a looping map sound emitter started on a Summary
         // mission-outcome transition is paused while claimvortex stays unpaused.
         AudioHudHookConfig emitCfg = ambCfg;
