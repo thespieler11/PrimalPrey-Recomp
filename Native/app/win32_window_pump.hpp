@@ -121,6 +121,7 @@ public:
 
         switch (msg) {
         case win32_window_msg::kClose:
+            accumulator_.handleMessage(win32_msg::kKillFocus, 0, 0);
             res.handled = true;
             res.closeRequested = true;
             return res;

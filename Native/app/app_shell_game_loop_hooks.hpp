@@ -174,7 +174,7 @@ public:
                 const bool wasMinimized = minimized_;
                 minimized_ = false;
                 if (wasMinimized) {
-                    effectiveFocused_ = windowPump_.accumulator().isFocused();
+                    effectiveFocused_ = windowPump_.accumulator().isFocused() && !quitRequested_;
                 }
                 const bool isMaximized =
                     (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
@@ -386,7 +386,8 @@ public:
             if (!cursorHidden_ && GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
-        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
+        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
+                   !quitRequested_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -400,7 +401,7 @@ public:
     // When unfocused (Alt-Tab / WM_KILLFOCUS / ctx.focused==false) or minimized,
     // returns false so DefWindowProcW restores the standard OS cursor.
     bool handleSetCursor() const noexcept {
-        if (!effectiveFocused_ || minimized_ || modalLoopCursorReleased_) {
+        if (!effectiveFocused_ || minimized_ || modalLoopCursorReleased_ || quitRequested_) {
             return false;
         }
         if (cursorHidden_) {
@@ -459,7 +460,7 @@ public:
         const bool wasMinimized = minimized_;
         minimized_ = false;
         if (wasMinimized) {
-            effectiveFocused_ = windowPump_.accumulator().isFocused();
+            effectiveFocused_ = windowPump_.accumulator().isFocused() && !quitRequested_;
         }
         DisplayConfig next = display_;
         next.width = static_cast<std::int32_t>(width);
@@ -492,7 +493,7 @@ public:
 #endif
 
         const bool wasEffectiveFocused = effectiveFocused_;
-        const bool effectiveFocused = ctx.focused && raw.focused && !minimized_;
+        const bool effectiveFocused = ctx.focused && raw.focused && !minimized_ && !quitRequested_;
         effectiveFocused_ = effectiveFocused;
         raw.focused = effectiveFocused;
         lastRawInput_ = raw;
@@ -998,7 +999,7 @@ private:
                         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
                     }
                 } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ &&
-                           !modalLoopCursorReleased_) {
+                           !modalLoopCursorReleased_ && !quitRequested_) {
                     SetCursor(authenticCursor_);
                 }
             }

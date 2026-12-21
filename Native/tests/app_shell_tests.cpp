@@ -56037,15 +56037,27 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     CHECK(hooks.consumePauseToggle());
     CHECK(!hooks.isCursorHidden());
 
-    // WM_CLOSE releases OS cursor and blocks subsequent focus/resize/modal-exit
-    // events from restoring custom cursor or re-hiding it during shutdown.
+    // WM_CLOSE drops windowPump focus, releases OS cursor, and blocks subsequent
+    // focus/minimize/restore/resize/modal-exit/step events from restoring focus,
+    // emitting menu edges, or re-hiding the cursor during shutdown.
     const auto closeRes = hooks.routeWindowMessage(win32_window_msg::kClose, 0, 0);
     CHECK(closeRes.closeRequested);
     CHECK(hooks.quitRequested());
+    CHECK(!hooks.windowPump().isFocused());
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
     hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
     hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    hooks.onResize(1280u, 960u);
     hooks.routeWindowMessage(win32_window_msg::kExitMenuLoop, 0, 0);
+    ctx.phase = pp::GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.focused = true;
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    tick = pp::FieldTickInput{};
+    hooks.onBeforeStep(ctx, tick);
     CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().downPressed);
 #ifdef _WIN32
     CHECK(!hooks.handleSetCursor());
 #endif
