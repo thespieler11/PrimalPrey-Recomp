@@ -411,6 +411,8 @@ inline bool isMenuOrInterfaceRelPath(std::string_view normRelStem) noexcept {
            normRelStem.find("/interface/") != std::string_view::npos ||
            normRelStem.rfind("menus/", 0u) == 0u ||
            normRelStem.find("/menus/") != std::string_view::npos ||
+           normRelStem.rfind("ui/", 0u) == 0u ||
+           normRelStem.find("/ui/") != std::string_view::npos ||
            normRelStem.rfind("2d art/interface/", 0u) == 0u ||
            normRelStem.find("/2d art/interface/") != std::string_view::npos;
 }
@@ -881,7 +883,9 @@ public:
                 return true;
             }
             return e.category == TextureVisualCategory::Unknown ||
-                   e.category == TextureVisualCategory::HudOverlay;
+                   e.category == TextureVisualCategory::HudOverlay ||
+                   e.category == TextureVisualCategory::Weapon ||
+                   e.category == TextureVisualCategory::Equipment;
         };
 
         auto isBetterMenuCandidate = [](const UprezTextureEntry& cand,
@@ -917,6 +921,17 @@ public:
             if (baseIt != byBaseStem_.end()) {
                 for (std::size_t idx : baseIt->second) {
                     consider(entries_[idx]);
+                }
+            }
+            // Viewmodel prefix fallback for Choose Equipment weapon/item pictures
+            // (e.g. "v_rifle" -> "rifle", "v_call_box" -> "call_box").
+            if (baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_') {
+                const std::string unprefixed = baseStem.substr(2u);
+                const auto uIt = byBaseStem_.find(unprefixed);
+                if (uIt != byBaseStem_.end()) {
+                    for (std::size_t idx : uIt->second) {
+                        consider(entries_[idx]);
+                    }
                 }
             }
         }

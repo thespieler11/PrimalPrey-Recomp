@@ -27396,6 +27396,21 @@ void testMenuArtUprezResolutionSynthetic() {
     touch(homeDir / "2d" / "interface" / "quit_dialog.stx");
     writeFakePng(topazDir / "2d" / "interface" / "quit_dialog.png", 1024u, 512u);
 
+    // Choose Equipment weapon/equipment portraits:
+    // - Dedicated 2d/ portrait beats higher-res models/weapons/ texture.
+    // - When no 2d/ portrait exists, v_ prefix falls back to full-res Weapon/Equipment uprez.
+    writeFakePng(topazDir / "2d" / "rifle.png", 1024u, 512u);
+    writeFakePng(topazDir / "models" / "weapons" / "rifle.png", 2048u, 2048u);
+    touch(homeDir / "models" / "weapons" / "shotgun.stx");
+    writeFakePng(topazDir / "models" / "weapons" / "shotgun.png", 2048u, 1024u);
+    touch(homeDir / "models" / "equipment" / "call_box.stx");
+    writeFakePng(topazDir / "models" / "equipment" / "call_box.png", 1024u, 1024u);
+
+    // ui/ directory support for Options/Pause screens.
+    writeFakePng(homeDir / "ui" / "options_bg.png", 640u, 480u);
+    writeFakePng(topazDir / "ui" / "options_bg.png", 1920u, 1080u);
+    writeFakePng(topazDir / "2d art" / "Particles" / "options_bg.png", 4096u, 4096u);
+
     UprezTextureIndex idx;
     idx.buildFromDirectories(homeDir, topazDir);
 
@@ -27424,6 +27439,32 @@ void testMenuArtUprezResolutionSynthetic() {
               quitDialog->dimensions.width == 1024u &&
               quitDialog->dimensions.height == 512u,
           "resolveMenuArt selects 1024x512 Topaz quit_dialog over .stx");
+
+    const UprezTextureEntry* equipRifle = idx.resolveMenuArt("v_rifle");
+    check(equipRifle != nullptr && equipRifle->isUprez() &&
+              equipRifle->dimensions.width == 1024u &&
+              equipRifle->dimensions.height == 512u,
+          "resolveMenuArt prefers 2d/rifle portrait over models/weapons/rifle");
+
+    const UprezTextureEntry* equipShotgun = idx.resolveMenuArt("v_shotgun");
+    check(equipShotgun != nullptr && equipShotgun->isUprez() &&
+              equipShotgun->category == TextureVisualCategory::Weapon &&
+              equipShotgun->dimensions.width == 2048u &&
+              equipShotgun->dimensions.height == 1024u,
+          "resolveMenuArt falls back to full-res Weapon uprez for v_shotgun");
+
+    const UprezTextureEntry* equipCallBox = idx.resolveMenuArt("v_call_box");
+    check(equipCallBox != nullptr && equipCallBox->isUprez() &&
+              equipCallBox->category == TextureVisualCategory::Equipment &&
+              equipCallBox->dimensions.width == 1024u &&
+              equipCallBox->dimensions.height == 1024u,
+          "resolveMenuArt falls back to full-res Equipment uprez for v_call_box");
+
+    const UprezTextureEntry* optionsBg = idx.resolveMenuArt("options_bg");
+    check(optionsBg != nullptr && optionsBg->isUprez() &&
+              optionsBg->dimensions.width == 1920u &&
+              optionsBg->dimensions.height == 1080u,
+          "resolveMenuArt selects 1920x1080 Topaz ui/options_bg over 640x480 and Particle");
 
     LiveVisualsHook hook;
     hook.attachUprezIndex(&idx);
