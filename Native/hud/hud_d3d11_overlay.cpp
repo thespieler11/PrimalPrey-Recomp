@@ -701,6 +701,16 @@ std::string lookupAlphaMaskFilename(std::string_view stem) {
     if (stem == "crosshair_green" || stem == "crosshair_red") {
         return "crosshair_a.jpg";
     }
+    if (stem.size() == 10u && stem.substr(0u, 9u) == "hud_icon_" &&
+        stem[9u] >= '0' && stem[9u] <= '9') {
+        return std::string("icon_") + stem[9u] + "_a.jpg";
+    }
+    if (stem == "hud_icon_back") return "icon_back_a.jpg";
+    if (stem == "hud_icon_battery") return "icon_battery_a.jpg";
+    if (stem == "hud_icon_bullet") return "icon_bullet_a.jpg";
+    if (stem == "hud_icon_health") return "icon_health_a.jpg";
+    if (stem == "hud_icon_shell") return "icon_shell_a.jpg";
+    if (stem == "hud_icon_tranq") return "icon_tranq_a.jpg";
     return {};
 }
 
