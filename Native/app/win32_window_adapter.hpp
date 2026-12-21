@@ -384,7 +384,7 @@ public:
         }
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
-        } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+        } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -574,7 +574,7 @@ private:
                 }
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
-                } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+                } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
                     SetCursor(authenticCursor_);
                 }
             }

@@ -43944,6 +43944,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.hasAuthenticCursor());
     CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // WM_SIZE to 1280x720 rescales authentic cursor to 1.5x and updates saved windowed size.
     adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
@@ -43954,6 +43955,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.savedWindowedHeight() == 720);
     CHECK(std::fabs(adapter.authenticCursorScale() - 1.5f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // Alt+Enter toggles to BorderlessFullscreen without leaking Enter.
     const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
@@ -43971,6 +43973,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.savedWindowedHeight() == 720);
     CHECK(std::fabs(adapter.authenticCursorScale() - 2.25f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // Alt+Enter back restores Windowed 1280x720 and cursor scale 1.5x.
     adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
@@ -43979,6 +43982,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.lastAppliedHeight() == 720);
     CHECK(std::fabs(adapter.authenticCursorScale() - 1.5f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // Focus loss restores OS default cursor; refocus shows authentic menu cursor.
     adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
