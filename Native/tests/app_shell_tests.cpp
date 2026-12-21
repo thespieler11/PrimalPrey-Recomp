@@ -43866,6 +43866,144 @@ static void testWin32WindowAdapterReattachClearsOldHostCursor() {
 #endif
 }
 
+static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_w5_adapter_cursor_scale_roundtrip";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::filesystem::create_directories(cursorDir, ec);
+    const std::filesystem::path cursorPath = cursorDir / "c_menu.bmp";
+
+    constexpr std::int32_t kW = 11;
+    constexpr std::int32_t kH = 19;
+    constexpr std::size_t kStride = (static_cast<std::size_t>(kW) * 3u + 3u) & ~std::size_t(3u);
+    constexpr std::size_t kPixelBytes = kStride * static_cast<std::size_t>(kH);
+    std::vector<std::uint8_t> bmp(54u + kPixelBytes, 0u);
+    auto putU16 = [&](std::size_t off, std::uint16_t v) {
+        bmp[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto putU32 = [&](std::size_t off, std::uint32_t v) {
+        bmp[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        bmp[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        bmp[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    putU32(2, static_cast<std::uint32_t>(bmp.size()));
+    putU32(10, 54u);
+    putU32(14, 40u);
+    putU32(18, static_cast<std::uint32_t>(kW));
+    putU32(22, static_cast<std::uint32_t>(kH));
+    putU16(26, 1u);
+    putU16(28, 24u);
+    putU32(34, static_cast<std::uint32_t>(kPixelBytes));
+    for (std::int32_t y = 0; y < kH; ++y) {
+        for (std::int32_t x = 0; x < kW; ++x) {
+            const std::size_t off = 54u + static_cast<std::size_t>(y) * kStride +
+                                    static_cast<std::size_t>(x) * 3u;
+            const bool isArrow = (y == kH - 1 && x == 0) || (y == kH - 2 && x <= 1);
+            bmp[off + 0u] = 255u;
+            bmp[off + 1u] = isArrow ? 255u : 0u;
+            bmp[off + 2u] = 255u;
+        }
+    }
+    {
+        std::ofstream out(cursorPath, std::ios::binary | std::ios::trunc);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmp.data()),
+                  static_cast<std::streamsize>(bmp.size()));
+        CHECK(out.good());
+    }
+
+    auto makeLParamSize = [](std::int32_t w, std::int32_t h) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(h) << 16) | (static_cast<std::uint32_t>(w) & 0xFFFFu));
+    };
+
+    LiveGameHost hostA;
+    LiveGameHost hostB;
+    LiveGameHostConfig cfgA{};
+    cfgA.enableXInput = false;
+    cfgA.enableRawMouse = false;
+    cfgA.enableCursorClip = false;
+    cfgA.persistSettingsOnShutdown = false;
+    cfgA.cliArgs = {"--headless", "--width", "1280", "--height", "960", "--mode", "windowed"};
+    LiveGameHostConfig cfgB = cfgA;
+    CHECK(hostA.startup(cfgA));
+    CHECK(hostB.startup(cfgB));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(hostA);
+    CHECK(adapter.loadAuthenticCursor(tempRoot));
+    CHECK(adapter.hasAuthenticCursor());
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(hostA.authenticMenuCursor() != nullptr);
+
+    // WM_SIZE to 1280x720 rescales authentic cursor to 1.5x and updates saved windowed size.
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                         makeLParamSize(1280, 720));
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 720);
+    CHECK(adapter.savedWindowedWidth() == 1280);
+    CHECK(adapter.savedWindowedHeight() == 720);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 1.5f) < 0.01f);
+    CHECK(hostA.authenticMenuCursor() != nullptr);
+
+    // Alt+Enter toggles to BorderlessFullscreen without leaking Enter.
+    const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
+    const WindowPumpResult altEnterOn =
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(altEnterOn.handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+
+    // WM_DISPLAYCHANGE in BorderlessFullscreen rescales cursor to 2.25x (1920x1080)
+    // without clobbering saved windowed 1280x720 dimensions.
+    adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, makeLParamSize(1920, 1080));
+    CHECK(adapter.lastAppliedWidth() == 1920);
+    CHECK(adapter.lastAppliedHeight() == 1080);
+    CHECK(adapter.savedWindowedWidth() == 1280);
+    CHECK(adapter.savedWindowedHeight() == 720);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.25f) < 0.01f);
+    CHECK(hostA.authenticMenuCursor() != nullptr);
+
+    // Alt+Enter back restores Windowed 1280x720 and cursor scale 1.5x.
+    adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 720);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 1.5f) < 0.01f);
+    CHECK(hostA.authenticMenuCursor() != nullptr);
+
+    // Focus loss restores OS default cursor; refocus shows authentic menu cursor.
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Re-attaching to hostB (1280x960) clears hostA cursor and rescales to 2.0x.
+    adapter.attachHost(hostB);
+    CHECK(hostA.authenticMenuCursor() == nullptr);
+    CHECK(hostB.authenticMenuCursor() != nullptr);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+
+    adapter.destroy();
+    CHECK(hostB.authenticMenuCursor() == nullptr);
+    CHECK(!adapter.hasAuthenticCursor());
+
+    hostA.shutdown();
+    hostB.shutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -44238,6 +44376,7 @@ int main(int argc, char** argv) {
             testOnResizeRestoreFromMinimizeFocusAndCursor();
             testSetPausedCursorSymmetry();
             testWin32WindowAdapterReattachClearsOldHostCursor();
+            testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
