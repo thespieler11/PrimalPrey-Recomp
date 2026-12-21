@@ -69,6 +69,7 @@ namespace pp::visuals {
         in.weaponAiming = ctx.lastTick->sim.weapon.aiming;
         const float effZoom = ctx.lastTick->sim.weapon.effectiveZoom;
         in.weaponAimZoom = (std::isfinite(effZoom) && effZoom > 1.0f) ? effZoom : 1.0f;
+        in.showWeaponViewmodel = ctx.lastTick->sim.showWeaponViewmodel;
         if (ctx.lastTick->walk.walk.step.moved && ctx.walk != nullptr) {
             in.playerMoveSpeedMps =
                 static_cast<float>(ctx.walk->session().controller().config().ground.walkSpeed);
@@ -202,8 +203,10 @@ public:
         }
         if (binocularsActive_) {
             input.activeOptic = OpticsOverlayKind::Binoculars;
+            input.showWeaponViewmodel = false;
         } else if (scopeActive_) {
             input.activeOptic = OpticsOverlayKind::WeaponScope;
+            input.showWeaponViewmodel = false;
         } else if (thermalActive_) {
             input.activeOptic = OpticsOverlayKind::ThermalOptics;
             input.nightVisionActive = false;

@@ -1528,46 +1528,49 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 7. First-person weapon/equipment viewmodel (single-batch and/or multi-material batches).
-    bool hasAnyViewmodel = (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr);
-    if (!hasAnyViewmodel && input.viewmodelBatches != nullptr) {
-        for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
-            if (entry.batch != nullptr && entry.textureSrv != nullptr) {
-                hasAnyViewmodel = true;
-                break;
+    // Hidden when frame.viewmodel.visible is false (e.g. binoculars/scope active).
+    if (frame.viewmodel.visible) {
+        bool hasAnyViewmodel = (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr);
+        if (!hasAnyViewmodel && input.viewmodelBatches != nullptr) {
+            for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
+                if (entry.batch != nullptr && entry.textureSrv != nullptr) {
+                    hasAnyViewmodel = true;
+                    break;
+                }
             }
         }
-    }
-    if (hasAnyViewmodel &&
-        input.viewmodelDepthClearContext != nullptr &&
-        target.depthTarget != nullptr) {
-        input.viewmodelDepthClearContext->ClearDepthStencilView(
-            target.depthTarget, D3D11_CLEAR_DEPTH, 1.0f, 0u);
-    }
-    if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
-        hr = submitViewmodelBatchWithVisualFrame(
-            submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
-            input.viewmodelApplyFog, input.viewmodelBlendMode, input.viewmodelApplyTransform);
-        if (FAILED(hr)) {
-            result.firstError = hr;
-            return result;
+        if (hasAnyViewmodel &&
+            input.viewmodelDepthClearContext != nullptr &&
+            target.depthTarget != nullptr) {
+            input.viewmodelDepthClearContext->ClearDepthStencilView(
+                target.depthTarget, D3D11_CLEAR_DEPTH, 1.0f, 0u);
         }
-        result.viewmodelSubmitted = true;
-        ++result.viewmodelBatchCount;
-    }
-    if (input.viewmodelBatches != nullptr) {
-        for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
-            if (entry.batch == nullptr || entry.textureSrv == nullptr) {
-                continue;
-            }
+        if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
             hr = submitViewmodelBatchWithVisualFrame(
-                submitter, target, binding, *entry.batch, entry.textureSrv,
-                entry.applyFog, entry.blendMode, entry.applyTransform);
+                submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
+                input.viewmodelApplyFog, input.viewmodelBlendMode, input.viewmodelApplyTransform);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;
             }
             result.viewmodelSubmitted = true;
             ++result.viewmodelBatchCount;
+        }
+        if (input.viewmodelBatches != nullptr) {
+            for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
+                if (entry.batch == nullptr || entry.textureSrv == nullptr) {
+                    continue;
+                }
+                hr = submitViewmodelBatchWithVisualFrame(
+                    submitter, target, binding, *entry.batch, entry.textureSrv,
+                    entry.applyFog, entry.blendMode, entry.applyTransform);
+                if (FAILED(hr)) {
+                    result.firstError = hr;
+                    return result;
+                }
+                result.viewmodelSubmitted = true;
+                ++result.viewmodelBatchCount;
+            }
         }
     }
 

@@ -4943,44 +4943,119 @@ object WeatherElementRain:WeatherElement
 
                                     // When binoculars or weapon scope are active at night,
                                     // LiveVisualsHook must keep the FieldSession nightVisionActive
-                                    // flag while selecting the Binoculars / WeaponScope overlay.
+                                    // flag while selecting the Binoculars / WeaponScope overlay
+                                    // and hiding the first-person weapon viewmodel.
                                     intHook.setBinocularsActive(true);
                                     intHook.onAfterStep(nvCtx);
                                     check(intHook.lastFrame().viewmodel.nightVisionActive &&
+                                              !intHook.lastFrame().viewmodel.visible &&
                                               intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
                                               intHook.lastFrame().viewmodel.opticsOverlay->kind ==
                                                   OpticsOverlayKind::Binoculars,
-                                          "LiveVisualsHook preserves NightVision flag when Binoculars overlay is active");
+                                          "LiveVisualsHook preserves NightVision flag and hides viewmodel when Binoculars overlay is active");
 
                                     intHook.clearOpticsState();
                                     intHook.setScopeActive(true);
                                     intHook.onAfterStep(nvCtx);
                                     check(intHook.lastFrame().viewmodel.nightVisionActive &&
+                                              !intHook.lastFrame().viewmodel.visible &&
                                               intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
                                               intHook.lastFrame().viewmodel.opticsOverlay->kind ==
                                                   OpticsOverlayKind::WeaponScope,
-                                          "LiveVisualsHook preserves NightVision flag when WeaponScope overlay is active");
+                                          "LiveVisualsHook preserves NightVision flag and hides viewmodel when WeaponScope overlay is active");
 
                                     intHook.clearOpticsState();
                                     intHook.setThermalActive(true);
                                     intHook.onAfterStep(nvCtx);
                                     check(!intHook.lastFrame().viewmodel.nightVisionActive &&
+                                              intHook.lastFrame().viewmodel.visible &&
                                               intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
                                               intHook.lastFrame().viewmodel.opticsOverlay->kind ==
                                                   OpticsOverlayKind::ThermalOptics,
-                                          "LiveVisualsHook clears NightVision flag when ThermalOptics overrides it");
+                                          "LiveVisualsHook clears NightVision flag and keeps viewmodel visible when ThermalOptics overrides it");
 
-                                    // Also verify sim.nightVisionActive alone propagates.
+                                    // Also verify sim.nightVisionActive and sim.showWeaponViewmodel propagate.
                                     pp::FieldTickResult nvFlagTick{};
                                     nvFlagTick.sim.nightVisionActive = true;
+                                    nvFlagTick.sim.showWeaponViewmodel = false;
                                     pp::GameLoopFrameContext nvFlagCtx{};
                                     nvFlagCtx.lastTick = &nvFlagTick;
                                     const LiveVisualsFrameInput nvFlagIn =
                                         buildLiveVisualsFrameInputFromContext(nvFlagCtx);
                                     check(nvFlagIn.activeOptic == OpticsOverlayKind::NightVision &&
-                                              nvFlagIn.nightVisionActive,
-                                          "buildLiveVisualsFrameInputFromContext propagates sim.nightVisionActive");
+                                              nvFlagIn.nightVisionActive &&
+                                              !nvFlagIn.showWeaponViewmodel,
+                                          "buildLiveVisualsFrameInputFromContext propagates sim.nightVisionActive and sim.showWeaponViewmodel");
                                     intHook.clearOpticsState();
+
+                                    // WARP pixel check: submitLiveVisualsFrame must skip drawing
+                                    // the viewmodel when frame.viewmodel.visible is false.
+                                    {
+                                        pp::DrawBatch vmHideBatch{};
+                                        vmHideBatch.source = pp::BatchSourceKind::Custom;
+                                        vmHideBatch.texture.bound = true;
+                                        vmHideBatch.world = pp::identityMatrix();
+                                        vmHideBatch.viewProjection = pp::identityMatrix();
+                                        vmHideBatch.state.alpha = pp::AlphaMode::Opaque;
+                                        vmHideBatch.state.depth = pp::DepthMode::Disabled;
+                                        vmHideBatch.state.cull = pp::CullMode::None;
+                                        vmHideBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                                        vmHideBatch.vertices = {
+                                            pp::SceneVertex{{-0.5f, -0.5f, 0.2f}, 0.0f, 1.0f, {255, 40, 220}, 255},
+                                            pp::SceneVertex{{ 0.5f, -0.5f, 0.2f}, 1.0f, 1.0f, {255, 40, 220}, 255},
+                                            pp::SceneVertex{{ 0.5f,  0.5f, 0.2f}, 1.0f, 0.0f, {255, 40, 220}, 255},
+                                            pp::SceneVertex{{-0.5f,  0.5f, 0.2f}, 0.0f, 0.0f, {255, 40, 220}, 255},
+                                        };
+                                        vmHideBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                                        auto runVmVisibilityPass = [&](bool visible, LiveVisualsFramePassResult& outRes) -> std::array<std::uint8_t, 4> {
+                                            LiveVisualsFrameOutput vf = snowFrame;
+                                            vf.submission.celestialDraws.clear();
+                                            vf.celestial.daylightFactor = 1.0f;
+                                            vf.submission.uniforms.weather.lightningFlash = 0.0f;
+                                            vf.weatherParticles.clear();
+                                            vf.viewmodel.opticsOverlay.reset();
+                                            vf.viewmodel.visible = visible;
+
+                                            LiveVisualsFramePassInput vi{};
+                                            vi.frame = &vf;
+                                            vi.materials = &windPipe.session().rig.materials;
+                                            vi.viewmodelBatch = &vmHideBatch;
+                                            vi.viewmodelSrv = whiteSrv.get();
+                                            vi.viewmodelApplyFog = false;
+                                            vi.viewmodelApplyTransform = false;
+                                            vi.submitOpticsOverlay = false;
+
+                                            const float clearZero[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                            context->ClearRenderTargetView(rtv.get(), clearZero);
+                                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                            outRes = submitLiveVisualsFrame(submitter, target, vi);
+                                            context->CopyResource(stagingTex.get(), colorTex.get());
+                                            D3D11_MAPPED_SUBRESOURCE vmMap{};
+                                            std::array<std::uint8_t, 4> center{0u, 0u, 0u, 0u};
+                                            if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &vmMap))) {
+                                                const auto* row = static_cast<const std::uint8_t*>(vmMap.pData) +
+                                                                  static_cast<std::size_t>(kH / 2u) * vmMap.RowPitch;
+                                                const std::size_t off = static_cast<std::size_t>(kW / 2u) * 4u;
+                                                center = {row[off + 0u], row[off + 1u], row[off + 2u], row[off + 3u]};
+                                                context->Unmap(stagingTex.get(), 0u);
+                                            }
+                                            return center;
+                                        };
+
+                                        LiveVisualsFramePassResult visRes{};
+                                        const auto visPx = runVmVisibilityPass(true, visRes);
+                                        LiveVisualsFramePassResult hidRes{};
+                                        const auto hidPx = runVmVisibilityPass(false, hidRes);
+                                        check(visRes.succeeded() && visRes.viewmodelSubmitted &&
+                                                  visRes.viewmodelBatchCount == 1u &&
+                                                  visPx[0] > 200u && visPx[2] > 180u && visPx[1] < 80u,
+                                              "submitLiveVisualsFrame draws viewmodel pixels when viewmodel.visible is true");
+                                        check(hidRes.succeeded() && !hidRes.viewmodelSubmitted &&
+                                                  hidRes.viewmodelBatchCount == 0u &&
+                                                  hidPx[2] > hidPx[0],
+                                              "submitLiveVisualsFrame suppresses viewmodel draw and pixels when viewmodel.visible is false");
+                                    }
                                 }
                             }
                             intStepper.shutdown();

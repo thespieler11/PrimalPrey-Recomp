@@ -89,6 +89,7 @@ struct LiveViewmodelState {
     float aimZoom = 1.0f;
     bool reloading = false;
     float reloadProgress01 = 0.0f;
+    bool visible = true;
     float recoilPitchRad = 0.0f;
     float recoilRollRad = 0.0f;
     float recoilOffsetZ = 0.0f;
@@ -138,6 +139,7 @@ struct LiveVisualsFrameInput {
     bool weaponIsSleepPayload = false;
     bool weaponAiming = false;
     float weaponAimZoom = 1.0f;
+    bool showWeaponViewmodel = true;
     bool nightVisionActive = false;
     OpticsOverlayKind activeOptic = OpticsOverlayKind::None;
     float opticsIntensity01 = 1.0f;

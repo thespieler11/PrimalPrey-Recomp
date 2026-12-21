@@ -855,6 +855,7 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     viewmodel_.normalizedTime = sess.rig.anim.weapon.normalizedTime();
     viewmodel_.aiming = input.weaponAiming;
     viewmodel_.aimZoom = std::max(1.0f, input.weaponAimZoom);
+    viewmodel_.visible = input.showWeaponViewmodel;
     viewmodel_.reloading = tick ? tick->reloading : false;
     viewmodel_.reloadProgress01 = tick ? clamp01(tick->reloadProgress) : 0.0f;
     viewmodel_.nightVisionActive =
