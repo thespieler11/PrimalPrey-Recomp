@@ -20706,6 +20706,30 @@ static void testCombatBannersAndOpticsToggle() {
         zTick.sim.hurtFlash.active = false;
         zTick.sim.hurtFlash.alpha = 0.0f;
 
+        // Regression: Summary Failed transition (non-lethal, e.g. timeout while hurt)
+        // clears the session hurt flash overlay instead of leaking it into Summary.
+        zTick.mission.status = pp::MissionStatus::Active;
+        zTick.sim.playerHealth = 100.0f;
+        zTick.sim.playerDamageTaken = 0.0f;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zCtx.simStepsThisFrame = 1u;
+        zCtx.simDtSeconds = 1.0 / 60.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+
+        zTick.sim.playerDamageTaken = 20.0f;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.lastFrameResult().sessionStep.hasHurtFlashOverlay,
+              "Session hurt flash overlay armed before non-lethal Failed transition");
+
+        zTick.sim.playerDamageTaken = 0.0f;
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zCtx.simStepsThisFrame = 0u;
+        zCtx.simDtSeconds = 0.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(!zeroStepOutcomeHook.lastFrameResult().sessionStep.hasHurtFlashOverlay,
+              "Summary Failed transition clears stale session hurt flash overlay");
+
         // Regression: one-shot thunderTrigger must not fire unpaused on a
         // mission-outcome transition frame over the hunt-complete / fail cue.
         LiveAudioHudConfig thCfg{};

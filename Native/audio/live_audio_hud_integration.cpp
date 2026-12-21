@@ -871,10 +871,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
             playMissionFailedCue = true;
+            prevHurtFlashActive_ = false;
             prevInputScopeActive_ = false;
             prevInputBinocActive_ = false;
             prevInputNightVisionActive_ = false;
             if (session_) {
+                session_->clearPlayerHurtFlash();
                 session_->resetDeployables();
                 session_->hud().optics().clearOptics();
                 session_->hud().clearPendingEquipmentEvents();
