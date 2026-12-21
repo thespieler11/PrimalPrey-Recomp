@@ -38189,6 +38189,140 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         isoHooks.onShutdown();
     }
 
+    // Gamepad menu navigation & Start pause toggle regression: D-pad, left stick,
+    // South (confirm), East (cancel), and Start (cancel in Menu / pause toggle in Playing).
+    {
+        AppShellGameLoopHooksConfig padCfg{};
+        padCfg.display.width = 1280;
+        padCfg.display.height = 720;
+        padCfg.enableCursorClip = true;
+        padCfg.enableXInput = false;
+        padCfg.applyFramePacing = false;
+        AppShellGameLoopHooks padHooks(padCfg);
+
+        GameLoopFrameContext padCtx{};
+        padCtx.viewportWidth = 1280u;
+        padCtx.viewportHeight = 720u;
+        padCtx.phase = GameLoopPhase::Menu;
+        padCtx.focused = true;
+        padCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(padHooks.onInit(padCtx));
+
+        auto stepPad = [&](const RawFrameInput& raw) {
+            padHooks.setRawInputOverride(raw);
+            FieldTickInput ti{};
+            padHooks.onBeforeStep(padCtx, ti);
+            padHooks.onAfterStep(padCtx);
+            return ti;
+        };
+
+        auto basePad = [&]() {
+            RawFrameInput r{};
+            r.focused = true;
+            r.padConnected = true;
+            return r;
+        };
+
+        // D-pad directions fire rising edges once and stay quiet while held.
+        {
+            RawFrameInput r = basePad();
+            r.setPad(AppPadBtn::DPadUp, true);
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().upPressed);
+            (void)stepPad(r);
+            CHECK(!padHooks.lastMenuInput().upPressed);
+            (void)stepPad(basePad());
+
+            r = basePad();
+            r.setPad(AppPadBtn::DPadDown, true);
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().downPressed);
+            (void)stepPad(basePad());
+
+            r = basePad();
+            r.setPad(AppPadBtn::DPadLeft, true);
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().leftPressed);
+            (void)stepPad(basePad());
+
+            r = basePad();
+            r.setPad(AppPadBtn::DPadRight, true);
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().rightPressed);
+            (void)stepPad(basePad());
+        }
+
+        // Left stick beyond threshold fires directional menu edges cleanly.
+        {
+            RawFrameInput r = basePad();
+            r.moveStickY = 0.85f;
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().upPressed);
+            r.moveStickY = -0.85f;
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().downPressed);
+            r.moveStickY = 0.0f;
+            r.moveStickX = -0.85f;
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().leftPressed);
+            r.moveStickX = 0.85f;
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().rightPressed);
+            (void)stepPad(basePad());
+        }
+
+        // South confirms, East cancels, and Start cancels in Menu without pausing.
+        {
+            RawFrameInput r = basePad();
+            r.setPad(AppPadBtn::South, true);
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().confirmPressed);
+            CHECK(!padHooks.paused());
+            (void)stepPad(basePad());
+
+            r = basePad();
+            r.setPad(AppPadBtn::East, true);
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().cancelPressed);
+            CHECK(!padHooks.paused());
+            (void)stepPad(basePad());
+
+            r = basePad();
+            r.setPad(AppPadBtn::Start, true);
+            (void)stepPad(r);
+            CHECK(padHooks.lastMenuInput().cancelPressed);
+            CHECK(!padHooks.consumePauseToggle());
+            CHECK(padCtx.phase == GameLoopPhase::Menu && !padHooks.paused());
+            (void)stepPad(basePad());
+        }
+
+        // Start toggles Playing -> Paused -> Playing and updates cursor hide/clip state.
+        {
+            padCtx.phase = GameLoopPhase::Playing;
+            (void)stepPad(basePad());
+            CHECK(padHooks.isCursorHidden() && padHooks.isCursorClipped());
+
+            RawFrameInput startDown = basePad();
+            startDown.setPad(AppPadBtn::Start, true);
+            (void)stepPad(startDown);
+            CHECK(padCtx.phase == GameLoopPhase::Paused && padHooks.paused());
+            CHECK(padHooks.consumePauseToggle());
+            CHECK(!padHooks.isCursorHidden() && !padHooks.isCursorClipped());
+            CHECK(!padHooks.lastMenuInput().cancelPressed);
+            (void)stepPad(startDown);
+            CHECK(padCtx.phase == GameLoopPhase::Paused && padHooks.paused());
+            (void)stepPad(basePad());
+
+            (void)stepPad(startDown);
+            CHECK(padCtx.phase == GameLoopPhase::Playing && !padHooks.paused());
+            CHECK(padHooks.consumePauseToggle());
+            CHECK(padHooks.isCursorHidden() && padHooks.isCursorClipped());
+            (void)stepPad(basePad());
+        }
+
+        padHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
