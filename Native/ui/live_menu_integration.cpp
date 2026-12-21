@@ -773,14 +773,14 @@ bool LiveMenuIntegration::openHuntBriefing() {
 }
 
 bool LiveMenuIntegration::beginHuntLoad() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
-    settingsReturnToPause_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::Loading);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     pendingLaunch_ = menu_.buildLaunchDescriptor();
     lastFieldConfig_ = buildFieldRuntimeConfig();
     syncRouterToScreen(ScreenId::Loading);
@@ -795,8 +795,6 @@ bool LiveMenuIntegration::setLoadProgress(float progress) {
 }
 
 bool LiveMenuIntegration::finishHuntLoad() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     if (menu_.currentScreen() == ScreenId::Loading) {
         const auto res = menu_.flow().transitionTo(ScreenId::InHunt);
         if (!res.ok) {
@@ -804,6 +802,9 @@ bool LiveMenuIntegration::finishHuntLoad() {
             return false;
         }
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     if (shell_->router().state() == pp::app::AppState::Loading) {
         shell_->router().completeLoad();
     }
@@ -1052,11 +1053,6 @@ bool LiveMenuIntegration::openCredits() {
 }
 
 bool LiveMenuIntegration::returnToMainMenu() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
-    settingsReturnToPause_ = false;
-    inspectedTrophy_.reset();
-    inspectedSpecies_.reset();
     if (menu_.currentScreen() == ScreenId::Loading ||
         menu_.currentScreen() == ScreenId::HuntBriefing) {
         (void)menu_.flow().transitionTo(ScreenId::ContractSelect);
@@ -1066,6 +1062,11 @@ bool LiveMenuIntegration::returnToMainMenu() {
         lastStatus_ = tr.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
+    inspectedTrophy_.reset();
+    inspectedSpecies_.reset();
     syncRouterToScreen(ScreenId::MainMenu);
     lastStatus_ = "Main Menu";
     syncNavigation();

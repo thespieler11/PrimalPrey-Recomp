@@ -21403,6 +21403,15 @@ void testMenusSavesHookOwningMode() {
                     !menu->isPauseMenuOpen() &&
                     !menu->isSettingsOpen(),
                 "returnToMainMenu exits PostHuntSummary cleanly");
+        // Failed beginHuntLoad() from MainMenu must preserve an open Settings overlay.
+        require(menu->openSettings() && menu->isSettingsOpen(),
+                "openSettings opens overlay on MainMenu");
+        require(!menu->beginHuntLoad() &&
+                    menu->isSettingsOpen() &&
+                    menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                "failed beginHuntLoad must not clear Settings overlay");
+        require(menu->closeSettings(false) && !menu->isSettingsOpen(),
+                "closeSettings closes overlay after failed beginHuntLoad");
         hook.onShutdown();
     }
 
