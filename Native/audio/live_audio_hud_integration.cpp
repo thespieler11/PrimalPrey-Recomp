@@ -878,6 +878,29 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 session_->sound().scheduler().clear();
                 session_->sound().stopCallBoxLoop();
                 session_->sound().stopWeaponLoop();
+                if (activeBackend_) {
+                    const VoiceHandle keepAmbient = ambientLoopVoice_;
+                    const VoiceHandle keepWeather = session_->sound().weather().loopVoice();
+                    const auto& emitters = session_->sound().emitters();
+                    const auto snapshots = activeBackend_->activeVoiceSnapshots();
+                    for (const auto& snap : snapshots) {
+                        if (snap.handle == kInvalidVoice ||
+                            snap.handle == keepAmbient ||
+                            snap.handle == keepWeather) {
+                            continue;
+                        }
+                        bool keepEmitter = false;
+                        for (const auto& em : emitters) {
+                            if (em.activeVoice == snap.handle) {
+                                keepEmitter = true;
+                                break;
+                            }
+                        }
+                        if (!keepEmitter) {
+                            activeBackend_->stop(snap.handle);
+                        }
+                    }
+                }
             }
         }
         prevMissionStatus_ = tick.mission.status;

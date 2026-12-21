@@ -20224,6 +20224,18 @@ static void testCombatBannersAndOpticsToggle() {
                   ambHook.integration().backend().isVoicePaused(ambVoice),
               "Summary transition pauses active ambient loop on outcome transition");
 
+        // Regression: retrying from Summary back into Playing (Active) must
+        // stop stale non-persistent voices (like the outcome claimvortex cue)
+        // while cleanly unpausing the surviving persistent ambient loop.
+        aTick.mission.status = pp::MissionStatus::Active;
+        aCtx.phase = pp::GameLoopPhase::Playing;
+        ambHook.onAfterStep(aCtx);
+        check(!ambHook.integration().backend().isPlaying(claimVoice),
+              "Active mission retry stops stale outcome cue instead of unpausing it");
+        check(ambHook.integration().backend().isPlaying(ambVoice) &&
+                  !ambHook.integration().backend().isVoicePaused(ambVoice),
+              "Active mission retry resumes persistent ambient loop unpaused");
+
         // Also verify a looping map sound emitter started on a Summary
         // mission-outcome transition is paused while claimvortex stays unpaused.
         AudioHudHookConfig emitCfg = ambCfg;

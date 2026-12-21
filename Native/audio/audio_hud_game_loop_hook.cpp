@@ -330,6 +330,17 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         ctx.phase == pp::GameLoopPhase::Summary &&
         ctx.lastTick->mission.status != pp::MissionStatus::Active &&
         ctx.lastTick->mission.status != integration_.previousMissionStatus();
+    // Allow the single transition frame back into Playing with Active mission
+    // status so retry cleanup (banner, player life, deployables, optics,
+    // callbox, queued equipment, scheduler, stale voices) runs immediately
+    // even on a zero-substep frame (e.g. >60 FPS displays).
+    const bool missionRetryTransition =
+        hasLastFrame_ &&
+        !ctx.paused &&
+        ctx.phase == pp::GameLoopPhase::Playing &&
+        ctx.lastTick->mission.status == pp::MissionStatus::Active &&
+        integration_.previousMissionStatus() != pp::MissionStatus::Active;
+
     const bool nonPlayingPhase =
         ctx.paused || (ctx.phase != pp::GameLoopPhase::Playing);
     if (nonPlayingPhase && !missionOutcomeTransition) {
@@ -345,21 +356,10 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
             integration_.backend().setAllVoicesPaused(true);
             voicesPaused_ = true;
         }
-    } else if (voicesPaused_) {
+    } else if (voicesPaused_ && !missionRetryTransition) {
         integration_.backend().setAllVoicesPaused(false);
         voicesPaused_ = false;
     }
-
-    // Allow the single transition frame back into Playing with Active mission
-    // status so retry cleanup (banner, player life, deployables, optics,
-    // callbox, queued equipment, scheduler) runs immediately even on a
-    // zero-substep frame (e.g. >60 FPS displays).
-    const bool missionRetryTransition =
-        hasLastFrame_ &&
-        !ctx.paused &&
-        ctx.phase == pp::GameLoopPhase::Playing &&
-        ctx.lastTick->mission.status == pp::MissionStatus::Active &&
-        integration_.previousMissionStatus() != pp::MissionStatus::Active;
 
     // Do not replay a stale FieldTickResult's one-shot audio cues, damage hits,
     // dry-fire clicks, or thunder triggers on sub-step frames where
@@ -425,9 +425,14 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
 
     // If the very first frame ran while paused or outside active play to seed
     // the HUD snapshot, pause any ambient/weather/field voices just started.
+    // On a retry transition back into Playing, resume the surviving persistent
+    // loops (ambient/weather/emitters) after stale one-shots were stopped.
     if (nonPlayingPhase && !missionOutcomeTransition) {
         integration_.backend().setAllVoicesPaused(true);
         voicesPaused_ = true;
+    } else if (voicesPaused_ && !nonPlayingPhase) {
+        integration_.backend().setAllVoicesPaused(false);
+        voicesPaused_ = false;
     }
 }
 
