@@ -388,7 +388,7 @@ public:
     void resetAll() noexcept {
         releaseAll();
         activeWeaponSlot_ = 1;
-        radarEnabled_ = true;
+        radarEnabled_ = false;
         equipmentActive_ = false;
         missionInfoVisible_ = false;
     }
@@ -583,7 +583,7 @@ private:
     SensitivitySettings settings_{};
     std::array<bool, kAppActionCount> prevHeld_{};
     int activeWeaponSlot_ = 1;
-    bool radarEnabled_ = true;
+    bool radarEnabled_ = false;
     bool equipmentActive_ = false;
     bool missionInfoVisible_ = false;
     bool crouchLatched_ = false;

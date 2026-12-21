@@ -3237,6 +3237,8 @@ struct LiveGameApp {
             " terrainSrvs=" + std::to_string(terrainTextureSrvs.size()) +
             " hudTextures=" + std::to_string(audioHudHook.loadedHudTextures()) +
             " hudUprezBound=" + std::to_string(audioHudHook.boundHudUprezEntries().size()) +
+            " wasapi=" + std::to_string(audioHudHook.isOutputInitialized() ? 1 : 0) +
+            " audioCorpus=" + std::to_string(audioHudHook.isCorpusLoaded() ? 1 : 0) +
             " menuReady=" + std::to_string(menusSavesHook.isAuthenticUiReady() ? 1 : 0) +
             " menuUiBound=" + std::to_string(menuUiEntries.size()) +
             " bloodDecalSrv=" + std::to_string(bloodDropDecalSrv ? 1 : 0) +

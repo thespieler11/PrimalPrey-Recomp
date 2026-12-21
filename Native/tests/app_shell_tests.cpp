@@ -225,7 +225,7 @@ void testBindingsAndSensitivityControls() {
     util.setKey(AppKey::M, true);
     util.setKey(AppKey::Q, true);
     snap = controls.update(util, 1.0 / 60.0);
-    CHECK(!snap.radarEnabled);
+    CHECK(snap.radarEnabled);
     CHECK(snap.equipmentActive);
 
     // Focus loss releases held inputs and latched stance.
@@ -238,7 +238,7 @@ void testBindingsAndSensitivityControls() {
     CHECK(!controls.crouchLatched());
     CHECK(!controls.sprintLatched());
     // Persistent radar/weapon slot preferences survive focus loss.
-    CHECK(!snap.radarEnabled);
+    CHECK(snap.radarEnabled);
     CHECK(snap.activeWeaponSlot == 6);
 }
 

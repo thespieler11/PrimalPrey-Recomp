@@ -1618,17 +1618,18 @@ public:
                 }};
                 static constexpr std::array<float, 5> kBtnY = {190.0f, 235.0f, 280.0f, 325.0f, 370.0f};
                 // Map LiveMenuIntegration button order (Hunt/Contracts -> New Hunter -> Trophy -> Options -> Quit).
-                for (std::size_t i = 0u; i < 5u; ++i) {
-                    const bool hi = !quickExitDialogOpen_ &&
-                                    ((focused == static_cast<int>(i)) || (hovered == static_cast<int>(i)) ||
-                                     (hoveredBtnId == kBtns[i].first));
-                    const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
-                    drawImg(key, kBtns[i].second, kBtnY[i]);
+                // Hide the main-menu buttons while quickExitDialogOpen_ is active so they do not bleed
+                // through or below the modal dialog.
+                if (!quickExitDialogOpen_) {
+                    for (std::size_t i = 0u; i < 5u; ++i) {
+                        const bool hi = ((focused == static_cast<int>(i)) || (hovered == static_cast<int>(i)) ||
+                                         (hoveredBtnId == kBtns[i].first));
+                        const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
+                        drawImg(key, kBtns[i].second, kBtnY[i]);
+                    }
                 }
                 if (quickExitDialogOpen_) {
                     // Exact screens.scr:quickexitdialog modal overlay.
-                    drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.45f);
                     drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                     drawText(fDlg, "Quit Game Confirmation", 320.0f + 2.0f, 240.0f - 55.0f, true);
                     drawText(fDlg, "Quit Primal Prey?", 320.0f, 240.0f - 12.0f, true);
@@ -1788,21 +1789,30 @@ public:
                 }
 
                 int row = 0;
+                bool sawRandomRow = false;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 8 && !p.text.empty() &&
                         !isNavButtonItemId(p.itemId)) {
-                        const float ry = 180.0f + static_cast<float>(row) * 30.0f;
-                        if (p.selected || (!anyRowSelected && p.focused) || p.hovered ||
-                            (hoveredBtnId == "mission_row" && hoveredBtnIdx == row)) {
-                            drawImg("choose_mission:mission_select", 39.0f, ry);
-                        }
                         const pp::ui::ContractEntry* rowContract = nullptr;
                         if (catalog && !p.itemId.empty()) {
                             rowContract = catalog->findContract(p.itemId);
                         }
                         if (!rowContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
                             rowContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                        }
+                        const bool isRandRow = (rowContract && rowContract->isRandom) ||
+                                               (detail::toLowerAscii(p.text) == "random mission");
+                        if (isRandRow) {
+                            if (sawRandomRow) {
+                                continue;
+                            }
+                            sawRandomRow = true;
+                        }
+                        const float ry = 180.0f + static_cast<float>(row) * 30.0f;
+                        if (p.selected || (!anyRowSelected && p.focused) || p.hovered ||
+                            (hoveredBtnId == "mission_row" && hoveredBtnIdx == row)) {
+                            drawImg("choose_mission:mission_select", 39.0f, ry);
                         }
                         const bool rowDone = rowContract && isMissionCompleted(rowContract->objectName);
                         const std::string_view smallStarKey =
@@ -2241,14 +2251,6 @@ public:
                 const auto& prof = menu.flow().activeProfile();
                 if (prof.has_value() && !prof->trophies.empty()) {
                     const std::size_t maxRows = std::min<std::size_t>(prof->trophies.size(), 10u);
-                    // Dark green-black backing panel matching the authentic UI chrome so rows
-                    // remain legible against the bright sky at the top of trophy_bg.bmp.
-                    const float panelH = static_cast<float>(maxRows) * 22.0f + 12.0f;
-                    drawQuadNdc(whiteSrv_.get(),
-                                vt.toPxX(40.0f), vt.toPxY(170.0f),
-                                vt.toPxW(560.0f), vt.toPxH(panelH),
-                                0.0f, 0.0f, 1.0f, 1.0f,
-                                0.008f, 0.067f, 0.008f, 0.80f);
                     float ty = 178.0f;
                     for (std::size_t ti = 0u; ti < maxRows; ++ti) {
                         const auto& tr = prof->trophies[ti];
