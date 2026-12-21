@@ -261,7 +261,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 const std::string_view cockCue = weaponCockCueForName(current.weapon.name);
                 if (!cockCue.empty()) {
                     events.push_back(HudAudioEvent{
-                        AudioCueCategory::Unknown,
+                        AudioCueCategory::WeaponReload,
                         std::string(cockCue),
                         makeNonPositionalParams(pos, 0.85f),
                     });
@@ -290,7 +290,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             current.vitals.health < previous_.vitals.health) {
             const bool lethal = !(current.vitals.health > 0.0f);
             events.push_back(HudAudioEvent{
-                AudioCueCategory::Unknown,
+                lethal ? AudioCueCategory::PlayerDeath : AudioCueCategory::PlayerPain,
                 std::string(lethal ? kPlayerCueDeath : kPlayerCuePain),
                 makeNonPositionalParams(pos, lethal ? 1.0f : 0.9f),
             });

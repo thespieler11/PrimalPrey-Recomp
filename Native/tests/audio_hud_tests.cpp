@@ -11989,7 +11989,8 @@ void testLiveAudioHudIntegration() {
     bank.addClip(makeToneClip("ws-rifle-load", 330.0f, pp::audio::AudioCueCategory::WeaponReload));
     bank.addClip(makeToneClip("footstep01", 180.0f, pp::audio::AudioCueCategory::FootstepDirt));
     bank.addClip(makeToneClip("raptor_roar", 240.0f, pp::audio::AudioCueCategory::DinoVocal));
-    bank.addClip(makeToneClip("player-pain01", 520.0f, pp::audio::AudioCueCategory::Unknown));
+    bank.addClip(makeToneClip("As-Utahraptor-pain", 210.0f, pp::audio::AudioCueCategory::DinoPain));
+    bank.addClip(makeToneClip("player-pain01", 520.0f, pp::audio::AudioCueCategory::PlayerPain));
     cues.bind(std::string(pp::audio::kWeaponCueRifleFire), "ws-rifle-fire");
     cues.bind(std::string(pp::audio::kWeaponCueRifleLoad), "ws-rifle-load");
     cues.bind(std::string(pp::audio::kPlayerCueFootDirt), "footstep01");
@@ -20131,6 +20132,198 @@ static void testCombatBannersAndOpticsToggle() {
         check(vocal.ok() && vocal.stem == "as-utahraptor-roar" &&
                   pain.ok() && pain.stem == "as-utahraptor-pain",
               "playDinoCue falls back to authentic as-utahraptor-* stems when no as-raptor-* exists");
+    }
+
+    // 12n. Classify player-pain*/player-death into PlayerPain/PlayerDeath so they never leak into dino fallbacks.
+    {
+        check(classifyWavStem("player-pain01.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-pain02.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-pain03.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-death.wav") == AudioCueCategory::PlayerDeath,
+              "classifyWavStem classifies player pain/death stems separately from dino categories");
+        check(classifyWavStem("player-in-quicksand.wav") == AudioCueCategory::AmbientLoop,
+              "classifyWavStem keeps player-in-quicksand as AmbientLoop");
+
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        AudioCueTable cues;
+        auto makeClip = [](std::string_view stem) {
+            AudioClip c;
+            c.stem = stem;
+            c.basename = std::string(stem) + ".wav";
+            c.sampleRate = 22050u;
+            c.category = classifyWavStem(c.basename);
+            c.pcm.assign(160u, static_cast<std::int16_t>(3000));
+            c.decodedFrames = 160u;
+            return c;
+        };
+        bank.addClip(makeClip("player-pain01"));
+        bank.addClip(makeClip("player-death"));
+        bank.addClip(makeClip("As-Triceratops-pain"));
+        bank.addClip(makeClip("dyno-death-drop"));
+
+        ListenerState listener{};
+        listener.forward = {0.0f, 0.0f, 1.0f};
+        listener.right = {1.0f, 0.0f, 0.0f};
+        listener.up = {0.0f, 1.0f, 0.0f};
+        SpatialSoundParams params{};
+        params.positional = true;
+        params.position = {0.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        const CuePlayResult pain = playDinoCue(
+            mixer, bank, cues, "UnknownDino", DinoCueKind::Pain, listener, params, 0u);
+        const CuePlayResult death = playDinoCue(
+            mixer, bank, cues, "UnknownDino", DinoCueKind::Death, listener, params, 0u);
+        check(pain.ok() && pain.stem == "as-triceratops-pain" &&
+                  death.ok() && death.stem == "dyno-death-drop",
+              "playDinoCue fallback never selects player-pain or player-death");
+
+        // HudAudioDispatcher::diff emits PlayerPain / PlayerDeath fallback categories
+        // so health drops and lethal drops play authentic player clips even without
+        // explicit player:pain / player:death cue-table bindings.
+        HudAudioDispatcher dispatcher;
+        pp::hud::HudSnapshot snap{};
+        snap.vitals.health = 100.0f;
+        snap.vitals.maxHealth = 100.0f;
+        (void)dispatcher.diff(snap, {});
+
+        snap.vitals.health = 70.0f;
+        const auto hurtEvents = dispatcher.diff(snap, {});
+        const bool hasHurtFallback =
+            std::any_of(hurtEvents.begin(), hurtEvents.end(), [](const HudAudioEvent& ev) {
+                return ev.cueId == kPlayerCuePain &&
+                       ev.category == AudioCueCategory::PlayerPain;
+            });
+        check(hasHurtFallback,
+              "HudAudioDispatcher::diff maps non-lethal health drop to PlayerPain fallback");
+
+        snap.vitals.health = 0.0f;
+        const auto deathEvents = dispatcher.diff(snap, {});
+        const bool hasDeathFallback =
+            std::any_of(deathEvents.begin(), deathEvents.end(), [](const HudAudioEvent& ev) {
+                return ev.cueId == kPlayerCueDeath &&
+                       ev.category == AudioCueCategory::PlayerDeath;
+            });
+        check(hasDeathFallback,
+              "HudAudioDispatcher::diff maps lethal health drop to PlayerDeath fallback");
+
+        // HudAudioDispatcher::diff emits WeaponReload fallback category on weapon cock edge.
+        {
+            HudAudioDispatcher cockDisp;
+            pp::hud::HudSnapshot cockSnap{};
+            cockSnap.vitals.health = 100.0f;
+            cockSnap.vitals.maxHealth = 100.0f;
+            cockSnap.weapon.name = "Shotgun";
+            cockSnap.weapon.reloading = true;
+            (void)cockDisp.diff(cockSnap, {});
+            cockSnap.weapon.reloading = false;
+            const auto cockEvents = cockDisp.diff(cockSnap, {});
+            const bool hasCockFallback =
+                std::any_of(cockEvents.begin(), cockEvents.end(), [](const HudAudioEvent& ev) {
+                    return ev.cueId == kWeaponCueShotgunCock &&
+                           ev.category == AudioCueCategory::WeaponReload;
+                });
+            check(hasCockFallback,
+                  "HudAudioDispatcher::diff maps weapon cock edge to WeaponReload fallback");
+        }
+
+        // updateFromFieldTick / mapFieldCueToCueId classifies unbound named field cues
+        // via classifyWavStem instead of unconditionally falling back to DinoVocal.
+        {
+            LiveAudioHudConfig fbCfg{};
+            fbCfg.useWasapiIfAvailable = false;
+            fbCfg.emitOverlayDrawList = false;
+            fbCfg.enableAmbientLoop = false;
+            fbCfg.enableWeatherAudio = false;
+            LiveAudioHudIntegration fbLive(fbCfg);
+
+            auto makeTone = [](std::string_view stem, AudioCueCategory cat) {
+                AudioClip c;
+                c.stem = stem;
+                c.basename = std::string(stem) + ".wav";
+                c.sampleRate = 22050u;
+                c.category = cat;
+                c.pcm.assign(160u, static_cast<std::int16_t>(4000));
+                c.decodedFrames = 160u;
+                return c;
+            };
+            auto& fbBank = fbLive.session().sound().bank();
+            fbBank.addClip(makeTone("ui-click-fb", AudioCueCategory::UiClick));
+            fbBank.addClip(makeTone("ambient-bird-fb", AudioCueCategory::AmbientLoop));
+            fbBank.addClip(makeTone("dino-vocal-fb", AudioCueCategory::DinoVocal));
+
+            pp::FieldTickResult fbTick{};
+            pp::FieldAudioCueEvent callboxEv{};
+            callboxEv.soundGroup = "other";
+            callboxEv.soundName = "missing-callbox-stem";
+            pp::FieldAudioCueEvent birdEv{};
+            birdEv.soundGroup = "other";
+            birdEv.soundName = "missing-bird-stem";
+            pp::FieldAudioCueEvent unknownEv{};
+            unknownEv.soundGroup = "other";
+            unknownEv.soundName = "mystery-unclassified-stem";
+            fbTick.sim.audioCues.push_back(callboxEv);
+            fbTick.sim.audioCues.push_back(birdEv);
+            fbTick.sim.audioCues.push_back(unknownEv);
+
+            LiveAudioHudFrameInputs fbInputs{};
+            fbInputs.dtSec = 1.0 / 60.0;
+            const auto res = fbLive.updateFromFieldTick(fbTick, {}, fbInputs);
+            check(res.fieldSoundEvents.size() == 3u &&
+                      res.fieldSoundEvents[0].stem == "ui-click-fb" &&
+                      res.fieldSoundEvents[1].stem == "ambient-bird-fb" &&
+                      res.fieldSoundEvents[2].stem == "dino-vocal-fb",
+                  "mapFieldCueToCueId classifies unbound named cues before DinoVocal fallback");
+        }
+
+        // Regression: classifyWavStem handles splash footsteps, hyphenated/underscored
+        // no-ammo/dry-fire stems, and player_pain / player-hurt / player_death stems.
+        check(classifyWavStem("dyno-footstep-splash.wav") == AudioCueCategory::FootstepWater &&
+                  classifyWavStem("player-footstep-splash.wav") == AudioCueCategory::FootstepWater,
+              "classifyWavStem classifies splash footsteps as FootstepWater");
+        check(classifyWavStem("ws-rifle-dry-fire.wav") == AudioCueCategory::WeaponNoAmmo &&
+                  classifyWavStem("weapon-no-ammo.wav") == AudioCueCategory::WeaponNoAmmo &&
+                  classifyWavStem("weapon_dry_fire.wav") == AudioCueCategory::WeaponNoAmmo,
+              "classifyWavStem classifies hyphenated/underscored dry-fire and no-ammo stems as WeaponNoAmmo");
+        check(classifyWavStem("player_pain.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-hurt.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player_death.wav") == AudioCueCategory::PlayerDeath,
+              "classifyWavStem classifies player_pain/player-hurt/player_death separately from dino fallbacks");
+
+        // Regression: dino footstep cue with water/splash in soundName routes to
+        // FootstepWater fallback even when soundGroup omits "splash".
+        {
+            LiveAudioHudConfig splashCfg{};
+            splashCfg.useWasapiIfAvailable = false;
+            LiveAudioHudIntegration splashLive(splashCfg);
+            auto& sr = splashLive.session().sound();
+            auto makeDummyClip = [](std::string stem, AudioCueCategory cat) {
+                AudioClip c{};
+                c.stem = std::move(stem);
+                c.category = cat;
+                c.sampleRate = 22050u;
+                c.channels = 1u;
+                c.pcm.assign(128u, 0.2f);
+                return c;
+            };
+            sr.bank().addClip(makeDummyClip("foot-water-fb", AudioCueCategory::FootstepWater));
+            sr.bank().addClip(makeDummyClip("foot-dirt-fb", AudioCueCategory::FootstepDirt));
+
+            pp::FieldTickResult splashTick{};
+            splashTick.sim.playerHealth = 1000.0f;
+            pp::FieldAudioCueEvent splashCue{};
+            splashCue.soundGroup = pp::kDinosaurFootSoundGroup;
+            splashCue.soundName = "missing-dino-splash-stem";
+            splashTick.sim.audioCues.push_back(splashCue);
+
+            LiveAudioHudFrameInputs splashInputs{};
+            splashInputs.dtSec = 1.0 / 60.0;
+            const auto res = splashLive.updateFromFieldTick(splashTick, {}, splashInputs);
+            check(res.fieldSoundEvents.size() == 1u &&
+                      res.fieldSoundEvents[0].stem == "foot-water-fb",
+                  "mapFieldCueToCueId routes dino footstep cue with splash in soundName to FootstepWater fallback");
+        }
     }
 }
 

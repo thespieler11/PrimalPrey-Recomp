@@ -31,11 +31,11 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
     std::string_view group = (cue.soundGroup != nullptr) ? std::string_view(cue.soundGroup) : std::string_view{};
 
     if (pp::isPlayerHurtSoundSlot(cue.soundGroup, cue.soundSlot)) {
-        outCategory = AudioCueCategory::Unknown;
+        outCategory = AudioCueCategory::PlayerPain;
         return std::string(kPlayerCuePain);
     }
     if (pp::isPlayerDeathSoundSlot(cue.soundGroup, cue.soundSlot)) {
-        outCategory = AudioCueCategory::Unknown;
+        outCategory = AudioCueCategory::PlayerDeath;
         return std::string(kPlayerCueDeath);
     }
     if (pp::isPlayerFootstepCue(cue.soundGroup, cue.soundSlot)) {
@@ -73,7 +73,10 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
     }
     if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
         const std::string lowerGroup = toLowerAsciiLocal(group);
-        const bool isSplash = (lowerGroup.find("splash") != std::string::npos);
+        const std::string lowerName = toLowerAsciiLocal(name);
+        const bool isSplash = (lowerGroup.find("splash") != std::string::npos) ||
+                              (lowerName.find("splash") != std::string::npos) ||
+                              (lowerName.find("water") != std::string::npos);
         outCategory = isSplash
                           ? AudioCueCategory::FootstepWater
                           : AudioCueCategory::FootstepDirt;
@@ -82,7 +85,10 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
                    : std::string(name);
     }
     if (!name.empty()) {
-        outCategory = AudioCueCategory::DinoVocal;
+        const AudioCueCategory classified = classifyWavStem(name);
+        outCategory = (classified != AudioCueCategory::Unknown)
+                          ? classified
+                          : AudioCueCategory::DinoVocal;
         return std::string(name);
     }
     if (group.empty() && name.empty()) {
