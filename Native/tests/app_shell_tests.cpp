@@ -53749,6 +53749,183 @@ void testMenuRawMouseAndPillarboxCursorLifecycle() {
     std::filesystem::remove_all(tmpRoot, ec);
 }
 
+void testMenuKeyboardAltEnterAndCaptureLifecycle() {
+    using namespace pp;
+    using namespace pp::app;
+
+    auto makeLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16));
+    };
+
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path() / "pp_menu_kbd_altenter_capture_test";
+    const std::filesystem::path cursorDir = tmpRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpRoot, ec);
+    std::filesystem::create_directories(cursorDir, ec);
+    CHECK(!ec);
+
+    // Write synthetic 11x19 24-bit BGR c_menu.bmp under "2d art/Interface/cursors/".
+    // Magenta (255,0,255) background must become alpha=0 with RGB zeroed in premultiplied BGRA;
+    // black (0,0,0) outline must stay opaque (alpha=255).
+    const std::int32_t bmpW = kAuthenticCursorWidth;
+    const std::int32_t bmpH = kAuthenticCursorHeight;
+    const std::size_t stride = ((static_cast<std::size_t>(bmpW) * 3u) + 3u) & ~static_cast<std::size_t>(3u);
+    const std::size_t totalBytes = 54u + stride * static_cast<std::size_t>(bmpH);
+    std::vector<std::uint8_t> bmp(totalBytes, 0u);
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    bmp[2] = static_cast<std::uint8_t>(totalBytes & 0xFFu);
+    bmp[3] = static_cast<std::uint8_t>((totalBytes >> 8) & 0xFFu);
+    bmp[10] = 54u;
+    bmp[14] = 40u;
+    bmp[18] = static_cast<std::uint8_t>(bmpW);
+    bmp[22] = static_cast<std::uint8_t>(bmpH);
+    bmp[26] = 1u;
+    bmp[28] = 24u;
+    for (std::int32_t y = 0; y < bmpH; ++y) {
+        std::uint8_t* row = bmp.data() + 54u + static_cast<std::size_t>(y) * stride;
+        for (std::int32_t x = 0; x < bmpW; ++x) {
+            const bool isBlackOutline = (x == 0 && y == bmpH - 1);
+            row[static_cast<std::size_t>(x) * 3u + 0u] = isBlackOutline ? 0u : 255u;
+            row[static_cast<std::size_t>(x) * 3u + 1u] = 0u;
+            row[static_cast<std::size_t>(x) * 3u + 2u] = isBlackOutline ? 0u : 255u;
+        }
+    }
+    {
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+    }
+
+    const std::filesystem::path resolved = resolveAuthenticMenuCursorPath(tmpRoot);
+    CHECK(resolved == (cursorDir / "c_menu.bmp"));
+    RgbaBitmap decoded{};
+    CHECK(loadUncompressedBmpFileToRgba(resolved, decoded, BmpColorKey::Magenta));
+    CHECK(decoded.width == bmpW && decoded.height == bmpH);
+    std::vector<std::uint8_t> premulBgra(static_cast<std::size_t>(bmpW * bmpH) * 4u, 0xCCu);
+    std::vector<std::uint8_t> maskBits;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(decoded, premulBgra.data(), maskBits);
+    // (0,0) top-left pixel is black outline -> opaque.
+    CHECK(premulBgra[0] == 0u && premulBgra[1] == 0u && premulBgra[2] == 0u && premulBgra[3] == 255u);
+    // (1,0) pixel is magenta key -> fully transparent with RGB zeroed.
+    CHECK(premulBgra[4] == 0u && premulBgra[5] == 0u && premulBgra[6] == 0u && premulBgra[7] == 0u);
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+#ifdef _WIN32
+    CHECK(hooks.loadAuthenticCursor(tmpRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 1e-3f);
+    CHECK(hooks.handleSetCursor());
+#endif
+
+    FieldTickInput tickInput{};
+
+    // Keyboard Up/Down/Left/Right/Enter/Escape must all reach Menu phase as rising edges.
+    auto tapKey = [&](std::uint32_t vk, auto checkPred) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(checkPred(hooks.lastMenuInput()));
+        hooks.onAfterStep(ctx);
+        // Holding key must not re-fire next frame.
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(!checkPred(hooks.lastMenuInput()));
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(!checkPred(hooks.lastMenuInput()));
+        hooks.onAfterStep(ctx);
+    };
+    tapKey(0x26u /* VK_UP */,     [](const MenuInputSnapshot& m) { return m.upPressed; });
+    tapKey(0x28u /* VK_DOWN */,   [](const MenuInputSnapshot& m) { return m.downPressed; });
+    tapKey(0x25u /* VK_LEFT */,   [](const MenuInputSnapshot& m) { return m.leftPressed; });
+    tapKey(0x27u /* VK_RIGHT */,  [](const MenuInputSnapshot& m) { return m.rightPressed; });
+    tapKey(0x0Du /* VK_RETURN */, [](const MenuInputSnapshot& m) { return m.confirmPressed; });
+    tapKey(0x1Bu /* VK_ESCAPE */, [](const MenuInputSnapshot& m) { return m.cancelPressed; });
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+
+    // Alt+Enter in Menu toggles Windowed -> BorderlessFullscreen WITHOUT leaking confirmPressed.
+    const std::intptr_t altDownLParam = static_cast<std::intptr_t>(1u << 29);
+    const WindowPumpResult altEnterRes =
+        hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altDownLParam);
+    CHECK(altEnterRes.handled);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x0Du /* VK_RETURN */, altDownLParam);
+
+    // WM_CAPTURECHANGED while holding LMB on MainMenu "hunt" button must NOT emit a phantom click release.
+    const ScreenButtonRect* huntBtn = findButtonByName(AuthenticScreen::MainMenu, "hunt");
+    CHECK(huntBtn != nullptr);
+    const CanvasViewport640x480 vp = hooks.canvasViewport();
+    const CanvasPoint huntPt = vp.virtualToClient(
+        huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+        huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+    const std::int32_t hx = static_cast<std::int32_t>(std::lround(huntPt.x));
+    const std::int32_t hy = static_cast<std::int32_t>(std::lround(huntPt.y));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(hx, hy));
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, makeLParam(hx, hy));
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // Enter Playing -> Escape opens Pause -> Escape closes Pause back to Playing.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+    std::filesystem::remove_all(tmpRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -54192,6 +54369,7 @@ int main(int argc, char** argv) {
             testReboundPauseUnboundEscapeSameFrameTapDoesNotBypass();
             testMenuEndToEndPillarboxCursorColorkeyAndEscapePause();
             testMenuRawMouseAndPillarboxCursorLifecycle();
+            testMenuKeyboardAltEnterAndCaptureLifecycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
