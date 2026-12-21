@@ -2054,7 +2054,7 @@ struct LiveGameApp {
         // walkDevice.pollFrame already polls live XInput for real windows; avoid double-applying sticks/look.
         appShellHook.setMergeLiveXInput(false);
         appShellHook.setEnableRawMouse(!offscreen);
-        if (!offscreen && hasRealCatalog) {
+        if (hasRealCatalog) {
             menusSavesHook.setCatalog(realCatalog);
         }
         if (!homePath.empty()) {
@@ -3253,8 +3253,9 @@ struct LiveGameApp {
         }
         auto* activeMenu = menusSavesHook.menu();
         const bool menuOverlayActive =
-            activeMenu != nullptr &&
-            (activeMenu->isPauseMenuOpen() || activeMenu->isSettingsOpen());
+            stepper.isPaused() ||
+            (activeMenu != nullptr &&
+             (activeMenu->isPauseMenuOpen() || activeMenu->isSettingsOpen()));
         audioHudHook.setSuppressOverlay(menuOverlayActive);
         audioHudHook.setAudioPaused(
             stepper.phase() != GameLoopPhase::Playing ||
@@ -4160,9 +4161,16 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
             } else if (hitId == "confirm_exit_no") {
                 app.menusSavesHook.setQuickExitDialogOpen(false);
             } else if (hitId == "back") {
-                pp::ui::LiveMenuInputEvent cancel{};
-                cancel.cancel = true;
-                res = menu->handleInput(cancel, vw, vh);
+                if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore &&
+                    menu->openHuntBriefing()) {
+                    res.handled = true;
+                    res.stateChanged = true;
+                    res.activatedId = "back";
+                } else {
+                    pp::ui::LiveMenuInputEvent cancel{};
+                    cancel.cancel = true;
+                    res = menu->handleInput(cancel, vw, vh);
+                }
             } else if (hitId == "next" && menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
                 if (menu->openHuntBriefing()) {
                     res.handled = true;
@@ -5116,7 +5124,12 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)saveBgraBmp(smokeCapDir / "02_mission_select.bmp", missionSelectBgra, fbW, fbH);
                 }
             }
-            require(menu->selectContract("Hunt_TRex_01"), "selectContract failed");
+            const auto& smokeCat = app.menusSavesHook.catalog();
+            require(!smokeCat.contracts.empty(), "ContractSelect catalog missing contracts");
+            const std::string firstContract = smokeCat.findContract("Hunt_TRex_01") != nullptr
+                ? std::string("Hunt_TRex_01")
+                : smokeCat.contracts.front().objectName;
+            require(menu->selectContract(firstContract), "selectContract failed");
             require(!app.menusSavesHook.catalog().weapons.empty(),
                     "LoadoutStore catalog missing weapons");
             require(!app.menusSavesHook.catalog().equipment.empty(),
@@ -5262,8 +5275,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     const auto dl = menu->buildDrawList(
                         static_cast<float>(cli.width), static_cast<float>(cli.height));
                     for (const auto& p : dl.primitives) {
-                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                            p.focused && p.itemIndex >= 0 && p.itemId == "loadout") {
+                        if ((p.kind == pp::ui::UiPrimitiveKind::Text &&
+                             p.focused && p.itemIndex >= 0 && p.itemId == "loadout") ||
+                            (p.kind == pp::ui::UiPrimitiveKind::ImageQuad &&
+                             p.assetKey == "dialogs:button_bg_down" &&
+                             p.itemIndex >= 0 && p.itemId == "loadout")) {
                             foundLoadoutAction = true;
                             break;
                         }
@@ -5432,6 +5448,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             // Verify same-contract loadout change updates HUD weapon slot readout.
             {
                 pp::ui::HuntLaunchDescriptor loadoutLaunch{};
+                loadoutLaunch.hunterName = "SmokeHunter";
                 loadoutLaunch.zoneName = app.activeZoneName;
                 loadoutLaunch.contractObjectName =
                     app.activeMissionName.empty() ? "Hunt_TRex_01" : app.activeMissionName;
@@ -5440,11 +5457,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.activeWeaponId = "rifleproj";
                 app.equippedWeaponIds = {"rifleproj"};
                 app.activeWeaponSlot = 0u;
+                const std::string expectedRifleLabel =
+                    decltype(app)::formatWeaponDisplayName(
+                        "rifleproj", app.hasRealCatalog ? &app.realCatalog : nullptr);
                 app.syncAudioHudWeaponDisplay();
-                require(app.audioHudHook.activeWeaponLabel() == "Rifle",
+                require(app.audioHudHook.activeWeaponLabel() == expectedRifleLabel,
                         "single-weapon HUD label mismatch");
                 app.reloadWorldForLaunch(loadoutLaunch);
-                require(app.audioHudHook.activeWeaponLabel() == "[1/2] Rifle",
+                require(app.audioHudHook.activeWeaponLabel() == "[1/2] " + expectedRifleLabel,
                         "reloadWorldForLaunch did not refresh multi-slot HUD label");
             }
 
@@ -5474,13 +5494,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.activeWeaponSlot == 0u && app.activeWeaponId == "rifleproj",
                     "weapon slot did not cycle back to rifleproj");
-            require(app.audioHudHook.activeWeaponLabel() == "[1/2] Rifle" &&
+            const std::string expectedRifleSlot1 =
+                "[1/2] " + decltype(app)::formatWeaponDisplayName(
+                    "rifleproj", app.hasRealCatalog ? &app.realCatalog : nullptr);
+            require(app.audioHudHook.activeWeaponLabel() == expectedRifleSlot1 &&
                         app.audioHudHook.activeAmmoIcon() == pp::hud::HudAmmoIcon::Bullet,
-                    "HUD weapon readout did not cycle back to [1/2] Rifle");
-            require(app.audioHudHook.lastResult().snapshot.weapon.name == "[1/2] Rifle" &&
+                    "HUD weapon readout did not cycle back to [1/2] rifle");
+            require(app.audioHudHook.lastResult().snapshot.weapon.name == expectedRifleSlot1 &&
                         app.audioHudHook.lastResult().snapshot.weapon.ammoIcon ==
                             pp::hud::HudAmmoIcon::Bullet,
-                    "HUD snapshot did not receive [1/2] Rifle");
+                    "HUD snapshot did not receive [1/2] rifle");
             require(app.visualsHook.lastOutput().viewmodel.modelStem == "v_rifle",
                     "visuals viewmodel stem did not cycle back to v_rifle");
 
@@ -5533,6 +5556,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             // Pause -> Resume (via menu "resume" preserving active weapon slot) -> Restart Hunt -> Post-Hunt Summary -> Trophy Room
             {
                 pp::ui::HuntLaunchDescriptor activeLaunch{};
+                activeLaunch.hunterName = "SmokeHunter";
                 activeLaunch.zoneName = app.activeZoneName;
                 activeLaunch.contractObjectName =
                     app.activeMissionName.empty() ? "Hunt_TRex_01" : app.activeMissionName;

@@ -972,6 +972,15 @@ public:
             in.cameraPitchRad = wf.flyPose.pitch;
             in.boundaryCameraXZ = BoundaryPoint2D{wf.cameraPose.eye.x, wf.cameraPose.eye.z};
         }
+        if (ctx.lastTick != nullptr) {
+            in.weaponAiming = ctx.lastTick->sim.weapon.aiming;
+            const float effZoom = ctx.lastTick->sim.weapon.effectiveZoom;
+            in.weaponAimZoom = (std::isfinite(effZoom) && effZoom > 1.0f) ? effZoom : 1.0f;
+            if (ctx.lastTick->walk.walk.step.moved && ctx.walk != nullptr) {
+                in.playerMoveSpeedMps =
+                    static_cast<float>(ctx.walk->session().controller().config().ground.walkSpeed);
+            }
+        }
         if (ctx.field && ctx.lastTick) {
             lastOutput_ = pipeline_.stepFromFieldRuntime(*ctx.field, *ctx.lastTick, in);
         } else {
