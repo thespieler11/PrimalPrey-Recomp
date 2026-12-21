@@ -50132,6 +50132,219 @@ static void testMenuFullFlowKeyboardEscapePauseAndCursorRestore() {
 #endif
 }
 
+void testMenuFullscreenMaximizeRestoreAndAllScreenBounds() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+    auto packWH = [](std::uint16_t w, std::uint16_t h) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(h) << 16) | static_cast<std::uint32_t>(w));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.focused = true;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+#ifdef _WIN32
+    HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_menu_bounds_fs_cursor_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::filesystem::create_directories(cursorDir, ec);
+    {
+        constexpr std::int32_t kW = 11;
+        constexpr std::int32_t kH = 19;
+        constexpr std::size_t kStride = ((static_cast<std::size_t>(kW) * 3u) + 3u) & ~static_cast<std::size_t>(3u);
+        std::vector<std::uint8_t> bmp(54u + kStride * static_cast<std::size_t>(kH), 0u);
+        auto putU32 = [&](std::size_t off, std::uint32_t v) {
+            bmp[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+            bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+            bmp[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+            bmp[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+        };
+        bmp[0u] = 'B';
+        bmp[1u] = 'M';
+        putU32(2u, static_cast<std::uint32_t>(bmp.size()));
+        putU32(10u, 54u);
+        putU32(14u, 40u);
+        putU32(18u, static_cast<std::uint32_t>(kW));
+        putU32(22u, static_cast<std::uint32_t>(kH));
+        bmp[26u] = 1u;
+        bmp[28u] = 24u;
+        for (std::int32_t y = 0; y < kH; ++y) {
+            for (std::int32_t x = 0; x < kW; ++x) {
+                const std::size_t p = 54u + static_cast<std::size_t>(y) * kStride + static_cast<std::size_t>(x) * 3u;
+                if (x == 0 && y == kH - 1) {
+                    bmp[p + 0u] = 0u; bmp[p + 1u] = 0u; bmp[p + 2u] = 0u;
+                } else {
+                    bmp[p + 0u] = 255u; bmp[p + 1u] = 0u; bmp[p + 2u] = 255u;
+                }
+            }
+        }
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+    }
+    CHECK(hooks.loadAuthenticCursor(tempRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+#endif
+
+    // 1. Verify interior hits for every authentic screens.scr button at 1280x960 and 1280x720.
+    const AuthenticScreen allScreens[] = {
+        AuthenticScreen::MainMenu,
+        AuthenticScreen::CreateHunter,
+        AuthenticScreen::ChooseMission,
+        AuthenticScreen::ChooseEquipment,
+        AuthenticScreen::Options,
+        AuthenticScreen::QuickQuitDialog,
+        AuthenticScreen::QuickExitDialog,
+    };
+    const std::pair<std::int32_t, std::int32_t> resolutions[] = {
+        {1280, 960},
+        {1280, 720},
+    };
+    for (const auto& [rw, rh] : resolutions) {
+        hooks.onResize(static_cast<std::uint32_t>(rw), static_cast<std::uint32_t>(rh));
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+        for (AuthenticScreen screen : allScreens) {
+            const ScreenButtonSpan span = buttonsForScreen(screen);
+            CHECK(!span.empty());
+            for (const ScreenButtonRect& btn : span) {
+                // Skip buttons completely shadowed only if overlapping; for tab_equip sample right half.
+                const float sampleX = (btn.name == "tab_equip")
+                    ? (btn.rect.x + btn.rect.w * 0.75f)
+                    : (btn.rect.x + btn.rect.w * 0.5f);
+                const float sampleY = btn.rect.y + btn.rect.h * 0.5f;
+                const CanvasPoint cp = vp.virtualToClient(sampleX, sampleY);
+                const ScreenButtonRect* hit = hooks.hitTestScreenPoint(
+                    screen,
+                    static_cast<std::int32_t>(std::lround(cp.x)),
+                    static_cast<std::int32_t>(std::lround(cp.y)));
+                if (btn.name == "episode_2" || btn.name == "episode_3" || btn.name == "episode_4") {
+                    CHECK(hit != nullptr);
+                } else {
+                    CHECK(hit != nullptr && hit->name == btn.name && hit->id == btn.id);
+                }
+            }
+        }
+    }
+
+    // Return to 1280x960 windowed before testing maximize + Alt+Enter round-trip.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(1280u, 960u));
+    CHECK(hooks.display().mode == DisplayMode::Windowed);
+    CHECK(hooks.display().width == 1280 && hooks.display().height == 960);
+
+    // 2. Maximize to 1920x1080, Alt+Enter -> BorderlessFullscreen, Alt+Enter -> restores 1280x960.
+    //    Alt+Enter must never leak Confirm into MenuInputSnapshot.
+    FieldTickInput in{};
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packWH(1920u, 1080u));
+#ifdef _WIN32
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.25f) < 0.01f);
+#endif
+    const std::intptr_t altEnterLParam = static_cast<std::intptr_t>(1u << 29);
+    const WindowPumpResult altEnter1 = hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altEnterLParam);
+    CHECK(altEnter1.handled);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+
+    const WindowPumpResult altEnter2 = hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altEnterLParam);
+    CHECK(altEnter2.handled);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::Windowed);
+    CHECK(hooks.display().width == 1280 && hooks.display().height == 960);
+#ifdef _WIN32
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+#endif
+
+    // 3. Unfocused Menu drops all directional/confirm/cancel edges and restores OS arrow;
+    //    refocus brings back the authentic cursor.
+    ctx.focused = false;
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x26u /* VK_UP */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x25u /* VK_LEFT */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x27u /* VK_RIGHT */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().leftPressed);
+    CHECK(!hooks.lastMenuInput().rightPressed);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+    hooks.onAfterStep(ctx);
+
+    ctx.focused = true;
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+#endif
+    hooks.onAfterStep(ctx);
+
+    // 4. Playing hides cursor; kill focus restores OS arrow; refocus hides again; shutdown restores OS arrow.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(640, 480));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+#ifdef _WIN32
+    CHECK(GetCursor() == osArrow);
+    std::filesystem::remove_all(tempRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -50550,6 +50763,7 @@ int main(int argc, char** argv) {
             testMenuPillarboxMinRestoreAndActiveCursorRestore();
             testMenuRawMousePrefPausedToMenuReleaseAndDisplayScale();
             testMenuFullFlowKeyboardEscapePauseAndCursorRestore();
+            testMenuFullscreenMaximizeRestoreAndAllScreenBounds();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
