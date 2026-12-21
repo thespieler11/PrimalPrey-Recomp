@@ -24451,6 +24451,8 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(worldCalls == 1 && overlayCalls == 1 && hook.worldRenders() == 1u &&
               hook.worldFrames() == 1u && hook.overlayRenders() == 1u,
           "LiveVisualsHook dispatches world and overlay render callbacks");
+    check(!hook.lastFrame().viewmodel.visible,
+          "LiveVisualsPipeline hides weapon viewmodel when Binoculars optic is active even if showWeaponViewmodel is true");
 
     // Verify drop-in VisualHook weapon/optics setters feed onAfterStep directly.
     hook.setFrameInputProvider({});
@@ -24497,6 +24499,45 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(!hook.binocularsActive() && !hook.scopeActive() &&
               !hook.nightVisionActive() && !hook.thermalActive(),
           "LiveVisualsHook clearOpticsState resets active optics flags");
+
+    // Direct LiveVisualsPipeline optics hiding (independent of LiveVisualsHook setters).
+    {
+        ZoneVisualSession opticSess{};
+        LiveVisualsPipeline opticPipe(&opticSess);
+        LiveVisualsFrameInput scopeIn{};
+        scopeIn.dtSec = 1.0f / 60.0f;
+        scopeIn.showWeaponViewmodel = true;
+        scopeIn.activeOptic = OpticsOverlayKind::WeaponScope;
+        scopeIn.opticsIntensity01 = 1.0f;
+        const LiveVisualsFrameOutput scopeOut = opticPipe.stepFrame(scopeIn);
+        check(!scopeOut.viewmodel.visible &&
+                  scopeOut.viewmodel.opticsOverlay.has_value() &&
+                  scopeOut.viewmodel.opticsOverlay->kind == OpticsOverlayKind::WeaponScope,
+              "LiveVisualsPipeline hides weapon viewmodel under WeaponScope even if showWeaponViewmodel is true");
+
+        LiveVisualsFrameInput thermalIn = scopeIn;
+        thermalIn.activeOptic = OpticsOverlayKind::ThermalOptics;
+        const LiveVisualsFrameOutput thermalOut = opticPipe.stepFrame(thermalIn);
+        check(thermalOut.viewmodel.visible && !thermalOut.viewmodel.nightVisionActive,
+              "LiveVisualsPipeline keeps weapon viewmodel visible and clears NightVision under ThermalOptics");
+
+        LiveVisualsFrameInput nvIn = scopeIn;
+        nvIn.activeOptic = OpticsOverlayKind::NightVision;
+        const LiveVisualsFrameOutput nvOut = opticPipe.stepFrame(nvIn);
+        check(nvOut.viewmodel.visible && nvOut.viewmodel.nightVisionActive,
+              "LiveVisualsPipeline keeps weapon viewmodel visible under NightVision");
+
+        opticSess.equip.handleCommand("usebinoculars");
+        LiveVisualsFrameInput sessBinocIn{};
+        sessBinocIn.dtSec = 1.0f / 60.0f;
+        sessBinocIn.showWeaponViewmodel = true;
+        sessBinocIn.opticsIntensity01 = 1.0f;
+        const LiveVisualsFrameOutput sessBinocOut = opticPipe.stepFrame(sessBinocIn);
+        check(!sessBinocOut.viewmodel.visible &&
+                  sessBinocOut.viewmodel.opticsOverlay.has_value() &&
+                  sessBinocOut.viewmodel.opticsOverlay->kind == OpticsOverlayKind::Binoculars,
+              "LiveVisualsPipeline hides weapon viewmodel when ZoneVisualSession activates binoculars");
+    }
 
     // Verify snake_case, kebab-case, and spaced weapon/dino names route cleanly.
     const std::pair<const char*, const char*> weaponStemCases[] = {

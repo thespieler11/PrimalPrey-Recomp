@@ -855,7 +855,6 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     viewmodel_.normalizedTime = sess.rig.anim.weapon.normalizedTime();
     viewmodel_.aiming = input.weaponAiming;
     viewmodel_.aimZoom = std::max(1.0f, input.weaponAimZoom);
-    viewmodel_.visible = input.showWeaponViewmodel;
     viewmodel_.reloading = tick ? tick->reloading : false;
     viewmodel_.reloadProgress01 = tick ? clamp01(tick->reloadProgress) : 0.0f;
     if (input.activeOptic != OpticsOverlayKind::None && input.opticsIntensity01 > 0.0f) {
@@ -866,6 +865,12 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     } else {
         viewmodel_.opticsOverlay = resolveSessionOpticsOverlay(sess, clamp01(input.opticsIntensity01));
     }
+
+    const bool opticHidesWeapon = viewmodel_.opticsOverlay.has_value() &&
+                                  viewmodel_.opticsOverlay->active &&
+                                  (viewmodel_.opticsOverlay->kind == OpticsOverlayKind::Binoculars ||
+                                   viewmodel_.opticsOverlay->kind == OpticsOverlayKind::WeaponScope);
+    viewmodel_.visible = input.showWeaponViewmodel && !opticHidesWeapon;
 
     const bool thermalActive = viewmodel_.opticsOverlay.has_value() &&
                                viewmodel_.opticsOverlay->active &&
