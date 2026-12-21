@@ -20953,6 +20953,31 @@ static void testCombatBannersAndOpticsToggle() {
                       !noLoopBridge.session().hud().optics().isBinocActive(),
                   "Mission-outcome transition clears active optics even while player is alive");
             nlInputs.scopeActive = false;
+
+            // Regression: stale sim hurtFlash.active on a Failed transition must
+            // not leave hurtFlashActive true or draw a HurtFlash quad on Summary.
+            nlTick.mission.status = pp::MissionStatus::Active;
+            nlTick.sim.playerHealth = 100.0f;
+            nlTick.sim.hurtFlash.active = false;
+            nlTick.sim.hurtFlash.alpha = 0.0f;
+            (void)noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            nlTick.mission.status = pp::MissionStatus::Failed;
+            nlTick.sim.hurtFlash.active = true;
+            nlTick.sim.hurtFlash.alpha = 0.65f;
+            const auto failedStaleHurtRes =
+                noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            check(!failedStaleHurtRes.hurtFlashActive,
+                  "Failed transition suppresses stale sim hurtFlashActive");
+            bool hasFailedHurtQuad = false;
+            for (const auto& q : failedStaleHurtRes.overlay.quads) {
+                if (q.category == pp::hud::HudOverlayCategory::HurtFlash && q.color.a > 0.0f) {
+                    hasFailedHurtQuad = true;
+                }
+            }
+            check(!hasFailedHurtQuad,
+                  "Failed transition emits no HurtFlash overlay quad for stale sim hurt flash");
+            nlTick.sim.hurtFlash.active = false;
+            nlTick.sim.hurtFlash.alpha = 0.0f;
         }
     }
 

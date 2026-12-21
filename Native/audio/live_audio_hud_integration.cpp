@@ -793,7 +793,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             triggers.suppressHealthDropCues = true;
         }
     }
-    prevHurtFlashActive_ = !missionSucceededNow && fieldHurtNow;
+    prevHurtFlashActive_ = (tick.mission.status == pp::MissionStatus::Active) && fieldHurtNow;
 
     const double dtSec = (std::isfinite(inputs.dtSec) && inputs.dtSec >= 0.0)
                              ? inputs.dtSec
@@ -1212,7 +1212,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     out.nightVisionActive = out.sessionStep.playerAlive &&
                             tick.mission.status == pp::MissionStatus::Active &&
                             (inputs.nightVisionActive || tick.sim.nightVisionActive);
-    out.hurtFlashActive = (tick.mission.status != pp::MissionStatus::Succeeded) &&
+    out.hurtFlashActive = (tick.mission.status == pp::MissionStatus::Active) &&
                           (out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active);
     if (out.nightVisionActive) {
         ++stats_.nightVisionFrames;
@@ -1222,7 +1222,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     if (config_.emitOverlayDrawList) {
-        const float hurtAlpha = (tick.mission.status != pp::MissionStatus::Succeeded)
+        const float hurtAlpha = (tick.mission.status == pp::MissionStatus::Active)
                                     ? (out.sessionStep.hasHurtFlashOverlay
                                            ? out.sessionStep.hurtFlashAlpha
                                            : (tick.sim.hurtFlash.active ? tick.sim.hurtFlash.alpha : 0.0f))
