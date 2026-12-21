@@ -5112,6 +5112,62 @@ object WeatherElementRain:WeatherElement
                                                   scopeNvPx[1] > scopeNvPx[0] + 100u &&
                                                   scopeNvPx[1] > scopeNvPx[2] + 100u,
                                               "WeaponScope overlay renders NightVision green tint when nightVisionActive is true");
+
+                                        // End-to-end single-call submitLiveVisualsFrame check:
+                                        // multi-batch viewmodel is suppressed when binoculars are active
+                                        // and NightVision tint is applied to the integrated optics overlay.
+                                        {
+                                            LiveVisualsFrameOutput intOptFrame = snowFrame;
+                                            intOptFrame.submission.celestialDraws.clear();
+                                            intOptFrame.celestial.daylightFactor = 1.0f;
+                                            intOptFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                                            intOptFrame.weatherParticles.clear();
+                                            intOptFrame.viewmodel.visible = false;
+                                            intOptFrame.viewmodel.nightVisionActive = true;
+                                            intOptFrame.viewmodel.opticsOverlay =
+                                                buildOpticsOverlayDraw(OpticsOverlayKind::Binoculars, 1.0f);
+
+                                            LiveViewmodelBatchEntry vmMultiEntry{};
+                                            vmMultiEntry.batch = &vmHideBatch;
+                                            vmMultiEntry.textureSrv = whiteSrv.get();
+                                            vmMultiEntry.applyFog = false;
+                                            vmMultiEntry.applyTransform = false;
+                                            const std::vector<LiveViewmodelBatchEntry> vmMulti{vmMultiEntry};
+
+                                            LiveVisualsFramePassInput intOptIn{};
+                                            intOptIn.frame = &intOptFrame;
+                                            intOptIn.materials = &windPipe.session().rig.materials;
+                                            intOptIn.viewmodelBatches = &vmMulti;
+                                            intOptIn.submitOpticsOverlay = true;
+                                            intOptIn.opticsOverlayTexture.bound = true;
+                                            intOptIn.opticsOverlaySrv = whiteSrv.get();
+                                            intOptIn.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                                            const float clearZero[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                            context->ClearRenderTargetView(rtv.get(), clearZero);
+                                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                            const LiveVisualsFramePassResult intOptRes =
+                                                submitLiveVisualsFrame(submitter, target, intOptIn);
+                                            context->CopyResource(stagingTex.get(), colorTex.get());
+                                            D3D11_MAPPED_SUBRESOURCE intOptMap{};
+                                            std::array<std::uint8_t, 4> intOptPx{0u, 0u, 0u, 0u};
+                                            if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &intOptMap))) {
+                                                const auto* row = static_cast<const std::uint8_t*>(intOptMap.pData) +
+                                                                  static_cast<std::size_t>(kH / 2u) * intOptMap.RowPitch;
+                                                const std::size_t off = static_cast<std::size_t>(kW / 2u) * 4u;
+                                                intOptPx = {row[off + 0u], row[off + 1u], row[off + 2u], row[off + 3u]};
+                                                context->Unmap(stagingTex.get(), 0u);
+                                            }
+                                            check(intOptRes.succeeded() &&
+                                                      !intOptRes.viewmodelSubmitted &&
+                                                      intOptRes.viewmodelBatchCount == 0u &&
+                                                      intOptRes.opticsOverlaySubmitted &&
+                                                      intOptRes.nightVisionActive &&
+                                                      intOptPx[1] > 200u &&
+                                                      intOptPx[1] > intOptPx[0] + 100u &&
+                                                      intOptPx[1] > intOptPx[2] + 100u,
+                                                  "submitLiveVisualsFrame suppresses multi-batch viewmodel and tints Binoculars overlay with NightVision");
+                                        }
                                     }
                                 }
                             }
