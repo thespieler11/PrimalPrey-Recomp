@@ -1010,7 +1010,9 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             if (actor.incapacitatedThisTick && actor.defeated) {
                 const CuePlayResult res =
                     sr.playDinoCueAt(speciesOrName, DinoCueKind::Death, dinoParams, variant);
-                sr.scheduleDinoDeathDrop(speciesOrName, dinoParams, variant);
+                if (!missionOutcomeTriggered) {
+                    sr.scheduleDinoDeathDrop(speciesOrName, dinoParams, variant);
+                }
                 if (res.ok()) {
                     out.fieldSoundEvents.push_back(res);
                     ++stats_.fieldAudioCuesDispatched;

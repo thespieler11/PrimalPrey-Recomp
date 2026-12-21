@@ -20629,6 +20629,50 @@ static void testCombatBannersAndOpticsToggle() {
         const auto thActiveRes = thBridge.updateFromFieldTick(thTick, {}, thInputs);
         check(thActiveRes.thunderPlayed && thBridge.stats().thunderEventsDispatched == 1u,
               "Active play resumes dispatching thunderTrigger after retry");
+
+        // Regression: defeating a dino on a mission-outcome transition frame
+        // (Active -> Succeeded) must still play the immediate death cue without
+        // scheduling a delayed death-drop thud back into the cleared scheduler.
+        LiveAudioHudConfig ddCfg{};
+        ddCfg.useWasapiIfAvailable = false;
+        ddCfg.enableAmbientLoop = false;
+        ddCfg.enableWeatherAudio = false;
+        ddCfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration ddBridge(ddCfg);
+        auto& ddSr = ddBridge.session().sound();
+        AudioClip ddDeathClip{};
+        ddDeathClip.stem = "as-trex-roar";
+        ddDeathClip.category = AudioCueCategory::DinoDeath;
+        ddDeathClip.sampleRate = 22050u;
+        ddDeathClip.channels = 1u;
+        ddDeathClip.pcm.assign(1024u, 3000);
+        ddDeathClip.decodedFrames = ddDeathClip.pcm.size();
+        ddSr.bank().addClip(std::move(ddDeathClip));
+        DinoAudioEntry ddEntry{};
+        ddEntry.name = "TRex";
+        ddEntry.deathDropSoundDelaySec = 0.75f;
+        ddSr.scriptConfig().dinos.push_back(ddEntry);
+        pp::FieldActorSyncState ddActor{};
+        ddActor.actorId = 7u;
+        ddActor.speciesName = "TRex";
+        ddActor.incapacitatedThisTick = true;
+        ddActor.defeated = true;
+        pp::FieldTickResult ddTick{};
+        ddTick.sim.playerHealth = 100.0f;
+        ddTick.mission.status = pp::MissionStatus::Active;
+        LiveAudioHudFrameInputs ddInputs{};
+        ddInputs.dtSec = 1.0 / 60.0;
+        (void)ddBridge.updateFromFieldTick(ddTick, {}, ddInputs);
+
+        ddTick.mission.status = pp::MissionStatus::Succeeded;
+        const auto ddOutcomeRes = ddBridge.updateFromFieldTick(ddTick, {ddActor}, ddInputs);
+        check(!ddOutcomeRes.fieldSoundEvents.empty() && ddSr.scheduler().pendingCount() == 0u,
+              "Mission-outcome transition plays dino death cue without scheduling delayed drop");
+        ddTick.mission.status = pp::MissionStatus::Active;
+        (void)ddBridge.updateFromFieldTick(ddTick, {}, ddInputs);
+        (void)ddBridge.updateFromFieldTick(ddTick, {ddActor}, ddInputs);
+        check(ddSr.scheduler().pendingCount() == 1u,
+              "Active play schedules delayed dino death-drop thud on defeat");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
