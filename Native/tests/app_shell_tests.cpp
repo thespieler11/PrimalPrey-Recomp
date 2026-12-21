@@ -56132,6 +56132,173 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     hooks.onShutdown();
 }
 
+void testLiveGameHostCallbackOrderingAndVisualLifetime() {
+    LiveGameHost host{};
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.enableZoneVisuals = true;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.targetRefreshHz = 60;
+
+    enum class CallbackKind { Audio, Render };
+    std::vector<CallbackKind> order{};
+    int audioCalls = 0;
+    int renderCalls = 0;
+    std::size_t pausedSubmissionItems = 0;
+    const pp::visuals::VisualDrawSubmission* lastLiveSubPtr = nullptr;
+    const pp::visuals::VisualDrawSubmission* pausedSubPtr = nullptr;
+    bool sawNullBeforeHunt = false;
+    bool sawLiveNonNull = false;
+    bool sawPauseCueBeforeRender = false;
+    bool sawPauseCueThisFrame = false;
+    bool sawFrozenPauseRender = false;
+    bool sawResumeLiveRender = false;
+    bool inPausePhase = false;
+    bool inResumePhase = false;
+
+    cfg.onAudioStep = [&](const pp::audio::AudioHudStepResult&,
+                          const std::vector<ShellAudioCueEvent>& cues) {
+        ++audioCalls;
+        order.push_back(CallbackKind::Audio);
+        for (const auto& cue : cues) {
+            if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
+                sawPauseCueThisFrame = true;
+            }
+        }
+    };
+    cfg.onRenderFrame = [&](const LiveGameHostFrameResult& frame,
+                            const pp::visuals::VisualDrawSubmission* sub) {
+        ++renderCalls;
+        order.push_back(CallbackKind::Render);
+        CHECK(order.size() >= 2u);
+        CHECK(order[order.size() - 2u] == CallbackKind::Audio);
+        CHECK(order[order.size() - 1u] == CallbackKind::Render);
+
+        if (frame.stateAfter == AppState::MainMenu ||
+            frame.stateAfter == AppState::ContractBriefing ||
+            frame.stateAfter == AppState::Loading) {
+            if (sub == nullptr) {
+                sawNullBeforeHunt = true;
+            }
+        } else if (frame.stateAfter == AppState::LiveHunt && !inResumePhase) {
+            CHECK(sub != nullptr);
+            CHECK(host.lastVisualSubmission().has_value());
+            CHECK(sub == &(*host.lastVisualSubmission()));
+            CHECK(frame.visualStepped);
+            CHECK(frame.visualSummary.totalItems > 0u);
+            lastLiveSubPtr = sub;
+            pausedSubmissionItems = frame.visualSummary.totalItems;
+            sawLiveNonNull = true;
+        } else if (frame.stateAfter == AppState::PauseMenu && inPausePhase) {
+            if (sawPauseCueThisFrame) {
+                sawPauseCueBeforeRender = true;
+            }
+            CHECK(!frame.visualStepped);
+            CHECK(!frame.cursorClipped);
+            CHECK(sub != nullptr);
+            CHECK(host.lastVisualSubmission().has_value());
+            CHECK(sub == &(*host.lastVisualSubmission()));
+            CHECK(sub == lastLiveSubPtr);
+            pausedSubPtr = sub;
+            sawFrozenPauseRender = true;
+        } else if (frame.stateAfter == AppState::LiveHunt && inResumePhase) {
+            CHECK(sub != nullptr);
+            CHECK(host.lastVisualSubmission().has_value());
+            CHECK(sub == &(*host.lastVisualSubmission()));
+            CHECK(frame.visualStepped);
+            CHECK(frame.visualSummary.totalItems > 0u);
+            sawResumeLiveRender = true;
+        }
+        sawPauseCueThisFrame = false;
+    };
+
+    std::string startErr;
+    CHECK(host.startup(cfg, &startErr));
+    CHECK(startErr.empty());
+    CHECK(host.isInitialized());
+    CHECK(host.hasZoneVisualSession());
+    CHECK(!host.lastVisualSubmission().has_value());
+
+    constexpr double dt = 1.0 / 60.0;
+    RawFrameInput idle{};
+    idle.focused = true;
+
+    // MainMenu step: visual submission must be nullptr before any hunt starts.
+    const auto menuStep = host.stepFrame(dt, 0.001, &idle);
+    CHECK(menuStep.stateAfter == AppState::MainMenu);
+    CHECK(sawNullBeforeHunt);
+    CHECK(!host.lastVisualSubmission().has_value());
+
+    // Enter Briefing -> Loading -> LiveHunt
+    ContractCatalogEntry contract{};
+    contract.selection.contractId = "cb_order_01";
+    contract.selection.title = "Callback Ordering Hunt";
+    contract.selection.zoneFile = "synthetic_flat.zon";
+    contract.timeOfDay = "12:00";
+    contract.winTimeSeconds = 600;
+    host.host().driver().controller().setCatalog({contract});
+    host.host().driver().controller().selectCatalogContractByIndex(0);
+    if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+        CHECK(host.host().driver().controller().shell().router().selectContract(
+                  contract.selection) == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+        CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+        host.host().driver().controller().syncAfterExternalTransition();
+    }
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::Loading);
+    host.host().driver().loader().begin(host.host().driver().controller(), "Loading zone");
+    host.host().driver().loader().setStageProgress(
+        host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+    CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    // LiveHunt frames step visuals and fire audio before render.
+    for (int i = 0; i < 3; ++i) {
+        const auto liveStep = host.stepFrame(dt, 0.002, &idle);
+        CHECK(liveStep.stateAfter == AppState::LiveHunt);
+        CHECK(liveStep.visualStepped);
+    }
+    CHECK(sawLiveNonNull);
+    CHECK(pausedSubmissionItems > 0u);
+
+    // Pause via Escape: audio pause cue fires before render, visual submission stays frozen.
+    inPausePhase = true;
+    RawFrameInput escDown{};
+    escDown.focused = true;
+    escDown.setKey(AppKey::Escape, true);
+    const auto pauseStep = host.stepFrame(dt, 0.001, &escDown);
+    CHECK(pauseStep.stateAfter == AppState::PauseMenu);
+    CHECK(sawPauseCueBeforeRender);
+    CHECK(sawFrozenPauseRender);
+    CHECK(pausedSubPtr != nullptr);
+
+    // Release Escape while paused, then press Escape again to resume LiveHunt.
+    const auto pausedIdleStep = host.stepFrame(dt, 0.001, &idle);
+    CHECK(pausedIdleStep.stateAfter == AppState::PauseMenu);
+    CHECK(!pausedIdleStep.visualStepped);
+
+    inPausePhase = false;
+    inResumePhase = true;
+    const auto resumeStep = host.stepFrame(dt, 0.002, &escDown);
+    CHECK(resumeStep.stateAfter == AppState::LiveHunt);
+    CHECK(sawResumeLiveRender);
+
+    CHECK(audioCalls == renderCalls);
+    CHECK(order.size() == static_cast<std::size_t>(audioCalls + renderCalls));
+
+    const auto shutRes = host.shutdown(false);
+    CHECK(shutRes.started);
+    CHECK(!host.isInitialized());
+    CHECK(!host.hasZoneVisualSession());
+    CHECK(!host.lastVisualSubmission().has_value());
+    CHECK(!host.isCursorClipped());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56593,6 +56760,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterMinimizeClearsHeldKeysAndCursor();
             testWin32WindowAdapterModalLoopCursorLifecycle();
             testAppShellGameLoopHooksModalLoopCursorLifecycle();
+            testLiveGameHostCallbackOrderingAndVisualLifetime();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
