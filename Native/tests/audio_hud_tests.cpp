@@ -20649,17 +20649,21 @@ static void testCombatBannersAndOpticsToggle() {
                       pp::hud::OpticsMode::None,
               "Player death clears hook optics toggles, OpticsState, and night vision tint on Playing frame");
 
-        // Regression: Summary Succeeded transition with playerHealth > 0 and
-        // stale tick.sim.nightVisionActive == true must not keep night vision tint active.
+        // Regression: Summary Succeeded transition with playerHealth > 0, stale
+        // tick.sim.nightVisionActive == true, and stale tick.sim.hurtFlash.active == true
+        // must not keep night vision tint or hurt flash active.
         zTick.mission.status = pp::MissionStatus::Active;
         zTick.sim.playerHealth = 100.0f;
         zTick.sim.nightVisionActive = true;
+        zTick.sim.hurtFlash.active = true;
+        zTick.sim.hurtFlash.alpha = 0.6f;
         zCtx.phase = pp::GameLoopPhase::Playing;
         zCtx.simStepsThisFrame = 1u;
         zCtx.simDtSeconds = 1.0 / 60.0;
         zeroStepOutcomeHook.onAfterStep(zCtx);
-        check(zeroStepOutcomeHook.lastFrameResult().nightVisionActive,
-              "Night vision tint is active before Succeeded transition");
+        check(zeroStepOutcomeHook.lastFrameResult().nightVisionActive &&
+                  zeroStepOutcomeHook.lastFrameResult().hurtFlashActive,
+              "Night vision tint and hurt flash are active before Succeeded transition");
 
         zTick.mission.status = pp::MissionStatus::Succeeded;
         zCtx.phase = pp::GameLoopPhase::Summary;
@@ -20667,8 +20671,12 @@ static void testCombatBannersAndOpticsToggle() {
         zCtx.simDtSeconds = 0.0;
         zeroStepOutcomeHook.onAfterStep(zCtx);
         check(!zeroStepOutcomeHook.lastFrameResult().nightVisionActive &&
-                  !zeroStepOutcomeHook.nightVisionActive(),
-              "Summary Succeeded transition suppresses stale sim nightVisionActive tint");
+                  !zeroStepOutcomeHook.nightVisionActive() &&
+                  !zeroStepOutcomeHook.lastFrameResult().hurtFlashActive,
+              "Summary Succeeded transition suppresses stale night vision tint and hurt flash");
+        zTick.sim.nightVisionActive = false;
+        zTick.sim.hurtFlash.active = false;
+        zTick.sim.hurtFlash.alpha = 0.0f;
 
         // Regression: one-shot thunderTrigger must not fire unpaused on a
         // mission-outcome transition frame over the hunt-complete / fail cue.

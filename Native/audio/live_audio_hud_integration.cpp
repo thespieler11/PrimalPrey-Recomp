@@ -1205,7 +1205,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     out.nightVisionActive = out.sessionStep.playerAlive &&
                             tick.mission.status == pp::MissionStatus::Active &&
                             (inputs.nightVisionActive || tick.sim.nightVisionActive);
-    out.hurtFlashActive = out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active;
+    out.hurtFlashActive = (tick.mission.status != pp::MissionStatus::Succeeded) &&
+                          (out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active);
     if (out.nightVisionActive) {
         ++stats_.nightVisionFrames;
     }
@@ -1214,9 +1215,11 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     if (config_.emitOverlayDrawList) {
-        const float hurtAlpha = out.sessionStep.hasHurtFlashOverlay
-                                    ? out.sessionStep.hurtFlashAlpha
-                                    : (tick.sim.hurtFlash.active ? tick.sim.hurtFlash.alpha : 0.0f);
+        const float hurtAlpha = (tick.mission.status != pp::MissionStatus::Succeeded)
+                                    ? (out.sessionStep.hasHurtFlashOverlay
+                                           ? out.sessionStep.hurtFlashAlpha
+                                           : (tick.sim.hurtFlash.active ? tick.sim.hurtFlash.alpha : 0.0f))
+                                    : 0.0f;
         out.overlay = pp::hud::buildHudOverlayDrawList(
             out.sessionStep.hudFrame,
             config_.viewportWidth,
