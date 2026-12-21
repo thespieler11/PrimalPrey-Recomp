@@ -1673,12 +1673,54 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     const double tanMaxSlope = std::tan(maxSlope);
     const double maxWaterDepth = dw::sanitizeNonNegativeD(species.maxWaterDepth);
 
+    auto advanceBloodDrops = [&]() {
+        // 5.52. Blood-drop timer (SDinosaur::vtable[42], 0x0044F08A) independent of call audio cues
+        // and terrain walkability.
+        if (agent.bloodDropTimer.active &&
+            agent.behavior != WildlifeBehaviorState::Asleep &&
+            agent.behavior != WildlifeBehaviorState::Defeated) {
+            const double scaleRand = dw::nextRngUnitD(agent.rngState);
+            const double healthFrac =
+                (std::isfinite(agent.vitals.maxHealth) && agent.vitals.maxHealth > 0.0f)
+                    ? static_cast<double>(agent.vitals.health / agent.vitals.maxHealth)
+                    : 0.0;
+            const float actorScale = static_cast<float>(wildlifeShrinkSpeedFactor(agent.vitals));
+            const DinosaurBloodDropStepResult bloodRes = stepDinosaurBloodDropTimer(
+                agent.bloodDropTimer, static_cast<float>(dt), actorScale, scaleRand, healthFrac);
+            result.emittedBloodDrop = bloodRes.emittedDrop;
+            result.bloodDropDeactivated = bloodRes.deactivated;
+            if (bloodRes.emittedDrop) {
+                // Mirror 0x004500F7..0x00450244: initial horizontal jitter, zero-scale fallback,
+                // and 3-drop X/Z rand_range(-1.0, +1.0) random walk.
+                const double jitterRandX = dw::nextRngUnitD(agent.rngState);
+                const double jitterRandZ = dw::nextRngUnitD(agent.rngState);
+                result.bloodDropJitterX = computeBloodDropJitterOffset(jitterRandX);
+                result.bloodDropJitterZ = computeBloodDropJitterOffset(jitterRandZ);
+                if (bloodRes.dropScale == 0.0f) {
+                    const double fallbackRand = dw::nextRngUnitD(agent.rngState);
+                    result.bloodDropScale = computeBloodDropSpawnScale(0.0f, fallbackRand);
+                } else {
+                    result.bloodDropScale = bloodRes.dropScale;
+                }
+                float walkX = result.bloodDropJitterX;
+                float walkZ = result.bloodDropJitterZ;
+                for (std::uint32_t d = 0u; d < kBloodDropDecalCountPerSpawn; ++d) {
+                    walkX += computeBloodDropJitterOffset(dw::nextRngUnitD(agent.rngState));
+                    walkZ += computeBloodDropJitterOffset(dw::nextRngUnitD(agent.rngState));
+                    result.bloodDropWalkJitterX[d] = walkX;
+                    result.bloodDropWalkJitterZ[d] = walkZ;
+                }
+            }
+        }
+    };
+
     if (!agent.grounded || !dw::isFinitePoint(agent.position)) {
         const GroundRejectReason groundErr = placeWildlifeAgent(agent, species, mission, sampler);
         if (groundErr != GroundRejectReason::None) {
             agent.velocity = Point{0.0f, 0.0f, 0.0f};
             result.blocked = true;
             result.rejectReason = groundErr;
+            advanceBloodDrops();
             result.newBehavior = agent.behavior;
             result.stateChanged = (result.newBehavior != result.previousBehavior);
             return result;
@@ -2021,43 +2063,7 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         result.callDeactivated = callRes.deactivated;
     }
 
-    // 5.52. Blood-drop timer (SDinosaur::vtable[42], 0x0044F08A) independent of call audio cues.
-    if (agent.bloodDropTimer.active &&
-        agent.behavior != WildlifeBehaviorState::Asleep &&
-        agent.behavior != WildlifeBehaviorState::Defeated) {
-        const double scaleRand = dw::nextRngUnitD(agent.rngState);
-        const double healthFrac =
-            (std::isfinite(agent.vitals.maxHealth) && agent.vitals.maxHealth > 0.0f)
-                ? static_cast<double>(agent.vitals.health / agent.vitals.maxHealth)
-                : 0.0;
-        const float actorScale = static_cast<float>(wildlifeShrinkSpeedFactor(agent.vitals));
-        const DinosaurBloodDropStepResult bloodRes = stepDinosaurBloodDropTimer(
-            agent.bloodDropTimer, static_cast<float>(dt), actorScale, scaleRand, healthFrac);
-        result.emittedBloodDrop = bloodRes.emittedDrop;
-        result.bloodDropDeactivated = bloodRes.deactivated;
-        if (bloodRes.emittedDrop) {
-            // Mirror 0x004500F7..0x00450244: initial horizontal jitter, zero-scale fallback,
-            // and 3-drop X/Z rand_range(-1.0, +1.0) random walk.
-            const double jitterRandX = dw::nextRngUnitD(agent.rngState);
-            const double jitterRandZ = dw::nextRngUnitD(agent.rngState);
-            result.bloodDropJitterX = computeBloodDropJitterOffset(jitterRandX);
-            result.bloodDropJitterZ = computeBloodDropJitterOffset(jitterRandZ);
-            if (bloodRes.dropScale == 0.0f) {
-                const double fallbackRand = dw::nextRngUnitD(agent.rngState);
-                result.bloodDropScale = computeBloodDropSpawnScale(0.0f, fallbackRand);
-            } else {
-                result.bloodDropScale = bloodRes.dropScale;
-            }
-            float walkX = result.bloodDropJitterX;
-            float walkZ = result.bloodDropJitterZ;
-            for (std::uint32_t d = 0u; d < kBloodDropDecalCountPerSpawn; ++d) {
-                walkX += computeBloodDropJitterOffset(dw::nextRngUnitD(agent.rngState));
-                walkZ += computeBloodDropJitterOffset(dw::nextRngUnitD(agent.rngState));
-                result.bloodDropWalkJitterX[d] = walkX;
-                result.bloodDropWalkJitterZ[d] = walkZ;
-            }
-        }
-    }
+    advanceBloodDrops();
 
     // 5.55. Opt-in dinosaur footstep/splash cue emitter (FootSound00..03 / SplashSound00..01,
     // exe 0x0044A430..0x0044A5F7, 0x005F2AC0..0x005F2B04).
