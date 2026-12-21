@@ -360,6 +360,10 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
     if (routed != TextureVisualCategory::Unknown) {
         return routed;
     }
+    if (normBaseStem.find("crosshair") == 0u ||
+        normBaseStem.find("v_crosshair") == 0u) {
+        return TextureVisualCategory::CrosshairOverlay;
+    }
     if (normRelStem.find("models/weapons/") != std::string_view::npos) {
         return TextureVisualCategory::Weapon;
     }

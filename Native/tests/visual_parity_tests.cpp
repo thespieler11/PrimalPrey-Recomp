@@ -23864,6 +23864,14 @@ static void testUprezTextureResolverSynthetic() {
                   vCrosshairScopeKey->dimensions.width == 512u &&
                   vCrosshairScopeKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves v_crosshair_* to 512x512 CrosshairOverlay Topaz PNG");
+        const UprezTextureEntry* vCrosshairFlatKey =
+            pipeline.resolveWorldTexture("v_crosshair_scope.stx");
+        check(vCrosshairFlatKey != nullptr &&
+                  vCrosshairFlatKey->category == TextureVisualCategory::CrosshairOverlay &&
+                  vCrosshairFlatKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vCrosshairFlatKey->dimensions.width == 512u &&
+                  vCrosshairFlatKey->dimensions.height == 512u,
+              "resolveWorldTexture resolves flat v_crosshair_* to 512x512 CrosshairOverlay Topaz PNG");
         const UprezTextureEntry* tsuMapKey =
             pipeline.resolveWeaponOrViewmodel("tsu_map");
         check(tsuMapKey != nullptr &&
