@@ -45123,6 +45123,97 @@ static void testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden() {
     hooks.onShutdown();
 }
 
+static void testDestroyWin32CursorRestoresOsArrowWhenActive() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    const std::filesystem::path missingRoot = "H:\\PP-does-not-exist-cursor-test";
+    std::error_code ec;
+    const bool haveRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec);
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    if (haveRealCursor) {
+        // 1. Direct destroyWin32Cursor restores IDC_ARROW when destroying the active cursor.
+        HCURSOR cur = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+        CHECK(cur != nullptr);
+        SetCursor(cur);
+        CHECK(GetCursor() == cur);
+        destroyWin32Cursor(cur);
+        CHECK(cur == nullptr);
+        CHECK(GetCursor() == osArrow);
+
+        // 2. destroyWin32Cursor does not disturb hidden gameplay cursor (nullptr).
+        HCURSOR hiddenOther = loadAuthenticMenuCursor(playtestRoot, 1.5f);
+        CHECK(hiddenOther != nullptr);
+        SetCursor(nullptr);
+        destroyWin32Cursor(hiddenOther);
+        CHECK(hiddenOther == nullptr);
+        CHECK(GetCursor() == nullptr);
+
+        // 3. AppShellGameLoopHooks reload failure restores IDC_ARROW immediately.
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.display.width = 1280;
+        cfg.display.height = 960;
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+        AppShellGameLoopHooks hooks(cfg);
+        pp::GameLoopFrameContext ctx{};
+        ctx.phase = pp::GameLoopPhase::Menu;
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 960u;
+        ctx.focused = true;
+        CHECK(hooks.onInit(ctx));
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(hooks.hasAuthenticCursor());
+        CHECK(GetCursor() != osArrow);
+        CHECK(!hooks.loadAuthenticCursor(missingRoot));
+        CHECK(!hooks.hasAuthenticCursor());
+        CHECK(!hooks.handleSetCursor());
+        CHECK(GetCursor() == osArrow);
+
+        // 4. AppShellGameLoopHooks detachWindow() restores IDC_ARROW if active.
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(GetCursor() != osArrow);
+        hooks.detachWindow();
+        CHECK(!hooks.hasAuthenticCursor());
+        CHECK(GetCursor() == osArrow);
+        hooks.onShutdown();
+
+        // 5. Win32WindowAdapter reload failure and destroy() restore IDC_ARROW immediately.
+        LiveGameHost host;
+        LiveGameHostConfig hostCfg{};
+        hostCfg.headless = true;
+        hostCfg.enableCursorClip = false;
+        hostCfg.persistSettingsOnShutdown = false;
+        CHECK(host.startup(hostCfg));
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        DisplayConfig disp{};
+        disp.width = 1280;
+        disp.height = 960;
+        disp.mode = DisplayMode::Windowed;
+        CHECK(adapter.applyDisplayMode(disp, false));
+        CHECK(adapter.loadAuthenticCursor(playtestRoot));
+        CHECK(adapter.hasAuthenticCursor());
+        CHECK(GetCursor() != osArrow);
+        CHECK(!adapter.loadAuthenticCursor(missingRoot));
+        CHECK(!adapter.hasAuthenticCursor());
+        CHECK(!adapter.handleSetCursor());
+        CHECK(GetCursor() == osArrow);
+
+        CHECK(adapter.loadAuthenticCursor(playtestRoot));
+        CHECK(GetCursor() != osArrow);
+        adapter.destroy();
+        CHECK(GetCursor() == osArrow);
+        host.shutdown(false);
+    }
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45504,6 +45595,7 @@ int main(int argc, char** argv) {
             testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720();
             testLiveGameHostMenuCursorRestoreOnFocusAndMinimize();
             testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden();
+            testDestroyWin32CursorRestoresOsArrowWhenActive();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
