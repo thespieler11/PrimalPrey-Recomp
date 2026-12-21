@@ -846,8 +846,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
             triggers.vortexClaim = true;
+            prevInputScopeActive_ = false;
+            prevInputBinocActive_ = false;
+            prevInputNightVisionActive_ = false;
             if (session_) {
                 session_->resetDeployables();
+                session_->hud().optics().clearOptics();
                 session_->hud().clearPendingEquipmentEvents();
                 session_->hud().callBox().unequip(&session_->hud().screens());
                 (void)session_->hud().callBox().drainAudioEvents();
@@ -862,8 +866,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
             playMissionFailedCue = true;
+            prevInputScopeActive_ = false;
+            prevInputBinocActive_ = false;
+            prevInputNightVisionActive_ = false;
             if (session_) {
                 session_->resetDeployables();
+                session_->hud().optics().clearOptics();
                 session_->hud().clearPendingEquipmentEvents();
                 session_->hud().callBox().unequip(&session_->hud().screens());
                 (void)session_->hud().callBox().drainAudioEvents();
@@ -952,9 +960,10 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     // Sync live input optics toggles (RMB scope / binoculars / night vision) into
     // HudRuntime's OpticsState on edge transitions so applyToSnapshot() preserves
     // the active reticle/overlay mode without clobbering console-driven optics commands.
-    // While dead (playerHealth <= 0), clear tracked input edges instead of
-    // re-enabling optics that HudRuntime cancels on death.
-    if (!(tick.sim.playerHealth > 0.0f)) {
+    // While dead (playerHealth <= 0) or outside Active mission state, clear
+    // tracked input edges instead of re-enabling optics that HudRuntime/outcome
+    // transitions cancel.
+    if (!(tick.sim.playerHealth > 0.0f) || tick.mission.status != pp::MissionStatus::Active) {
         prevInputScopeActive_ = false;
         prevInputBinocActive_ = false;
         prevInputNightVisionActive_ = false;

@@ -20841,6 +20841,24 @@ static void testCombatBannersAndOpticsToggle() {
                   "Mission-outcome transition unequips active CallBox");
             check(cbOutcomeRes.sessionStep.callBoxSoundEvents.empty(),
                   "Mission-outcome transition drains pending CallBox audio events without firing");
+
+            // Regression: active scope/binoculars while alive must be cleared on
+            // mission-outcome transitions (Succeeded / Failed) instead of staying
+            // stuck on the outcome screen.
+            nlTick.mission.status = pp::MissionStatus::Active;
+            nlTick.sim.playerHealth = 100.0f;
+            nlInputs.scopeActive = true;
+            nlInputs.binocularsActive = false;
+            (void)noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            check(noLoopBridge.session().hud().optics().isScopeActive(),
+                  "Scope activates during Active mission before outcome transition");
+
+            nlTick.mission.status = pp::MissionStatus::Succeeded;
+            (void)noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            check(!noLoopBridge.session().hud().optics().isScopeActive() &&
+                      !noLoopBridge.session().hud().optics().isBinocActive(),
+                  "Mission-outcome transition clears active optics even while player is alive");
+            nlInputs.scopeActive = false;
         }
     }
 
