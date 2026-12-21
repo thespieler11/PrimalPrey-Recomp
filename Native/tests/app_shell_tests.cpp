@@ -46926,6 +46926,192 @@ static void testHooksMenuSameFrameKeyTapsAndUnfocusedDrop() {
     hooks.onShutdown();
 }
 
+static void testHooksMenuDirectClickAndCursorScaleCycle() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    const bool haveRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot));
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    const CanvasViewport640x480 vp960 = hooks.canvasViewport();
+    CHECK(std::fabs(vp960.scale - 2.0f) < 0.001f);
+    CHECK(std::fabs(vp960.offsetX) < 0.001f);
+    CHECK(std::fabs(vp960.offsetY) < 0.001f);
+
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+        CHECK(!hooks.isCursorHidden());
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    FieldTickInput in{};
+    auto directClick = [&](AuthenticScreen screen, std::int32_t id,
+                           const CanvasViewport640x480& vp, bool sameFrame) {
+        const ScreenButtonRect* btn = findButtonById(screen, id);
+        CHECK(btn != nullptr);
+        if (btn == nullptr) {
+            return;
+        }
+        const CanvasPoint c = vp.virtualToClient(
+            btn->rect.x + btn->rect.w * 0.5f,
+            btn->rect.y + btn->rect.h * 0.5f);
+        const std::intptr_t lParam =
+            packXY(static_cast<std::int16_t>(c.x), static_cast<std::int16_t>(c.y));
+
+        // Direct WM_LBUTTONDOWN without a preceding WM_MOUSEMOVE must update
+        // cursor coordinates and hit-test the authentic screens.scr button.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0x0001u, lParam);
+        if (sameFrame) {
+            hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, lParam);
+            hooks.onBeforeStep(ctx, in);
+            CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.lastMenuInput().mouseLeftPressed);
+            CHECK(hooks.lastMenuInput().mouseLeftReleased);
+            CHECK(hooks.hitTestCursorOnScreen(screen) == btn);
+            hooks.onAfterStep(ctx);
+
+            // Next idle frame clears both one-shot edges.
+            hooks.onBeforeStep(ctx, in);
+            CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+            CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+            hooks.onAfterStep(ctx);
+        } else {
+            hooks.onBeforeStep(ctx, in);
+            CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.lastMenuInput().mouseLeftPressed);
+            CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+            CHECK(hooks.hitTestCursorOnScreen(screen) == btn);
+            hooks.onAfterStep(ctx);
+
+            hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, lParam);
+            hooks.onBeforeStep(ctx, in);
+            CHECK(hooks.lastMenuInput().mouseLeftReleased);
+            CHECK(hooks.hitTestCursorOnScreen(screen) == btn);
+            hooks.onAfterStep(ctx);
+        }
+    };
+
+    // 1280x960 flow using direct clicks (alternating same-frame and held clicks).
+    directClick(AuthenticScreen::MainMenu, 500, vp960, true);         // hunt
+    directClick(AuthenticScreen::CreateHunter, 400, vp960, false);    // hunter_0
+    directClick(AuthenticScreen::CreateHunter, 185, vp960, true);     // ok
+    directClick(AuthenticScreen::ChooseMission, 100, vp960, false);   // mission_0
+    directClick(AuthenticScreen::ChooseMission, 150, vp960, true);    // next
+    directClick(AuthenticScreen::ChooseEquipment, 300, vp960, false); // item_0
+    directClick(AuthenticScreen::ChooseEquipment, 175, vp960, true);  // hunt
+
+    // Resize to 1280x720: viewport becomes pillarboxed (scale 1.5, offsetX 160).
+    hooks.onResize(1280u, 720u);
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    CHECK(std::fabs(vp720.scale - 1.5f) < 0.001f);
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.001f);
+    CHECK(std::fabs(vp720.offsetY) < 0.001f);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // Direct clicks in left/right pillarbox margins must report outside canvas.
+    for (const std::int16_t mx : {std::int16_t{80}, std::int16_t{1200}}) {
+        const std::intptr_t lParam = packXY(mx, 360);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0x0001u, lParam);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, lParam);
+        hooks.onBeforeStep(ctx, in);
+        CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+        hooks.onAfterStep(ctx);
+    }
+
+    // Focus loss while LMB is held must drop the click so refocus does not leak it.
+    const ScreenButtonRect* huntBtn = findButtonById(AuthenticScreen::MainMenu, 500);
+    CHECK(huntBtn != nullptr);
+    const CanvasPoint huntPt = vp720.virtualToClient(
+        huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+        huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+    hooks.routeWindowMessage(
+        win32_msg::kLButtonDown, 0x0001u,
+        packXY(static_cast<std::int16_t>(huntPt.x), static_cast<std::int16_t>(huntPt.y)));
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(!hooks.handleSetCursor());
+        const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+        CHECK(GetCursor() == arrowCursor);
+    }
+#endif
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // Enter Playing: cursor hides; Escape opens Pause and restores menu cursor.
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+        CHECK(GetCursor() != nullptr);
+        CHECK(GetCursor() != arrowCursor);
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -47327,6 +47513,7 @@ int main(int argc, char** argv) {
             testLiveGameHostUnfocusedResizeAndDisplayChangeKeepOsArrow();
             testLiveGameHostUnfocusedLiveHuntKeepsCursorVisible();
             testHooksMenuSameFrameKeyTapsAndUnfocusedDrop();
+            testHooksMenuDirectClickAndCursorScaleCycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
