@@ -174,6 +174,7 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         playerHurtFlash_ = PlayerHurtFlashParams{};
         playerHurtFlashRemainingSec_ = 0.0f;
         playerStunTimerSec_ = 0.0f;
+        sound_.scheduler().clear();
     }
 
     out.hudFrame = hud_.update(effectiveSnapshot, dtSec, hudInputs);

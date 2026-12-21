@@ -8338,6 +8338,16 @@ void testPlayerPostureAndSessionReactions() {
               lethalHit.soundEvents[1].stem == "player-death",
           "session lethal maul hit clears timers/scheduler, stops weapon loop, and orders BoneCrunch -> Death");
 
+    // Stepping while player health is zero clears pending scheduled sounds before sound_.update ticks them.
+    rt.scheduler().schedule("player-death", 0.05, SpatialSoundParams{});
+    check(rt.scheduler().pendingCount() > 0u,
+          "pending scheduled sound exists before dead-state session step");
+    pp::hud::HudSnapshot deadSnap = snap;
+    deadSnap.vitals.health = 0.0f;
+    (void)session.step(deadSnap, 0.1, {}, {});
+    check(rt.scheduler().pendingCount() == 0u,
+          "session step while dead clears pending scheduled sounds before advancing scheduler");
+
     // Posture request while dead is ignored.
     const auto deadStand = session.requestPlayerPosture(PlayerAnimState::Stand);
     check(!deadStand.applied && session.playerAnimState() == PlayerAnimState::DieMaul,
