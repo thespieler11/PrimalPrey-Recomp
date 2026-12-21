@@ -118,7 +118,9 @@ struct LiveDinoAnimInstance {
     ActorVitalStatus lastVitalStatus = ActorVitalStatus::Awake;
     std::array<float, 3> lastWorldPos{0.0f, 0.0f, 0.0f};
     float lastYawRad = 0.0f;
+    float lastRollRad = 0.0f;
     float lastSpeedMps = 0.0f;
+    float lastShrinkScale = 1.0f;
     bool transitionedThisFrame = false;
 };
 
@@ -322,7 +324,10 @@ public:
 private:
     std::size_t syncFieldActors(const std::vector<FieldActorSyncState>& actors,
                                 float dtSec,
-                                const std::array<float, 3>& cameraPos);
+                                const std::array<float, 3>& cameraPos,
+                                std::string_view projectileKey,
+                                bool isSleepPayload,
+                                ActorId shotHitActorId = kInvalidActorId);
     std::size_t consumeFieldEvents(const FieldTickResult& tick,
                                    const std::vector<FieldActorSyncState>* actors,
                                    const LiveVisualsFrameInput& input,

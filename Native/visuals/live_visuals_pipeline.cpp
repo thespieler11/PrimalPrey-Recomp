@@ -49,10 +49,7 @@ inline std::string stripSeparatorsLower(std::string_view input) {
     return out;
 }
 
-inline std::string resolveViewmodelStem(std::string_view weaponKey) {
-    if (weaponKey.empty()) {
-        return "v_rifle";
-    }
+inline std::string normalizeWeaponFxKey(std::string_view weaponKey) {
     if (weaponKey.size() >= 5u &&
         (weaponKey[0] == 'f' || weaponKey[0] == 'F') &&
         (weaponKey[1] == 'i' || weaponKey[1] == 'I') &&
@@ -70,6 +67,66 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
             low.resize(dot);
         }
     }
+    return low;
+}
+
+inline std::string_view resolveWeaponProjectileKey(
+    std::string_view weaponKey,
+    bool isSleepPayload,
+    std::string_view defaultDamageKey,
+    std::string_view defaultSleepKey) {
+    if (!weaponKey.empty()) {
+        std::string low = normalizeWeaponFxKey(weaponKey);
+        if (low.rfind("v_", 0) == 0) {
+            low.erase(0, 2u);
+        }
+        const std::string key = stripSeparatorsLower(low);
+        if (key == "tranquilizerrifle" || key == "tranqrifle" ||
+            key == "sdwtranqr" || key == "trankrifleproj") {
+            return "TrankRifleProj";
+        }
+        if (key == "tranquilizerpistol" || key == "tranqpistol" ||
+            key == "tranq" || key == "sdwtranq" || key == "trankproj") {
+            return "TrankProj";
+        }
+        if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
+            return "ShotgunProj";
+        }
+        if (key == "railgun" || key == "rail" || key == "sdwrail" ||
+            key == "railproj") {
+            return "RailProj";
+        }
+        if (key == "shockrod" || key == "shock" || key == "electro" ||
+            key == "electroproj") {
+            return "ElectroProj";
+        }
+        if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" ||
+            key == "shrinkproj") {
+            return "ShrinkProj";
+        }
+        if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
+            return "SonicProj";
+        }
+        if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
+            key == "stasisproj") {
+            return "StasisProj";
+        }
+        if (key == "foamgun" || key == "foam" || key == "sdwfoam" ||
+            key == "foamproj") {
+            return "FoamProj";
+        }
+        if (key == "rifle" || key == "sdwrifle" || key == "rifleproj") {
+            return isSleepPayload ? defaultSleepKey : std::string_view("RifleProj");
+        }
+    }
+    return isSleepPayload ? defaultSleepKey : defaultDamageKey;
+}
+
+inline std::string resolveViewmodelStem(std::string_view weaponKey) {
+    if (weaponKey.empty()) {
+        return "v_rifle";
+    }
+    std::string low = normalizeWeaponFxKey(weaponKey);
     const bool hadVPrefix = (low.rfind("v_", 0) == 0);
     const std::string_view matchInput =
         hadVPrefix ? std::string_view(low).substr(2u) : std::string_view(low);
@@ -331,7 +388,10 @@ DinoAnimState LiveVisualsPipeline::classifyDinoAnimState(
 std::size_t LiveVisualsPipeline::syncFieldActors(
     const std::vector<FieldActorSyncState>& actors,
     float dtSec,
-    const std::array<float, 3>& cameraPos) {
+    const std::array<float, 3>& cameraPos,
+    std::string_view projectileKey,
+    bool isSleepPayload,
+    ActorId shotHitActorId) {
     ZoneVisualSession& sess = session();
     std::size_t transitions = 0u;
 
@@ -382,37 +442,68 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         const DinoAnimState target = classifyDinoAnimState(
             actor, speed, config_.dinoWalkSpeedThreshold, config_.dinoRunSpeedThreshold);
 
-        if (isNew || target != inst.machine.current) {
+        const bool holdActiveHurt =
+            !isNew &&
+            inst.machine.current == DinoAnimState::Hurt &&
+            !inst.machine.finishedOneShot &&
+            target != DinoAnimState::Death &&
+            target != DinoAnimState::Sleep &&
+            !actor.hitThisTick;
+        const bool retriggerHurt = actor.hitThisTick && target == DinoAnimState::Hurt;
+        if (!holdActiveHurt && (isNew || target != inst.machine.current || retriggerHurt)) {
             inst.machine.transitionTo(target);
             inst.transitionedThisFrame = true;
             ++transitions;
         }
 
-        const float animSpeed = actor.freezeAnimation ? 0.0f : 1.0f;
+        const float stunScale =
+            (std::isfinite(actor.stunDelaySpeedScale) && actor.stunDelaySpeedScale > 0.0f)
+                ? actor.stunDelaySpeedScale
+                : 1.0f;
+        const float foamScale =
+            (std::isfinite(actor.foamSpeedScale) && actor.foamSpeedScale > 0.0f)
+                ? actor.foamSpeedScale
+                : 1.0f;
+        const float tranqScale =
+            (std::isfinite(actor.tranqSpeedScale) && actor.tranqSpeedScale > 0.0f)
+                ? actor.tranqSpeedScale
+                : 1.0f;
+        const float animSpeed = actor.freezeAnimation
+            ? 0.0f
+            : std::clamp(stunScale * foamScale * tranqScale, 0.0f, 1.0f);
         inst.machine.step(dtSec, animSpeed);
 
         inst.lastBehavior = actor.behavior;
         inst.lastVitalStatus = isDead ? ActorVitalStatus::Defeated : actor.vitalStatus;
         inst.lastWorldPos = {actor.position.x, actor.position.y, actor.position.z};
         inst.lastYawRad = actor.yawRadians;
+        inst.lastRollRad = std::isfinite(actor.rollRadians) ? actor.rollRadians : 0.0f;
         inst.lastSpeedMps = speed;
+        inst.lastShrinkScale =
+            (std::isfinite(actor.shrinkScale) && actor.shrinkScale > 0.0f)
+                ? std::clamp(actor.shrinkScale, 0.1f, 1.0f)
+                : 1.0f;
 
-        // Bridge actor hit flags into blood impact FX (with fallback when Projectiles.sss is unloaded).
-        if (actor.hitThisTick) {
+        // Bridge actor hit flags into impact FX (routing sleep payloads through
+        // the sleep projectile spec, avoiding synthetic Blood fallback on tranq hits,
+        // and deferring to consumeFieldEvents when this actor already gets exact ray-hit FX).
+        if (actor.hitThisTick && actor.actorId != shotHitActorId) {
             const float camDist = vec3Dist(inst.lastWorldPos, cameraPos);
             std::size_t spawned = 0u;
             if (sess.projectiles != nullptr) {
                 spawned = emitProjectileImpactFx(
-                    sess, config_.defaultDamageProjectileKey,
+                    sess, projectileKey,
                     ImpactSurfaceKind::Animal, inst.lastWorldPos,
-                    actor.yawRadians, false, camDist);
+                    actor.yawRadians, false, camDist, nullptr,
+                    inst.lastShrinkScale);
             }
-            if (spawned == 0u) {
+            if (spawned == 0u && !isSleepPayload) {
                 ImpactFxSpawnDesc fallback{};
                 fallback.surface = ImpactSurfaceKind::Animal;
                 fallback.particleTexture = "Blood";
                 fallback.decalClassId = "Blood";
-                fallback.decalScale = config_.bloodImpactScale;
+                fallback.decalScale = config_.bloodImpactScale * inst.lastShrinkScale;
+                fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                 (void)sess.transientFx.spawnImpact(
                     fallback, inst.lastWorldPos, actor.yawRadians, camDist);
             }
@@ -424,7 +515,7 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
 
 std::size_t LiveVisualsPipeline::consumeFieldEvents(
     const FieldTickResult& tick,
-    const std::vector<FieldActorSyncState>* /*actors*/,
+    const std::vector<FieldActorSyncState>* actors,
     const LiveVisualsFrameInput& input,
     bool& outFired,
     bool& outReloadStarted,
@@ -437,9 +528,10 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
 
     const std::string_view weaponKey =
         input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
-    const std::string_view projKey = input.weaponIsSleepPayload
-        ? std::string_view(config_.defaultSleepProjectileKey)
-        : std::string_view(config_.defaultDamageProjectileKey);
+    const std::string_view projKey = resolveWeaponProjectileKey(
+        weaponKey, input.weaponIsSleepPayload,
+        config_.defaultDamageProjectileKey,
+        config_.defaultSleepProjectileKey);
 
     if (outFired) {
         (void)fireSessionWeapon(sess);
@@ -489,8 +581,9 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
                 right[2] * muzzleRightOffsetMeters - camUp[2] * muzzleDownOffsetMeters,
         };
+        const std::string weaponFxKey = normalizeWeaponFxKey(weaponKey);
         spawned += emitWeaponFireFx(
-            sess, weaponKey, muzzlePos, input.cameraYawRad, 1.0f, true,
+            sess, weaponFxKey, muzzlePos, input.cameraYawRad, 1.0f, true,
             kMuzzleForwardOffsetMeters);
 
         if (tick.sim.weapon.shotResolved) {
@@ -499,30 +592,59 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                 trace.hitPoint.x, trace.hitPoint.y, trace.hitPoint.z};
             const float camDist = vec3Dist(hitPos, input.cameraPos);
             if (trace.hitKind == ShotHitKind::Actor) {
+                float hitShrinkScale = 1.0f;
+                if (trace.hitActorId != kInvalidActorId) {
+                    if (actors != nullptr) {
+                        for (const FieldActorSyncState& a : *actors) {
+                            if (a.actorId == trace.hitActorId) {
+                                hitShrinkScale =
+                                    (std::isfinite(a.shrinkScale) && a.shrinkScale > 0.0f)
+                                        ? std::clamp(a.shrinkScale, 0.1f, 1.0f)
+                                        : 1.0f;
+                                break;
+                            }
+                        }
+                    } else if (const auto it = dinoAnims_.find(trace.hitActorId);
+                               it != dinoAnims_.end()) {
+                        hitShrinkScale = it->second.lastShrinkScale;
+                    }
+                }
                 const std::size_t impactCount = emitProjectileImpactFx(
                     sess, projKey, ImpactSurfaceKind::Animal, hitPos,
-                    input.cameraYawRad, false, camDist);
+                    input.cameraYawRad, false, camDist, nullptr,
+                    hitShrinkScale);
                 spawned += impactCount;
-                if (impactCount == 0u) {
+                if (impactCount == 0u && !input.weaponIsSleepPayload) {
                     ImpactFxSpawnDesc fallback{};
                     fallback.surface = ImpactSurfaceKind::Animal;
                     fallback.particleTexture = "Blood";
                     fallback.decalClassId = "Blood";
-                    fallback.decalScale = config_.bloodImpactScale;
+                    fallback.decalScale = config_.bloodImpactScale * hitShrinkScale;
+                    fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                     spawned += sess.transientFx.spawnImpact(
                         fallback, hitPos, input.cameraYawRad, camDist);
                 }
             } else if (trace.hitKind == ShotHitKind::World) {
+                const bool hitWater = hitPos[1] <= sess.rig.water.elevationRaw + 0.05f;
+                const ImpactSurfaceKind worldSurface =
+                    hitWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Dirt;
                 const std::size_t impactCount = emitProjectileImpactFx(
-                    sess, projKey, ImpactSurfaceKind::Dirt, hitPos,
-                    input.cameraYawRad, true, camDist);
+                    sess, projKey, worldSurface, hitPos,
+                    input.cameraYawRad, !hitWater, camDist);
                 spawned += impactCount;
                 if (impactCount == 0u) {
                     ImpactFxSpawnDesc fallback{};
-                    fallback.surface = ImpactSurfaceKind::Dirt;
-                    fallback.particleTexture = "Dirt";
-                    fallback.decalClassId = "Dirt";
-                    fallback.decalScale = config_.dustImpactScale;
+                    fallback.surface = worldSurface;
+                    if (hitWater) {
+                        fallback.hasWaterSplash = true;
+                        fallback.particleTexture = "Water";
+                        fallback.trailParticleScale = config_.dustImpactScale;
+                    } else {
+                        fallback.particleTexture = "Dirt";
+                        fallback.decalClassId = "Dirt";
+                        fallback.decalScale = config_.dustImpactScale;
+                        fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
+                    }
                     spawned += sess.transientFx.spawnImpact(
                         fallback, hitPos, input.cameraYawRad, camDist);
                 }
@@ -539,11 +661,14 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         const std::array<float, 3> pos{
             drop.position.x, drop.position.y, drop.position.z};
         const float camDist = vec3Dist(pos, input.cameraPos);
+        const float rawScale =
+            (std::isfinite(drop.scale) && drop.scale > 0.0f) ? drop.scale : 1.0f;
         ImpactFxSpawnDesc blood{};
         blood.surface = ImpactSurfaceKind::Animal;
         blood.particleTexture = "Blood";
         blood.decalClassId = "Blood";
-        blood.decalScale = config_.bloodImpactScale;
+        blood.decalScale = config_.bloodImpactScale * rawScale;
+        blood.decalLifeSpanSec = kPlaceholderFootprintLifeSec;
         spawned += sess.transientFx.spawnImpact(blood, pos, 0.0f, camDist);
     }
 
@@ -700,9 +825,21 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
     out.wasReloadingPrevFrame = wasReloading_;
 
     // 1. Sync dinosaur animation machines from gameplay actors.
+    const std::string_view reqWeaponForProj =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    const std::string_view activeProjKey = resolveWeaponProjectileKey(
+        reqWeaponForProj, input.weaponIsSleepPayload,
+        config_.defaultDamageProjectileKey,
+        config_.defaultSleepProjectileKey);
+    ActorId shotHitActorId = kInvalidActorId;
+    if (tick != nullptr && tick->sim.weapon.fired && tick->sim.weapon.shotResolved &&
+        tick->sim.weapon.shot.trace.hitKind == ShotHitKind::Actor) {
+        shotHitActorId = tick->sim.weapon.shot.trace.hitActorId;
+    }
     if (actors != nullptr) {
         out.dinoStateTransitionsThisFrame =
-            syncFieldActors(*actors, dt, input.cameraPos);
+            syncFieldActors(*actors, dt, input.cameraPos, activeProjKey,
+                            input.weaponIsSleepPayload, shotHitActorId);
     }
 
     // 2. Consume gameplay tick events (shots, reloads, blood drops, footprints).
@@ -901,14 +1038,16 @@ LiveDinoPoseOffset computeDinoAnimPoseOffset(
     case DinoAnimState::Sleep: {
         const float breath = std::sin(t * kTwoPi);
         out.offsetLocal[1] = -0.12f;
-        out.rollRad = 0.35f;
+        // FieldRuntime already rolls incapacitated dinos side-lying (~pi/2 rad);
+        // avoid double-rolling them onto their backs when lastRollRad is populated.
+        out.rollRad = (std::abs(inst.lastRollRad) > 0.5f) ? 0.0f : 0.35f;
         out.scaleY = 0.96f + 0.02f * breath;
         break;
     }
     case DinoAnimState::Death: {
         const float drop = std::min(1.0f, t * 1.4f);
         out.offsetLocal[1] = -0.35f * drop;
-        out.rollRad = 1.35f * drop;
+        out.rollRad = (std::abs(inst.lastRollRad) > 0.5f) ? 0.0f : (1.35f * drop);
         out.scaleY = 1.0f - 0.12f * drop;
         break;
     }

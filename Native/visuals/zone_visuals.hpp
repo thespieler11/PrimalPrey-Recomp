@@ -427,13 +427,19 @@ inline std::size_t emitProjectileImpactFx(
     float yawRad = 0.0f,
     bool isStaticGeometry = false,
     float cameraDistance = 0.0f,
-    const ProjectilesVisualTable* overrideTable = nullptr) {
+    const ProjectilesVisualTable* overrideTable = nullptr,
+    float scaleMultiplier = 1.0f) {
     const ProjectilesVisualTable* table = overrideTable ? overrideTable : session.projectiles;
     if (!table) {
         return 0u;
     }
-    const ImpactFxSpawnDesc desc =
+    ImpactFxSpawnDesc desc =
         resolveImpactFx(*table, projectileName, surface, isStaticGeometry);
+    if (std::isfinite(scaleMultiplier) && scaleMultiplier > 0.0f &&
+        scaleMultiplier != 1.0f) {
+        desc.decalScale *= scaleMultiplier;
+        desc.trailParticleScale *= scaleMultiplier;
+    }
     return session.transientFx.spawnImpact(desc, hitPos, yawRad, cameraDistance);
 }
 

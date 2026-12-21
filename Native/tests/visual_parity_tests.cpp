@@ -8119,6 +8119,49 @@ object WeatherElementRain:WeatherElement
                   "section 22 found and verified all 9 corpus v_*.SSM animation rigs");
         }
     }
+
+    // Section 23: Pre-rolled Sleep/Death dino slump applies along world Y (not sideways).
+    {
+        auto makeSideLyingBatch = []() {
+            DrawBatch b{};
+            b.world = identityMatrix();
+            // 90-degree roll around Z in row-vector convention: local +Y -> world +X.
+            b.world[0][0] = 0.0f;
+            b.world[0][1] = 1.0f;
+            b.world[1][0] = -1.0f;
+            b.world[1][1] = 0.0f;
+            b.world[3][0] = 10.0f;
+            b.world[3][1] = 2.0f;
+            b.world[3][2] = 5.0f;
+            return b;
+        };
+
+        LiveDinoAnimInstance inst{};
+        inst.actorId = 42u;
+        inst.lastRollRad = 1.5707963f;
+        inst.machine.transitionTo(DinoAnimState::Death);
+        inst.machine.step(2.0f);
+
+        DrawBatch deathBatch = makeSideLyingBatch();
+        applyDinoAnimTransformToBatch(deathBatch, inst);
+        check(deathBatch.world[3][1] < 1.75f &&
+                  std::abs(deathBatch.world[3][0] - 10.0f) < 1e-4f &&
+                  std::abs(deathBatch.world[3][2] - 5.0f) < 1e-4f,
+              "section 23 pre-rolled Death dino slumps downward in world Y without sideways slide");
+
+        LiveDinoAnimInstance sleepInst{};
+        sleepInst.actorId = 43u;
+        sleepInst.lastRollRad = 1.5707963f;
+        sleepInst.machine.transitionTo(DinoAnimState::Sleep);
+        sleepInst.machine.step(0.5f);
+        sleepInst.lastShrinkScale = 0.5f;
+        DrawBatch sleepBatch = makeSideLyingBatch();
+        applyDinoAnimTransformToBatch(sleepBatch, sleepInst);
+        check(sleepBatch.world[3][1] < 1.98f && sleepBatch.world[3][1] > 1.90f &&
+                  std::abs(sleepBatch.world[3][0] - 10.0f) < 1e-4f &&
+                  std::abs(sleepBatch.world[3][2] - 5.0f) < 1e-4f,
+              "section 23 pre-rolled shrunken Sleep dino slumps proportionally in world Y");
+    }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
         std::fflush(stderr);
@@ -21396,6 +21439,17 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(deathPose.offsetLocal[1] < -0.1f && deathPose.rollRad > 0.5f,
           "computeDinoAnimPoseOffset slumps and rolls dying dinosaur");
 
+    dino.lastRollRad = 1.5707963f;
+    const LiveDinoPoseOffset deathPosePreRolled = computeDinoAnimPoseOffset(dino);
+    check(deathPosePreRolled.offsetLocal[1] < -0.1f && deathPosePreRolled.rollRad == 0.0f,
+          "computeDinoAnimPoseOffset avoids double-rolling Death when FieldRuntime already rolled actor");
+    dino.machine.transitionTo(DinoAnimState::Sleep);
+    dino.machine.step(0.5f);
+    const LiveDinoPoseOffset sleepPosePreRolled = computeDinoAnimPoseOffset(dino);
+    check(sleepPosePreRolled.offsetLocal[1] < -0.05f && sleepPosePreRolled.rollRad == 0.0f,
+          "computeDinoAnimPoseOffset avoids double-rolling Sleep when FieldRuntime already rolled actor");
+    dino.lastRollRad = 0.0f;
+
     // 3. Single IGameLoopHooks adapter (LiveVisualsHook) wired into GameLoopStepper.
     LiveVisualsHook hook{};
     int worldCalls = 0;
@@ -21602,6 +21656,276 @@ void testLiveVisualsHookAndMotionsSynthetic() {
         check(sawUtahFp, "Footprint FX routes Utahraptor species and preserves fp.scale");
         check(sawTriFallbackFp, "Footprint FX falls back to tracked actorId species (Triceratops) when enum is Unknown");
         check(!sawQuetzFp, "Footprint FX does not stamp a dry ground decal for flying Quetzalcoatlus");
+
+        // Verify blood drop scale propagation and status-effect animation speed scaling.
+        pp::FieldActorSyncState normalActor{};
+        normalActor.actorId = 701u;
+        normalActor.speciesName = "Utahraptor";
+        normalActor.behavior = pp::WildlifeBehaviorState::Wander;
+        normalActor.velocity = pp::Point{0.0f, 0.0f, 2.0f};
+        normalActor.position = pp::Point{0.0f, 10.0f, 10.0f};
+        pp::FieldActorSyncState slowedActor = normalActor;
+        slowedActor.actorId = 702u;
+        slowedActor.stunDelaySpeedScale = 0.5f;
+        slowedActor.foamSpeedScale = 0.5f;
+        slowedActor.tranqSpeedScale = 0.8f; // combined 0.2x speed
+        std::vector<pp::FieldActorSyncState> scaleActors{normalActor, slowedActor};
+
+        pp::FieldTickResult bloodTick{};
+        pp::FieldBloodDropEvent scaledDrop{};
+        scaledDrop.actorId = 701u;
+        scaledDrop.position = pp::Point{0.0f, 10.0f, 10.0f};
+        scaledDrop.scale = 1.75f;
+        bloodTick.sim.bloodDrops.push_back(scaledDrop);
+
+        LiveVisualsFrameInput stepIn = upIn;
+        stepIn.dtSec = 0.2f;
+        (void)fxPipe.stepFrame(stepIn, &bloodTick, &scaleActors);
+        bool sawScaledBlood = false;
+        for (const TransientVisualFx& fx : fxPipe.session().transientFx.active()) {
+            if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood" &&
+                std::abs(fx.scale - 1.75f) < 1e-4f) {
+                sawScaledBlood = true;
+            }
+        }
+        check(sawScaledBlood, "Blood drop transient FX preserves drop.scale multiplier");
+
+        // Verify world shot impacts at/below water elevation emit WaterSplash
+        // (with no Dirt decal), while dry world hits emit Dirt impact FX.
+        {
+            LiveVisualsPipeline waterShotPipe{};
+            waterShotPipe.setWaterElevation(5.0f);
+
+            pp::FieldTickResult waterHitTick{};
+            waterHitTick.sim.weapon.fired = true;
+            waterHitTick.sim.weapon.shotResolved = true;
+            waterHitTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::World;
+            waterHitTick.sim.weapon.shot.trace.hitPoint = pp::Point{3.0f, 5.02f, 14.0f};
+            LiveVisualsFrameInput shotIn = upIn;
+            shotIn.dtSec = 0.016f;
+            (void)waterShotPipe.stepFrame(shotIn, &waterHitTick, nullptr);
+
+            bool sawWaterSplash = false;
+            bool sawWaterDirtDecal = false;
+            for (const TransientVisualFx& fx : waterShotPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::WaterSplash && fx.assetStem == "Water") {
+                    sawWaterSplash = true;
+                }
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Dirt") {
+                    sawWaterDirtDecal = true;
+                }
+            }
+            check(sawWaterSplash && !sawWaterDirtDecal,
+                  "World shot hitting water surface emits WaterSplash without Dirt decal");
+
+            waterShotPipe.session().transientFx.clear();
+            pp::FieldTickResult dryHitTick{};
+            dryHitTick.sim.weapon.fired = true;
+            dryHitTick.sim.weapon.shotResolved = true;
+            dryHitTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::World;
+            dryHitTick.sim.weapon.shot.trace.hitPoint = pp::Point{3.0f, 6.0f, 14.0f};
+            (void)waterShotPipe.stepFrame(shotIn, &dryHitTick, nullptr);
+
+            bool sawDryDirtParticle = false;
+            bool sawDryDirtDecal = false;
+            bool sawDrySplash = false;
+            for (const TransientVisualFx& fx : waterShotPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactParticle && fx.assetStem == "Dirt") {
+                    sawDryDirtParticle = true;
+                }
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Dirt") {
+                    sawDryDirtDecal = true;
+                }
+                if (fx.kind == TransientFxKind::WaterSplash) {
+                    sawDrySplash = true;
+                }
+            }
+            check(sawDryDirtParticle && sawDryDirtDecal && !sawDrySplash,
+                  "World shot hitting dry ground above water emits Dirt particle and decal");
+        }
+
+        // Verify tranquilizer/sleep payloads do not emit synthetic Blood fallback FX
+        // when Projectiles.sss is unloaded, and shrunken actor hits scale fallback Blood decals.
+        {
+            LiveVisualsPipeline payloadPipe{};
+            LiveVisualsFrameInput sleepIn = upIn;
+            sleepIn.dtSec = 0.016f;
+            sleepIn.weaponKey = "TranquilizerRifle";
+            sleepIn.weaponIsSleepPayload = true;
+
+            pp::FieldTickResult sleepShotTick{};
+            sleepShotTick.sim.weapon.fired = true;
+            sleepShotTick.sim.weapon.shotResolved = true;
+            sleepShotTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::Actor;
+            sleepShotTick.sim.weapon.shot.trace.hitPoint = pp::Point{1.0f, 10.0f, 12.0f};
+
+            pp::FieldActorSyncState hitDino{};
+            hitDino.actorId = 710u;
+            hitDino.speciesName = "Triceratops";
+            hitDino.position = pp::Point{1.0f, 10.0f, 12.0f};
+            hitDino.hitThisTick = true;
+            hitDino.shrinkScale = 0.4f;
+            std::vector<pp::FieldActorSyncState> hitVec{hitDino};
+
+            (void)payloadPipe.stepFrame(sleepIn, &sleepShotTick, &hitVec);
+            bool sawSleepBlood = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.assetStem == "Blood") {
+                    sawSleepBlood = true;
+                }
+            }
+            check(!sawSleepBlood,
+                  "Sleep payload hit does not emit synthetic Blood fallback when Projectiles.sss is unloaded");
+
+            payloadPipe.session().transientFx.clear();
+            LiveVisualsFrameInput dmgIn = upIn;
+            dmgIn.dtSec = 0.016f;
+            dmgIn.weaponKey = "Rifle";
+            dmgIn.weaponIsSleepPayload = false;
+            (void)payloadPipe.stepFrame(dmgIn, nullptr, &hitVec);
+            bool sawScaledHitBlood = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.4f) < 1e-4f) {
+                    sawScaledHitBlood = true;
+                }
+            }
+            check(sawScaledHitBlood,
+                  "Damage hit fallback Blood decal scales by actor shrinkScale");
+
+            payloadPipe.session().transientFx.clear();
+            pp::FieldTickResult dmgShotTick{};
+            dmgShotTick.sim.weapon.fired = true;
+            dmgShotTick.sim.weapon.shotResolved = true;
+            dmgShotTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::Actor;
+            dmgShotTick.sim.weapon.shot.trace.hitActorId = hitDino.actorId;
+            dmgShotTick.sim.weapon.shot.trace.hitPoint = pp::Point{1.25f, 11.4f, 12.1f};
+            (void)payloadPipe.stepFrame(dmgIn, &dmgShotTick, &hitVec);
+            std::size_t bloodDecalCount = 0u;
+            bool exactRayPointScaled = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    ++bloodDecalCount;
+                    if (std::abs(fx.scale - 0.4f) < 1e-4f &&
+                        std::abs(fx.position[0] - 1.25f) < 1e-4f &&
+                        std::abs(fx.position[1] - 11.4f) < 1e-4f &&
+                        std::abs(fx.position[2] - 12.1f) < 1e-4f) {
+                        exactRayPointScaled = true;
+                    }
+                }
+            }
+            check(bloodDecalCount == 1u && exactRayPointScaled,
+                  "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales by shrinkScale");
+
+            // Verify Projectiles.sss-backed animal hit FX resolves the weapon's own
+            // projectile key (RailProj rather than default RifleProj), scales by actor
+            // shrinkScale, and file;-prefixed .SSM railgun key still emits flash_railgun + RailTrail.
+            ProjectilesVisualTable scaledProjTable{};
+            ProjectileVisualSpec rifleSpec{};
+            rifleSpec.objectName = "RifleProj";
+            rifleSpec.actorHitClassId = "Blood";
+            rifleSpec.actorHoleScale = 2.0f;
+            rifleSpec.actorSpanSec = 4.0f;
+            scaledProjTable.projectiles.push_back(rifleSpec);
+            ProjectileVisualSpec railSpec{};
+            railSpec.objectName = "RailProj";
+            railSpec.actorHitClassId = "Blood";
+            railSpec.actorHoleScale = 3.0f;
+            railSpec.actorSpanSec = 4.0f;
+            scaledProjTable.projectiles.push_back(railSpec);
+            payloadPipe.session().projectiles = &scaledProjTable;
+            payloadPipe.session().transientFx.clear();
+
+            LiveVisualsFrameInput railIn = dmgIn;
+            railIn.weaponKey = "file;v_railgun.SSM";
+            (void)payloadPipe.stepFrame(railIn, &dmgShotTick, &hitVec);
+            bool sawRailFlash = false;
+            bool sawRailTrail = false;
+            bool sawScaledProjDecal = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                    sawRailFlash = true;
+                } else if (fx.kind == TransientFxKind::RailTrail) {
+                    sawRailTrail = true;
+                } else if (fx.kind == TransientFxKind::ImpactDecal &&
+                           fx.assetStem == "Blood" &&
+                           std::abs(fx.scale - 1.2f) < 1e-4f) {
+                    sawScaledProjDecal = true;
+                }
+            }
+            check(sawRailFlash && sawRailTrail,
+                  "file;v_railgun.SSM emits flash_railgun MuzzleFlash and RailTrail");
+            check(sawScaledProjDecal,
+                  "file;v_railgun.SSM resolves RailProj and scales Projectiles.sss animal hit decal by shrinkScale");
+            payloadPipe.session().projectiles = nullptr;
+        }
+        const auto normIt = fxPipe.dinoAnims().find(701u);
+        const auto slowIt = fxPipe.dinoAnims().find(702u);
+        check(normIt != fxPipe.dinoAnims().end() && slowIt != fxPipe.dinoAnims().end() &&
+                  slowIt->second.machine.clipTimeSec > 0.0f &&
+                  slowIt->second.machine.clipTimeSec < normIt->second.machine.clipTimeSec * 0.25f,
+              "Dinosaur animation speed scales with stun/foam/tranq speed multipliers");
+
+        // Verify Hurt one-shot holds across non-hit ticks until completion,
+        // retriggers on consecutive hits, Death overrides Hurt, and shrinkScale propagates.
+        pp::FieldActorSyncState hurtActor{};
+        hurtActor.actorId = 703u;
+        hurtActor.speciesName = "Triceratops";
+        hurtActor.behavior = pp::WildlifeBehaviorState::Flee;
+        hurtActor.velocity = pp::Point{0.0f, 0.0f, 6.0f};
+        hurtActor.position = pp::Point{2.0f, 10.0f, 12.0f};
+        hurtActor.hitThisTick = true;
+        hurtActor.shrinkScale = 0.4f;
+        std::vector<pp::FieldActorSyncState> hurtVec{hurtActor};
+        LiveVisualsFrameInput hurtIn = upIn;
+        hurtIn.dtSec = 0.05f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h1 = fxPipe.dinoAnims().find(703u);
+        check(h1 != fxPipe.dinoAnims().end() && h1->second.machine.current == DinoAnimState::Hurt &&
+                  std::abs(h1->second.lastShrinkScale - 0.4f) < 1e-4f,
+              "hitThisTick triggers Hurt animation and propagates shrinkScale");
+
+        hurtVec[0].hitThisTick = false;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h2 = fxPipe.dinoAnims().find(703u);
+        check(h2 != fxPipe.dinoAnims().end() && h2->second.machine.current == DinoAnimState::Hurt &&
+                  !h2->second.machine.finishedOneShot,
+              "Hurt one-shot holds across subsequent non-hit ticks instead of snapping to Run");
+
+        // Advance past default Hurt duration (1.60s) -> transitions to Run.
+        for (int i = 0; i < 8; ++i) {
+            hurtIn.dtSec = 0.25f;
+            (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        }
+        const auto h3 = fxPipe.dinoAnims().find(703u);
+        check(h3 != fxPipe.dinoAnims().end() && h3->second.machine.current == DinoAnimState::Run,
+              "Hurt one-shot releases to Run once completed");
+
+        // Death overrides an active Hurt immediately.
+        hurtVec[0].hitThisTick = true;
+        hurtIn.dtSec = 0.05f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        hurtVec[0].hitThisTick = false;
+        hurtVec[0].defeated = true;
+        hurtVec[0].vitalStatus = pp::ActorVitalStatus::Defeated;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h4 = fxPipe.dinoAnims().find(703u);
+        check(h4 != fxPipe.dinoAnims().end() && h4->second.machine.current == DinoAnimState::Death,
+              "Death state overrides active Hurt one-shot immediately");
+
+        // Hitting an already-defeated dinosaur must not restart its Death animation.
+        hurtIn.dtSec = 0.25f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const float deathElapsedBefore = fxPipe.dinoAnims().find(703u)->second.machine.clipTimeSec;
+        hurtVec[0].hitThisTick = true;
+        hurtIn.dtSec = 0.10f;
+        (void)fxPipe.stepFrame(hurtIn, nullptr, &hurtVec);
+        const auto h5 = fxPipe.dinoAnims().find(703u);
+        check(h5 != fxPipe.dinoAnims().end() &&
+                  h5->second.machine.current == DinoAnimState::Death &&
+                  !h5->second.transitionedThisFrame &&
+                  h5->second.machine.clipTimeSec > deathElapsedBefore,
+              "Hitting defeated dinosaur does not restart Death animation");
     }
 
     stepper.shutdown();
