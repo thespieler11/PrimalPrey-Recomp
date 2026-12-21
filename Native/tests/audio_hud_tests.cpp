@@ -20061,12 +20061,22 @@ static void testCombatBannersAndOpticsToggle() {
     }
 
     // 12k. Callbox equipment WAV stems must not be misclassified as DinoVocal
-    // via the generic "call" substring match.
+    // via the generic "call" substring match; looping callbox and weapon idle
+    // hum stems belong in AmbientLoop so UiClick/WeaponFire fallbacks never
+    // pick a looping hum.
     {
         check(classifyWavStem("callbox-changecall-switch.wav") == AudioCueCategory::UiClick,
               "classifyWavStem maps callbox-changecall-switch to UiClick");
-        check(classifyWavStem("callbox-loop.wav") == AudioCueCategory::UiClick,
-              "classifyWavStem maps callbox-loop to UiClick");
+        check(classifyWavStem("callbox-loop.wav") == AudioCueCategory::AmbientLoop,
+              "classifyWavStem maps callbox-loop to AmbientLoop");
+        check(classifyWavStem("ws-electron-rod-humloop.wav") == AudioCueCategory::AmbientLoop &&
+                  classifyWavStem("ws-railgun-loop.wav") == AudioCueCategory::AmbientLoop &&
+                  classifyWavStem("ws-shrinkray-hum-loop.wav") == AudioCueCategory::AmbientLoop,
+              "classifyWavStem maps looping weapon hum WAV stems to AmbientLoop");
+        check(classifyWavStem("ws-electron-rod.wav") == AudioCueCategory::WeaponFire &&
+                  classifyWavStem("ws-railgun-fire.wav") == AudioCueCategory::WeaponFire &&
+                  classifyWavStem("ws-shrinkray-fire.wav") == AudioCueCategory::WeaponFire,
+              "classifyWavStem keeps one-shot weapon fire WAV stems as WeaponFire");
     }
 
     // 12l. scheduleDinoDeathDrop normalizes species key even when dinos.scr

@@ -157,6 +157,10 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         (contains(s, "ws-") && contains(s, "load"))) {
         return AudioCueCategory::WeaponReload;
     }
+    if ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+        contains(s, "loop")) {
+        return AudioCueCategory::AmbientLoop;
+    }
     if (contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon") ||
         contains(s, "fire") || contains(s, "shot") || contains(s, "gun") ||
         contains(s, "rifle") || contains(s, "laser") || contains(s, "rail")) {
@@ -180,7 +184,8 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         return AudioCueCategory::DinoPain;
     }
     if (contains(s, "callbox")) {
-        return AudioCueCategory::UiClick;
+        return contains(s, "loop") ? AudioCueCategory::AmbientLoop
+                                   : AudioCueCategory::UiClick;
     }
     if (contains(s, "bird")) {
         return AudioCueCategory::AmbientLoop;
