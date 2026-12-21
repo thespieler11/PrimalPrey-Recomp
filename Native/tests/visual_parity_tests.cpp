@@ -550,6 +550,43 @@ object WeatherElementRain:WeatherElement
         check(!isUnfoggedTransientFxKind(footprint.kind) && !isAdditiveTransientFxKind(footprint.kind),
               "footprint decal is fogged and standard-blended");
 
+        // Animal-surface ImpactDecal billboards toward camera (visible on dinosaur flanks);
+        // Generic-surface ImpactDecal (e.g., ground blood drops) stays horizontal on XZ with Y lift.
+        {
+            TransientFxQueue surfQueue(8u);
+            ImpactFxSpawnDesc animalDesc{};
+            animalDesc.surface = ImpactSurfaceKind::Animal;
+            animalDesc.decalClassId = "Blood";
+            animalDesc.decalScale = 0.6f;
+            animalDesc.decalLifeSpanSec = 5.0f;
+            check(surfQueue.spawnImpact(animalDesc, {0.0f, 1.5f, 4.0f}, 0.0f, 4.0f) == 1u &&
+                      surfQueue.active()[0].surface == ImpactSurfaceKind::Animal,
+                  "spawnImpact preserves Animal surface on ImpactDecal");
+            check(buildTransientFxBatch(surfQueue.active()[0], identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+                  "buildTransientFxBatch emitted Animal ImpactDecal billboard");
+            const float animalYSpan = std::fabs(fxTestBatch.vertices[2].position.y - fxTestBatch.vertices[0].position.y);
+            check(animalYSpan > 0.5f,
+                  "Animal ImpactDecal billboards vertically toward camera");
+            const float animalCenterY = 0.5f * (fxTestBatch.vertices[0].position.y + fxTestBatch.vertices[2].position.y);
+            check(std::fabs(animalCenterY - 1.5f) < 1e-4f,
+                  "Animal ImpactDecal omits ground Y lift");
+
+            ImpactFxSpawnDesc groundDesc{};
+            groundDesc.surface = ImpactSurfaceKind::Generic;
+            groundDesc.decalClassId = "Blood";
+            groundDesc.decalScale = 0.6f;
+            groundDesc.decalLifeSpanSec = 5.0f;
+            check(surfQueue.spawnImpact(groundDesc, {0.0f, 0.0f, 4.0f}, 0.0f, 4.0f) == 1u &&
+                      surfQueue.active()[1].surface == ImpactSurfaceKind::Generic,
+                  "spawnImpact preserves Generic surface on ground ImpactDecal");
+            check(buildTransientFxBatch(surfQueue.active()[1], identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+                  "buildTransientFxBatch emitted horizontal ground ImpactDecal");
+            check(std::fabs(fxTestBatch.vertices[2].position.y - fxTestBatch.vertices[0].position.y) < 1e-5f,
+                  "Generic ground ImpactDecal lies horizontally on XZ plane");
+            check(fxTestBatch.vertices[0].position.y > 0.01f,
+                  "Generic ground ImpactDecal is lifted above ground to avoid z-fighting");
+        }
+
         // Expired FX produces no batch
         TransientVisualFx expired = muzzle;
         expired.remainingLifeSec = 0.0f;

@@ -871,6 +871,7 @@ inline std::size_t evaluateRailTrailFrame(float elapsedSec,
 
 struct TransientVisualFx {
     TransientFxKind kind = TransientFxKind::ImpactParticle;
+    ImpactSurfaceKind surface = ImpactSurfaceKind::Generic;
     std::string assetStem;
     std::array<float, 3> position{0.0f, 0.0f, 0.0f};
     float yawRad = 0.0f;
@@ -1069,6 +1070,7 @@ public:
             TransientVisualFx p{};
             p.kind = desc.hasWaterSplash ? TransientFxKind::WaterSplash
                                          : TransientFxKind::ImpactParticle;
+            p.surface = desc.surface;
             p.assetStem = desc.particleTexture;
             p.position = position;
             p.yawRad = safeYaw;
@@ -1086,6 +1088,7 @@ public:
             std::isfinite(desc.decalLifeSpanSec) && desc.decalLifeSpanSec > 0.0f) {
             TransientVisualFx d{};
             d.kind = TransientFxKind::ImpactDecal;
+            d.surface = desc.surface;
             d.assetStem = desc.decalClassId;
             d.position = position;
             d.yawRad = safeYaw;
@@ -1101,6 +1104,7 @@ public:
         if (!desc.impactModel.empty()) {
             TransientVisualFx m{};
             m.kind = TransientFxKind::ImpactModel;
+            m.surface = desc.surface;
             m.assetStem = desc.impactModel;
             m.position = position;
             m.yawRad = safeYaw;

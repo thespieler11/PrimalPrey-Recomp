@@ -738,7 +738,9 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         }
         const float camDist = vec3Dist(pos, input.cameraPos);
         ImpactFxSpawnDesc blood{};
-        blood.surface = inWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Animal;
+        // Ground blood drips lie flat on the terrain (Generic surface), while
+        // submerged drips spawn water splashes without a ground decal.
+        blood.surface = inWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Generic;
         blood.particleTexture = "Blood";
         blood.trailParticleScale = config_.bloodImpactScale * rawScale;
         if (inWater) {
