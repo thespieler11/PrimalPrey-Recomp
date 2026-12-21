@@ -183,6 +183,16 @@ void testSoftwareMixer() {
           "classify dino vocal");
     check(classifyWavStem("bone crunch.wav") == AudioCueCategory::PlayerPain,
           "classify bone crunch (VA 0x005FAE10)");
+    check(classifyWavStem("bone-crunch.wav") == AudioCueCategory::PlayerPain,
+          "classify bone-crunch hyphenated");
+    check(classifyWavStem("bone_crunch.wav") == AudioCueCategory::PlayerPain,
+          "classify bone_crunch underscored");
+    check(classifyWavStem("player pain.wav") == AudioCueCategory::PlayerPain,
+          "classify player pain space-separated");
+    check(classifyWavStem("player hurt.wav") == AudioCueCategory::PlayerPain,
+          "classify player hurt space-separated");
+    check(classifyWavStem("player death.wav") == AudioCueCategory::PlayerDeath,
+          "classify player death space-separated");
     check(classifyWavStem("as-smalldino01.wav") == AudioCueCategory::DinoVocal,
           "classify as-smalldino01");
     check(classifyWavStem("DYNO.wav") == AudioCueCategory::DinoVocal,

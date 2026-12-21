@@ -163,11 +163,14 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         return AudioCueCategory::WeaponFire;
     }
     if (contains(s, "player-pain") || contains(s, "player_pain") ||
-        contains(s, "player-hurt") || contains(s, "player_hurt") ||
-        contains(s, "bone crunch") || contains(s, "bone_crunch")) {
+        contains(s, "player pain") || contains(s, "player-hurt") ||
+        contains(s, "player_hurt") || contains(s, "player hurt") ||
+        contains(s, "bone crunch") || contains(s, "bone_crunch") ||
+        contains(s, "bone-crunch")) {
         return AudioCueCategory::PlayerPain;
     }
-    if (contains(s, "player-death") || contains(s, "player_death")) {
+    if (contains(s, "player-death") || contains(s, "player_death") ||
+        contains(s, "player death")) {
         return AudioCueCategory::PlayerDeath;
     }
     if (contains(s, "death") || contains(s, "die") || contains(s, "fall")) {
