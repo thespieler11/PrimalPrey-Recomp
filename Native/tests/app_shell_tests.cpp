@@ -47112,6 +47112,218 @@ static void testHooksMenuDirectClickAndCursorScaleCycle() {
     hooks.onShutdown();
 }
 
+static void testHooksMenuSysKeyIsolationAndQuickQuitOverlap() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+    const std::intptr_t kAltBit = static_cast<std::intptr_t>(1) << 29;
+    const std::intptr_t kRepeatBit = static_cast<std::intptr_t>(1) << 30;
+
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    const bool haveRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot));
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    FieldTickInput in{};
+
+    // 1. Alt+Enter toggles Windowed <-> BorderlessFullscreen without leaking Confirm.
+    const auto rAltEnter = hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltBit);
+    CHECK(rAltEnter.handled);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+    // Repeated Alt+Enter while held must be ignored.
+    const auto rAltEnterRep = hooks.routeWindowMessage(
+        win32_msg::kSysKeyDown, 0x0Du, kAltBit | kRepeatBit);
+    CHECK(rAltEnterRep.handled);
+    CHECK(!hooks.consumeFullscreenToggle());
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+    // Toggle back to Windowed.
+    hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltBit);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::Windowed);
+
+    // 2. Alt+Tab, Alt+Space, Alt+Esc return handled=false and never leak edges.
+    for (const std::uintptr_t vk : {std::uintptr_t{0x09u}, std::uintptr_t{0x20u}, std::uintptr_t{0x1Bu}}) {
+        const auto rDown = hooks.routeWindowMessage(win32_msg::kSysKeyDown, vk, kAltBit);
+        const auto rUp = hooks.routeWindowMessage(win32_msg::kSysKeyUp, vk, kAltBit);
+        CHECK(!rDown.handled);
+        CHECK(!rUp.handled);
+    }
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    // 3. Name-based hit-testing for id==0 buttons on QuickQuitDialog & Options
+    //    at both 1280x960 (scale 2.0) and 1280x720 (pillarboxed scale 1.5, offsetX 160).
+    for (const auto dims : {std::pair<std::uint32_t, std::uint32_t>{1280u, 960u},
+                            std::pair<std::uint32_t, std::uint32_t>{1280u, 720u}}) {
+        hooks.onResize(dims.first, dims.second);
+        ctx.viewportWidth = dims.first;
+        ctx.viewportHeight = dims.second;
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+
+        const ScreenButtonRect* idZero = findButtonById(AuthenticScreen::QuickQuitDialog, 0);
+        const ScreenButtonRect* yesBtn = findButtonByName(AuthenticScreen::QuickQuitDialog, "yes");
+        const ScreenButtonRect* noBtn = findButtonByName(AuthenticScreen::QuickQuitDialog, "no");
+        const ScreenButtonRect* optBtn = findButtonByName(AuthenticScreen::QuickQuitDialog, "options");
+        const ScreenButtonRect* settingsBtn = findButtonByName(AuthenticScreen::Options, "settings");
+        CHECK(idZero == yesBtn);
+        CHECK(yesBtn != nullptr && noBtn != nullptr && optBtn != nullptr && settingsBtn != nullptr);
+
+        auto checkHit = [&](AuthenticScreen scr, const ScreenButtonRect* btn) {
+            if (btn == nullptr) {
+                return;
+            }
+            const CanvasPoint c = vp.virtualToClient(
+                btn->rect.x + btn->rect.w * 0.5f,
+                btn->rect.y + btn->rect.h * 0.5f);
+            CHECK(hooks.hitTestScreenPoint(scr,
+                                             static_cast<std::int32_t>(c.x),
+                                             static_cast<std::int32_t>(c.y)) == btn);
+        };
+        checkHit(AuthenticScreen::QuickQuitDialog, yesBtn);
+        checkHit(AuthenticScreen::QuickQuitDialog, noBtn);
+        checkHit(AuthenticScreen::QuickQuitDialog, optBtn);
+        checkHit(AuthenticScreen::Options, settingsBtn);
+    }
+
+    // 4. Paused -> Menu while holding LMB on QuickQuitDialog "yes" (overlaps
+    //    MainMenu "trophy_room") must suppress the trailing mouseLeftReleased edge
+    //    both when released on the transition frame and on the following frame.
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    const ScreenButtonRect* qqYes = findButtonByName(AuthenticScreen::QuickQuitDialog, "yes");
+    const ScreenButtonRect* mmTrophy = findButtonByName(AuthenticScreen::MainMenu, "trophy_room");
+    CHECK(qqYes != nullptr && mmTrophy != nullptr);
+    const CanvasPoint overlapPt = vp720.virtualToClient(
+        qqYes->rect.x + qqYes->rect.w * 0.5f,
+        qqYes->rect.y + qqYes->rect.h * 0.5f);
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::MainMenu,
+                                     static_cast<std::int32_t>(overlapPt.x),
+                                     static_cast<std::int32_t>(overlapPt.y)) == mmTrophy);
+    const std::intptr_t overlapLParam = packXY(
+        static_cast<std::int16_t>(overlapPt.x),
+        static_cast<std::int16_t>(overlapPt.y));
+
+    // Case A: release on the exact Paused -> Menu transition frame.
+    ctx.phase = GameLoopPhase::Paused;
+    hooks.setPaused(true);
+    hooks.onBeforeStep(ctx, in);
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0x0001u, overlapLParam);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, overlapLParam);
+    ctx.phase = GameLoopPhase::Menu;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // Case B: hold across transition frame, release one frame later in Menu.
+    ctx.phase = GameLoopPhase::Paused;
+    hooks.setPaused(true);
+    hooks.onBeforeStep(ctx, in);
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0x0001u, overlapLParam);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    hooks.onAfterStep(ctx);
+
+    ctx.phase = GameLoopPhase::Menu;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, overlapLParam);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // A fresh click in Menu after suppression clears must fire normally.
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0x0001u, overlapLParam);
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, overlapLParam);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // 5. Playing hides cursor; WM_KILLFOCUS restores OS arrow; WM_SETFOCUS re-hides;
+    //    Escape opens Paused and restores scaled authentic cursor.
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+#endif
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+        CHECK(GetCursor() != nullptr);
+        CHECK(GetCursor() != arrowCursor);
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -47514,6 +47726,7 @@ int main(int argc, char** argv) {
             testLiveGameHostUnfocusedLiveHuntKeepsCursorVisible();
             testHooksMenuSameFrameKeyTapsAndUnfocusedDrop();
             testHooksMenuDirectClickAndCursorScaleCycle();
+            testHooksMenuSysKeyIsolationAndQuickQuitOverlap();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
