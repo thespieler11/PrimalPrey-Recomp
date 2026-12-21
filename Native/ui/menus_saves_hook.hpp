@@ -178,6 +178,11 @@ public:
             if (integration_->isPauseMenuOpen()) {
                 (void)integration_->resumeHunt();
             }
+            if (isDirectPlaySuppressed(phase)) {
+                desiredPhase_ = pp::GameLoopPhase::Playing;
+                lastEmittedPhase_ = pp::GameLoopPhase::Playing;
+                return;
+            }
         } else {
             directPlayPaused_ = false;
         }
@@ -392,7 +397,13 @@ public:
     // Computed live when attached so direct menu()->... calls (such as host-driven
     // completeHuntFromFieldRuntime()) are reflected immediately before the next step.
     pp::GameLoopPhase desiredPhase() const noexcept {
-        return integration_ ? computeDesiredPhase() : desiredPhase_;
+        if (!integration_) {
+            return desiredPhase_;
+        }
+        if (!directPlayPaused_ && isDirectPlaySuppressed(lastEmittedPhase_)) {
+            return pp::GameLoopPhase::Playing;
+        }
+        return computeDesiredPhase();
     }
     bool isInitialized() const noexcept { return initialized_; }
     std::uint32_t viewportWidth() const noexcept { return viewportWidth_; }

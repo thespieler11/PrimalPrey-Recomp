@@ -21040,9 +21040,8 @@ void testMenusSavesHookDirectPlayAndSyncPhase() {
             "direct-play pause does not draw MainMenu overlay");
 
     hook.syncPhaseToMenu(pp::GameLoopPhase::Playing);
-    require(hook.desiredPhase() == pp::GameLoopPhase::Playing ||
-                hook.desiredPhase() == pp::GameLoopPhase::Menu,
-            "direct-play syncPhaseToMenu(Playing) clears direct-play pause");
+    require(hook.desiredPhase() == pp::GameLoopPhase::Playing,
+            "direct-play syncPhaseToMenu(Playing) returns desiredPhase Playing");
     ctx.phase = pp::GameLoopPhase::Playing;
     pp::FieldTickInput resumedInput{};
     resumedInput.focused = true;
