@@ -1941,6 +1941,18 @@ struct VisualMaterialCache {
     std::vector<VisualMaterialEntry> entries;
 
     static std::string normalizeStem(std::string_view rawStem) {
+        if (rawStem.size() >= 5u &&
+            (rawStem[0] == 'f' || rawStem[0] == 'F') &&
+            (rawStem[1] == 'i' || rawStem[1] == 'I') &&
+            (rawStem[2] == 'l' || rawStem[2] == 'L') &&
+            (rawStem[3] == 'e' || rawStem[3] == 'E') &&
+            rawStem[4] == ';') {
+            rawStem.remove_prefix(5u);
+        }
+        const std::size_t slash = rawStem.find_last_of("/\\");
+        if (slash != std::string_view::npos) {
+            rawStem.remove_prefix(slash + 1u);
+        }
         std::string out = detail::toLowerAscii(rawStem);
         if (out.size() > 4 && out.compare(out.size() - 4, 4, ".sss") == 0) {
             out.resize(out.size() - 4);

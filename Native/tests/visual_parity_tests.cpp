@@ -22467,6 +22467,17 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                           resolveTextureVisualRoute("0074-day_top.png").category ==
                               TextureVisualCategory::SkyboxFace,
                           "resolveTextureVisualRoute strips uprez image extensions (.png/.jpg/.jpeg/.bmp/.tga)");
+
+                    VisualMaterialCache matCache;
+                    VisualMaterialTags noFogTags{};
+                    noFogTags.fogEnabled = false;
+                    matCache.setFromTags("file;Materials\\no_fog.SSS", noFogTags);
+                    check(matCache.find("no_fog") != nullptr &&
+                              matCache.find("Scripts/no_fog.sss") != nullptr &&
+                              matCache.find("file;no_fog") != nullptr &&
+                              !matCache.isFogEnabled("file;Materials/NO_FOG.sss") &&
+                              VisualMaterialCache::normalizeStem("file;Materials\\Alpha.SSS") == "alpha",
+                          "VisualMaterialCache::normalizeStem strips file;/dir/.sss prefixes case-insensitively");
                 }
 
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
