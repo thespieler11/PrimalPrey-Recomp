@@ -20379,6 +20379,17 @@ static void testCombatBannersAndOpticsToggle() {
                       fbRes[4].stem == "weapon-fire-fb" &&
                       fbRes[5].stem == "ambient-loop-fb",
                   "HudAudioDispatcher falls back unbound powerup, boneCrunch, quicksand, mineBeep, mineExplosion, and vortexClaim cues to audible categories");
+
+            fbBank.addClip(makeDummyClip("dino-vocal-fb", AudioCueCategory::DinoVocal));
+            pp::audio::VoiceHandle cbLoop = pp::audio::kInvalidVoice;
+            pp::hud::CallBoxAudioEvent roarEv{};
+            roarEv.kind = pp::hud::CallBoxAudioEventKind::Roar;
+            roarEv.stem = "unbound-species-roar";
+            const auto cbFbRes = pp::audio::dispatchCallBoxEvents(
+                fbMixer, fbBank, fbCues, {roarEv}, ListenerState{}, cbLoop, 1.0f);
+            check(cbFbRes.size() == 1u && cbFbRes[0].ok() &&
+                      cbFbRes[0].stem == "dino-vocal-fb",
+                  "dispatchCallBoxEvents falls back unbound Roar cue to DinoVocal");
         }
     }
 }

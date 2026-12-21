@@ -479,7 +479,7 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
                     params.maxDistance = ev.lureRangeMeters;
                 }
                 CuePlayResult res = playCueOrStem(
-                    backend, bank, cues, ev.stem, AudioCueCategory::Unknown, listener, params);
+                    backend, bank, cues, ev.stem, AudioCueCategory::DinoVocal, listener, params);
                 results.push_back(std::move(res));
                 break;
             }
