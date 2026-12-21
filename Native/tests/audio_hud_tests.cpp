@@ -20519,12 +20519,19 @@ static void testCombatBannersAndOpticsToggle() {
         check(mineDeploy.plan.allowed &&
                   zeroStepOutcomeHook.integration().session().stasisMineState().handle != 0u,
               "Stasis mine arms before Summary mission end");
+        zeroStepOutcomeHook.setScopeActive(true);
+        zeroStepOutcomeHook.setBinocularsActive(true);
+        zeroStepOutcomeHook.setNightVisionActive(true);
         zTick.mission.status = pp::MissionStatus::Succeeded;
         zCtx.phase = pp::GameLoopPhase::Summary;
         zeroStepOutcomeHook.onAfterStep(zCtx);
         check(zSound.activeCallBoxLoop() == kInvalidVoice &&
                   zSound.activeWeaponLoop() == kInvalidVoice,
               "Summary mission-outcome transition stops callbox and weapon loops");
+        check(!zeroStepOutcomeHook.scopeActive() &&
+                  !zeroStepOutcomeHook.binocularsActive() &&
+                  !zeroStepOutcomeHook.nightVisionActive(),
+              "Summary mission-outcome transition clears hook optics input flags");
         zTick.mission.status = pp::MissionStatus::Active;
         zCtx.phase = pp::GameLoopPhase::Playing;
         zeroStepOutcomeHook.onAfterStep(zCtx);
