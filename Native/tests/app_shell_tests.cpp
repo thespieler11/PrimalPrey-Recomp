@@ -44852,6 +44852,112 @@ static void testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720() {
     }
 }
 
+static void testLiveGameHostMenuCursorRestoreOnFocusAndMinimize() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    const bool haveRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec);
+#endif
+
+    struct ResCase {
+        std::int32_t w;
+        std::int32_t h;
+        float expectedScale;
+    };
+    const ResCase cases[] = {
+        {1280, 960, 2.0f},
+        {1280, 720, 1.5f},
+    };
+
+    for (const ResCase& rc : cases) {
+        LiveGameHostConfig hostCfg{};
+        hostCfg.headless = true;
+        hostCfg.enableXInput = false;
+        hostCfg.enableRawMouse = false;
+        hostCfg.enableCursorClip = false;
+        hostCfg.persistSettingsOnShutdown = false;
+        hostCfg.cliArgs = {
+            "--headless",
+            "--width", std::to_string(rc.w),
+            "--height", std::to_string(rc.h),
+            "--mode", "windowed",
+        };
+
+        LiveGameHost host;
+        std::string err;
+        CHECK(host.startup(hostCfg, &err));
+
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        CHECK(adapter.lastAppliedWidth() == rc.w);
+        CHECK(adapter.lastAppliedHeight() == rc.h);
+
+#ifdef _WIN32
+        if (haveRealCursor) {
+            CHECK(adapter.loadAuthenticCursor(playtestRoot));
+            CHECK(std::fabs(adapter.authenticCursorScale() - rc.expectedScale) < 0.01f);
+            CHECK(host.authenticMenuCursor() != nullptr);
+            CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+            CHECK(adapter.handleSetCursor());
+        }
+#endif
+
+        // Focus loss/restore via WM_ACTIVATE in MainMenu.
+        adapter.routeMessage(win32_window_msg::kActivate, 0u /* WA_INACTIVE */, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+#ifdef _WIN32
+        if (haveRealCursor) {
+            CHECK(!adapter.handleSetCursor());
+        }
+#endif
+        adapter.routeMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+#ifdef _WIN32
+        if (haveRealCursor) {
+            CHECK(adapter.handleSetCursor());
+        }
+#endif
+
+        // Minimize/restore via WM_SIZE in MainMenu.
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(host.host().isMinimized());
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+#ifdef _WIN32
+        if (haveRealCursor) {
+            CHECK(!adapter.handleSetCursor());
+        }
+#endif
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packXY(static_cast<std::int16_t>(rc.w),
+                                    static_cast<std::int16_t>(rc.h)));
+        CHECK(!host.host().isMinimized());
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+#ifdef _WIN32
+        if (haveRealCursor) {
+            CHECK(adapter.handleSetCursor());
+        }
+#endif
+
+        // Focus loss/restore via WM_KILLFOCUS / WM_SETFOCUS.
+        adapter.routeMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+        adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+        adapter.destroy();
+        host.shutdown(false);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45231,6 +45337,7 @@ int main(int argc, char** argv) {
             testHooksFullMenuToPlayAndEscapePauseAt1280x960And720();
             testHooksDisplayChangeReconfiguresLimiterAndPreservesWindowedSize();
             testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720();
+            testLiveGameHostMenuCursorRestoreOnFocusAndMinimize();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
