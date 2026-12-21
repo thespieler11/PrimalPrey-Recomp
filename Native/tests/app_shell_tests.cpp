@@ -45968,6 +45968,71 @@ static void testWin32WindowAdapterEnforcesOsArrowOnUnfocusedOrMinimizedDisplayCh
 #endif
 }
 
+static void testHooksEnforceActiveCursorRestoresOsArrowWithoutCustomCursor() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    CHECK(hooks.onInit(ctx));
+    CHECK(!hooks.hasAuthenticCursor());
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(arrowCursor != nullptr);
+
+    // WM_SETFOCUS in Menu without an authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(GetCursor() == arrowCursor);
+
+    // WM_DISPLAYCHANGE in Menu without an authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32,
+                             static_cast<std::intptr_t>((720u << 16) | 1280u));
+    CHECK(GetCursor() == arrowCursor);
+
+    // onResize in Menu without an authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    hooks.onResize(1280u, 960u);
+    CHECK(GetCursor() == arrowCursor);
+
+    // toggleFullscreenBorderless in Menu without an authentic cursor must restore IDC_ARROW if hidden.
+    SetCursor(nullptr);
+    hooks.toggleFullscreenBorderless();
+    CHECK(GetCursor() == arrowCursor);
+    hooks.toggleFullscreenBorderless();
+    CHECK(GetCursor() == arrowCursor);
+
+    // In Playing phase (focused, unpaused), WM_SETFOCUS and onResize keep the cursor hidden.
+    ctx.phase = GameLoopPhase::Playing;
+    FieldTickInput tickInput{};
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(GetCursor() == nullptr);
+    hooks.onResize(1280u, 720u);
+    CHECK(GetCursor() == nullptr);
+
+    // Restore OS cursor cleanly on shutdown.
+    hooks.onShutdown();
+    CHECK(GetCursor() == arrowCursor);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46358,6 +46423,7 @@ int main(int argc, char** argv) {
             testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors();
             testLiveGameHostStepFrameRefocusRestoresAuthenticMenuCursor();
             testWin32WindowAdapterEnforcesOsArrowOnUnfocusedOrMinimizedDisplayChange();
+            testHooksEnforceActiveCursorRestoresOsArrowWithoutCustomCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

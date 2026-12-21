@@ -142,17 +142,7 @@ public:
             updateCursorClip(false, false);
         } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
             effectiveFocused_ = !minimized_;
-            if (effectiveFocused_) {
-                if (lastSeenPhase_ == GameLoopPhase::Playing && !paused_) {
-                    keepCursorHiddenNoClip();
-                } else {
-#ifdef _WIN32
-                    if (authenticCursor_ != nullptr) {
-                        SetCursor(authenticCursor_);
-                    }
-#endif
-                }
-            }
+            enforceActiveCursor();
         }
         if (res.modalLoopEntered) {
             controls_.releaseAll();
@@ -205,19 +195,7 @@ public:
                 windowPump_.resetCursorAnchor();
                 fullscreenTogglePending_ = true;
             }
-            const bool keepHidden =
-                (lastSeenPhase_ == GameLoopPhase::Playing) &&
-                !paused_ && effectiveFocused_ && !minimized_;
-            if (keepHidden) {
-                keepCursorHiddenNoClip();
-            } else {
-                updateCursorClip(false, false);
-#ifdef _WIN32
-                if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
-                    SetCursor(authenticCursor_);
-                }
-#endif
-            }
+            enforceActiveCursor();
         }
         if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
             dpi_ = (res.dpiX > 0) ? res.dpiX : res.dpiY;
@@ -295,18 +273,7 @@ public:
         }
         setDisplay(next);
         windowPump_.resetCursorAnchor();
-        const bool keepHidden =
-            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
-        if (keepHidden) {
-            keepCursorHiddenNoClip();
-        } else {
-            updateCursorClip(false, false);
-#ifdef _WIN32
-            if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
-#endif
-        }
+        enforceActiveCursor();
         fullscreenTogglePending_ = true;
     }
     bool quitRequested() const noexcept { return quitRequested_; }
@@ -482,18 +449,7 @@ public:
         }
         windowPump_.resetCursorAnchor();
         refreshAuthenticCursorScale();
-        const bool keepHidden =
-            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
-        if (keepHidden) {
-            keepCursorHiddenNoClip();
-        } else {
-            updateCursorClip(false, false);
-#ifdef _WIN32
-            if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
-#endif
-        }
+        enforceActiveCursor();
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
@@ -868,6 +824,24 @@ private:
         }
 #ifdef _WIN32
         SetCursor(nullptr);
+#endif
+    }
+
+    void enforceActiveCursor() noexcept {
+        const bool keepHidden =
+            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
+        if (keepHidden) {
+            keepCursorHiddenNoClip();
+            return;
+        }
+        updateCursorClip(false, false);
+#ifdef _WIN32
+        if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
+            SetCursor(authenticCursor_);
+        } else if ((authenticCursor_ != nullptr && GetCursor() == authenticCursor_) ||
+                   GetCursor() == nullptr) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
 #endif
     }
 
