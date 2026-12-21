@@ -863,6 +863,9 @@ bool LiveMenuIntegration::closeSettings(bool applyChanges) {
     bool applied = false;
     if (applyChanges) {
         applied = applyWorkingSettings();
+        if (!applied) {
+            return false;
+        }
     }
     settingsOpen_ = false;
     if (settingsReturnToPause_) {
@@ -1004,6 +1007,12 @@ bool LiveMenuIntegration::applyWorkingSettings() {
     workingSettings_.resolutionHeight = clampInt(workingSettings_.resolutionHeight, 200, 16384);
     try {
         menu_.saveSettings(workingSettings_);
+        if (menu_.lastStatusMessage() != "Saved settings") {
+            lastStatus_ = menu_.lastStatusMessage().empty()
+                              ? "Failed to save settings"
+                              : menu_.lastStatusMessage();
+            return false;
+        }
         applySettingsToShell(workingSettings_);
         ++settingsApplyCount_;
         lastStatus_ = "Settings saved";

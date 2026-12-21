@@ -21421,8 +21421,18 @@ void testMenusSavesHookOwningMode() {
                     menu->isSettingsOpen() &&
                     menu->currentScreen() == pp::ui::ScreenId::MainMenu,
                 "failed beginHuntLoad must not clear Settings overlay");
+        // Failed apply_settings (e.g. config.cfg replaced by a directory inside sandbox)
+        // must keep Settings open and report settingsApplied == false with the error message.
+        const auto cfgPath = hook.sandboxDir() / "config.cfg";
+        std::filesystem::remove(cfgPath, ec);
+        std::filesystem::create_directories(cfgPath, ec);
+        const auto failedApply = menu->activateItem("apply_settings");
+        require(!failedApply.handled && !failedApply.settingsApplied &&
+                    menu->isSettingsOpen() && !failedApply.message.empty(),
+                "failed apply_settings must keep Settings open and report failure");
+        std::filesystem::remove_all(cfgPath, ec);
         require(menu->closeSettings(false) && !menu->isSettingsOpen(),
-                "closeSettings closes overlay after failed beginHuntLoad");
+                "closeSettings closes overlay after failed apply_settings");
         hook.onShutdown();
     }
 
