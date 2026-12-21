@@ -735,6 +735,7 @@ struct LiveGameApp {
     std::string activeMissionName;
     bool hasRealCatalog = false;
     pp::ui::CareerCatalog realCatalog{};
+    ProjectileScript projectileScript{};
     fs::path audioAssetDir;
     fs::path scriptsAssetDir;
     fs::path hudStxAssetDir;
@@ -1057,6 +1058,7 @@ struct LiveGameApp {
                             const ProjectileScript realProjectiles = !projectilesPath.empty()
                                 ? parseProjectileScript(readTextBinary(projectilesPath))
                                 : ProjectileScript{};
+                            projectileScript = realProjectiles;
                             const EquipmentScript realEquip = !equipPath.empty()
                                 ? parseEquipmentScript(readTextBinary(equipPath))
                                 : EquipmentScript{};
@@ -1630,6 +1632,13 @@ struct LiveGameApp {
             return;
         }
         FieldWeaponConfig cfg = fieldRuntime.session().weaponConfig();
+        const ProjectileSpec* projSpec = projectileScript.findById(weaponId);
+        if (!projSpec && spec->projectileName && spec->projectileName[0] != '\0') {
+            projSpec = projectileScript.findById(spec->projectileName);
+        }
+        if (projSpec) {
+            (void)applyProjectileSpecToWeaponConfig(cfg, *projSpec, 0.5f);
+        }
         applyOriginalWeaponSpecToWeaponConfig(cfg, *spec);
         FieldWeaponState st = fieldRuntime.session().weaponState();
         st.reloading = false;
@@ -6248,6 +6257,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 const auto& mCfg = app.fieldRuntime.session().missionTracker().config();
                 const auto& rActors = app.fieldRuntime.actors();
                 std::size_t reqIdx = rActors.size();
+                bool reqNeedsSedation = false;
                 double reqBestDist = 1.0e30;
                 const auto eyeNow = app.walkRuntime.currentFrame().cameraPose.eye;
                 for (std::size_t i = 0u; i < rActors.size(); ++i) {
@@ -6260,10 +6270,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     tid.speciesTag = fa.speciesName;
                     bool isProh = false;
                     bool isReq = false;
+                    bool isSed = false;
                     for (const auto& obj : mCfg.objectives) {
                         if (!matchesTargetFilter(obj.filter, tid, mCfg.normalizeSpeciesAliases)) continue;
                         if (obj.role == ObjectiveRole::Prohibited) isProh = true;
-                        else if (obj.role == ObjectiveRole::Required) isReq = true;
+                        else if (obj.role == ObjectiveRole::Required) {
+                            isReq = true;
+                            if (obj.outcomeReq == ObjectiveOutcomeReq::SedatedOnly) isSed = true;
+                        }
                     }
                     if (!isReq || isProh) continue;
                     const double dx = static_cast<double>(fa.position.x) - static_cast<double>(eyeNow.x);
@@ -6272,9 +6286,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     if (d2 < reqBestDist) {
                         reqBestDist = d2;
                         reqIdx = i;
+                        reqNeedsSedation = isSed;
                     }
                 }
                 if (reqIdx < rActors.size()) {
+                    if (reqNeedsSedation) {
+                        app.applyActiveWeaponToFieldRuntime("trankrifleproj");
+                    }
+                    const auto activeMode = app.fieldRuntime.session().weaponConfig().payload.mode;
                     const auto& sampler = app.walkRuntime.sampler();
                     auto& walkState = app.walkRuntime.mutableSession().mutableController().mutableState();
                     const float standEye = walkState.eyeOffset;
@@ -6312,12 +6331,19 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         }
                         return aim;
                     };
+                    const auto wCfgDiag = app.fieldRuntime.session().weaponConfig();
+                    const std::uint64_t timesHitBefore = rActors[reqIdx].timesHit;
                     const std::string reqSpecies = rActors[reqIdx].speciesName;
                     int shots = 0;
                     constexpr int kMaxReqShots = 65;
                     while (shots < kMaxReqShots && !app.huntCompletionRouted) {
                         const auto& cur = app.fieldRuntime.actors()[reqIdx];
                         if (cur.incapacitated || cur.defeated) break;
+                        if (reqNeedsSedation &&
+                            (cur.sleepPendingSeconds > 0.0f ||
+                             (cur.sleepThreshold > 0.0f && cur.sleepMeter >= cur.sleepThreshold))) {
+                            break;
+                        }
                         const auto& wcfg = app.fieldRuntime.session().weaponConfig();
                         FieldWeaponState ready = makeFieldWeaponState(wcfg);
                         ready.cooldownRemainingSeconds = 0.0f;
@@ -6397,7 +6423,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         app.stepOneFrame(app.config.fixedDtSeconds);
                         ++shots;
                     }
-                    for (int af = 0; af < 4 && !app.huntCompletionRouted; ++af) {
+                    // Wait for tranquilizer onset delay (sleepPendingSeconds) and mission routing.
+                    const int maxWaitFrames = reqNeedsSedation ? 600 : 4;
+                    for (int af = 0; af < maxWaitFrames && !app.huntCompletionRouted; ++af) {
+                        const auto& waitActor = app.fieldRuntime.actors()[reqIdx];
+                        if (reqNeedsSedation && af >= 4 &&
+                            waitActor.sleepPendingSeconds <= 0.0f &&
+                            !waitActor.asleep && !waitActor.incapacitated && !waitActor.defeated) {
+                            break;
+                        }
                         app.stepOneFrame(app.config.fixedDtSeconds);
                     }
                     const auto mSnapAfter = app.fieldRuntime.missionSnapshot();
@@ -6407,10 +6441,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         menu->flow().activeProfile() ? menu->flow().activeProfile()->credits : 0;
                     realMissionCompleted = app.huntCompletionRouted &&
                                            menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary;
+                    const auto& reqAfter = app.fieldRuntime.actors()[reqIdx];
                     std::cerr << "[mission_complete_smoke] mission=" << mSnapAfter.missionName
                               << " reqIdx=" << reqIdx
                               << " species=" << reqSpecies
+                              << " sedate=" << (reqNeedsSedation ? 1 : 0)
+                              << " payloadMode=" << static_cast<int>(activeMode)
+                              << " dmg=" << wCfgDiag.payload.healthDamage
+                              << " sleepDose=" << wCfgDiag.payload.sleepDose
                               << " shots=" << shots
+                              << " hits=" << (reqAfter.timesHit - timesHitBefore)
+                              << " sleep=" << reqAfter.sleepMeter << "/" << reqAfter.sleepThreshold
+                              << " pending=" << reqAfter.sleepPendingSeconds
+                              << " hp=" << reqAfter.health << "/" << reqAfter.maxHealth
+                              << " asleep=" << (reqAfter.asleep ? 1 : 0)
+                              << " def=" << (reqAfter.defeated ? 1 : 0)
                               << " status=" << static_cast<int>(mSnapAfter.status)
                               << " routed=" << (app.huntCompletionRouted ? 1 : 0)
                               << " postHunt=" << (menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary ? 1 : 0)
