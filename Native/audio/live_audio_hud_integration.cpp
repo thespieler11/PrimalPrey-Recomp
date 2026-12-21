@@ -481,6 +481,12 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
             ownedWasapi_ = std::make_unique<WasapiAudioBackend>(config_.sampleRate);
         }
         if (!ownedWasapi_->isInitialized()) {
+            if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
+                activeBackend_->stop(ambientLoopVoice_);
+            }
+            ambientLoopVoice_ = kInvalidVoice;
+            ambientLoopGain_ = -1.0f;
+            stats_.ambientLoopActive = false;
             if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
                 copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
             }

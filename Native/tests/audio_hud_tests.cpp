@@ -19602,6 +19602,18 @@ void testAudioHudGameLoopHook() {
               !owningHook.integration().isWasapiActive() &&
               owningHook.integration().backendStatus() == "software_mixer",
           "AudioHudGameLoopHook::onInit does not open WASAPI after setUseWasapiIfAvailable(false)");
+    if (WasapiAudioBackend::isCompiledIn()) {
+        owningHook.setUseWasapiIfAvailable(true);
+        check(!owningHook.integration().stats().ambientLoopActive &&
+                  owningHook.integration().backendStatus() == "wasapi_pending_init",
+              "Switching software_mixer -> WASAPI resets ambient loop state before init");
+        check(std::fabs(owningHook.integration().backend().masterGain() - 0.42f) < 1e-4f &&
+                  owningHook.integration().backend().isMuted() &&
+                  owningHook.integration().backend().limiterMode() == OutputLimiterMode::SoftClip &&
+                  std::fabs(owningHook.integration().backend().outputBalance() - (-0.35f)) < 1e-4f &&
+                  owningHook.integration().backend().isOutputMono(),
+              "AudioHudGameLoopHook preserves mixer output settings across software->WASAPI switch");
+    }
     owningHook.onShutdown();
 }
 
