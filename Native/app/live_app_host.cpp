@@ -250,6 +250,7 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     pendingCallBoxTrigger_ = false;
     cursorClipped_ = false;
     cursorHidden_ = false;
+    modalLoopCursorReleased_ = false;
     prevAllowCustomCursor_ = false;
     hasExternalControllerInput_ = false;
     externalControllerInput_ = RawFrameInput{};
@@ -440,6 +441,11 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
                                                      std::uintptr_t wParam,
                                                      std::intptr_t lParam) noexcept {
     const WindowPumpResult res = host_.dispatchWindowMessage(msg, wParam, lParam);
+    if (res.modalLoopEntered) {
+        modalLoopCursorReleased_ = true;
+    } else if (res.modalLoopExited || res.closeRequested || res.destroyReceived) {
+        modalLoopCursorReleased_ = false;
+    }
     if (msg == win32_msg::kKillFocus || !host_.windowPump().accumulator().isFocused()) {
         clearCarriedInput();
         updateCursorClipState(false);
@@ -510,7 +516,8 @@ bool LiveGameHost::toggleOpticsScope() noexcept {
 }
 
 bool LiveGameHost::shouldHideCursor(bool focused) const noexcept {
-    if (!focused || host_.isMinimized() || !host_.windowPump().accumulator().isFocused()) {
+    if (!focused || host_.isMinimized() || modalLoopCursorReleased_ ||
+        !host_.windowPump().accumulator().isFocused()) {
         return false;
     }
     const AppState state = host_.driver().controller().shell().router().state();
@@ -548,7 +555,8 @@ void LiveGameHost::enforceActiveCursor(bool focused) noexcept {
     updateCursorClipState(focused);
 #ifdef _WIN32
     const bool allowCustomCursor =
-        focused && !host_.isMinimized() && host_.windowPump().accumulator().isFocused();
+        focused && !host_.isMinimized() && !modalLoopCursorReleased_ &&
+        host_.windowPump().accumulator().isFocused();
     if (allowCustomCursor && authenticMenuCursor_ != nullptr) {
         SetCursor(authenticMenuCursor_);
     } else if ((authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_) ||
@@ -571,7 +579,8 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     }
 #ifdef _WIN32
     const bool allowCustomCursor =
-        focused && !host_.isMinimized() && host_.windowPump().accumulator().isFocused();
+        focused && !host_.isMinimized() && !modalLoopCursorReleased_ &&
+        host_.windowPump().accumulator().isFocused();
     const bool wasAllowCustomCursor = prevAllowCustomCursor_;
     prevAllowCustomCursor_ = allowCustomCursor;
     const auto restoreVisibleCursor = [&]() noexcept {
@@ -693,6 +702,9 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         out.exitRequested = true;
         return out;
     }
+    // Once the main loop resumes stepping, any Win32 modal loop has exited
+    // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
+    modalLoopCursorReleased_ = false;
 
     const double safeDt = sanitizeFinitePositive(rawFrameDtSeconds, 1.0 / 60.0);
     const double safeWork = (std::isfinite(workElapsedSeconds) && workElapsedSeconds > 0.0)
@@ -994,6 +1006,7 @@ LiveGameHostResult LiveGameHost::shutdown(bool persistSettings) {
     res.startupSummary = startupSummary_;
     res.warnings = warnings_;
 
+    modalLoopCursorReleased_ = false;
     updateCursorClipState(false);
     clearCarriedInput();
 #ifdef _WIN32

@@ -55870,12 +55870,23 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
     CHECK(!host.isCursorHidden());
 
-    // Intermediate WM_SIZE during modal drag updates dimensions but keeps OS cursor visible.
+    // Intermediate WM_SIZE, WM_DISPLAYCHANGE, and WM_SETFOCUS during modal drag
+    // update dimensions/focus state but keep OS cursor released on both adapter and LiveGameHost.
     const std::intptr_t wh960 = static_cast<std::intptr_t>((960u << 16) | 1280u);
     adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
     CHECK(adapter.lastAppliedWidth() == 1280);
     CHECK(adapter.lastAppliedHeight() == 960);
     CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.shouldHideCursor(true));
+    CHECK(!host.isCursorHidden());
+    adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, wh960);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.shouldHideCursor(true));
+    CHECK(!host.isCursorHidden());
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.shouldHideCursor(true));
+    CHECK(!host.isCursorHidden());
 
     // Exit modal drag/resize: cursor hides again, no stuck W or spurious Escape.
     const auto sizeExit = adapter.routeMessage(win32_window_msg::kExitSizeMove, 0, 0);

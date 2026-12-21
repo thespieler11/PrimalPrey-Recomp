@@ -339,6 +339,7 @@ private:
     bool carriedReloadPressed_ = false;
     bool cursorClipped_ = false;
     bool cursorHidden_ = false;
+    bool modalLoopCursorReleased_ = false;
     bool prevAllowCustomCursor_ = false;
     bool initialized_ = false;
     std::uint64_t framesExecuted_ = 0;
