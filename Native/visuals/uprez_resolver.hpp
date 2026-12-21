@@ -615,13 +615,14 @@ public:
                                : std::string_view(baseStem);
 
         std::string canonicalEquipStem;
-        if (unprefixed == "callbox" || unprefixed == "sdecallbox") {
+        if (unprefixed == "callbox" || unprefixed == "sdecallbox" ||
+            unprefixed == "usecallbox") {
             canonicalEquipStem = "call_box";
         } else if (unprefixed == "dinobait" || unprefixed == "bait" ||
-                   unprefixed == "sdedinobait") {
+                   unprefixed == "sdedinobait" || unprefixed == "usebait") {
             canonicalEquipStem = "dino_bait";
         } else if (unprefixed == "stasismine" || unprefixed == "mine" ||
-                   unprefixed == "sdestasismine") {
+                   unprefixed == "sdestasismine" || unprefixed == "usestasismine") {
             canonicalEquipStem = "stasis_mine";
         } else if (unprefixed == "coverscent") {
             canonicalEquipStem = "cover_scent";

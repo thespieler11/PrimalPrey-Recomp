@@ -22330,6 +22330,21 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                           sawStFlash && !sawStBlood,
                       "LiveVisualsPipeline routes 'stasisprojectile' to v_stasis_gun, flash_stasis, and no Blood");
 
+                LiveVisualsFrameInput equipCmdIn = trankRifleIn;
+                equipCmdIn.weaponKey = "usecallbox";
+                const LiveVisualsFrameOutput useCallBoxVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                equipCmdIn.weaponKey = "usebait";
+                const LiveVisualsFrameOutput useBaitVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                equipCmdIn.weaponKey = "usestasismine";
+                const LiveVisualsFrameOutput useMineVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                check(useCallBoxVmOut.viewmodel.modelStem == "v_call_box" &&
+                          useBaitVmOut.viewmodel.modelStem == "v_dino_bait" &&
+                          useMineVmOut.viewmodel.modelStem == "v_stasis_mine",
+                      "LiveVisualsPipeline routes usecallbox/usebait/usestasismine to equipment viewmodel stems");
+
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
                           resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
                           resolveWeaponTextureStem("SDWShockRod") == "shock_rod" &&
@@ -23248,6 +23263,30 @@ static void testUprezTextureResolverSynthetic() {
                   useBinocKey->dimensions.width == 512u &&
                   useBinocKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel routes usebinoculars to 512x512 Equipment binoculars Topaz PNG");
+        const UprezTextureEntry* useCallBoxKey =
+            pipeline.resolveWeaponOrViewmodel("usecallbox");
+        check(useCallBoxKey != nullptr &&
+                  useCallBoxKey->category == TextureVisualCategory::Equipment &&
+                  useCallBoxKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useCallBoxKey->dimensions.width == 1024u &&
+                  useCallBoxKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes usecallbox to 1024x1024 Equipment call_box Topaz PNG");
+        const UprezTextureEntry* useBaitKey =
+            pipeline.resolveWeaponOrViewmodel("usebait");
+        check(useBaitKey != nullptr &&
+                  useBaitKey->category == TextureVisualCategory::Equipment &&
+                  useBaitKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useBaitKey->dimensions.width == 1024u &&
+                  useBaitKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes usebait to 1024x1024 Equipment dino_bait Topaz PNG");
+        const UprezTextureEntry* useMineKey =
+            pipeline.resolveWeaponOrViewmodel("usestasismine");
+        check(useMineKey != nullptr &&
+                  useMineKey->category == TextureVisualCategory::Equipment &&
+                  useMineKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useMineKey->dimensions.width == 1024u &&
+                  useMineKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes usestasismine to 1024x1024 Equipment stasis_mine Topaz PNG");
         const UprezTextureEntry* nvAliasKey =
             pipeline.resolveWeaponOrViewmodel("sdenightvision");
         check(nvAliasKey != nullptr &&

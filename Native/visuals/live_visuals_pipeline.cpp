@@ -226,13 +226,15 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         key == "stasisproj" || key == "stasisprojectile") {
         return "v_stasis_gun";
     }
-    if (key == "callbox" || key == "sdecallbox") {
+    if (key == "callbox" || key == "sdecallbox" || key == "usecallbox") {
         return "v_call_box";
     }
-    if (key == "dinobait" || key == "bait" || key == "sdedinobait") {
+    if (key == "dinobait" || key == "bait" || key == "sdedinobait" ||
+        key == "usebait") {
         return "v_dino_bait";
     }
-    if (key == "stasismine" || key == "mine" || key == "sdestasismine") {
+    if (key == "stasismine" || key == "mine" || key == "sdestasismine" ||
+        key == "usestasismine") {
         return "v_stasis_mine";
     }
     if (key == "tsu" || key == "mappingdevice") {
