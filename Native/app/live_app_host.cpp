@@ -547,7 +547,9 @@ void LiveGameHost::enforceActiveCursor(bool focused) noexcept {
     }
     updateCursorClipState(focused);
 #ifdef _WIN32
-    if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
+    const bool allowCustomCursor =
+        focused && !host_.isMinimized() && host_.windowPump().accumulator().isFocused();
+    if (allowCustomCursor && authenticMenuCursor_ != nullptr) {
         SetCursor(authenticMenuCursor_);
     } else if ((authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_) ||
                GetCursor() == nullptr) {

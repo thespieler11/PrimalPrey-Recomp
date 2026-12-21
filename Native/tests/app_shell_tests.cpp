@@ -46684,6 +46684,88 @@ static void testHooksOnInitFromHiddenPlayingRescalesAndRestoresCursor() {
 #endif
 }
 
+static void testLiveGameHostUnfocusedResizeAndDisplayChangeKeepOsArrow() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path() / "pp_live_host_unfocused_resize_cursor_test";
+    const std::filesystem::path bmpDir = tmpRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpRoot, ec);
+    std::filesystem::create_directories(bmpDir, ec);
+    const std::filesystem::path bmpPath = bmpDir / "c_menu.bmp";
+    {
+        std::uint8_t bmp[70]{};
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        bmp[2] = 70;
+        bmp[10] = 54;
+        bmp[14] = 40;
+        bmp[18] = 2;
+        bmp[22] = 2;
+        bmp[26] = 1;
+        bmp[28] = 24;
+        bmp[54] = 255; bmp[55] = 0; bmp[56] = 255;
+        bmp[57] = 0;   bmp[58] = 0; bmp[59] = 0;
+        bmp[62] = 255; bmp[63] = 255; bmp[64] = 255;
+        bmp[65] = 255; bmp[66] = 0;   bmp[67] = 255;
+        std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmp), sizeof(bmp));
+    }
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.displayModeOverride = DisplayMode::Windowed;
+    cfg.cliArgs = {
+        "--headless",
+        "--width", "1280",
+        "--height", "960",
+        "--mode", "windowed",
+    };
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    HCURSOR menuCursor = loadAuthenticMenuCursor(tmpRoot, 2.0f);
+    CHECK(menuCursor != nullptr);
+    host.setAuthenticMenuCursor(menuCursor);
+
+    // Focused MainMenu: WM_SETFOCUS activates the authentic menu cursor.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(GetCursor() == menuCursor);
+
+    // Lose focus -> OS arrow restored.
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(GetCursor() == arrowCursor);
+
+    // WM_SIZE and WM_DISPLAYCHANGE while unfocused must keep OS arrow (never flash custom cursor).
+    const std::intptr_t size1280x720 =
+        static_cast<std::intptr_t>((static_cast<std::uint32_t>(720u) << 16) | 1280u);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, size1280x720);
+    CHECK(GetCursor() == arrowCursor);
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32u, size1280x720);
+    CHECK(GetCursor() == arrowCursor);
+
+    // Regain focus -> authentic menu cursor restored.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(GetCursor() == menuCursor);
+
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(GetCursor() == arrowCursor);
+    destroyWin32Cursor(menuCursor);
+    host.shutdown(false);
+    CHECK(GetCursor() == arrowCursor);
+    std::filesystem::remove_all(tmpRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -47082,6 +47164,7 @@ int main(int argc, char** argv) {
             testHooksSetDisplaySameScaleEnforcesActiveCursor();
             testHooksOnInitUsesFreshFocusBeforeCursorRescale();
             testHooksOnInitFromHiddenPlayingRescalesAndRestoresCursor();
+            testLiveGameHostUnfocusedResizeAndDisplayChangeKeepOsArrow();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
