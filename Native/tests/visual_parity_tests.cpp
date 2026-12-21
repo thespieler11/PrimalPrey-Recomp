@@ -2277,6 +2277,178 @@ object WeatherElementRain:WeatherElement
                           "submitLiveVisualsFrame animates 3D dino via dinoAnims lookup (run bobs up, death drops down)");
                 }
 
+                // Real-corpus animated 3D dinosaur WARP pixel verification across all 9 species
+                // via submitLiveVisualsFrame (dinoBatches + dinoAnims map lookup).
+                if (!modelRoot.empty()) {
+                    const char* corpusDinos[]{
+                        "gastonia.SSM",
+                        "iguanadon.SSM",
+                        "lambeosaurus.SSM",
+                        "quetzalcoatlus.SSM",
+                        "styrachosaurus.SSM",
+                        "triceratops.SSM",
+                        "troodon.SSM",
+                        "t_rex.SSM",
+                        "utahraptor.ssm",
+                    };
+                    std::size_t loadedCorpusDinos = 0u;
+                    for (std::size_t di = 0u; di < sizeof(corpusDinos) / sizeof(corpusDinos[0]); ++di) {
+                        const char* filename = corpusDinos[di];
+                        std::filesystem::path foundPath;
+                        std::error_code ec;
+                        for (std::filesystem::recursive_directory_iterator it(modelRoot, ec), end;
+                             !ec && it != end; it.increment(ec)) {
+                            if (!it->is_regular_file(ec)) {
+                                continue;
+                            }
+                            const std::string nameLow = pp::visuals::detail::toLowerAscii(it->path().filename().string());
+                            if (nameLow == pp::visuals::detail::toLowerAscii(filename)) {
+                                foundPath = it->path();
+                                break;
+                            }
+                        }
+                        if (foundPath.empty()) {
+                            continue;
+                        }
+                        pp::Reader r(foundPath);
+                        pp::Model mdl(r);
+                        if (mdl.frames.empty() || mdl.faces.empty()) {
+                            continue;
+                        }
+                        ++loadedCorpusDinos;
+                        const auto& frame0 = mdl.frames[0];
+                        float minP[3]{0.0f, 0.0f, 0.0f}, maxP[3]{0.0f, 0.0f, 0.0f};
+                        bool anyP = false;
+                        for (const pp::Point& pt : frame0) {
+                            const float v[3]{pt.x, pt.y, pt.z};
+                            if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) {
+                                continue;
+                            }
+                            for (int a = 0; a < 3; ++a) {
+                                minP[a] = anyP ? std::min(minP[a], v[a]) : v[a];
+                                maxP[a] = anyP ? std::max(maxP[a], v[a]) : v[a];
+                            }
+                            anyP = true;
+                        }
+                        if (!anyP) {
+                            continue;
+                        }
+                        const float cx = 0.5f * (minP[0] + maxP[0]);
+                        const float cy = 0.5f * (minP[1] + maxP[1]);
+                        const float cz = 0.5f * (minP[2] + maxP[2]);
+                        const float maxExt = std::max({maxP[0] - minP[0], maxP[1] - minP[1], maxP[2] - minP[2]});
+                        const float normScale = (maxExt > 1e-4f) ? (0.80f / maxExt) : 1.0f;
+
+                        pp::DrawBatch dBatch{};
+                        dBatch.source = pp::BatchSourceKind::Custom;
+                        dBatch.world = pp::identityMatrix();
+                        dBatch.viewProjection = pp::identityMatrix();
+                        dBatch.state.alpha = AlphaMode::Opaque;
+                        dBatch.state.depth = DepthMode::ReadWrite;
+                        dBatch.state.cull = CullMode::None;
+                        dBatch.state.vertexColor = VertexColorMode::ModulateRgb;
+                        dBatch.texture.bound = true;
+                        dBatch.vertices.reserve(mdl.faces.size() * 3u);
+                        dBatch.indices.reserve(mdl.faces.size() * 3u);
+                        for (const pp::Face& f : mdl.faces) {
+                            for (int k = 0; k < 3; ++k) {
+                                const unsigned vi = f.idx[k];
+                                if (vi >= frame0.size()) {
+                                    continue;
+                                }
+                                const pp::Point& pt = frame0[vi];
+                                const pp::Point np{
+                                    (pt.x - cx) * normScale,
+                                    (pt.y - cy) * normScale,
+                                    (pt.z - cz) * normScale,
+                                };
+                                dBatch.indices.push_back(static_cast<std::uint32_t>(dBatch.vertices.size()));
+                                dBatch.vertices.push_back(pp::SceneVertex{
+                                    np, f.uv[k * 2], f.uv[k * 2 + 1], {40u, 220u, 80u}, 255u});
+                            }
+                        }
+
+                        auto renderRealDino = [&](DinoAnimState state,
+                                                  float clipTimeSec,
+                                                  double& outMeanY,
+                                                  std::size_t& outCount) {
+                            outMeanY = 0.0;
+                            outCount = 0u;
+                            const ActorId id = static_cast<ActorId>(100u + di);
+                            LiveDinoAnimInstance inst{};
+                            inst.actorId = id;
+                            inst.machine.current = state;
+                            inst.machine.clipTimeSec = clipTimeSec;
+                            const std::unordered_map<ActorId, LiveDinoAnimInstance> animMap{{id, inst}};
+                            LiveDinoBatchEntry entry{};
+                            entry.actorId = id;
+                            entry.batch = &dBatch;
+                            entry.textureSrv = whiteSrv.get();
+                            entry.materialStem = "bark";
+                            entry.animInstance = nullptr;
+                            const std::vector<LiveDinoBatchEntry> entries{entry};
+
+                            LiveVisualsFramePassInput dinoIn{};
+                            dinoIn.frame = &snowFrame;
+                            dinoIn.materials = &windPipe.session().rig.materials;
+                            dinoIn.viewProjection = pp::identityMatrix();
+                            dinoIn.dinoBatches = &entries;
+                            dinoIn.dinoAnims = &animMap;
+
+                            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult res =
+                                submitLiveVisualsFrame(submitter, target, dinoIn);
+                            if (!res.succeeded() || res.dinoSubmitted != 1u) {
+                                return;
+                            }
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE dm{};
+                            if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &dm)) ||
+                                dm.pData == nullptr) {
+                                return;
+                            }
+                            double sumY = 0.0;
+                            std::size_t count = 0u;
+                            const auto* bytes = static_cast<const std::uint8_t*>(dm.pData);
+                            for (UINT y = 0u; y < kH; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * dm.RowPitch;
+                                for (UINT x = 0u; x < kW; ++x) {
+                                    const std::uint8_t r = row[x * 4u + 0u];
+                                    const std::uint8_t g = row[x * 4u + 1u];
+                                    const std::uint8_t b = row[x * 4u + 2u];
+                                    if (g > 100u && g > r + 40u && g > b + 40u) {
+                                        sumY += static_cast<double>(y);
+                                        ++count;
+                                    }
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outCount = count;
+                            if (count > 0u) {
+                                outMeanY = sumY / static_cast<double>(count);
+                            }
+                        };
+
+                        double dIdleY = 0.0, dRunY = 0.0, dDeathY = 0.0;
+                        std::size_t dIdleN = 0u, dRunN = 0u, dDeathN = 0u;
+                        renderRealDino(DinoAnimState::Idle, 0.0f, dIdleY, dIdleN);
+                        renderRealDino(DinoAnimState::Run, 0.11f, dRunY, dRunN);
+                        renderRealDino(DinoAnimState::Death, 2.0f, dDeathY, dDeathN);
+                        const bool ok = dIdleN > 0u && dRunN > 0u && dDeathN > 0u &&
+                                        dRunY < dIdleY && dDeathY > dIdleY;
+                        std::fprintf(stderr,
+                                     "  [corpus-dino] %s idle=(n=%zu %.1f) run=(n=%zu %.1f) death=(n=%zu %.1f) ok=%d\n",
+                                     filename, dIdleN, dIdleY, dRunN, dRunY, dDeathN, dDeathY, ok ? 1 : 0);
+                        check(ok,
+                              (std::string("corpus dino renders & animates via submitLiveVisualsFrame for ") +
+                                  filename).c_str());
+                    }
+                    check(loadedCorpusDinos == 9u,
+                          "corpus dino animation test loaded all 9 real-corpus dinosaur SSM meshes");
+                }
+
                 // Live submitLiveVisualsFrame transient FX pixels: MuzzleFlash (bright additive)
                 // and blood ImpactParticle (tinted red via fxSrvIsFallbackWhite = true).
                 {
