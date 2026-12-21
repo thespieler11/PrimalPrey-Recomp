@@ -88,16 +88,19 @@ public:
     WindowPumpResult routeWindowMessage(std::uint32_t msg,
                                         std::uintptr_t wParam,
                                         std::intptr_t lParam) noexcept {
-        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
-        // instead of leaking as AppKey::Enter / menu Confirm.
-        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du &&
+        // Intercept Alt+Enter (both key-down and key-up) so it toggles
+        // Windowed <-> BorderlessFullscreen instead of leaking as AppKey::Enter
+        // or menu Confirm.
+        if ((msg == win32_msg::kSysKeyDown || msg == win32_msg::kSysKeyUp) && wParam == 0x0Du &&
             (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
             WindowPumpResult res{};
             res.handled = true;
-            const bool isRepeat =
-                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
-            if (!isRepeat) {
-                toggleFullscreenBorderless();
+            if (msg == win32_msg::kSysKeyDown) {
+                const bool isRepeat =
+                    (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+                if (!isRepeat) {
+                    toggleFullscreenBorderless();
+                }
             }
             return res;
         }

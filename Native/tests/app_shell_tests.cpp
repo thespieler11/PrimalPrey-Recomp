@@ -52326,6 +52326,161 @@ void testSuppressedReleaseReclickInPausedAndSysKeyIsolation() {
     stepper.shutdown();
 }
 
+void testAltEnterSysKeyUpAndMenuScreensRoundTrip() {
+    using namespace pp::app;
+
+    auto packPos = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+    const std::intptr_t kAltDown = static_cast<std::intptr_t>(1u << 29);
+    const std::intptr_t kRepeat = static_cast<std::intptr_t>(1u << 30);
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+#ifdef _WIN32
+    HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    std::error_code ec;
+    const std::filesystem::path cursorPath = resolveAuthenticMenuCursorPath(playtestRoot);
+    const bool hasRealCursor = std::filesystem::is_regular_file(cursorPath, ec);
+    if (hasRealCursor) {
+        RgbaBitmap bmp{};
+        CHECK(loadUncompressedBmpFileToRgba(cursorPath, bmp, BmpColorKey::Magenta));
+        CHECK(bmp.width == kAuthenticCursorWidth && bmp.height == kAuthenticCursorHeight);
+        // Corner pixel in c_menu.bmp is magenta-keyed (alpha == 0).
+        CHECK(bmp.rgba[3] == 0u);
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+    }
+#endif
+
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 960u;
+    loopCfg.startInPlaying = false;
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &hooks;
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(stepper.phase() == pp::GameLoopPhase::Menu);
+
+    auto step = [&]() {
+        pp::FieldTickInput in{};
+        stepper.runFrame(1.0 / 60.0, in, true,
+                         [](const pp::GameLoopFrameContext&) {},
+                         [](const pp::GameLoopFrameContext&) {});
+    };
+
+    // 1. Alt+Enter key-down/repeat/key-up toggles Windowed -> BorderlessFullscreen once
+    //    without leaking Enter; Alt+Tab/Space/Esc key-up return handled=false.
+    CHECK(hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDown).handled);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDown | kRepeat).handled);
+    CHECK(!hooks.consumeFullscreenToggle());
+    CHECK(hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x0Du, kAltDown).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x09u, kAltDown).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x20u, kAltDown).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x1Bu, kAltDown).handled);
+    step();
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+
+    // Toggle back to Windowed via Alt+Enter.
+    CHECK(hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDown).handled);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x0Du, kAltDown).handled);
+    CHECK(hooks.display().mode == DisplayMode::Windowed);
+
+    // 2. Resize 1280x960 -> 1280x720 (pillarbox offsetX=160, scale=1.5x) and click
+    //    through MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment -> Play.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packPos(1280, 720));
+    step();
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    CHECK(vp720.isPillarboxed());
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.01f);
+    CHECK(std::fabs(vp720.scale - 1.5f) < 0.01f);
+#ifdef _WIN32
+    if (hasRealCursor) {
+        CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    // Pillarbox left/right margins must miss MainMenu buttons.
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::MainMenu, 159, 300) == nullptr);
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::MainMenu, 1120, 300) == nullptr);
+
+    auto clickScreenButton = [&](AuthenticScreen screen, std::string_view name) {
+        const ScreenButtonRect* btn = findButtonByName(screen, name);
+        CHECK(btn != nullptr);
+        const CanvasPoint pt = vp720.virtualToClient(
+            btn->rect.x + btn->rect.w * 0.5f, btn->rect.y + btn->rect.h * 0.5f);
+        const std::intptr_t lp = packPos(
+            static_cast<std::int32_t>(std::lround(pt.x)),
+            static_cast<std::int32_t>(std::lround(pt.y)));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, lp);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, lp);
+        step();
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->name == name);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, lp);
+        step();
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    };
+
+    clickScreenButton(AuthenticScreen::MainMenu, "new_hunter");
+    clickScreenButton(AuthenticScreen::CreateHunter, "ok");
+    clickScreenButton(AuthenticScreen::ChooseMission, "next");
+    clickScreenButton(AuthenticScreen::ChooseEquipment, "hunt");
+
+    // 3. Enter Playing -> cursor hidden; Escape -> Paused & cursor restored;
+    //    WM_KILLFOCUS -> OS arrow restored.
+    stepper.setPhase(pp::GameLoopPhase::Playing);
+    step();
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+    step();
+    CHECK(hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    stepper.setPaused(true);
+    CHECK(!hooks.isCursorHidden());
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+#ifdef _WIN32
+    if (hasRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    clickScreenButton(AuthenticScreen::QuickQuitDialog, "no");
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    step();
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -52757,6 +52912,7 @@ int main(int argc, char** argv) {
             testMenuSuppressesTrailingReleaseFromPlayingAndPausedBeforeNewClick();
             testHeldLmbAcrossMenuPlayPauseResumeAndFocusLoss();
             testSuppressedReleaseReclickInPausedAndSysKeyIsolation();
+            testAltEnterSysKeyUpAndMenuScreensRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
