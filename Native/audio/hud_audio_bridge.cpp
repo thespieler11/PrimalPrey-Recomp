@@ -840,8 +840,8 @@ std::vector<CuePlayResult> dispatchPlayerSoundSlots(
         }
         SpatialSoundParams params = makeNonPositionalParams(listener.position, clampedGain);
         const AudioCueCategory fallbackCat = (slot == PlayerSoundSlot::Death)
-                                                 ? AudioCueCategory::DinoDeath
-                                                 : AudioCueCategory::DinoPain;
+                                                 ? AudioCueCategory::PlayerDeath
+                                                 : AudioCueCategory::PlayerPain;
         results.push_back(
             playCueOrStem(backend, bank, cues, std::string(cueId), fallbackCat, listener, params));
     }

@@ -20390,6 +20390,21 @@ static void testCombatBannersAndOpticsToggle() {
             check(cbFbRes.size() == 1u && cbFbRes[0].ok() &&
                       cbFbRes[0].stem == "dino-vocal-fb",
                   "dispatchCallBoxEvents falls back unbound Roar cue to DinoVocal");
+
+            fbBank.addClip(makeDummyClip("player-death-fb", AudioCueCategory::PlayerDeath));
+            fbBank.addClip(makeDummyClip("dino-pain-fb", AudioCueCategory::DinoPain));
+            fbBank.addClip(makeDummyClip("dino-death-fb", AudioCueCategory::DinoDeath));
+            const auto slotFbRes = pp::audio::dispatchPlayerSoundSlots(
+                fbMixer, fbBank, fbCues,
+                {pp::audio::PlayerSoundSlot::BoneCrunch,
+                 pp::audio::PlayerSoundSlot::Pain1,
+                 pp::audio::PlayerSoundSlot::Death},
+                ListenerState{}, 1.0f);
+            check(slotFbRes.size() == 3u &&
+                      slotFbRes[0].stem == "player-pain-fb" &&
+                      slotFbRes[1].stem == "player-pain-fb" &&
+                      slotFbRes[2].stem == "player-death-fb",
+                  "dispatchPlayerSoundSlots falls back unbound Pain/BoneCrunch to PlayerPain and Death to PlayerDeath");
         }
     }
 }
