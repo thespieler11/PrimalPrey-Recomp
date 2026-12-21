@@ -637,11 +637,15 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                 }
             } else if (trace.hitKind == ShotHitKind::World) {
                 const bool hitWater = hitPos[1] <= sess.rig.water.elevationRaw + 0.05f;
+                const std::array<float, 3> fxHitPos = hitWater
+                    ? std::array<float, 3>{hitPos[0], sess.rig.water.elevationRaw, hitPos[2]}
+                    : hitPos;
+                const float fxCamDist = hitWater ? vec3Dist(fxHitPos, input.cameraPos) : camDist;
                 const ImpactSurfaceKind worldSurface =
                     hitWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Dirt;
                 const std::size_t impactCount = emitProjectileImpactFx(
-                    sess, projKey, worldSurface, hitPos,
-                    input.cameraYawRad, !hitWater, camDist);
+                    sess, projKey, worldSurface, fxHitPos,
+                    input.cameraYawRad, !hitWater, fxCamDist);
                 spawned += impactCount;
                 if (impactCount == 0u) {
                     ImpactFxSpawnDesc fallback{};
@@ -658,7 +662,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                         fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
                     }
                     spawned += sess.transientFx.spawnImpact(
-                        fallback, hitPos, input.cameraYawRad, camDist);
+                        fallback, fxHitPos, input.cameraYawRad, fxCamDist);
                 }
             }
         }
@@ -668,14 +672,18 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         (void)reloadSessionWeapon(sess);
     }
 
-    // Bridge blood drops into transient FX (avoid floating ground decals over water).
+    // Bridge blood drops into transient FX (avoid floating ground decals over water,
+    // and snap splashes up to the water surface when the drop is submerged).
     for (const FieldBloodDropEvent& drop : tick.sim.bloodDrops) {
-        const std::array<float, 3> pos{
+        std::array<float, 3> pos{
             drop.position.x, drop.position.y, drop.position.z};
-        const float camDist = vec3Dist(pos, input.cameraPos);
         const float rawScale =
             (std::isfinite(drop.scale) && drop.scale > 0.0f) ? drop.scale : 1.0f;
         const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
+        if (inWater) {
+            pos[1] = sess.rig.water.elevationRaw;
+        }
+        const float camDist = vec3Dist(pos, input.cameraPos);
         ImpactFxSpawnDesc blood{};
         blood.surface = inWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Animal;
         blood.particleTexture = "Blood";
@@ -690,11 +698,14 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         spawned += sess.transientFx.spawnImpact(blood, pos, 0.0f, camDist);
     }
 
-    // Bridge footprints into grounded decals / water ripples.
+    // Bridge footprints into grounded decals / water ripples (snapped to water surface).
     for (const FieldFootprintEvent& fp : tick.sim.footprints) {
-        const std::array<float, 3> pos{
+        std::array<float, 3> pos{
             fp.position.x, fp.position.y, fp.position.z};
         const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
+        if (inWater) {
+            pos[1] = sess.rig.water.elevationRaw;
+        }
         DinoTriggeredEvent stepEv{};
         stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
         const float rawScale =

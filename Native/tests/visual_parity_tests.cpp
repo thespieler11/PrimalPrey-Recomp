@@ -21832,23 +21832,44 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             payloadPipe.setWaterElevation(5.0f);
             pp::FieldTickResult waterBloodTick{};
             pp::FieldBloodDropEvent wbDrop{};
-            wbDrop.position = pp::Point{2.0f, 5.02f, 8.0f};
+            wbDrop.position = pp::Point{2.0f, 3.5f, 8.0f};
             wbDrop.scale = 0.75f;
             waterBloodTick.sim.bloodDrops.push_back(wbDrop);
+            pp::FieldFootprintEvent wbFootprint{};
+            wbFootprint.position = pp::Point{3.0f, 3.1f, 9.0f};
+            wbFootprint.scale = 1.0f;
+            wbFootprint.isHunter = true;
+            waterBloodTick.sim.footprints.push_back(wbFootprint);
+            waterBloodTick.sim.weapon.fired = true;
+            waterBloodTick.sim.weapon.shotResolved = true;
+            waterBloodTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::World;
+            waterBloodTick.sim.weapon.shot.trace.hitPoint = pp::Point{4.0f, 3.2f, 10.0f};
             (void)payloadPipe.stepFrame(dmgIn, &waterBloodTick, nullptr);
             bool sawWaterBloodSplash = false;
             bool sawWaterBloodDecal = false;
+            bool sawSnappedWorldWaterSplash = false;
+            bool sawSnappedWaterRipple = false;
             for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
                 if (fx.kind == TransientFxKind::WaterSplash && fx.assetStem == "Blood" &&
-                    std::abs(fx.scale - 0.75f) < 1e-4f) {
+                    std::abs(fx.scale - 0.75f) < 1e-4f &&
+                    std::abs(fx.position[1] - 5.0f) < 1e-4f) {
                     sawWaterBloodSplash = true;
+                }
+                if (fx.kind == TransientFxKind::WaterSplash && fx.assetStem == "Water" &&
+                    std::abs(fx.position[1] - 5.0f) < 1e-4f) {
+                    sawSnappedWorldWaterSplash = true;
+                }
+                if (fx.kind == TransientFxKind::WaterRipple &&
+                    std::abs(fx.position[1] - 5.0f) < 1e-4f) {
+                    sawSnappedWaterRipple = true;
                 }
                 if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
                     sawWaterBloodDecal = true;
                 }
             }
-            check(sawWaterBloodSplash && !sawWaterBloodDecal,
-                  "Blood drop on water emits scaled WaterSplash without floating ground Blood decal");
+            check(sawWaterBloodSplash && !sawWaterBloodDecal &&
+                  sawSnappedWorldWaterSplash && sawSnappedWaterRipple,
+                  "Submerged water shot hit, blood drop, and footprint snap WaterSplash/WaterRipple to water elevation without Blood decal");
             payloadPipe.setWaterElevation(0.0f);
 
             // Verify Projectiles.sss-backed animal hit FX resolves the weapon's own
