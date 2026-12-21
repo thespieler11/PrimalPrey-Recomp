@@ -255,6 +255,7 @@ public:
 
     void onShutdown() override {
         pipeline_.reset();
+        activeWeaponKey_.clear();
         clearOpticsState();
         hasFrame_ = false;
         initialized_ = false;

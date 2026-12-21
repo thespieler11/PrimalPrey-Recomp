@@ -24669,6 +24669,15 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(dinoIt != hook.pipeline().dinoAnims().end() && dinoIt->second.modelStem == "t_rex",
           "LiveVisualsPipeline normalizes spaced/dotted T. Rex species name to t_rex");
 
+    hook.setWeaponKey("shotgun");
+    hook.setNightVisionActive(true);
+    hook.onShutdown();
+    check(hook.activeWeaponKey().empty() &&
+              !hook.binocularsActive() && !hook.scopeActive() &&
+              !hook.nightVisionActive() && !hook.thermalActive() &&
+              !hook.hasFrame() && !hook.isInitialized(),
+          "LiveVisualsHook onShutdown clears activeWeaponKey, optics state, and frame state");
+
     // Verify pitch-accurate camUp muzzle flash offset when aiming straight up,
     // plus non-zero cameraDistance on bridged footprint FX.
     {
