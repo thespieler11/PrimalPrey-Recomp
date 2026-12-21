@@ -45377,6 +45377,76 @@ static void testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd() {
 #endif
 }
 
+static void testHooksOnResizeRestoresMenuCursorWithoutMinimize() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(hooks.loadAuthenticCursor(playtestRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+
+    // Non-minimized WM_SIZE in Menu restores authentic cursor immediately even if OS reset it.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const std::intptr_t lp1280x960 =
+        static_cast<std::intptr_t>((960u << 16) | 1280u);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp1280x960);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(GetCursor() != nullptr);
+    CHECK(GetCursor() != osArrow);
+
+    // Resizing from 1280x960 to 1280x720 rescales to 1.5x (pillarbox offset 160) and keeps cursor active.
+    SetCursor(osArrow);
+    hooks.onResize(1280u, 720u);
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+    CHECK(std::fabs(hooks.canvasViewport().offsetX - 160.0f) < 0.01f);
+    CHECK(GetCursor() != nullptr);
+    CHECK(GetCursor() != osArrow);
+
+    // While in Playing phase, onResize must keep cursor hidden rather than restoring menu cursor.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    FieldTickInput in{};
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+    hooks.onResize(1280u, 720u);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    // While unfocused in Menu, onResize must not overwrite the OS cursor.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    SetCursor(osArrow);
+    hooks.onResize(1280u, 960u);
+    CHECK(GetCursor() == osArrow);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45762,6 +45832,7 @@ int main(int argc, char** argv) {
             testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor();
             testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow();
             testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd();
+            testHooksOnResizeRestoresMenuCursorWithoutMinimize();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -193,12 +193,6 @@ public:
                     savedWindowedWidth_ = prevSavedW;
                     savedWindowedHeight_ = prevSavedH;
                 }
-#ifdef _WIN32
-                if (wasMinimized && effectiveFocused_ &&
-                    !cursorHidden_ && authenticCursor_ != nullptr) {
-                    SetCursor(authenticCursor_);
-                }
-#endif
             }
         }
         if (res.displayChanged) {
@@ -489,7 +483,7 @@ public:
         } else {
             updateCursorClip(false, false);
 #ifdef _WIN32
-            if (wasMinimized && effectiveFocused_ && authenticCursor_ != nullptr) {
+            if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
                 SetCursor(authenticCursor_);
             }
 #endif
