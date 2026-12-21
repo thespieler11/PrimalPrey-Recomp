@@ -5055,6 +5055,63 @@ object WeatherElementRain:WeatherElement
                                                   hidRes.viewmodelBatchCount == 0u &&
                                                   hidPx[2] > hidPx[0],
                                               "submitLiveVisualsFrame suppresses viewmodel draw and pixels when viewmodel.visible is false");
+
+                                        // WARP pixel check: submitOpticsOverlayWithVisualFrame applies
+                                        // NightVision green tint under Binoculars and WeaponScope when
+                                        // binding.viewmodel.nightVisionActive is true.
+                                        auto runOpticsNvTintPass = [&](OpticsOverlayKind kind,
+                                                                       bool nvActive,
+                                                                       HRESULT& outHr) -> std::array<std::uint8_t, 4> {
+                                            LiveVisualsFrameOutput of = snowFrame;
+                                            of.viewmodel.nightVisionActive = nvActive;
+                                            const D3D11VisualFrameBinding ob =
+                                                buildD3D11VisualFrameBinding(of);
+                                            const OpticsOverlayDrawDesc desc =
+                                                buildOpticsOverlayDraw(kind, 1.0f);
+                                            pp::TextureRef oTex{};
+                                            oTex.bound = true;
+                                            const float clearZero[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                            context->ClearRenderTargetView(rtv.get(), clearZero);
+                                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                            outHr = submitOpticsOverlayWithVisualFrame(
+                                                submitter, target, ob, desc, oTex, whiteSrv.get(),
+                                                pp::d3d11::BlendMode::Standard);
+                                            context->CopyResource(stagingTex.get(), colorTex.get());
+                                            D3D11_MAPPED_SUBRESOURCE omMap{};
+                                            std::array<std::uint8_t, 4> center{0u, 0u, 0u, 0u};
+                                            if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &omMap))) {
+                                                const auto* row = static_cast<const std::uint8_t*>(omMap.pData) +
+                                                                  static_cast<std::size_t>(kH / 2u) * omMap.RowPitch;
+                                                const std::size_t off = static_cast<std::size_t>(kW / 2u) * 4u;
+                                                center = {row[off + 0u], row[off + 1u], row[off + 2u], row[off + 3u]};
+                                                context->Unmap(stagingTex.get(), 0u);
+                                            }
+                                            return center;
+                                        };
+                                        HRESULT binPlainHr = E_FAIL;
+                                        HRESULT binNvHr = E_FAIL;
+                                        HRESULT scopeNvHr = E_FAIL;
+                                        const auto binPlainPx = runOpticsNvTintPass(
+                                            OpticsOverlayKind::Binoculars, false, binPlainHr);
+                                        const auto binNvPx = runOpticsNvTintPass(
+                                            OpticsOverlayKind::Binoculars, true, binNvHr);
+                                        const auto scopeNvPx = runOpticsNvTintPass(
+                                            OpticsOverlayKind::WeaponScope, true, scopeNvHr);
+                                        check(SUCCEEDED(binPlainHr) &&
+                                                  binPlainPx[0] > 200u &&
+                                                  binPlainPx[1] > 200u &&
+                                                  binPlainPx[2] > 200u,
+                                              "Binoculars overlay renders neutral bright white when NightVision is off");
+                                        check(SUCCEEDED(binNvHr) &&
+                                                  binNvPx[1] > 200u &&
+                                                  binNvPx[1] > binNvPx[0] + 100u &&
+                                                  binNvPx[1] > binNvPx[2] + 100u,
+                                              "Binoculars overlay renders NightVision green tint when nightVisionActive is true");
+                                        check(SUCCEEDED(scopeNvHr) &&
+                                                  scopeNvPx[1] > 200u &&
+                                                  scopeNvPx[1] > scopeNvPx[0] + 100u &&
+                                                  scopeNvPx[1] > scopeNvPx[2] + 100u,
+                                              "WeaponScope overlay renders NightVision green tint when nightVisionActive is true");
                                     }
                                 }
                             }

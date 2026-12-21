@@ -1010,6 +1010,8 @@ inline HRESULT submitCelestialWithVisualFrame(
 
 // Submits an active full-screen optics overlay (binoculars/scope/night vision/thermal)
 // through ProductionD3D11Submitter with fog bypassed when desc.disablesFog is set.
+// When NightVision is active underneath Binoculars or WeaponScope, multiplies the
+// NightVision green tint onto the overlay so night-vision optics render tinted.
 inline HRESULT submitOpticsOverlayWithVisualFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -1018,14 +1020,26 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
     const pp::TextureRef& texture,
     ID3D11ShaderResourceView* textureSrv,
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
+    OpticsOverlayDrawDesc effectiveDesc = desc;
+    if (binding.nightVisionActive &&
+        (desc.kind == OpticsOverlayKind::Binoculars ||
+         desc.kind == OpticsOverlayKind::WeaponScope)) {
+        const OpticsOverlayDrawDesc nvDesc =
+            buildOpticsOverlayDraw(OpticsOverlayKind::NightVision, 1.0f);
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            effectiveDesc.tintRgb[c] = static_cast<std::uint8_t>(
+                (static_cast<std::uint32_t>(effectiveDesc.tintRgb[c]) *
+                 static_cast<std::uint32_t>(nvDesc.tintRgb[c])) / 255u);
+        }
+    }
     pp::DrawBatch batch{};
-    if (!buildOpticsOverlayBatch(desc, texture, batch)) {
+    if (!buildOpticsOverlayBatch(effectiveDesc, texture, batch)) {
         return S_OK;
     }
-    binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, !desc.disablesFog);
+    binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, !effectiveDesc.disablesFog);
     pp::d3d11::OffscreenPassTarget overlayTarget =
-        desc.disablesFog ? target : makeMandatoryFogTarget(target);
-    if (desc.disablesFog) {
+        effectiveDesc.disablesFog ? target : makeMandatoryFogTarget(target);
+    if (effectiveDesc.disablesFog) {
         overlayTarget.boundaryFog = nullptr;
         overlayTarget.boundaryFogRangePolicy =
             pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
