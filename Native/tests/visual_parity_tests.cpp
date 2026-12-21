@@ -23979,6 +23979,43 @@ static void testUprezTextureResolverSynthetic() {
                   vStasisEffectKey->dimensions.width == 512u &&
                   vStasisEffectKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves v_stasis_effect to 512x512 EquipmentFx Topaz PNG");
+        const UprezTextureEntry* spacedTrankRifle =
+            pipeline.resolveWeaponOrViewmodel("Trank Rifle");
+        check(spacedTrankRifle != nullptr &&
+                  spacedTrankRifle->category == TextureVisualCategory::Weapon &&
+                  spacedTrankRifle->isUprez() &&
+                  spacedTrankRifle->dimensions.valid,
+              "resolveWeaponOrViewmodel resolves space-separated Trank Rifle alias to uprez Weapon texture");
+        const UprezTextureEntry* hyphenShockRod =
+            pipeline.resolveWeaponOrViewmodel("shock-rod");
+        check(hyphenShockRod != nullptr &&
+                  hyphenShockRod->category == TextureVisualCategory::Weapon &&
+                  hyphenShockRod->isUprez() &&
+                  hyphenShockRod->dimensions.width == 512u &&
+                  hyphenShockRod->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves hyphenated shock-rod alias to 512x512 uprez Weapon texture");
+        const UprezTextureEntry* spacedShockRod =
+            pipeline.resolveWeaponOrViewmodel("Shock Rod");
+        check(spacedShockRod != nullptr &&
+                  spacedShockRod->category == TextureVisualCategory::Weapon &&
+                  spacedShockRod->isUprez() &&
+                  spacedShockRod->dimensions.width == 512u &&
+                  spacedShockRod->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves space-separated Shock Rod alias to 512x512 uprez Weapon texture");
+        const UprezTextureEntry* spacedCallBox =
+            pipeline.resolveWeaponOrViewmodel("Call Box");
+        check(spacedCallBox != nullptr &&
+                  spacedCallBox->category == TextureVisualCategory::Equipment &&
+                  spacedCallBox->isUprez() &&
+                  spacedCallBox->dimensions.valid,
+              "resolveWeaponOrViewmodel resolves space-separated Call Box alias to uprez Equipment texture");
+        const UprezTextureEntry* spacedStasisMine =
+            pipeline.resolveWeaponOrViewmodel("Stasis Mine");
+        check(spacedStasisMine != nullptr &&
+                  spacedStasisMine->category == TextureVisualCategory::Equipment &&
+                  spacedStasisMine->isUprez() &&
+                  spacedStasisMine->dimensions.valid,
+              "resolveWeaponOrViewmodel resolves space-separated Stasis Mine alias to uprez Equipment texture");
         const UprezTextureEntry* stasisEffectKey =
             pipeline.resolveWeaponOrViewmodel("0180-stasis_effect.stx");
         check(stasisEffectKey != nullptr &&
