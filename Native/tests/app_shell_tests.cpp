@@ -56299,6 +56299,119 @@ void testLiveGameHostCallbackOrderingAndVisualLifetime() {
     CHECK(!host.isCursorClipped());
 }
 
+void testLiveGameHostAuthenticMenuCursorReplacement() {
+#ifdef _WIN32
+    // Build two synthetic 2x2 RGBA cursors so we can swap between distinct HCURSOR handles.
+    RgbaBitmap bmpA{};
+    bmpA.width = 2;
+    bmpA.height = 2;
+    bmpA.rgba = {
+        255, 255, 255, 255,  0, 0, 0, 0,
+        0, 0, 0, 255,        255, 255, 255, 255
+    };
+    const RgbaBitmap bmpB = scaleRgbaBitmapNearest(bmpA, 2.0f);
+    CHECK(bmpB.width == 4 && bmpB.height == 4);
+
+    HCURSOR curA = createWin32CursorFromRgba(bmpA, 0u, 0u);
+    HCURSOR curB = createWin32CursorFromRgba(bmpB, 0u, 0u);
+    CHECK(curA != nullptr);
+    CHECK(curB != nullptr);
+    CHECK(curA != curB);
+
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    LiveGameHost host{};
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.targetRefreshHz = 60;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    constexpr double dt = 1.0 / 60.0;
+    RawFrameInput focused{};
+    focused.focused = true;
+
+    // 1. Initial cursor applied on focused Menu step.
+    host.setAuthenticMenuCursor(curA);
+    CHECK(host.authenticMenuCursor() == curA);
+    const auto menuStep1 = host.stepFrame(dt, 0.001, &focused);
+    CHECK(menuStep1.stateAfter == AppState::MainMenu);
+    CHECK(!host.isCursorHidden());
+    CHECK(GetCursor() == curA);
+
+    // 2. Direct replacement (curA -> curB) swaps immediately without flashing IDC_ARROW.
+    host.setAuthenticMenuCursor(curB);
+    CHECK(host.authenticMenuCursor() == curB);
+    CHECK(GetCursor() == curB);
+    (void)host.stepFrame(dt, 0.001, &focused);
+    CHECK(GetCursor() == curB);
+
+    // 3. Two-step replacement (curB -> nullptr -> curA) as performed on resize rescale:
+    //    nullptr restores IDC_ARROW immediately, and curA re-applies on the next stepFrame.
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(GetCursor() == osArrow);
+    host.setAuthenticMenuCursor(curA);
+    const auto menuStep2 = host.stepFrame(dt, 0.001, &focused);
+    CHECK(menuStep2.stateAfter == AppState::MainMenu);
+    CHECK(GetCursor() == curA);
+
+    // 4. Focus loss restores IDC_ARROW; refocus restores curA.
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    (void)host.stepFrame(dt, 0.001, &unfocused);
+    CHECK(GetCursor() == osArrow);
+
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    (void)host.stepFrame(dt, 0.001, &focused);
+    CHECK(GetCursor() == curA);
+
+    // 5. During active LiveHunt, replacing the menu cursor does NOT unhide the OS cursor.
+    ContractCatalogEntry contract{};
+    contract.selection.contractId = "cur_replace_01";
+    contract.selection.title = "Cursor Replace Hunt";
+    contract.selection.zoneFile = "synthetic_flat.zon";
+    contract.timeOfDay = "12:00";
+    contract.winTimeSeconds = 600;
+    host.host().driver().controller().setCatalog({contract});
+    CHECK(host.host().driver().controller().shell().router().selectContract(
+              contract.selection) == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    host.host().driver().loader().begin(host.host().driver().controller(), "Loading");
+    host.host().driver().loader().setStageProgress(
+        host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+    CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+
+    const auto huntStep = host.stepFrame(dt, 0.001, &focused);
+    CHECK(huntStep.stateAfter == AppState::LiveHunt);
+    CHECK(host.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    host.setAuthenticMenuCursor(curB);
+    CHECK(host.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    // 6. Pause restores the updated curB cursor (not the stale curA or IDC_ARROW).
+    RawFrameInput escDown{};
+    escDown.focused = true;
+    escDown.setKey(AppKey::Escape, true);
+    const auto pauseStep = host.stepFrame(dt, 0.001, &escDown);
+    CHECK(pauseStep.stateAfter == AppState::PauseMenu);
+    CHECK(!host.isCursorHidden());
+    CHECK(GetCursor() == curB);
+
+    (void)host.shutdown(false);
+    destroyWin32Cursor(curA);
+    destroyWin32Cursor(curB);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56761,6 +56874,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterModalLoopCursorLifecycle();
             testAppShellGameLoopHooksModalLoopCursorLifecycle();
             testLiveGameHostCallbackOrderingAndVisualLifetime();
+            testLiveGameHostAuthenticMenuCursorReplacement();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
