@@ -20412,6 +20412,26 @@ static void testCombatBannersAndOpticsToggle() {
             zeroStepOutcomeHook.lastFrameResult().sessionStep.soundEvents;
         check(retrySoundEvents.empty(),
               "Active mission retry resets HudAudioDispatcher and suppresses phantom weapon/health cues");
+
+        // Regression: armed stasis mine and spent dino bait must reset on Active
+        // mission retry so stale deployables do not emit phantom mine-beep cues.
+        zeroStepOutcomeHook.integration().session().resetDeployables(2, 1);
+        const auto mineDeploy =
+            zeroStepOutcomeHook.integration().session().deployStasisMine(42u);
+        check(mineDeploy.plan.allowed &&
+                  zeroStepOutcomeHook.integration().session().stasisMineState().handle != 0u,
+              "Stasis mine arms before Summary mission end");
+        zTick.mission.status = pp::MissionStatus::Succeeded;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zSound.activeCallBoxLoop() == kInvalidVoice &&
+                  zSound.activeWeaponLoop() == kInvalidVoice,
+              "Summary mission-outcome transition stops callbox and weapon loops");
+        zTick.mission.status = pp::MissionStatus::Active;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.integration().session().stasisMineState().handle == 0u,
+              "Active mission retry resets armed stasis mine deployable state");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

@@ -856,6 +856,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             prevHurtFlashActive_ = false;
             if (session_) {
                 session_->resetPlayerLifeState();
+                session_->resetDeployables();
                 session_->sound().resetHudDispatcher();
                 session_->sound().scheduler().clear();
                 session_->sound().stopCallBoxLoop();

@@ -382,15 +382,17 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     hasLastFrame_ = true;
 
     // On a Summary mission-outcome transition, leave the newly triggered
-    // one-shot outcome cue unpaused so the player hears it, but pause any
-    // persistent loop voices started on that same frame (ambient bed, weather
-    // loop, map emitters, callbox lure loop, or weapon loop) and clear pending
+    // one-shot outcome cue unpaused so the player hears it, stop callbox lure
+    // and weapon loop voices so retrying Playing never briefly unpauses them,
+    // pause any persistent ambient/weather/emitter loops, and clear pending
     // scheduled sounds so they do not keep looping behind Summary or leak onto
     // a subsequent Playing session.
     if (missionOutcomeTransition) {
         auto& backend = integration_.backend();
         auto& sr = integration_.session().sound();
         sr.scheduler().clear();
+        sr.stopCallBoxLoop();
+        sr.stopWeaponLoop();
         const VoiceHandle ambVoice = integration_.ambientLoopVoice();
         if (ambVoice != kInvalidVoice) {
             backend.setVoicePaused(ambVoice, true);
@@ -398,14 +400,6 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         const VoiceHandle weatherVoice = sr.weather().loopVoice();
         if (weatherVoice != kInvalidVoice) {
             backend.setVoicePaused(weatherVoice, true);
-        }
-        const VoiceHandle callBoxVoice = sr.activeCallBoxLoop();
-        if (callBoxVoice != kInvalidVoice) {
-            backend.setVoicePaused(callBoxVoice, true);
-        }
-        const VoiceHandle weaponLoopVoice = sr.activeWeaponLoop();
-        if (weaponLoopVoice != kInvalidVoice) {
-            backend.setVoicePaused(weaponLoopVoice, true);
         }
         for (const auto& emitter : sr.emitters()) {
             if (emitter.activeVoice != kInvalidVoice) {
