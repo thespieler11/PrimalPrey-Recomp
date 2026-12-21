@@ -44777,6 +44777,7 @@ static void testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720() {
 #ifdef _WIN32
         if (haveRealCursor) {
             CHECK(!hooks.handleSetCursor());
+            SetCursor(nullptr);
         }
 #endif
         hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
@@ -44785,6 +44786,9 @@ static void testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720() {
         CHECK(!hooks.isMinimized());
 #ifdef _WIN32
         if (haveRealCursor) {
+            // Un-minimizing via WM_SIZE must immediately restore c_menu.bmp without
+            // waiting for a subsequent WM_SETCURSOR.
+            CHECK(GetCursor() != nullptr);
             CHECK(hooks.handleSetCursor());
         }
 #endif

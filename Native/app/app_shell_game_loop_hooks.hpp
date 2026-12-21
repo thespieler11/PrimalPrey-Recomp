@@ -193,6 +193,12 @@ public:
                     savedWindowedWidth_ = prevSavedW;
                     savedWindowedHeight_ = prevSavedH;
                 }
+#ifdef _WIN32
+                if (wasMinimized && effectiveFocused_ &&
+                    !cursorHidden_ && authenticCursor_ != nullptr) {
+                    SetCursor(authenticCursor_);
+                }
+#endif
             }
         }
         if (res.displayChanged) {
