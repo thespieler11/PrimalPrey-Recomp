@@ -339,10 +339,15 @@ public:
 
 #ifdef _WIN32
     bool attachWindow(HWND hwnd) noexcept {
-        hwnd_ = hwnd;
-        if (hwnd_ == nullptr) {
+        if (hwnd == nullptr) {
+            detachWindow();
             return false;
         }
+        if (hwnd_ != nullptr && hwnd_ != hwnd) {
+            updateCursorClip(false, false);
+            windowPump_.detachRawMouse();
+        }
+        hwnd_ = hwnd;
         const int queriedDpi = queryWindowDpi(hwnd_);
         if (queriedDpi > 0) {
             dpi_ = queriedDpi;

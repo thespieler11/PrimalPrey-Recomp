@@ -44209,6 +44209,112 @@ void testHooksRealBmpTrailingPadCursorAndFullFlow() {
 #endif
 }
 
+static void testHooksAttachNullClearsCursorAndMenuEscapeDoesNotPause() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    // 4x2 24-bit uncompressed BMP with magenta colorkey (255,0,255) and opaque black (0,0,0).
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_app_shell_hooks_attach_null";
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(cursorDir, ec);
+    CHECK(!ec);
+
+    constexpr std::size_t kW = 4u;
+    constexpr std::size_t kH = 2u;
+    constexpr std::size_t kStride = 12u; // 4 * 3
+    std::vector<std::uint8_t> bmp(54u + kStride * kH, 0u);
+    auto putU16 = [&](std::size_t off, std::uint16_t v) {
+        bmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto putU32 = [&](std::size_t off, std::uint32_t v) {
+        bmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        bmp[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        bmp[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    putU32(2, static_cast<std::uint32_t>(bmp.size()));
+    putU32(10, 54u);
+    putU32(14, 40u);
+    putU32(18, static_cast<std::uint32_t>(kW));
+    putU32(22, static_cast<std::uint32_t>(kH));
+    putU16(26, 1u);
+    putU16(28, 24u);
+    // Row 0 (bottom): magenta background; Row 1 (top): black outline at x=0, magenta elsewhere.
+    for (std::size_t y = 0; y < kH; ++y) {
+        for (std::size_t x = 0; x < kW; ++x) {
+            const std::size_t off = 54u + y * kStride + x * 3u;
+            const bool isOutline = (y == 1u && x == 0u);
+            bmp[off + 0] = isOutline ? 0u : 255u;
+            bmp[off + 1] = 0u;
+            bmp[off + 2] = isOutline ? 0u : 255u;
+        }
+    }
+    {
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+    }
+
+    RgbaBitmap parsed{};
+    CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), parsed, BmpColorKey::Magenta));
+    CHECK(parsed.rgba[3] == 255u);  // top-left black outline stays opaque
+    CHECK(parsed.rgba[7] == 0u);    // magenta pixel keyed transparent
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    CHECK(hooks.loadAuthenticCursor(tempRoot));
+    CHECK(hooks.hasAuthenticCursor());
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(hooks.handleSetCursor());
+
+    // Passing nullptr to attachWindow must release the loaded cursor and return false.
+    CHECK(!hooks.attachWindow(nullptr));
+    CHECK(!hooks.hasAuthenticCursor());
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.0f) < 0.01f);
+    CHECK(!hooks.handleSetCursor());
+
+    // Escape in Menu sets cancelPressed once without toggling pause or leaving Menu.
+    FieldTickInput in{};
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(ctx.phase == GameLoopPhase::Menu);
+    CHECK(!hooks.paused());
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    // Held Escape does not repeat cancelPressed.
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+    hooks.onShutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -44583,6 +44689,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterReattachClearsOldHostCursor();
             testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip();
             testHooksRealBmpTrailingPadCursorAndFullFlow();
+            testHooksAttachNullClearsCursorAndMenuEscapeDoesNotPause();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
