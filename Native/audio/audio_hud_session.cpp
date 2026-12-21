@@ -314,6 +314,7 @@ AudioHudPlayerHitResult AudioHudSession::applyPlayerProjectileHit(
             }
             sound_.stopCallBoxLoop();
             sound_.stopWeaponLoop();
+            sound_.scheduler().clear();
             sound_.resetHudDispatcher();
             if (sound_.soundEnabled() && !out.death.soundSlots.empty()) {
                 out.soundEvents = dispatchPlayerSoundSlots(

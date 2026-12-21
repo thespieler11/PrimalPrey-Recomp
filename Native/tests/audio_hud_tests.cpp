@@ -8321,18 +8321,22 @@ void testPlayerPostureAndSessionReactions() {
               std::fabs(session.playerStunTimerSec() - (kPlayerStunTimerSec - 0.5f)) < 1e-4f,
           "session step decays hurt flash and stun timers");
 
-    // Lethal maul hit plays bone crunch then death, clears timers, stops weapon loop.
+    // Lethal maul hit plays bone crunch then death, clears timers/scheduler, stops weapon loop.
+    rt.scheduler().schedule("player-death", 0.5, SpatialSoundParams{});
+    check(rt.scheduler().pendingCount() > 0u,
+          "pending scheduled sound exists before lethal maul hit");
     const auto lethalHit = session.applyPlayerProjectileHit(
         0.2f, false, 1000.0f, 0, true, 1, 0, &snap.areaLimitations);
     check(lethalHit.damage.triggeredDeath && lethalHit.death.applied &&
               session.playerAnimState() == PlayerAnimState::DieMaul &&
               session.playerStunTimerSec() == 0.0f &&
               session.playerHurtFlashRemainingSec() == 0.0f &&
+              rt.scheduler().pendingCount() == 0u &&
               rt.activeWeaponLoop() == kInvalidVoice &&
               lethalHit.soundEvents.size() == 2 &&
               lethalHit.soundEvents[0].stem == "bone-crunch" &&
               lethalHit.soundEvents[1].stem == "player-death",
-          "session lethal maul hit clears timers, stops weapon loop, and orders BoneCrunch -> Death");
+          "session lethal maul hit clears timers/scheduler, stops weapon loop, and orders BoneCrunch -> Death");
 
     // Posture request while dead is ignored.
     const auto deadStand = session.requestPlayerPosture(PlayerAnimState::Stand);
