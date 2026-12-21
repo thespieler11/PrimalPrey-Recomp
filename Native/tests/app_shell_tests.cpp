@@ -45255,6 +45255,63 @@ static void testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor() {
 #endif
 }
 
+static void testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    HCURSOR curA = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+    HCURSOR curB = loadAuthenticMenuCursor(playtestRoot, 1.5f);
+    CHECK(curA != nullptr);
+    CHECK(curB != nullptr);
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    CHECK(host.startup(cfg));
+
+    // 1. Clearing an active menu cursor restores IDC_ARROW.
+    host.setAuthenticMenuCursor(curA);
+    SetCursor(curA);
+    CHECK(GetCursor() == curA);
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(host.authenticMenuCursor() == nullptr);
+    CHECK(GetCursor() == osArrow);
+
+    // 2. Replacing an active menu cursor with a different handle restores IDC_ARROW
+    //    (instead of leaving the old handle active or flashing a menu cursor).
+    host.setAuthenticMenuCursor(curA);
+    SetCursor(curA);
+    CHECK(GetCursor() == curA);
+    host.setAuthenticMenuCursor(curB);
+    CHECK(host.authenticMenuCursor() == curB);
+    CHECK(GetCursor() == osArrow);
+
+    // 3. Re-setting the same active cursor handle must not disturb it.
+    SetCursor(curB);
+    CHECK(GetCursor() == curB);
+    host.setAuthenticMenuCursor(curB);
+    CHECK(GetCursor() == curB);
+
+    // 4. Hidden gameplay cursor (nullptr) must not be overridden when clearing.
+    SetCursor(nullptr);
+    CHECK(GetCursor() == nullptr);
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(GetCursor() == nullptr);
+
+    host.shutdown(false);
+    destroyWin32Cursor(curA);
+    destroyWin32Cursor(curB);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45638,6 +45695,7 @@ int main(int argc, char** argv) {
             testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden();
             testDestroyWin32CursorRestoresOsArrowWhenActive();
             testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor();
+            testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
