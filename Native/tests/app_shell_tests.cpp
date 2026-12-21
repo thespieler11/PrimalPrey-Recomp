@@ -48826,6 +48826,254 @@ void testMenuEpisodeTabsBuyDeleteAndPadNeutralEdges() {
 #endif
 }
 
+void testMenuLetterboxUltrawideRealCursorPixelsAndScaleCycle() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint16_t>(x));
+    };
+
+    // 1. Real c_menu.bmp colorkey, black-outline preservation, nearest-neighbor scale,
+    //    and premultiplied BGRA + 1bpp AND mask integrity.
+    const std::filesystem::path realHome = "H:/PP-playtest-unified";
+    const std::filesystem::path cursorPath = resolveAuthenticMenuCursorPath(realHome);
+    RgbaBitmap rawCursor{};
+    const bool haveRealCursorBmp = loadUncompressedBmpFileToRgba(cursorPath, rawCursor, BmpColorKey::Magenta);
+    if (haveRealCursorBmp) {
+        CHECK(rawCursor.width == kAuthenticCursorWidth);
+        CHECK(rawCursor.height == kAuthenticCursorHeight);
+        // Bottom-right corner of the 11x19 cursor background is magenta-keyed transparent.
+        const std::size_t cornerIdx =
+            (static_cast<std::size_t>(rawCursor.height - 1) * static_cast<std::size_t>(rawCursor.width) +
+             static_cast<std::size_t>(rawCursor.width - 1)) * 4u;
+        CHECK(rawCursor.rgba[cornerIdx + 3u] == 0u);
+
+        int transparentCount = 0;
+        int opaqueBlackCount = 0;
+        for (std::size_t i = 0; i < rawCursor.rgba.size(); i += 4u) {
+            const std::uint8_t r = rawCursor.rgba[i + 0u];
+            const std::uint8_t g = rawCursor.rgba[i + 1u];
+            const std::uint8_t b = rawCursor.rgba[i + 2u];
+            const std::uint8_t a = rawCursor.rgba[i + 3u];
+            if (a == 0u) {
+                ++transparentCount;
+            } else if (r == 0u && g == 0u && b == 0u && a == 255u) {
+                ++opaqueBlackCount;
+            }
+            // No unkeyed pure magenta pixel may survive.
+            CHECK(!(a != 0u && r == 255u && g == 0u && b == 255u));
+        }
+        CHECK(transparentCount > 0);
+        CHECK(opaqueBlackCount > 0);
+
+        const RgbaBitmap scaled15 = scaleRgbaBitmapNearest(rawCursor, 1.5f);
+        CHECK(scaled15.width == 17 && scaled15.height == 29);
+        const RgbaBitmap scaled20 = scaleRgbaBitmapNearest(rawCursor, 2.0f);
+        CHECK(scaled20.width == 22 && scaled20.height == 38);
+
+        std::vector<std::uint8_t> bgra(scaled20.rgba.size(), 0xAAu);
+        std::vector<std::uint8_t> maskBits;
+        authentic_cursor_detail::toPremultipliedBgraAndMask(scaled20, bgra.data(), maskBits);
+        const std::size_t maskStride = ((static_cast<std::size_t>(scaled20.width) + 15u) / 16u) * 2u;
+        CHECK(maskBits.size() == maskStride * static_cast<std::size_t>(scaled20.height));
+
+        for (std::int32_t y = 0; y < scaled20.height; ++y) {
+            for (std::int32_t x = 0; x < scaled20.width; ++x) {
+                const std::size_t pi =
+                    (static_cast<std::size_t>(y) * static_cast<std::size_t>(scaled20.width) +
+                     static_cast<std::size_t>(x)) * 4u;
+                const std::uint8_t a = scaled20.rgba[pi + 3u];
+                const bool maskIsTransparent =
+                    (maskBits[static_cast<std::size_t>(y) * maskStride + (static_cast<std::size_t>(x) >> 3)] &
+                     static_cast<std::uint8_t>(0x80u >> (x & 7))) != 0u;
+                if (a == 0u) {
+                    // Keyed-out pixels must be zeroed in BGRA (no magenta halo) and masked as 1.
+                    CHECK(bgra[pi + 0u] == 0u && bgra[pi + 1u] == 0u &&
+                          bgra[pi + 2u] == 0u && bgra[pi + 3u] == 0u);
+                    CHECK(maskIsTransparent);
+                } else {
+                    CHECK(!maskIsTransparent);
+                }
+            }
+        }
+    }
+
+    // 2. Uniform 640x480 hit-testing across standard, pillarbox, ultrawide pillarbox, and letterbox.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 640;
+    cfg.display.height = 480;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 640u;
+    ctx.viewportHeight = 480u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+#ifdef _WIN32
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const bool haveRealCursor = hooks.loadAuthenticCursor(realHome);
+    if (haveRealCursor) {
+        CHECK(approxEq(hooks.authenticCursorScale(), 1.0f, 0.01f));
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    FieldTickInput in{};
+
+    auto checkViewportAndMargins = [&](std::int32_t w, std::int32_t h,
+                                       float expectedScale,
+                                       float expectedOffX, float expectedOffY,
+                                       bool expectPillarbox, bool expectLetterbox) {
+        hooks.onResize(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+        CHECK(approxEq(vp.scale, expectedScale, 0.001f));
+        CHECK(approxEq(vp.offsetX, expectedOffX, 0.5f));
+        CHECK(approxEq(vp.offsetY, expectedOffY, 0.5f));
+        CHECK(vp.isPillarboxed() == expectPillarbox);
+        CHECK(vp.isLetterboxed() == expectLetterbox);
+#ifdef _WIN32
+        if (haveRealCursor) {
+            CHECK(approxEq(hooks.authenticCursorScale(), std::clamp(expectedScale, 1.0f, 8.0f), 0.01f));
+        }
+#endif
+        // Inside button "hunt" on MainMenu via WM_MOUSEMOVE + WM_LBUTTONDOWN.
+        const CanvasPoint huntPt = vp.virtualToClient(320.0f, 206.0f);
+        const std::int16_t hx = static_cast<std::int16_t>(std::lround(huntPt.x));
+        const std::int16_t hy = static_cast<std::int16_t>(std::lround(huntPt.y));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(hx, hy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(hx, hy));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit != nullptr && hit->name == "hunt" && hit->id == 500);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(hx, hy));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        hooks.onAfterStep(ctx);
+
+        // Negative client coordinate must always be rejected.
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(-10, -10));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+        hooks.onAfterStep(ctx);
+
+        if (expectPillarbox) {
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0u,
+                                     packXY(static_cast<std::int16_t>(expectedOffX - 2.0f), static_cast<std::int16_t>(h / 2)));
+            hooks.onBeforeStep(ctx, in);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+            hooks.onAfterStep(ctx);
+
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0u,
+                                     packXY(static_cast<std::int16_t>(w - expectedOffX + 2.0f), static_cast<std::int16_t>(h / 2)));
+            hooks.onBeforeStep(ctx, in);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+            hooks.onAfterStep(ctx);
+        }
+        if (expectLetterbox) {
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0u,
+                                     packXY(static_cast<std::int16_t>(w / 2), static_cast<std::int16_t>(expectedOffY - 2.0f)));
+            hooks.onBeforeStep(ctx, in);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+            hooks.onAfterStep(ctx);
+
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0u,
+                                     packXY(static_cast<std::int16_t>(w / 2), static_cast<std::int16_t>(h - expectedOffY + 2.0f)));
+            hooks.onBeforeStep(ctx, in);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+            hooks.onAfterStep(ctx);
+        }
+    };
+
+    checkViewportAndMargins(640, 480, 1.0f, 0.0f, 0.0f, false, false);
+    checkViewportAndMargins(1280, 960, 2.0f, 0.0f, 0.0f, false, false);
+    checkViewportAndMargins(1280, 720, 1.5f, 160.0f, 0.0f, true, false);
+    checkViewportAndMargins(2560, 1080, 2.25f, 560.0f, 0.0f, true, false);
+    checkViewportAndMargins(640, 960, 1.0f, 0.0f, 240.0f, false, true);
+
+    // 3. Full MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment -> Playing -> Escape(Paused) -> Menu.
+    auto clickScreenBtn = [&](AuthenticScreen screen, std::string_view btnName, std::int32_t expectedId) {
+        const ScreenButtonRect* btn = findButtonByName(screen, btnName);
+        CHECK(btn != nullptr && btn->id == expectedId);
+        const CanvasPoint pt = hooks.canvasViewport().virtualToClient(
+            btn->rect.x + btn->rect.w * 0.5f, btn->rect.y + btn->rect.h * 0.5f);
+        const std::int16_t cx = static_cast<std::int16_t>(std::lround(pt.x));
+        const std::int16_t cy = static_cast<std::int16_t>(std::lround(pt.y));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(cx, cy));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->name == btnName && hit->id == expectedId);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(cx, cy));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        hooks.onAfterStep(ctx);
+    };
+
+    hooks.onResize(1280u, 720u);
+    clickScreenBtn(AuthenticScreen::MainMenu, "hunt", 500);
+    clickScreenBtn(AuthenticScreen::CreateHunter, "ok", 185);
+    clickScreenBtn(AuthenticScreen::ChooseMission, "next", 150);
+    clickScreenBtn(AuthenticScreen::ChooseEquipment, "hunt", 175);
+
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    // Focus loss restores IDC_ARROW, shutdown restores IDC_ARROW.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+
+    hooks.onShutdown();
+#ifdef _WIN32
+    CHECK(GetCursor() == osArrow);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -49237,6 +49485,7 @@ int main(int argc, char** argv) {
             testMenuSecondaryControlsQuickExitAndMinimizeCursorCycle();
             testMenuAnalogStickAllSlotsAndDisplayDpiCursorCycle();
             testMenuEpisodeTabsBuyDeleteAndPadNeutralEdges();
+            testMenuLetterboxUltrawideRealCursorPixelsAndScaleCycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
