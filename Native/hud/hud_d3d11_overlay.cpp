@@ -297,8 +297,11 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             HudOverlayQuad q{};
             q.x = txt.x;
             q.y = txt.y;
-            q.width = static_cast<float>(maxCols) * charW;
-            q.height = static_cast<float>(lineCount) * lineH;
+            const float txtScale = (std::isfinite(txt.scale) && txt.scale > 0.0f)
+                                       ? txt.scale
+                                       : 1.0f;
+            q.width = static_cast<float>(maxCols) * charW * txtScale;
+            q.height = static_cast<float>(lineCount) * lineH * txtScale;
             q.layer = txt.layer;
             q.blendMode = CrosshairBlendMode::AlphaBlend;
             q.category = (txt.id.find("ammo") != std::string::npos)

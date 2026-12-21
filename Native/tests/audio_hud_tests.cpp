@@ -13618,6 +13618,33 @@ void testHudD3D11OverlayWarp() {
                   std::fabs(multiList.quads[0].width - 80.0f) < 1e-3f &&
                   std::fabs(multiList.quads[0].height - 28.0f) < 1e-3f,
               "buildHudOverlayDrawList sizes multi-line text quads by maxCols x lineCount");
+
+        // Scaled text quads (dialog titles, footers, callbox labels, TSU legend)
+        // must honor txt.scale and fall back to 1.0f for non-positive/non-finite values.
+        pp::hud::HudFrameOutput scaleFrame{};
+        pp::hud::HudTextCommand stx{};
+        stx.id = "panel_title";
+        stx.text = "TEST";
+        stx.x = 10.0f;
+        stx.y = 20.0f;
+        stx.scale = 1.5f;
+        stx.layer = 3;
+        scaleFrame.mergedTexts.push_back(stx);
+        stx.id = "panel_footer";
+        stx.scale = 0.5f;
+        scaleFrame.mergedTexts.push_back(stx);
+        stx.id = "bad_scale";
+        stx.scale = -2.0f;
+        scaleFrame.mergedTexts.push_back(stx);
+        const auto scaleList = pp::hud::buildHudOverlayDrawList(scaleFrame, 1024.0f, 768.0f, false, 0.0f, nullptr, bopts);
+        check(scaleList.quads.size() == 3u &&
+                  std::fabs(scaleList.quads[0].width - 48.0f) < 1e-3f &&
+                  std::fabs(scaleList.quads[0].height - 21.0f) < 1e-3f &&
+                  std::fabs(scaleList.quads[1].width - 16.0f) < 1e-3f &&
+                  std::fabs(scaleList.quads[1].height - 7.0f) < 1e-3f &&
+                  std::fabs(scaleList.quads[2].width - 32.0f) < 1e-3f &&
+                  std::fabs(scaleList.quads[2].height - 14.0f) < 1e-3f,
+              "buildHudOverlayDrawList honors positive txt.scale and guards invalid scales");
     }
 
     // Verify scrolling quads with UVs outside [0, 1] (e.g. compass strip wrapping
