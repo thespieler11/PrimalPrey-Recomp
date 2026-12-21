@@ -796,7 +796,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             0,
             0);
         if (!hitRes.soundEvents.empty()) {
-            skipHurtCueThisFrame = !hitRes.damage.triggeredDeath;
+            skipHurtCueThisFrame = true;
             skipDeathCueThisFrame = hitRes.damage.triggeredDeath;
             triggers.suppressHealthDropCues = true;
         }

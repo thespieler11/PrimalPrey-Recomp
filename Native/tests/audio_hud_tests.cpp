@@ -21025,6 +21025,39 @@ static void testCombatBannersAndOpticsToggle() {
             nlTick.sim.hurtFlash.alpha = 0.0f;
             nlTick.sim.playerHealth = 100.0f;
         }
+        {
+            LiveAudioHudConfig lethalCfg{};
+            lethalCfg.useWasapiIfAvailable = false;
+            lethalCfg.enableAmbientLoop = false;
+            lethalCfg.enableWeatherAudio = false;
+            lethalCfg.emitOverlayDrawList = false;
+            LiveAudioHudIntegration lethalBridge(lethalCfg);
+            auto& lBank = lethalBridge.session().sound().bank();
+            auto& lCues = lethalBridge.session().sound().cues();
+            AudioClip deathClip = makeConstClip("player-death", 22050, 64, 4000);
+            deathClip.category = AudioCueCategory::PlayerDeath;
+            lBank.addClip(deathClip);
+            lCues.bind(kPlayerCueDeath, "player-death");
+            AudioClip painClip = makeConstClip("player-pain01", 22050, 64, 4000);
+            painClip.category = AudioCueCategory::PlayerPain;
+            lBank.addClip(painClip);
+            lCues.bind(kPlayerCuePain, "player-pain01");
+
+            pp::FieldTickResult lethalTick = nlTick;
+            lethalTick.mission.status = pp::MissionStatus::Active;
+            lethalTick.sim.playerHealth = 0.0f;
+            lethalTick.sim.playerDamageTaken = 100.0f;
+            lethalTick.sim.hurtFlash.active = true;
+            lethalTick.sim.hurtFlash.alpha = 0.8f;
+            pp::FieldAudioCueEvent coPainCue{};
+            coPainCue.soundGroup = "PlayerSounds";
+            coPainCue.soundSlot = 11u; // PlayerSoundSlot::Pain1
+            lethalTick.sim.audioCues = {coPainCue};
+            const auto lethalRes = lethalBridge.updateFromFieldTick(lethalTick, {}, nlInputs);
+            check(!lethalRes.sessionStep.playerAlive &&
+                      lethalRes.fieldSoundEvents.empty(),
+                  "Lethal hit suppresses co-emitted PlayerSounds pain cue so death audio plays cleanly without overlapping pain");
+        }
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
