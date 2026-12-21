@@ -181,8 +181,18 @@ void testSoftwareMixer() {
           "classify dino pain");
     check(classifyWavStem("As-Iguanodon-roar.wav") == AudioCueCategory::DinoVocal,
           "classify dino vocal");
-    check(classifyWavStem("bone crunch.wav") == AudioCueCategory::DinoPain,
+    check(classifyWavStem("bone crunch.wav") == AudioCueCategory::PlayerPain,
           "classify bone crunch (VA 0x005FAE10)");
+    check(classifyWavStem("bone-crunch.wav") == AudioCueCategory::PlayerPain,
+          "classify bone-crunch hyphenated");
+    check(classifyWavStem("bone_crunch.wav") == AudioCueCategory::PlayerPain,
+          "classify bone_crunch underscored");
+    check(classifyWavStem("player pain.wav") == AudioCueCategory::PlayerPain,
+          "classify player pain space-separated");
+    check(classifyWavStem("player hurt.wav") == AudioCueCategory::PlayerPain,
+          "classify player hurt space-separated");
+    check(classifyWavStem("player death.wav") == AudioCueCategory::PlayerDeath,
+          "classify player death space-separated");
     check(classifyWavStem("as-smalldino01.wav") == AudioCueCategory::DinoVocal,
           "classify as-smalldino01");
     check(classifyWavStem("DYNO.wav") == AudioCueCategory::DinoVocal,
@@ -4148,6 +4158,24 @@ void testCallBoxAudioBridge() {
     check(runtime.activeCallBoxLoop() == kInvalidVoice && !mixer.isPlaying(loopBeforeReset) &&
               runtime.stats().dispatchedCallBoxEvents == 0,
           "SoundRuntime::reset stops active callbox loop and resets cb_ev");
+
+    // Unbound CallBox LoopStart falls back to AmbientLoop category instead of silence.
+    {
+        AudioBank fallbackBank;
+        fallbackBank.addClip(makeConstClip("rain", 22050, 256, 1000));
+        AudioCueTable emptyCues;
+        SoftwareAudioMixer fbMixer(44100);
+        VoiceHandle fbLoop = kInvalidVoice;
+        std::vector<CallBoxAudioEvent> loopOnly = {
+            {CallBoxAudioEventKind::LoopStart, kCallBoxLoopSoundStem, "TRex", true, 150.0f},
+        };
+        const auto fbRes = dispatchCallBoxEvents(
+            fbMixer, fallbackBank, emptyCues, loopOnly, runtime.listener(), fbLoop, 1.0f);
+        check(fbRes.size() == 1 && fbRes[0].ok() && fbRes[0].stem == "rain" &&
+                  fbLoop == fbRes[0].handle,
+              "unbound CallBox LoopStart falls back to AmbientLoop");
+        fbMixer.stop(fbLoop);
+    }
 }
 
 void testAudioBusController() {
@@ -5543,6 +5571,19 @@ void testWeaponLoopController() {
     ctrl.stop(mixer);
     check(!ctrl.isActive() && ctrl.activeCueId().empty(),
           "stop() on inactive WeaponLoopController is safe and idempotent");
+
+    // Unbound weapon idle loop falls back to WeaponFire category instead of silence.
+    {
+        AudioBank fallbackBank;
+        fallbackBank.addClip(makeConstClip("ws-rifle-fire", 22050, 256, 1000));
+        AudioCueTable emptyCues;
+        SoftwareAudioMixer fbMixer(44100);
+        WeaponLoopController fbCtrl;
+        check(fbCtrl.update(fbMixer, fallbackBank, emptyCues, "Railgun", listener, 1.0f) &&
+                  fbCtrl.isActive() && fbMixer.isPlaying(fbCtrl.activeVoice()),
+              "unbound WeaponLoopController::update falls back to WeaponFire");
+        fbCtrl.stop(fbMixer);
+    }
 }
 
 void testSoundRuntimeWeaponLoop() {
@@ -20309,6 +20350,8 @@ static void testCombatBannersAndOpticsToggle() {
             };
             sr.bank().addClip(makeDummyClip("foot-water-fb", AudioCueCategory::FootstepWater));
             sr.bank().addClip(makeDummyClip("foot-dirt-fb", AudioCueCategory::FootstepDirt));
+            sr.bank().addClip(makeDummyClip("weapon-noammo-fb", AudioCueCategory::WeaponNoAmmo));
+            sr.bank().addClip(makeDummyClip("weapon-fire-fb", AudioCueCategory::WeaponFire));
 
             pp::FieldTickResult splashTick{};
             splashTick.sim.playerHealth = 1000.0f;
@@ -20317,12 +20360,92 @@ static void testCombatBannersAndOpticsToggle() {
             splashCue.soundName = "missing-dino-splash-stem";
             splashTick.sim.audioCues.push_back(splashCue);
 
+            pp::FieldAudioCueEvent playerSplashCue{};
+            playerSplashCue.soundGroup = pp::kPlayerSoundGroup;
+            playerSplashCue.soundSlot = 0u;
+            playerSplashCue.soundName = "missing-player-splash-stem";
+            splashTick.sim.audioCues.push_back(playerSplashCue);
+
+            pp::FieldAudioCueEvent noAmmoHyphenCue{};
+            noAmmoHyphenCue.soundGroup = pp::kWeaponSoundGroup;
+            noAmmoHyphenCue.soundName = "missing-rifle-no-ammo";
+            splashTick.sim.audioCues.push_back(noAmmoHyphenCue);
+
+            pp::FieldAudioCueEvent noAmmoUnderCue{};
+            noAmmoUnderCue.soundGroup = pp::kWeaponSoundGroup;
+            noAmmoUnderCue.soundName = "missing-rifle_no_ammo";
+            splashTick.sim.audioCues.push_back(noAmmoUnderCue);
+
             LiveAudioHudFrameInputs splashInputs{};
             splashInputs.dtSec = 1.0 / 60.0;
             const auto res = splashLive.updateFromFieldTick(splashTick, {}, splashInputs);
-            check(res.fieldSoundEvents.size() == 1u &&
-                      res.fieldSoundEvents[0].stem == "foot-water-fb",
-                  "mapFieldCueToCueId routes dino footstep cue with splash in soundName to FootstepWater fallback");
+            check(res.fieldSoundEvents.size() == 4u &&
+                      res.fieldSoundEvents[0].stem == "foot-water-fb" &&
+                      res.fieldSoundEvents[1].stem == "foot-water-fb" &&
+                      res.fieldSoundEvents[2].stem == "weapon-noammo-fb" &&
+                      res.fieldSoundEvents[3].stem == "weapon-noammo-fb",
+                  "mapFieldCueToCueId routes splash footsteps to FootstepWater and hyphenated/underscored no-ammo weapon cues to WeaponNoAmmo");
+
+            AudioBank fbBank;
+            AudioCueTable fbCues;
+            SoftwareAudioMixer fbMixer(44100);
+            fbBank.addClip(makeDummyClip("player-pain-fb", AudioCueCategory::PlayerPain));
+            fbBank.addClip(makeDummyClip("weapon-reload-fb", AudioCueCategory::WeaponReload));
+            fbBank.addClip(makeDummyClip("weapon-fire-fb", AudioCueCategory::WeaponFire));
+            fbBank.addClip(makeDummyClip("ui-click-fb", AudioCueCategory::UiClick));
+            fbBank.addClip(makeDummyClip("ambient-loop-fb", AudioCueCategory::AmbientLoop));
+
+            HudAudioDispatcher disp;
+            pp::hud::HudSnapshot prevSnap{};
+            prevSnap.vitals.health = 100.0f;
+            prevSnap.weapon.slotIndex = 0;
+            prevSnap.weapon.name = "rifle";
+            (void)disp.dispatch(fbMixer, fbBank, fbCues, prevSnap, {});
+
+            pp::hud::HudSnapshot switchSnap = prevSnap;
+            switchSnap.weapon.slotIndex = 1;
+            switchSnap.weapon.name = "Railgun";
+            HudAudioTriggers trig{};
+            trig.boneCrunch = true;
+            trig.quicksand = true;
+            trig.mineBeep = true;
+            trig.mineExplosion = true;
+            trig.vortexClaim = true;
+            const auto fbRes = disp.dispatch(fbMixer, fbBank, fbCues, switchSnap, trig);
+            check(fbRes.size() == 6u &&
+                      fbRes[0].stem == "weapon-reload-fb" &&
+                      fbRes[1].stem == "player-pain-fb" &&
+                      fbRes[2].stem == "ambient-loop-fb" &&
+                      fbRes[3].stem == "ui-click-fb" &&
+                      fbRes[4].stem == "weapon-fire-fb" &&
+                      fbRes[5].stem == "ambient-loop-fb",
+                  "HudAudioDispatcher falls back unbound powerup, boneCrunch, quicksand, mineBeep, mineExplosion, and vortexClaim cues to audible categories");
+
+            fbBank.addClip(makeDummyClip("dino-vocal-fb", AudioCueCategory::DinoVocal));
+            pp::audio::VoiceHandle cbLoop = pp::audio::kInvalidVoice;
+            pp::hud::CallBoxAudioEvent roarEv{};
+            roarEv.kind = pp::hud::CallBoxAudioEventKind::Roar;
+            roarEv.stem = "unbound-species-roar";
+            const auto cbFbRes = pp::audio::dispatchCallBoxEvents(
+                fbMixer, fbBank, fbCues, {roarEv}, ListenerState{}, cbLoop, 1.0f);
+            check(cbFbRes.size() == 1u && cbFbRes[0].ok() &&
+                      cbFbRes[0].stem == "dino-vocal-fb",
+                  "dispatchCallBoxEvents falls back unbound Roar cue to DinoVocal");
+
+            fbBank.addClip(makeDummyClip("player-death-fb", AudioCueCategory::PlayerDeath));
+            fbBank.addClip(makeDummyClip("dino-pain-fb", AudioCueCategory::DinoPain));
+            fbBank.addClip(makeDummyClip("dino-death-fb", AudioCueCategory::DinoDeath));
+            const auto slotFbRes = pp::audio::dispatchPlayerSoundSlots(
+                fbMixer, fbBank, fbCues,
+                {pp::audio::PlayerSoundSlot::BoneCrunch,
+                 pp::audio::PlayerSoundSlot::Pain1,
+                 pp::audio::PlayerSoundSlot::Death},
+                ListenerState{}, 1.0f);
+            check(slotFbRes.size() == 3u &&
+                      slotFbRes[0].stem == "player-pain-fb" &&
+                      slotFbRes[1].stem == "player-pain-fb" &&
+                      slotFbRes[2].stem == "player-death-fb",
+                  "dispatchPlayerSoundSlots falls back unbound Pain/BoneCrunch to PlayerPain and Death to PlayerDeath");
         }
     }
 }

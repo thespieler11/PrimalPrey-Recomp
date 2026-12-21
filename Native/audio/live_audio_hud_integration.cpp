@@ -41,7 +41,8 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
     if (pp::isPlayerFootstepCue(cue.soundGroup, cue.soundSlot)) {
         const std::string lowerName = toLowerAsciiLocal(name);
         outCategory = AudioCueCategory::FootstepDirt;
-        if (lowerName.find("water") != std::string::npos) {
+        if (lowerName.find("water") != std::string::npos ||
+            lowerName.find("splash") != std::string::npos) {
             outCategory = AudioCueCategory::FootstepWater;
             return std::string(kPlayerCueFootWater);
         }
@@ -57,6 +58,8 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         const std::string lowerName = toLowerAsciiLocal(name);
         outCategory = AudioCueCategory::WeaponFire;
         if (lowerName.find("noammo") != std::string::npos ||
+            lowerName.find("no-ammo") != std::string::npos ||
+            lowerName.find("no_ammo") != std::string::npos ||
             lowerName.find("dry") != std::string::npos ||
             lowerName.find("empty") != std::string::npos) {
             outCategory = AudioCueCategory::WeaponNoAmmo;
@@ -75,6 +78,7 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         const std::string lowerGroup = toLowerAsciiLocal(group);
         const std::string lowerName = toLowerAsciiLocal(name);
         const bool isSplash = (lowerGroup.find("splash") != std::string::npos) ||
+                              (lowerGroup.find("water") != std::string::npos) ||
                               (lowerName.find("splash") != std::string::npos) ||
                               (lowerName.find("water") != std::string::npos);
         outCategory = isSplash
@@ -615,9 +619,11 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
         if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
             const char* rawName = pp::resolveCueSoundName(cue);
             if (rawName == nullptr || *rawName == '\0') {
+                const std::string lowerGroup =
+                    (cue.soundGroup != nullptr) ? toLowerAsciiLocal(cue.soundGroup) : std::string{};
                 const bool isSplash =
-                    (cue.soundGroup != nullptr &&
-                     toLowerAsciiLocal(cue.soundGroup).find("splash") != std::string::npos);
+                    (lowerGroup.find("splash") != std::string::npos) ||
+                    (lowerGroup.find("water") != std::string::npos);
                 played = playDinoCue(
                     *activeBackend_,
                     sr.bank(),

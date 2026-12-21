@@ -271,7 +271,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 const std::string_view powerupCue = weaponPowerupCueForName(current.weapon.name);
                 if (!powerupCue.empty()) {
                     events.push_back(HudAudioEvent{
-                        AudioCueCategory::Unknown,
+                        AudioCueCategory::WeaponReload,
                         std::string(powerupCue),
                         makeNonPositionalParams(pos, 0.8f),
                     });
@@ -321,35 +321,35 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
     }
     if (triggers.boneCrunch) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::PlayerPain,
             std::string(kPlayerCueBoneCrunch),
             makeNonPositionalParams(pos, 0.95f),
         });
     }
     if (triggers.quicksand) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::AmbientLoop,
             std::string(kPlayerCueQuicksand),
             makeNonPositionalParams(pos, 0.7f),
         });
     }
     if (triggers.mineBeep) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::UiClick,
             std::string(kWeaponCueMineBeep),
             makeNonPositionalParams(pos, 0.85f),
         });
     }
     if (triggers.mineExplosion) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::WeaponFire,
             std::string(kWeaponCueMineExplosion),
             makeNonPositionalParams(pos, 1.0f),
         });
     }
     if (triggers.vortexClaim) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::AmbientLoop,
             std::string(kWorldCueVortexClaim),
             makeNonPositionalParams(pos, 0.9f),
         });
@@ -459,7 +459,7 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
                 SpatialSoundParams params = makeNonPositionalParams(listener.position, kCallBoxLoopBaseGain * clampedScale);
                 params.loop = true;
                 CuePlayResult res = playCueOrStem(
-                    backend, bank, cues, ev.stem, AudioCueCategory::Unknown, listener, params);
+                    backend, bank, cues, ev.stem, AudioCueCategory::AmbientLoop, listener, params);
                 if (res.ok()) {
                     activeLoopVoice = res.handle;
                 }
@@ -479,7 +479,7 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
                     params.maxDistance = ev.lureRangeMeters;
                 }
                 CuePlayResult res = playCueOrStem(
-                    backend, bank, cues, ev.stem, AudioCueCategory::Unknown, listener, params);
+                    backend, bank, cues, ev.stem, AudioCueCategory::DinoVocal, listener, params);
                 results.push_back(std::move(res));
                 break;
             }
@@ -631,7 +631,7 @@ bool WeaponLoopController::update(IAudioBackend& backend,
     SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
     params.loop = true;
     const CuePlayResult res = playCueOrStem(
-        backend, bank, cues, std::string(desiredCue), AudioCueCategory::Unknown, listener, params);
+        backend, bank, cues, std::string(desiredCue), AudioCueCategory::WeaponFire, listener, params);
     if (res.ok()) {
         activeVoice_ = res.handle;
         activeCueId_.assign(desiredCue);
@@ -840,8 +840,8 @@ std::vector<CuePlayResult> dispatchPlayerSoundSlots(
         }
         SpatialSoundParams params = makeNonPositionalParams(listener.position, clampedGain);
         const AudioCueCategory fallbackCat = (slot == PlayerSoundSlot::Death)
-                                                 ? AudioCueCategory::DinoDeath
-                                                 : AudioCueCategory::DinoPain;
+                                                 ? AudioCueCategory::PlayerDeath
+                                                 : AudioCueCategory::PlayerPain;
         results.push_back(
             playCueOrStem(backend, bank, cues, std::string(cueId), fallbackCat, listener, params));
     }
