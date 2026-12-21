@@ -21816,6 +21816,41 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             }
             check(bloodDecalCount == 1u && exactRayPointScaled,
                   "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales by shrinkScale");
+
+            // Verify Projectiles.sss-backed animal hit FX scales by actor shrinkScale,
+            // and file;-prefixed .SSM railgun key still emits flash_railgun + RailTrail.
+            ProjectilesVisualTable scaledProjTable{};
+            ProjectileVisualSpec rifleSpec{};
+            rifleSpec.objectName = "RifleProj";
+            rifleSpec.actorHitClassId = "Blood";
+            rifleSpec.actorHoleScale = 2.0f;
+            rifleSpec.actorSpanSec = 4.0f;
+            scaledProjTable.projectiles.push_back(rifleSpec);
+            payloadPipe.session().projectiles = &scaledProjTable;
+            payloadPipe.session().transientFx.clear();
+
+            LiveVisualsFrameInput railIn = dmgIn;
+            railIn.weaponKey = "file;v_railgun.SSM";
+            (void)payloadPipe.stepFrame(railIn, &dmgShotTick, &hitVec);
+            bool sawRailFlash = false;
+            bool sawRailTrail = false;
+            bool sawScaledProjDecal = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                    sawRailFlash = true;
+                } else if (fx.kind == TransientFxKind::RailTrail) {
+                    sawRailTrail = true;
+                } else if (fx.kind == TransientFxKind::ImpactDecal &&
+                           fx.assetStem == "Blood" &&
+                           std::abs(fx.scale - 0.8f) < 1e-4f) {
+                    sawScaledProjDecal = true;
+                }
+            }
+            check(sawRailFlash && sawRailTrail,
+                  "file;v_railgun.SSM emits flash_railgun MuzzleFlash and RailTrail");
+            check(sawScaledProjDecal,
+                  "Projectiles.sss animal hit decal scales by actor shrinkScale");
+            payloadPipe.session().projectiles = nullptr;
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
         const auto slowIt = fxPipe.dinoAnims().find(702u);

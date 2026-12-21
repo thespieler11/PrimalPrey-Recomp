@@ -49,10 +49,7 @@ inline std::string stripSeparatorsLower(std::string_view input) {
     return out;
 }
 
-inline std::string resolveViewmodelStem(std::string_view weaponKey) {
-    if (weaponKey.empty()) {
-        return "v_rifle";
-    }
+inline std::string normalizeWeaponFxKey(std::string_view weaponKey) {
     if (weaponKey.size() >= 5u &&
         (weaponKey[0] == 'f' || weaponKey[0] == 'F') &&
         (weaponKey[1] == 'i' || weaponKey[1] == 'I') &&
@@ -70,6 +67,14 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
             low.resize(dot);
         }
     }
+    return low;
+}
+
+inline std::string resolveViewmodelStem(std::string_view weaponKey) {
+    if (weaponKey.empty()) {
+        return "v_rifle";
+    }
+    std::string low = normalizeWeaponFxKey(weaponKey);
     const bool hadVPrefix = (low.rfind("v_", 0) == 0);
     const std::string_view matchInput =
         hadVPrefix ? std::string_view(low).substr(2u) : std::string_view(low);
@@ -437,7 +442,8 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                 spawned = emitProjectileImpactFx(
                     sess, projectileKey,
                     ImpactSurfaceKind::Animal, inst.lastWorldPos,
-                    actor.yawRadians, false, camDist);
+                    actor.yawRadians, false, camDist, nullptr,
+                    inst.lastShrinkScale);
             }
             if (spawned == 0u && !isSleepPayload) {
                 ImpactFxSpawnDesc fallback{};
@@ -522,8 +528,9 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
                 right[2] * muzzleRightOffsetMeters - camUp[2] * muzzleDownOffsetMeters,
         };
+        const std::string weaponFxKey = normalizeWeaponFxKey(weaponKey);
         spawned += emitWeaponFireFx(
-            sess, weaponKey, muzzlePos, input.cameraYawRad, 1.0f, true,
+            sess, weaponFxKey, muzzlePos, input.cameraYawRad, 1.0f, true,
             kMuzzleForwardOffsetMeters);
 
         if (tick.sim.weapon.shotResolved) {
@@ -532,28 +539,29 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                 trace.hitPoint.x, trace.hitPoint.y, trace.hitPoint.z};
             const float camDist = vec3Dist(hitPos, input.cameraPos);
             if (trace.hitKind == ShotHitKind::Actor) {
+                float hitShrinkScale = 1.0f;
+                if (trace.hitActorId != kInvalidActorId) {
+                    if (actors != nullptr) {
+                        for (const FieldActorSyncState& a : *actors) {
+                            if (a.actorId == trace.hitActorId) {
+                                hitShrinkScale =
+                                    (std::isfinite(a.shrinkScale) && a.shrinkScale > 0.0f)
+                                        ? std::clamp(a.shrinkScale, 0.1f, 1.0f)
+                                        : 1.0f;
+                                break;
+                            }
+                        }
+                    } else if (const auto it = dinoAnims_.find(trace.hitActorId);
+                               it != dinoAnims_.end()) {
+                        hitShrinkScale = it->second.lastShrinkScale;
+                    }
+                }
                 const std::size_t impactCount = emitProjectileImpactFx(
                     sess, projKey, ImpactSurfaceKind::Animal, hitPos,
-                    input.cameraYawRad, false, camDist);
+                    input.cameraYawRad, false, camDist, nullptr,
+                    hitShrinkScale);
                 spawned += impactCount;
                 if (impactCount == 0u && !input.weaponIsSleepPayload) {
-                    float hitShrinkScale = 1.0f;
-                    if (trace.hitActorId != kInvalidActorId) {
-                        if (actors != nullptr) {
-                            for (const FieldActorSyncState& a : *actors) {
-                                if (a.actorId == trace.hitActorId) {
-                                    hitShrinkScale =
-                                        (std::isfinite(a.shrinkScale) && a.shrinkScale > 0.0f)
-                                            ? std::clamp(a.shrinkScale, 0.1f, 1.0f)
-                                            : 1.0f;
-                                    break;
-                                }
-                            }
-                        } else if (const auto it = dinoAnims_.find(trace.hitActorId);
-                                   it != dinoAnims_.end()) {
-                            hitShrinkScale = it->second.lastShrinkScale;
-                        }
-                    }
                     ImpactFxSpawnDesc fallback{};
                     fallback.surface = ImpactSurfaceKind::Animal;
                     fallback.particleTexture = "Blood";
