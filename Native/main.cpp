@@ -6682,6 +6682,233 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "quickexitdialog No click exited the app");
             }
 
+            // Optional Mission12 (Styracosaurus Rodeo) smoke check: species spawning,
+            // frills_alpha skin/SRV binding, and clear-LOS rendering + hit registration.
+            {
+                const auto& m12Cat = app.menusSavesHook.catalog();
+                if (m12Cat.findContract("Mission12") != nullptr) {
+                    pp::ui::HuntLaunchDescriptor m12Launch{};
+                    m12Launch.hunterName = "SmokeHunter";
+                    m12Launch.zoneName = "cretaceous13.zon";
+                    m12Launch.contractObjectName = "Mission12";
+                    m12Launch.weaponId = "rifleproj";
+                    m12Launch.equippedWeaponIds = {"rifleproj"};
+                    app.reloadWorldForLaunch(m12Launch);
+                    app.stepper.setPaused(false);
+                    app.stepper.setPhase(GameLoopPhase::Playing);
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+
+                    const auto& m12Actors = app.fieldRuntime.actors();
+                    const auto m12Stats = app.fieldRuntime.stats();
+                    std::size_t styCount = 0u;
+                    std::size_t styOpaqueSrvs = 0u;
+                    std::size_t styAlphaSrvs = 0u;
+                    std::size_t firstStyIdx = m12Actors.size();
+                    std::string styAlphaTex;
+                    for (std::size_t ai = 0u; ai < m12Actors.size(); ++ai) {
+                        const std::string lowSp = toLowerAscii(m12Actors[ai].speciesName);
+                        if (lowSp.find("styraco") != std::string::npos ||
+                            lowSp.find("styracho") != std::string::npos) {
+                            if (firstStyIdx == m12Actors.size()) {
+                                firstStyIdx = ai;
+                            }
+                            ++styCount;
+                        }
+                    }
+                    const auto& pbActors = app.actorPlayback.actors();
+                    for (std::size_t pi = 0u; pi < pbActors.size(); ++pi) {
+                        const std::string lowLbl = toLowerAscii(pbActors[pi].spec.speciesName);
+                        const std::string lowMdl = toLowerAscii(pbActors[pi].spec.ssmFilename);
+                        if (lowLbl.find("styraco") == std::string::npos &&
+                            lowLbl.find("styracho") == std::string::npos &&
+                            lowMdl.find("styraco") == std::string::npos &&
+                            lowMdl.find("styracho") == std::string::npos) {
+                            continue;
+                        }
+                        for (const auto& ab : pbActors[pi].batches) {
+                            if (!ab.visibleAtSampleFrame || !ab.pmb.batch.texture.bound) {
+                                continue;
+                            }
+                            if (app.placedModelGpuCache.findSrv(ab.pmb.batch.texture.id) == nullptr) {
+                                continue;
+                            }
+                            if (ab.pmb.pass == ModelRenderPass::Opaque) {
+                                ++styOpaqueSrvs;
+                            } else {
+                                ++styAlphaSrvs;
+                                if (styAlphaTex.empty()) {
+                                    styAlphaTex = ab.pmb.batch.texture.name;
+                                }
+                            }
+                        }
+                    }
+                    require(styCount > 0u, "Mission12 spawned zero Styracosaurus actors");
+                    require(m12Stats.actorsGrounded == m12Actors.size(),
+                            "Mission12 has ungrounded actors");
+                    require(styOpaqueSrvs > 0u, "Mission12 Styracosaurus missing opaque bound SRV");
+                    require(styAlphaSrvs > 0u,
+                            "Mission12 Styracosaurus missing alpha/frills_alpha bound SRV");
+
+                    int m12LosBlocked = 1;
+                    std::uint64_t m12HitsDelta = 0u;
+                    std::uint64_t m12BloodDelta = 0u;
+                    float m12HpBefore = 0.0f;
+                    float m12HpAfter = 0.0f;
+                    if (firstStyIdx < m12Actors.size() && app.zoneMap) {
+                        const auto& target = m12Actors[firstStyIdx];
+                        Point center = target.position;
+                        center.y += 1.4f;
+                        for (const auto& pba : pbActors) {
+                            if (pba.spec.huntSpawnIndex == target.huntSpawnIndex) {
+                                bool hasB = false;
+                                Point mn{}, mx{};
+                                for (const auto& ab : pba.batches) {
+                                    if (!ab.hasWorldBounds) continue;
+                                    if (!hasB) {
+                                        mn = ab.worldBounds.min;
+                                        mx = ab.worldBounds.max;
+                                        hasB = true;
+                                    } else {
+                                        mn.x = (std::min)(mn.x, ab.worldBounds.min.x);
+                                        mn.y = (std::min)(mn.y, ab.worldBounds.min.y);
+                                        mn.z = (std::min)(mn.z, ab.worldBounds.min.z);
+                                        mx.x = (std::max)(mx.x, ab.worldBounds.max.x);
+                                        mx.y = (std::max)(mx.y, ab.worldBounds.max.y);
+                                        mx.z = (std::max)(mx.z, ab.worldBounds.max.z);
+                                    }
+                                }
+                                if (hasB) {
+                                    center.x = 0.5f * (mn.x + mx.x);
+                                    center.y = 0.5f * (mn.y + mx.y);
+                                    center.z = 0.5f * (mn.z + mx.z);
+                                }
+                                break;
+                            }
+                        }
+                        const auto& sampler = app.walkRuntime.sampler();
+                        auto& ws = app.walkRuntime.mutableSession().mutableController().mutableState();
+                        const float standEye = ws.eyeOffset;
+                        constexpr float kTwoPi = 6.2831853f;
+                        constexpr float kProbeDist = 18.0f;
+                        bool found = false;
+                        float sx = ws.x;
+                        float sy = ws.groundY;
+                        float sz = ws.z;
+                        for (int ai = 0; ai < 12; ++ai) {
+                            const float ang = kTwoPi * (static_cast<float>(ai) / 12.0f);
+                            const float cx = center.x + std::cos(ang) * kProbeDist;
+                            const float cz = center.z + std::sin(ang) * kProbeDist;
+                            const GroundSample gs = sampler.sample(cx, cz);
+                            if (!gs.valid) continue;
+                            const float cy = gs.groundY + standEye;
+                            int blocked = 0;
+                            for (int si = 1; si < 16; ++si) {
+                                const float t = static_cast<float>(si) / 16.0f;
+                                const GroundSample ls = sampler.sample(
+                                    cx + (center.x - cx) * t,
+                                    cz + (center.z - cz) * t);
+                                if (ls.valid && ls.groundY > cy + (center.y - cy) * t) {
+                                    blocked = 1;
+                                    break;
+                                }
+                            }
+                            if (!found || (m12LosBlocked != 0 && blocked == 0)) {
+                                found = true;
+                                sx = cx;
+                                sy = gs.groundY;
+                                sz = cz;
+                                m12LosBlocked = blocked;
+                                if (blocked == 0) break;
+                            }
+                        }
+                        if (found) {
+                            ws.x = sx;
+                            ws.groundY = sy;
+                            ws.z = sz;
+                            ws.eyeY = sy + standEye;
+                            ws.grounded = true;
+                            const float dx = center.x - sx;
+                            const float dy = center.y - ws.eyeY;
+                            const float dz = center.z - sz;
+                            const float h = std::sqrt(dx * dx + dz * dz);
+                            ws.yaw = std::atan2(dx, dz);
+                            ws.pitch = std::clamp(std::atan2(dy, (std::max)(h, 0.01f)), -1.2f, 1.2f);
+                            const auto& wcfg = app.fieldRuntime.session().weaponConfig();
+                            (void)app.fieldRuntime.setWeapon(wcfg, makeFieldWeaponState(wcfg));
+                            app.stepOneFrame(app.config.fixedDtSeconds);
+                            if (!smokeCapDir.empty()) {
+                                std::vector<std::uint8_t> m12Bgra;
+                                if (readbackOffscreenBgra(
+                                        app.device.get(), app.context.get(),
+                                        app.swapChain.colorTexture(), m12Bgra, fbW, fbH)) {
+                                    (void)saveBgraBmp(smokeCapDir / "09_mission12_sty_los.bmp",
+                                                      m12Bgra, fbW, fbH);
+                                }
+                            }
+                            const auto& liveTarget = app.fieldRuntime.actors()[firstStyIdx];
+                            Point aim = liveTarget.position;
+                            aim.y += (center.y - target.position.y);
+                            const float adx = aim.x - ws.x;
+                            const float ady = aim.y - ws.eyeY;
+                            const float adz = aim.z - ws.z;
+                            const float ah = std::sqrt(adx * adx + adz * adz);
+                            ws.yaw = std::atan2(adx, adz);
+                            ws.pitch = std::clamp(std::atan2(ady, (std::max)(ah, 0.01f)), -1.2f, 1.2f);
+                            const auto before = app.fieldRuntime.stats();
+                            m12HpBefore = liveTarget.health;
+                            pp::app::RawFrameInput firePad{};
+                            firePad.padConnected = true;
+                            firePad.setPad(pp::app::AppPadBtn::RT, true);
+                            app.appShellHook.setExternalControllerInput(firePad);
+                            app.stepOneFrame(app.config.fixedDtSeconds);
+                            app.appShellHook.clearExternalControllerInput();
+                            app.stepOneFrame(app.config.fixedDtSeconds);
+                            const auto after = app.fieldRuntime.stats();
+                            m12HpAfter = app.fieldRuntime.actors()[firstStyIdx].health;
+                            m12HitsDelta = after.shotsHitActor - before.shotsHitActor;
+                            m12BloodDelta = after.bloodDropsEmitted - before.bloodDropsEmitted;
+                            bool anyActorHit = false;
+                            std::size_t hitIdx = firstStyIdx;
+                            for (std::size_t ai = 0u; ai < app.fieldRuntime.actors().size(); ++ai) {
+                                if (app.fieldRuntime.actors()[ai].timesHit > 0u) {
+                                    anyActorHit = true;
+                                    hitIdx = ai;
+                                    break;
+                                }
+                            }
+                            const auto& wCfgM12 = app.fieldRuntime.session().weaponConfig();
+                            std::cerr << "[mission12_smoke] zone=" << app.activeZoneName
+                                      << " mission=" << app.activeMissionName
+                                      << " actors=" << m12Actors.size()
+                                      << " grounded=" << m12Stats.actorsGrounded
+                                      << " styCount=" << styCount
+                                      << " styOpaqueSrvs=" << styOpaqueSrvs
+                                      << " styAlphaSrvs=" << styAlphaSrvs
+                                      << " styAlphaTex=" << (styAlphaTex.empty() ? "none" : styAlphaTex)
+                                      << " firstStyIdx=" << firstStyIdx
+                                      << " hitIdx=" << hitIdx
+                                      << " species=" << app.fieldRuntime.actors()[hitIdx].speciesName
+                                      << " payloadMode=" << static_cast<int>(wCfgM12.payload.mode)
+                                      << " dmg=" << wCfgM12.payload.healthDamage
+                                      << " sleepDose=" << wCfgM12.payload.sleepDose
+                                      << " losBlocked=" << m12LosBlocked
+                                      << " hitsDelta=" << m12HitsDelta
+                                      << " bloodDelta=" << m12BloodDelta
+                                      << " hp=" << m12HpBefore << "->" << app.fieldRuntime.actors()[hitIdx].health
+                                      << " sleep=" << app.fieldRuntime.actors()[hitIdx].sleepMeter
+                                      << " anyHit=" << (anyActorHit ? 1 : 0)
+                                      << "\n";
+                            require(m12LosBlocked == 0, "Mission12 Styracosaurus LOS blocked");
+                            require(m12HitsDelta > 0u, "Mission12 Styracosaurus clear-LOS shot missed");
+                            require(m12BloodDelta > 0u, "Mission12 Styracosaurus hit emitted no blood");
+                            require(anyActorHit && app.fieldRuntime.actors()[hitIdx].health <
+                                                       app.fieldRuntime.actors()[hitIdx].maxHealth,
+                                    "Mission12 Styracosaurus HP did not drop");
+                        }
+                    }
+                }
+            }
+
             std::cerr << "[smoke] zone=" << app.activeZoneName
                       << " externalJpegs=" << app.externalImageCorpus.entries.size()
                       << " uprezEmbedded=" << app.uprezEmbeddedIndex.byRelStem.size()
