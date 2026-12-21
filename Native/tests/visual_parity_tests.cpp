@@ -24675,8 +24675,11 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     check(hook.activeWeaponKey().empty() &&
               !hook.binocularsActive() && !hook.scopeActive() &&
               !hook.nightVisionActive() && !hook.thermalActive() &&
+              !hook.lastBinding().nightVisionActive &&
+              !hook.lastFrame().viewmodel.nightVisionActive &&
+              !hook.lastFrame().viewmodel.opticsOverlay.has_value() &&
               !hook.hasFrame() && !hook.isInitialized(),
-          "LiveVisualsHook onShutdown clears activeWeaponKey, optics state, and frame state");
+          "LiveVisualsHook onShutdown clears activeWeaponKey, optics state, and cached frame/binding");
 
     // Verify pitch-accurate camUp muzzle flash offset when aiming straight up,
     // plus non-zero cameraDistance on bridged footprint FX.

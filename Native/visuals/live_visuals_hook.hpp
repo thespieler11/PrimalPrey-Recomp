@@ -257,6 +257,8 @@ public:
         pipeline_.reset();
         activeWeaponKey_.clear();
         clearOpticsState();
+        lastFrame_ = LiveVisualsFrameOutput{};
+        lastBinding_ = D3D11VisualFrameBinding{};
         hasFrame_ = false;
         initialized_ = false;
     }
