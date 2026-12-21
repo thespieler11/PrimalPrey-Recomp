@@ -799,6 +799,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             skipHurtCueThisFrame = true;
             skipDeathCueThisFrame = hitRes.damage.triggeredDeath;
             triggers.suppressHealthDropCues = true;
+        } else if (hitRes.damage.triggeredDeath) {
+            // Never play a co-emitted pain cue on a lethal hit even if the
+            // session's death slot had no bound WAV clip; let the sim death
+            // cue try to play instead.
+            skipHurtCueThisFrame = true;
+            triggers.suppressHealthDropCues = true;
         }
     }
     prevHurtFlashActive_ =

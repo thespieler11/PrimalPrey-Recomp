@@ -9,6 +9,7 @@
 #include "audio/sound_runtime.hpp"
 #include "audio/sound_scene.hpp"
 #include "audio/weather_audio.hpp"
+#include "core/audio_router.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_callbox.hpp"
@@ -12337,6 +12338,51 @@ void testLiveAudioHudIntegration() {
                   hurtMixer.activeStemCount("player-pain01") == 1u &&
                   hurtMixer.activeStemCount("player-death") == 0u,
               "non-lethal hit with post-damage health < damage stays alive with pain and hurt flash");
+    }
+
+    // Lethal hit when session's death slot has no bound WAV clip (hitRes.soundEvents empty):
+    // must still suppress co-emitted pain/health-drop cues while allowing the sim death cue.
+    {
+        pp::audio::SoftwareAudioMixer lethalMixer(44100u);
+        pp::audio::LiveAudioHudConfig lethalCfg{};
+        lethalCfg.useWasapiIfAvailable = false;
+        lethalCfg.enableAmbientLoop = false;
+        lethalCfg.enableWeatherAudio = false;
+        pp::audio::LiveAudioHudIntegration lethalBridge(lethalMixer, lethalCfg);
+        lethalBridge.session().sound().bank().addClip(
+            makeToneClip("player-pain01", 260.0f, pp::audio::AudioCueCategory::Unknown));
+        lethalBridge.session().sound().cues().bind(pp::audio::kPlayerCuePain, "player-pain01");
+        // Intentionally leave kPlayerCueDeath unbound so applyPlayerProjectileHit emits no soundEvents.
+
+        pp::FieldTickResult tLethalBase{};
+        tLethalBase.walk.cameraPose.eye = {0.0f, 1.8f, 0.0f};
+        tLethalBase.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        tLethalBase.sim.playerHealth = 20.0f;
+        pp::audio::LiveAudioHudFrameInputs lIn{};
+        lIn.dtSec = 1.0 / 60.0;
+        (void)lethalBridge.updateFromFieldTick(tLethalBase, {}, lIn);
+        lethalMixer.stopAll();
+
+        pp::FieldTickResult tLethal = tLethalBase;
+        tLethal.sim.playerHealth = 0.0f;
+        tLethal.sim.playerDamageTaken = 25.0f;
+        tLethal.sim.hurtFlash.active = true;
+        tLethal.sim.hurtFlash.alpha = 0.8f;
+        pp::FieldAudioCueEvent painCue{};
+        painCue.soundGroup = "PlayerSounds";
+        painCue.soundSlot = pp::kPlayerHurtSlotFirst;
+        pp::FieldAudioCueEvent deathCue{};
+        deathCue.soundGroup = "PlayerSounds";
+        deathCue.soundSlot = pp::kPlayerDeathSoundSlotPrimary;
+        tLethal.sim.audioCues = {painCue, deathCue};
+
+        const auto rLethal = lethalBridge.updateFromFieldTick(tLethal, {}, lIn);
+        check(!rLethal.sessionStep.playerAlive &&
+                  lethalBridge.session().isPlayerDead() &&
+                  !rLethal.hurtFlashActive &&
+                  lethalMixer.activeStemCount("player-pain01") == 0u &&
+                  rLethal.sessionStep.soundEvents.empty(),
+              "lethal hit with unbound death slot suppresses co-emitted pain and health-drop cues");
     }
 
     // Default ambient wildlife bed: starts when enableAmbientLoop=true and no emitters
