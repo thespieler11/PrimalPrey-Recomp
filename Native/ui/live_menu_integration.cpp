@@ -688,13 +688,14 @@ void LiveMenuIntegration::syncRouterToScreen(ScreenId screen) {
 }
 
 bool LiveMenuIntegration::openProfileSelect() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::ProfileSelect);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(menu_.currentScreen());
     lastStatus_ = "Profile Select";
     syncNavigation();
@@ -720,13 +721,14 @@ bool LiveMenuIntegration::selectProfile(std::string_view hunterName) {
 }
 
 bool LiveMenuIntegration::openContractSelect() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::ContractSelect);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(menu_.currentScreen());
     lastStatus_ = "Mission Select";
     syncNavigation();
@@ -744,13 +746,14 @@ bool LiveMenuIntegration::selectContract(std::string_view contractObjectName) {
 }
 
 bool LiveMenuIntegration::openLoadoutStore() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::LoadoutStore);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(menu_.currentScreen());
     lastStatus_ = "Loadout / Shop";
     syncNavigation();
@@ -758,13 +761,14 @@ bool LiveMenuIntegration::openLoadoutStore() {
 }
 
 bool LiveMenuIntegration::openHuntBriefing() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().enterHuntBriefing();
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     pendingLaunch_ = menu_.buildLaunchDescriptor();
     syncRouterToScreen(ScreenId::HuntBriefing);
     lastStatus_ = "Hunt Briefing";
@@ -1011,13 +1015,14 @@ bool LiveMenuIntegration::applyWorkingSettings() {
 }
 
 bool LiveMenuIntegration::openTrophyRoom() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::TrophyRoom);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(ScreenId::TrophyRoom);
     lastStatus_ = "Trophy Room";
     syncNavigation();
@@ -1025,13 +1030,14 @@ bool LiveMenuIntegration::openTrophyRoom() {
 }
 
 bool LiveMenuIntegration::openDinopedia() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::Dinopedia);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(ScreenId::Dinopedia);
     lastStatus_ = "Dinopedia";
     syncNavigation();
@@ -1039,13 +1045,14 @@ bool LiveMenuIntegration::openDinopedia() {
 }
 
 bool LiveMenuIntegration::openCredits() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::Credits);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(ScreenId::Credits);
     lastStatus_ = "Credits";
     syncNavigation();

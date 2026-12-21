@@ -21350,6 +21350,17 @@ void testMenusSavesHookOwningMode() {
         // Verify failed completeHuntFromFieldRuntime leaves PauseMenu/Settings overlays and router intact.
         require(menu->openPauseMenu() && menu->openSettings() && menu->isSettingsOpen(),
                 "opened PauseMenu -> Settings overlay before hunt completion");
+        require(!menu->openLoadoutStore() &&
+                    !menu->openHuntBriefing() &&
+                    !menu->openContractSelect() &&
+                    !menu->openProfileSelect() &&
+                    !menu->openTrophyRoom() &&
+                    !menu->openDinopedia() &&
+                    !menu->openCredits() &&
+                    menu->currentScreen() == pp::ui::ScreenId::InHunt &&
+                    menu->isSettingsOpen() &&
+                    menu->router().state() == pp::app::AppState::PauseMenu,
+                "failed open* transitions must not clear PauseMenu/Settings overlays or router");
         const auto prefsPath =
             hook.sandboxDir() / "profiles" / "EmptyFieldGuardHunter" / "DinoPrefs.txt";
         const auto prefsBakPath =
