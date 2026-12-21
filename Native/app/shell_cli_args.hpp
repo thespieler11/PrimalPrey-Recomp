@@ -28,6 +28,10 @@ struct ShellCliArgs {
     std::string settingsPath;
     std::string initialContractId;
     std::string sssPath;
+    std::string prepareSourcePath;
+    std::string dataDirPath;
+    std::string uprezDirPath;
+    bool prepareDryRun = false;
     bool headless = false;
     bool showHelp = false;
 
@@ -272,6 +276,43 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
                 return args;
             }
             args.sssPath = std::string(trimmed);
+        } else if (token == "--prepare-source") {
+            const auto v = nextValue(token);
+            if (!v) return args;
+            const std::string_view trimmed = cli_detail::trimAscii(*v);
+            if (trimmed.empty()) {
+                args.ok = false;
+                args.error = "Empty value for --prepare-source";
+                return args;
+            }
+            args.prepareSourcePath = std::string(trimmed);
+        } else if (token == "--data-dir") {
+            const auto v = nextValue(token);
+            if (!v) return args;
+            const std::string_view trimmed = cli_detail::trimAscii(*v);
+            if (trimmed.empty()) {
+                args.ok = false;
+                args.error = "Empty value for --data-dir";
+                return args;
+            }
+            args.dataDirPath = std::string(trimmed);
+        } else if (token == "--uprez-dir") {
+            const auto v = nextValue(token);
+            if (!v) return args;
+            const std::string_view trimmed = cli_detail::trimAscii(*v);
+            if (trimmed.empty()) {
+                args.ok = false;
+                args.error = "Empty value for --uprez-dir";
+                return args;
+            }
+            args.uprezDirPath = std::string(trimmed);
+        } else if (token == "--prepare-dry-run") {
+            if (hasInlineValue) {
+                args.ok = false;
+                args.error = "Unexpected value for " + std::string(token);
+                return args;
+            }
+            args.prepareDryRun = true;
         } else {
             args.ok = false;
             args.error = "Unknown argument: " + std::string(token);
@@ -311,9 +352,13 @@ inline std::string formatShellCliUsage(const char* progName = "app_shell") {
            "  --preset <name>    default | high_refresh_competitive | controller_couch\n"
            "  --settings <path>  Settings INI file path\n"
            "  --contract <id>    Initial contract ID\n"
-           "  --sss <path>       Missions.sss path\n"
-           "  --headless         Run without creating a window\n"
-           "  --help, -h         Show this help text\n";
+           "  --sss <path>            Missions.sss path\n"
+           "  --prepare-source <path> Prepare game data from .iso or folder and exit\n"
+           "  --data-dir <path>       Destination data dir for --prepare-source\n"
+           "  --uprez-dir <path>      Optional uprez overlay dir for --prepare-source\n"
+           "  --prepare-dry-run       Validate/count --prepare-source without writing files\n"
+           "  --headless              Run without creating a window\n"
+           "  --help, -h              Show this help text\n";
 }
 
 } // namespace pp::app

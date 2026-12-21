@@ -3,6 +3,7 @@
 #include "app/app_settings.hpp"
 #include "app/contract_catalog.hpp"
 #include "app/frame_limiter.hpp"
+#include "app/iso_setup.hpp"
 #include "app/shell_cli_args.hpp"
 #include "app/shell_controller.hpp"
 
@@ -29,6 +30,11 @@ struct ShellHostStartupResult {
     bool loadedSettings = false;
     bool loadedCatalog = false;
     bool selectedInitialContract = false;
+    bool preparedGameData = false;
+    std::size_t preparedFilesExtracted = 0;
+    std::size_t preparedUprezFilesApplied = 0;
+    std::string preparedSourceKind;
+    std::string preparedHomeDir;
     std::size_t settingsMalformedLines = 0;
     std::size_t settingsIgnoredKeys = 0;
     std::string settingsWarning;
@@ -81,6 +87,46 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         result.ok = true;
         result.exitEarly = true;
         result.message = formatShellCliUsage(argc > 0 && argv && argv[0] ? argv[0] : "app_shell");
+        session.startup = result;
+        return result;
+    }
+
+    if (!session.cli.prepareSourcePath.empty()) {
+        result.exitEarly = true;
+        if (session.cli.dataDirPath.empty()) {
+            result.ok = false;
+            result.message = "Requested --prepare-source without --data-dir";
+            session.startup = result;
+            return result;
+        }
+        iso_setup::SetupPrepareOptions prepOpts{};
+        prepOpts.sourcePath = std::filesystem::u8path(session.cli.prepareSourcePath);
+        prepOpts.destRoot = std::filesystem::u8path(session.cli.dataDirPath);
+        if (!session.cli.uprezDirPath.empty()) {
+            prepOpts.uprezOverlayDir = std::filesystem::u8path(session.cli.uprezDirPath);
+        }
+        prepOpts.dryRun = session.cli.prepareDryRun;
+        const iso_setup::SetupPrepareResult prepRes = iso_setup::prepareGameData(prepOpts);
+        result.preparedSourceKind = iso_setup::sourceKindName(prepRes.detectedKind);
+        if (!prepRes.ok) {
+            result.ok = false;
+            result.message = prepRes.error.empty()
+                                 ? "Game data prepare failed"
+                                 : prepRes.error;
+            session.startup = result;
+            return result;
+        }
+        result.ok = true;
+        result.preparedGameData = true;
+        result.preparedFilesExtracted = prepRes.filesExtracted;
+        result.preparedUprezFilesApplied = prepRes.uprezFilesApplied;
+        result.preparedHomeDir = prepRes.resolvedHomeDir.generic_u8string();
+        result.message = std::string(session.cli.prepareDryRun ? "Prepared (dry-run) " : "Prepared ") +
+                         std::to_string(prepRes.filesExtracted) + " file(s) from " +
+                         result.preparedSourceKind +
+                         (prepRes.volumeId.empty() ? "" : (" [" + prepRes.volumeId + "]")) +
+                         " (uprez=" + std::to_string(prepRes.uprezFilesApplied) +
+                         ") -> " + result.preparedHomeDir;
         session.startup = result;
         return result;
     }

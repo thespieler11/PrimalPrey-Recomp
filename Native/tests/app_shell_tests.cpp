@@ -56979,6 +56979,130 @@ void testHudScaleTransformAcrossResolutions() {
     }
 }
 
+void testShellCliAndHostPrepareSourceFromIso() {
+    using namespace pp::app;
+    namespace fs = std::filesystem;
+
+    // 1. CLI parsing: valid flags (inline and separate forms, paths with spaces)
+    {
+        const char* argv[] = {
+            "app_shell",
+            "--prepare-source", "C:\\My Games\\Primal Prey.iso",
+            "--data-dir=C:\\Data Dir\\PP",
+            "--uprez-dir", "C:\\Uprez Pack\\Home",
+            "--prepare-dry-run",
+        };
+        const auto parsed = parseShellCliArgs(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(parsed.ok);
+        CHECK(parsed.prepareSourcePath == "C:\\My Games\\Primal Prey.iso");
+        CHECK(parsed.dataDirPath == "C:\\Data Dir\\PP");
+        CHECK(parsed.uprezDirPath == "C:\\Uprez Pack\\Home");
+        CHECK(parsed.prepareDryRun);
+    }
+
+    // 2. CLI validation: reject empty/whitespace values and inline value on boolean flag
+    {
+        const char* bad1[] = {"app_shell", "--prepare-source", "   "};
+        CHECK(!parseShellCliArgs(3, bad1).ok);
+        const char* bad2[] = {"app_shell", "--data-dir="};
+        CHECK(!parseShellCliArgs(2, bad2).ok);
+        const char* bad3[] = {"app_shell", "--uprez-dir", "\t"};
+        CHECK(!parseShellCliArgs(3, bad3).ok);
+        const char* bad4[] = {"app_shell", "--prepare-dry-run=true"};
+        CHECK(!parseShellCliArgs(2, bad4).ok);
+    }
+
+    // 3. Usage string mentions the new prepare flags
+    const std::string usage = formatShellCliUsage("pp_test");
+    CHECK(usage.find("--prepare-source") != std::string::npos);
+    CHECK(usage.find("--data-dir") != std::string::npos);
+    CHECK(usage.find("--uprez-dir") != std::string::npos);
+    CHECK(usage.find("--prepare-dry-run") != std::string::npos);
+
+    const fs::path baseTmp = fs::temp_directory_path() / "pp_cli_prepare_test";
+    std::error_code ec;
+    fs::remove_all(baseTmp, ec);
+    fs::create_directories(baseTmp, ec);
+
+    // Write synthetic Joliet ISO and uprez overlay
+    const fs::path isoPath = baseTmp / "test_cli.iso";
+    {
+        const auto bytes = buildSyntheticJolietIso();
+        std::ofstream out(isoPath, std::ios::binary | std::ios::trunc);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    }
+    const fs::path uprezDir = baseTmp / "uprez";
+    fs::create_directories(uprezDir / "Home" / "2d art", ec);
+    {
+        std::ofstream out(uprezDir / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc);
+        out << "CLI_UPREZ_ASSET";
+    }
+
+    // 4. Missing --data-dir fails early cleanly
+    {
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const char* argv[] = {"pp_test", "--prepare-source", isoStr.c_str()};
+        const auto res = initializeShellHost(session, 3, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(res.message.find("--data-dir") != std::string::npos);
+    }
+
+    // 5. Dry-run succeeds without creating output directory
+    {
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path dryDest = baseTmp / "dry_out";
+        const std::string destStr = dryDest.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--prepare-dry-run",
+        };
+        const auto res = initializeShellHost(session, 6, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "iso_file");
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedUprezFilesApplied == 0u);
+        CHECK(!fs::exists(dryDest, ec));
+    }
+
+    // 6. Real extraction via initializeShellHost applies uprez overlay and excludes /Crack/
+    {
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path outDir = baseTmp / "real_out";
+        const std::string outStr = outDir.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", outStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 7, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("TEST_PRIMAL") != std::string::npos);
+        CHECK(readWholeTextFile(outDir / "Dino.cat") == "SYNTH_DINO_CAT_DATA");
+        CHECK(readWholeTextFile(outDir / "Home" / "2d art" / "Crosshair_Green.jpg") == "CLI_UPREZ_ASSET");
+        CHECK(!fs::exists(outDir / "Crack"));
+    }
+
+    fs::remove_all(baseTmp, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -57448,6 +57572,7 @@ int main(int argc, char** argv) {
             testIsoSetupRealIsoReadOnly();
             testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard();
             testHudScaleTransformAcrossResolutions();
+            testShellCliAndHostPrepareSourceFromIso();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
