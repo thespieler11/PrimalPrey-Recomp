@@ -4541,6 +4541,176 @@ object WeatherElementRain:WeatherElement
                                       (hookWorldRgb[0] - hookWorldRgb[2]) + 20.0,
                               "LiveVisualsHook Thermal overrides NightVision with warm overlay");
                         stepper.shutdown();
+
+                        // Verify integrated LiveVisualsHook frame submits sky, world, flora,
+                        // animated dino, water, transient FX (muzzle flash + blood decal),
+                        // and viewmodel together in a single WARP pass with visible FX delta.
+                        {
+                            pp::CameraPose intPose{};
+                            intPose.eye = {0.0f, 0.0f, 0.0f};
+                            intPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                            intPose.up = {0.0f, 1.0f, 0.0f};
+                            pp::PerspectiveParams intPersp{};
+                            intPersp.verticalFovRadians =
+                                60.0f * (3.14159265358979323846f / 180.0f);
+                            intPersp.aspectRatio =
+                                static_cast<float>(kW) / static_cast<float>(kH);
+                            intPersp.nearPlane = 0.1f;
+                            intPersp.farPlane = 200.0f;
+                            const pp::CameraMatrices intCam =
+                                pp::buildCameraMatrices(intPose, intPersp);
+
+                            auto makeLitQuad = [&](float z,
+                                                   float halfX,
+                                                   float halfY,
+                                                   std::array<std::uint8_t, 3> rgb,
+                                                   float yOffset = 0.0f) {
+                                pp::DrawBatch b{};
+                                b.source = pp::BatchSourceKind::Custom;
+                                b.texture.bound = true;
+                                b.world = pp::identityMatrix();
+                                b.viewProjection = intCam.viewProjection;
+                                b.state.alpha = pp::AlphaMode::Opaque;
+                                b.state.depth = pp::DepthMode::ReadWrite;
+                                b.state.cull = pp::CullMode::None;
+                                b.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                                b.vertices = {
+                                    pp::SceneVertex{{-halfX, -halfY + yOffset, z}, 0.0f, 1.0f, rgb, 255u},
+                                    pp::SceneVertex{{ halfX, -halfY + yOffset, z}, 1.0f, 1.0f, rgb, 255u},
+                                    pp::SceneVertex{{ halfX,  halfY + yOffset, z}, 1.0f, 0.0f, rgb, 255u},
+                                    pp::SceneVertex{{-halfX,  halfY + yOffset, z}, 0.0f, 0.0f, rgb, 255u},
+                                };
+                                b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                                return b;
+                            };
+
+                            const pp::DrawBatch worldQuad =
+                                makeLitQuad(24.0f, 12.0f, 6.0f, {70u, 90u, 110u}, -2.0f);
+                            const pp::DrawBatch floraQuad =
+                                makeLitQuad(20.0f, 2.0f, 3.0f, {40u, 110u, 55u}, -1.0f);
+                            const pp::DrawBatch dinoQuad =
+                                makeLitQuad(14.0f, 1.5f, 1.5f, {95u, 105u, 85u}, 0.0f);
+                            const pp::DrawBatch waterQuad =
+                                makeLitQuad(18.0f, 8.0f, 2.0f, {40u, 95u, 150u}, -3.5f);
+                            const pp::DrawBatch vmQuad =
+                                makeLitQuad(1.2f, 0.25f, 0.15f, {60u, 65u, 70u}, -0.35f);
+
+                            LiveSceneBatchEntry worldEntry{};
+                            worldEntry.batch = &worldQuad;
+                            worldEntry.textureSrv = whiteSrv.get();
+                            worldEntry.item.materialStem = "bark";
+                            worldEntry.isFlora = false;
+
+                            LiveSceneBatchEntry floraEntry{};
+                            floraEntry.batch = &floraQuad;
+                            floraEntry.textureSrv = whiteSrv.get();
+                            floraEntry.item.materialStem = "branches";
+                            floraEntry.isFlora = true;
+
+                            const std::vector<LiveSceneBatchEntry> intScenes{
+                                worldEntry, floraEntry};
+
+                            LiveDinoBatchEntry dinoEntry{};
+                            dinoEntry.actorId = 777u;
+                            dinoEntry.batch = &dinoQuad;
+                            dinoEntry.textureSrv = whiteSrv.get();
+                            dinoEntry.materialStem = "bark";
+                            const std::vector<LiveDinoBatchEntry> intDinos{dinoEntry};
+
+                            LiveVisualsHook intHook{};
+                            intHook.setWeaponKey("rifle");
+                            intHook.clearOpticsState();
+                            intHook.setFrameInputProvider(
+                                [&](const pp::GameLoopFrameContext&, LiveVisualsFrameInput& in) {
+                                    in.cameraPos = {0.0f, 0.0f, 0.0f};
+                                    in.cameraForward = {0.0f, 0.0f, 1.0f};
+                                    in.hasCameraForward = true;
+                                });
+
+                            LiveVisualsFramePassResult intRes{};
+                            std::array<double, 3> intNoFxRgb{0.0, 0.0, 0.0};
+                            std::array<double, 3> intWithFxRgb{0.0, 0.0, 0.0};
+                            bool includeFx = false;
+
+                            intHook.setRenderWorldCallback(
+                                [&](const pp::GameLoopFrameContext&,
+                                    const LiveVisualsFrameOutput& out,
+                                    const D3D11VisualFrameBinding&) {
+                                    LiveVisualsFramePassInput ii{};
+                                    ii.frame = &out;
+                                    ii.materials = &intHook.pipeline().session().rig.materials;
+                                    ii.viewProjection = intCam.viewProjection;
+                                    ii.cameraPos = {0.0f, 0.0f, 0.0f};
+                                    ii.cameraRight = {1.0f, 0.0f, 0.0f};
+                                    ii.cameraUp = {0.0f, 1.0f, 0.0f};
+                                    ii.sceneBatches = &intScenes;
+                                    ii.dinoBatches = &intDinos;
+                                    ii.dinoAnims = &intHook.pipeline().dinoAnims();
+                                    ii.waterBatch = &waterQuad;
+                                    ii.waterSrv = whiteSrv.get();
+                                    if (includeFx) {
+                                        ii.transientFx =
+                                            &intHook.pipeline().session().transientFx.active();
+                                        ii.fxSrv = whiteSrv.get();
+                                        ii.fxSrvIsFallbackWhite = true;
+                                    }
+                                    ii.viewmodelBatch = &vmQuad;
+                                    ii.viewmodelSrv = whiteSrv.get();
+                                    ii.viewmodelApplyFog = false;
+                                    ii.viewmodelDepthClearContext = context.get();
+                                    ii.submitOpticsOverlay = false;
+
+                                    const float clearDark[4]{0.15f, 0.15f, 0.2f, 1.0f};
+                                    context->ClearRenderTargetView(rtv.get(), clearDark);
+                                    context->ClearDepthStencilView(
+                                        dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                    intRes = submitLiveVisualsFrame(submitter, target, ii);
+                                    if (includeFx) {
+                                        intWithFxRgb = measureMeanRgb();
+                                    } else {
+                                        intNoFxRgb = measureMeanRgb();
+                                    }
+                                });
+
+                            pp::GameLoopStepper intStepper{};
+                            intStepper.hooks().visuals = &intHook;
+                            check(intStepper.initialize(gcfg),
+                                  "integrated LiveVisualsHook stepper initialized");
+
+                            includeFx = false;
+                            intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                [](const pp::GameLoopFrameContext&) {},
+                                                [](const pp::GameLoopFrameContext&) {});
+                            check(intRes.succeeded() && intRes.skySubmitted &&
+                                      intRes.sceneSubmitted == 1u &&
+                                      intRes.floraSubmitted == 1u &&
+                                      intRes.dinoSubmitted == 1u &&
+                                      intRes.waterSubmitted &&
+                                      intRes.fxSubmitted == 0u &&
+                                      intRes.viewmodelSubmitted &&
+                                      intRes.viewmodelBatchCount == 1u &&
+                                      !intRes.opticsOverlaySubmitted,
+                                  "integrated LiveVisualsHook baseline frame submits all core passes");
+
+                            (void)intHook.pipeline().session().transientFx.spawnMuzzleFlash(
+                                "Rifle", {0.0f, 0.0f, 6.0f}, 0.0f, 6.0f, 3.0f);
+                            ImpactFxSpawnDesc bloodDesc{};
+                            bloodDesc.surface = ImpactSurfaceKind::Animal;
+                            bloodDesc.decalClassId = "Blood";
+                            bloodDesc.decalScale = 4.0f;
+                            bloodDesc.decalLifeSpanSec = 2.0f;
+                            (void)intHook.pipeline().session().transientFx.spawnImpact(
+                                bloodDesc, {0.0f, 0.0f, 10.0f}, 0.0f, 10.0f);
+
+                            includeFx = true;
+                            intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                [](const pp::GameLoopFrameContext&) {},
+                                                [](const pp::GameLoopFrameContext&) {});
+                            check(intRes.succeeded() && intRes.fxSubmitted == 2u &&
+                                      intWithFxRgb[0] > intNoFxRgb[0] + 5.0,
+                                  "integrated LiveVisualsHook renders MuzzleFlash + Blood FX pixels over scene");
+                            intStepper.shutdown();
+                        }
                     }
 
                     // Verify unfogged SpecialArc bypasses active boundaryFog at z = 90m.
