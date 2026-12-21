@@ -568,14 +568,24 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         host_.windowPump().resetCursorAnchor();
     }
 #ifdef _WIN32
+    const bool allowCustomCursor =
+        focused && !host_.isMinimized() && host_.windowPump().accumulator().isFocused();
+    const auto restoreOsArrowIfOwned = [&]() noexcept {
+        if (wasHidden || (authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_)) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
+    };
     if (hwnd_ == nullptr) {
         if (wantHide && !wasHidden) {
             SetCursor(nullptr);
-        } else if (!wantHide && wasHidden && focused && !host_.isMinimized() &&
-                   host_.windowPump().accumulator().isFocused()) {
-            SetCursor(authenticMenuCursor_ != nullptr
-                          ? authenticMenuCursor_
-                          : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        } else if (!wantHide && allowCustomCursor) {
+            if (wasHidden) {
+                SetCursor(authenticMenuCursor_ != nullptr
+                              ? authenticMenuCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        } else if (!wantHide) {
+            restoreOsArrowIfOwned();
         }
         return;
     }
@@ -596,22 +606,28 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             cursorClipped_ = false;
             cursorHidden_ = false;
             ClipCursor(nullptr);
-            if (wasHidden && focused && !host_.isMinimized() &&
-                host_.windowPump().accumulator().isFocused()) {
-                SetCursor(authenticMenuCursor_ != nullptr
-                              ? authenticMenuCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            if (allowCustomCursor) {
+                if (wasHidden) {
+                    SetCursor(authenticMenuCursor_ != nullptr
+                                  ? authenticMenuCursor_
+                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+            } else {
+                restoreOsArrowIfOwned();
             }
         }
     } else {
         ClipCursor(nullptr);
         if (wantHide && !wasHidden) {
             SetCursor(nullptr);
-        } else if (!wantHide && wasHidden && focused && !host_.isMinimized() &&
-                   host_.windowPump().accumulator().isFocused()) {
-            SetCursor(authenticMenuCursor_ != nullptr
-                          ? authenticMenuCursor_
-                          : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        } else if (!wantHide && allowCustomCursor) {
+            if (wasHidden) {
+                SetCursor(authenticMenuCursor_ != nullptr
+                              ? authenticMenuCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        } else if (!wantHide) {
+            restoreOsArrowIfOwned();
         }
     }
 #endif

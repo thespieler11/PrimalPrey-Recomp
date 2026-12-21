@@ -870,13 +870,22 @@ private:
             windowPump_.resetCursorAnchor();
         }
 #ifdef _WIN32
+        const auto restoreOsArrowIfOwned = [&]() noexcept {
+            if (wasHidden || (authenticCursor_ != nullptr && GetCursor() == authenticCursor_)) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        };
         if (hwnd_ == nullptr) {
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && effectiveFocused_ && !minimized_) {
-                SetCursor(authenticCursor_ != nullptr
-                              ? authenticCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            } else if (!wantHide && effectiveFocused_ && !minimized_) {
+                if (wasHidden) {
+                    SetCursor(authenticCursor_ != nullptr
+                                  ? authenticCursor_
+                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+            } else if (!wantHide) {
+                restoreOsArrowIfOwned();
             }
             return;
         }
@@ -897,20 +906,28 @@ private:
                 cursorClipped_ = false;
                 cursorHidden_ = false;
                 ClipCursor(nullptr);
-                if (wasHidden && effectiveFocused_ && !minimized_) {
-                    SetCursor(authenticCursor_ != nullptr
-                                  ? authenticCursor_
-                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                if (effectiveFocused_ && !minimized_) {
+                    if (wasHidden) {
+                        SetCursor(authenticCursor_ != nullptr
+                                      ? authenticCursor_
+                                      : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                    }
+                } else {
+                    restoreOsArrowIfOwned();
                 }
             }
         } else {
             ClipCursor(nullptr);
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && wasHidden && effectiveFocused_ && !minimized_) {
-                SetCursor(authenticCursor_ != nullptr
-                              ? authenticCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            } else if (!wantHide && effectiveFocused_ && !minimized_) {
+                if (wasHidden) {
+                    SetCursor(authenticCursor_ != nullptr
+                                  ? authenticCursor_
+                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+            } else if (!wantHide) {
+                restoreOsArrowIfOwned();
             }
         }
 #endif

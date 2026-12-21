@@ -45508,6 +45508,97 @@ static void testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale() {
 #endif
 }
 
+static void testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    // 1. AppShellGameLoopHooks in Menu: focus loss and minimize immediately restore IDC_ARROW,
+    // and refocus / restore brings back c_menu.bmp.
+    AppShellGameLoopHooksConfig hooksCfg{};
+    hooksCfg.display.mode = DisplayMode::Windowed;
+    hooksCfg.display.width = 1280;
+    hooksCfg.display.height = 720;
+    hooksCfg.enableRawMouse = false;
+    hooksCfg.enableXInput = false;
+    hooksCfg.enableCursorClip = false;
+    hooksCfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(hooksCfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    CHECK(hooks.loadAuthenticCursor(playtestRoot));
+    const HCURSOR hooksCursor = GetCursor();
+    CHECK(hooksCursor != nullptr && hooksCursor != osArrow);
+
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(GetCursor() == osArrow);
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(GetCursor() == hooksCursor);
+
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+    CHECK(GetCursor() == osArrow);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packXY(1280, 720));
+    CHECK(!hooks.isMinimized());
+    CHECK(GetCursor() == hooksCursor);
+
+    // 2. LiveGameHost + Win32WindowAdapter in Menu: focus loss and minimize immediately
+    // restore IDC_ARROW, and refocus / restore brings back c_menu.bmp.
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"--headless", "--width", "1280", "--height", "960", "--mode", "windowed"};
+    CHECK(host.startup(cfg));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.loadAuthenticCursor(playtestRoot));
+    const HCURSOR hostCursor = host.authenticMenuCursor();
+    CHECK(hostCursor != nullptr && hostCursor != osArrow);
+    CHECK(GetCursor() == hostCursor);
+
+    adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(GetCursor() == osArrow);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(GetCursor() == hostCursor);
+
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.host().isMinimized());
+    CHECK(GetCursor() == osArrow);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                         packXY(1280, 960));
+    CHECK(!host.host().isMinimized());
+    CHECK(GetCursor() == hostCursor);
+
+    adapter.destroy();
+    host.shutdown(false);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45895,6 +45986,7 @@ int main(int argc, char** argv) {
             testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd();
             testHooksOnResizeRestoresMenuCursorWithoutMinimize();
             testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale();
+            testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
