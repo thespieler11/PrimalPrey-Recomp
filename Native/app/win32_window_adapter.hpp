@@ -305,6 +305,9 @@ public:
 
     // Re-applies display settings only when mode, resolution, refresh rate, or vsync changed.
     bool syncDisplayIfChanged(const DisplayConfig& config, bool showWindow = false) noexcept {
+        if (destroyed_ || (attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
+            return false;
+        }
         const DisplayConfig clean = sanitizeDisplayConfig(config);
         if (hasAppliedDisplay_ &&
             clean.mode == lastDisplayMode_ &&

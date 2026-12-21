@@ -55949,6 +55949,16 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
                          static_cast<std::intptr_t>(1) << 29);
     CHECK(adapter.lastDisplayMode() == modeBeforePostCloseAltEnter);
     CHECK(adapter.displayApplyCount() == appliesBeforePostCloseAltEnter);
+    DisplayConfig postCloseSyncCfg{};
+    postCloseSyncCfg.mode =
+        (modeBeforePostCloseAltEnter == DisplayMode::Windowed)
+            ? DisplayMode::BorderlessFullscreen
+            : DisplayMode::Windowed;
+    postCloseSyncCfg.width = 1600;
+    postCloseSyncCfg.height = 900;
+    CHECK(!adapter.syncDisplayIfChanged(postCloseSyncCfg, false));
+    CHECK(adapter.lastDisplayMode() == modeBeforePostCloseAltEnter);
+    CHECK(adapter.displayApplyCount() == appliesBeforePostCloseAltEnter);
     CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
     CHECK(!host.shouldHideCursor(true));
     CHECK(!host.isCursorHidden());
