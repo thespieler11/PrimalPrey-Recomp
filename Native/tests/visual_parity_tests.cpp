@@ -23856,6 +23856,14 @@ static void testUprezTextureResolverSynthetic() {
                   vReticleRedKey->dimensions.width == 512u &&
                   vReticleRedKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel infers folder category for v_-prefixed unknown crosshair stem");
+        const UprezTextureEntry* vCrosshairScopeKey =
+            pipeline.resolveWeaponOrViewmodel("Models/Weapons/Crosshair/v_crosshair_scope.stx");
+        check(vCrosshairScopeKey != nullptr &&
+                  vCrosshairScopeKey->category == TextureVisualCategory::CrosshairOverlay &&
+                  vCrosshairScopeKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vCrosshairScopeKey->dimensions.width == 512u &&
+                  vCrosshairScopeKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves v_crosshair_* to 512x512 CrosshairOverlay Topaz PNG");
         const UprezTextureEntry* tsuMapKey =
             pipeline.resolveWeaponOrViewmodel("tsu_map");
         check(tsuMapKey != nullptr &&

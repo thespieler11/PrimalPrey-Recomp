@@ -321,7 +321,8 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         return TextureVisualCategory::DinoSkin;
     }
     if (normRelStem.find("models/weapons/crosshair/") != std::string_view::npos) {
-        if (normBaseStem.find("crosshair") == 0u) {
+        if (normBaseStem.find("crosshair") == 0u ||
+            normBaseStem.find("v_crosshair") == 0u) {
             return TextureVisualCategory::CrosshairOverlay;
         }
         return TextureVisualCategory::HudOverlay;
@@ -688,7 +689,8 @@ public:
             baseCat == TextureVisualCategory::RailTrail) {
             cat = baseCat;
         } else if (baseCat == TextureVisualCategory::Unknown &&
-                   baseStem.rfind("crosshair", 0u) == 0u) {
+                   (baseStem.rfind("crosshair", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("crosshair", 0u) == 0u))) {
             cat = TextureVisualCategory::CrosshairOverlay;
         } else if (hasViewmodelPrefix &&
                    resolveTextureVisualRoute(unprefixed).category ==
