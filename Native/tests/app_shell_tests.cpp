@@ -43765,6 +43765,107 @@ static void testSetPausedCursorSymmetry() {
     hooks.onShutdown();
 }
 
+static void testWin32WindowAdapterReattachClearsOldHostCursor() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_w5_reattach_cursor_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::filesystem::create_directories(cursorDir, ec);
+    const std::filesystem::path cursorPath = cursorDir / "c_menu.bmp";
+
+    // Minimal valid 24-bit 11x19 uncompressed BMP with magenta colorkey background
+    // and white/black arrow tip pixels.
+    constexpr std::int32_t kW = 11;
+    constexpr std::int32_t kH = 19;
+    constexpr std::size_t kStride = (static_cast<std::size_t>(kW) * 3u + 3u) & ~std::size_t(3u);
+    constexpr std::size_t kPixelBytes = kStride * static_cast<std::size_t>(kH);
+    std::vector<std::uint8_t> bmp(54u + kPixelBytes, 0u);
+    auto putU16 = [&](std::size_t off, std::uint16_t v) {
+        bmp[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto putU32 = [&](std::size_t off, std::uint32_t v) {
+        bmp[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        bmp[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        bmp[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    putU32(2, static_cast<std::uint32_t>(bmp.size()));
+    putU32(10, 54u);
+    putU32(14, 40u);
+    putU32(18, static_cast<std::uint32_t>(kW));
+    putU32(22, static_cast<std::uint32_t>(kH));
+    putU16(26, 1u);
+    putU16(28, 24u);
+    putU32(34, static_cast<std::uint32_t>(kPixelBytes));
+    for (std::int32_t y = 0; y < kH; ++y) {
+        for (std::int32_t x = 0; x < kW; ++x) {
+            const std::size_t off = 54u + static_cast<std::size_t>(y) * kStride +
+                                    static_cast<std::size_t>(x) * 3u;
+            // BGR magenta background, opaque white tip at top-left.
+            const bool isArrow = (y == kH - 1 && x == 0) || (y == kH - 2 && x <= 1);
+            bmp[off + 0u] = isArrow ? 255u : 255u;
+            bmp[off + 1u] = isArrow ? 255u : 0u;
+            bmp[off + 2u] = isArrow ? 255u : 255u;
+        }
+    }
+    {
+        std::ofstream out(cursorPath, std::ios::binary | std::ios::trunc);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmp.data()),
+                  static_cast<std::streamsize>(bmp.size()));
+        CHECK(out.good());
+    }
+
+    LiveGameHost hostA;
+    LiveGameHost hostB;
+    LiveGameHostConfig cfgA{};
+    cfgA.enableXInput = false;
+    cfgA.enableRawMouse = false;
+    cfgA.enableCursorClip = false;
+    cfgA.persistSettingsOnShutdown = false;
+    cfgA.cliArgs = {"--headless", "--width", "1280", "--height", "960", "--mode", "windowed"};
+    CHECK(hostA.startup(cfgA));
+    CHECK(hostB.startup(cfgA));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(hostA);
+    CHECK(adapter.loadAuthenticCursor(tempRoot));
+    CHECK(adapter.hasAuthenticCursor());
+    CHECK(hostA.authenticMenuCursor() != nullptr);
+    const HCURSOR loaded = hostA.authenticMenuCursor();
+
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Re-attaching must clear hostA's cursor pointer so it never holds a stale HCURSOR.
+    adapter.attachHost(hostB);
+    CHECK(hostA.authenticMenuCursor() == nullptr);
+    CHECK(hostB.authenticMenuCursor() == loaded);
+
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    adapter.destroy();
+    CHECK(hostB.authenticMenuCursor() == nullptr);
+    CHECK(!adapter.hasAuthenticCursor());
+
+    hostA.shutdown();
+    hostB.shutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -44136,6 +44237,7 @@ int main(int argc, char** argv) {
             testLiveGameHostImmediateCursorHideAndAnchorReset();
             testOnResizeRestoreFromMinimizeFocusAndCursor();
             testSetPausedCursorSymmetry();
+            testWin32WindowAdapterReattachClearsOldHostCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
