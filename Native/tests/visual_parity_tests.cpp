@@ -22007,6 +22007,48 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                 }
                 check(!sawFoamFlash,
                       "Spaced weapon key 'Foam Gun' emits no MuzzleFlash");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput trankRifleIn = dmgIn;
+                trankRifleIn.weaponKey = "Trank Rifle";
+                trankRifleIn.weaponIsSleepPayload = false;
+                pp::FieldTickResult trankHitTick = fireOnlyTick;
+                trankHitTick.sim.weapon.shotResolved = true;
+                trankHitTick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::Actor;
+                trankHitTick.sim.weapon.shot.trace.hitActorId = hitDino.actorId;
+                trankHitTick.sim.weapon.shot.trace.hitPoint = hitDino.position;
+                const LiveVisualsFrameOutput trankRifleOut =
+                    payloadPipe.stepFrame(trankRifleIn, &trankHitTick, &hitVec);
+                bool sawTrankRifleFlash = false;
+                bool sawTrankRifleBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_tranquilizer") {
+                        sawTrankRifleFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawTrankRifleBlood = true;
+                    }
+                }
+                check(trankRifleOut.viewmodel.modelStem == "v_tranquilizer_rifle" &&
+                          sawTrankRifleFlash && !sawTrankRifleBlood,
+                      "Stock 'Trank Rifle' spelling routes to v_tranquilizer_rifle, flash_tranquilizer, and no fallback Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput trankPistolIn = trankRifleIn;
+                trankPistolIn.weaponKey = "Trank Pistol";
+                const LiveVisualsFrameOutput trankPistolOut =
+                    payloadPipe.stepFrame(trankPistolIn, &trankHitTick, &hitVec);
+                bool sawTrankPistolFlash = false;
+                bool sawTrankPistolBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_tranquilizer") {
+                        sawTrankPistolFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawTrankPistolBlood = true;
+                    }
+                }
+                check(trankPistolOut.viewmodel.modelStem == "v_tranquilizer_pistol" &&
+                          sawTrankPistolFlash && !sawTrankPistolBlood,
+                      "Stock 'Trank Pistol' spelling routes to v_tranquilizer_pistol, flash_tranquilizer, and no fallback Blood");
             }
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);

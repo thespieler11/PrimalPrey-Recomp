@@ -106,12 +106,12 @@ inline std::string resolveWeaponFireFxKey(std::string_view weaponKey) {
         return "stasisgun";
     }
     if (key == "tranquilizerrifle" || key == "tranqrifle" ||
-        key == "sdwtranqr" || key == "trankrifleproj") {
+        key == "trankrifle" || key == "sdwtranqr" || key == "trankrifleproj") {
         return "tranqrifle";
     }
     if (key == "tranquilizerpistol" || key == "tranqpistol" ||
-        key == "tranq" || key == "tranquilizer" ||
-        key == "sdwtranq" || key == "trankproj") {
+        key == "trankpistol" || key == "tranq" || key == "trank" ||
+        key == "tranquilizer" || key == "sdwtranq" || key == "trankproj") {
         return "tranqpistol";
     }
     if (key == "foamgun" || key == "foam" || key == "sdwfoam" ||
@@ -133,11 +133,12 @@ inline std::string_view resolveWeaponProjectileKey(
         }
         const std::string key = stripSeparatorsLower(low);
         if (key == "tranquilizerrifle" || key == "tranqrifle" ||
-            key == "sdwtranqr" || key == "trankrifleproj") {
+            key == "trankrifle" || key == "sdwtranqr" || key == "trankrifleproj") {
             return "TrankRifleProj";
         }
         if (key == "tranquilizerpistol" || key == "tranqpistol" ||
-            key == "tranq" || key == "sdwtranq" || key == "trankproj") {
+            key == "trankpistol" || key == "tranq" || key == "trank" ||
+            key == "tranquilizer" || key == "sdwtranq" || key == "trankproj") {
             return "TrankProj";
         }
         if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
@@ -189,12 +190,13 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     const std::string_view matchInput =
         hadVPrefix ? std::string_view(low).substr(2u) : std::string_view(low);
     const std::string key = stripSeparatorsLower(matchInput);
-    if (key == "tranquilizerrifle" || key == "tranqrifle" || key == "sdwtranqr" ||
-        key == "trankrifleproj") {
+    if (key == "tranquilizerrifle" || key == "tranqrifle" ||
+        key == "trankrifle" || key == "sdwtranqr" || key == "trankrifleproj") {
         return "v_tranquilizer_rifle";
     }
-    if (key == "tranquilizerpistol" || key == "tranqpistol" || key == "tranq" ||
-        key == "sdwtranq" || key == "trankproj") {
+    if (key == "tranquilizerpistol" || key == "tranqpistol" ||
+        key == "trankpistol" || key == "tranq" || key == "trank" ||
+        key == "tranquilizer" || key == "sdwtranq" || key == "trankproj") {
         return "v_tranquilizer_pistol";
     }
     if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
