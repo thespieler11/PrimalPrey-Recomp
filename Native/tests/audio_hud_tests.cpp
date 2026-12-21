@@ -20273,6 +20273,13 @@ static void testCombatBannersAndOpticsToggle() {
         zCtx.simDtSeconds = 1.0 / 60.0;
         zCtx.lastTick = &zTick;
         zeroStepOutcomeHook.onAfterStep(zCtx);
+        pp::audio::SpatialSoundParams zDropParams{};
+        zDropParams.positional = true;
+        zDropParams.baseGain = 0.8f;
+        auto& zSound = zeroStepOutcomeHook.integration().session().sound();
+        zSound.scheduleDinoDeathDrop("TRex", zDropParams, 0u);
+        check(zSound.scheduler().pendingCount() > 0u,
+              "pending scheduled dino death-drop exists before Summary transition");
         zTick.mission.status = pp::MissionStatus::Succeeded;
         zCtx.phase = pp::GameLoopPhase::Summary;
         zCtx.simStepsThisFrame = 0u;
@@ -20284,8 +20291,9 @@ static void testCombatBannersAndOpticsToggle() {
         }
         check(zeroStepSawClaim &&
                   zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText == "HUNT COMPLETE" &&
-                  zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Succeeded,
-              "Summary transition with zero sim steps still dispatches claimvortex outcome cue");
+                  zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Succeeded &&
+                  zSound.scheduler().pendingCount() == 0u,
+              "Summary transition with zero sim steps dispatches claimvortex and clears scheduled sounds");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

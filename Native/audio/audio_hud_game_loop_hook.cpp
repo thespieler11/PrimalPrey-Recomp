@@ -384,11 +384,13 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     // On a Summary mission-outcome transition, leave the newly triggered
     // one-shot outcome cue unpaused so the player hears it, but pause any
     // persistent loop voices started on that same frame (ambient bed, weather
-    // loop, map emitters, callbox lure loop, or weapon loop) so they do not
-    // keep looping behind the Summary screen.
+    // loop, map emitters, callbox lure loop, or weapon loop) and clear pending
+    // scheduled sounds so they do not keep looping behind Summary or leak onto
+    // a subsequent Playing session.
     if (missionOutcomeTransition) {
         auto& backend = integration_.backend();
         auto& sr = integration_.session().sound();
+        sr.scheduler().clear();
         const VoiceHandle ambVoice = integration_.ambientLoopVoice();
         if (ambVoice != kInvalidVoice) {
             backend.setVoicePaused(ambVoice, true);
