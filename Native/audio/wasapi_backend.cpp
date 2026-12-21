@@ -155,14 +155,20 @@ bool WasapiAudioBackend::initialize() {
     }
     renderClient_ = renderClient;
 
-    // Recreate mixer at device mix sample rate while preserving master gain.
+    // Recreate mixer at device mix sample rate while preserving output settings.
     {
         std::lock_guard<std::mutex> lock(mixerMutex_);
         const float savedGain = mixer_.masterGain();
         const bool savedMuted = mixer_.isMuted();
+        const OutputLimiterMode savedLimiter = mixer_.limiterMode();
+        const float savedBalance = mixer_.outputBalance();
+        const bool savedMono = mixer_.isOutputMono();
         mixer_ = SoftwareAudioMixer(mixRate);
         mixer_.setMasterGain(savedGain);
         mixer_.setMuted(savedMuted);
+        mixer_.setLimiterMode(savedLimiter);
+        mixer_.setOutputBalance(savedBalance);
+        mixer_.setOutputMono(savedMono);
     }
 
     // Pre-fill initial buffer with silence before starting the stream.
