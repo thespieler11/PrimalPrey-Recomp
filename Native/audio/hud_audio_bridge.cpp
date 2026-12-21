@@ -459,7 +459,7 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
                 SpatialSoundParams params = makeNonPositionalParams(listener.position, kCallBoxLoopBaseGain * clampedScale);
                 params.loop = true;
                 CuePlayResult res = playCueOrStem(
-                    backend, bank, cues, ev.stem, AudioCueCategory::Unknown, listener, params);
+                    backend, bank, cues, ev.stem, AudioCueCategory::AmbientLoop, listener, params);
                 if (res.ok()) {
                     activeLoopVoice = res.handle;
                 }
@@ -631,7 +631,7 @@ bool WeaponLoopController::update(IAudioBackend& backend,
     SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
     params.loop = true;
     const CuePlayResult res = playCueOrStem(
-        backend, bank, cues, std::string(desiredCue), AudioCueCategory::Unknown, listener, params);
+        backend, bank, cues, std::string(desiredCue), AudioCueCategory::WeaponFire, listener, params);
     if (res.ok()) {
         activeVoice_ = res.handle;
         activeCueId_.assign(desiredCue);

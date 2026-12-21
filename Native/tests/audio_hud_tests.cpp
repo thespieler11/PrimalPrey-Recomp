@@ -4158,6 +4158,24 @@ void testCallBoxAudioBridge() {
     check(runtime.activeCallBoxLoop() == kInvalidVoice && !mixer.isPlaying(loopBeforeReset) &&
               runtime.stats().dispatchedCallBoxEvents == 0,
           "SoundRuntime::reset stops active callbox loop and resets cb_ev");
+
+    // Unbound CallBox LoopStart falls back to AmbientLoop category instead of silence.
+    {
+        AudioBank fallbackBank;
+        fallbackBank.addClip(makeConstClip("rain", 22050, 256, 1000));
+        AudioCueTable emptyCues;
+        SoftwareAudioMixer fbMixer(44100);
+        VoiceHandle fbLoop = kInvalidVoice;
+        std::vector<CallBoxAudioEvent> loopOnly = {
+            {CallBoxAudioEventKind::LoopStart, kCallBoxLoopSoundStem, "TRex", true, 150.0f},
+        };
+        const auto fbRes = dispatchCallBoxEvents(
+            fbMixer, fallbackBank, emptyCues, loopOnly, runtime.listener(), fbLoop, 1.0f);
+        check(fbRes.size() == 1 && fbRes[0].ok() && fbRes[0].stem == "rain" &&
+                  fbLoop == fbRes[0].handle,
+              "unbound CallBox LoopStart falls back to AmbientLoop");
+        fbMixer.stop(fbLoop);
+    }
 }
 
 void testAudioBusController() {
@@ -5553,6 +5571,19 @@ void testWeaponLoopController() {
     ctrl.stop(mixer);
     check(!ctrl.isActive() && ctrl.activeCueId().empty(),
           "stop() on inactive WeaponLoopController is safe and idempotent");
+
+    // Unbound weapon idle loop falls back to WeaponFire category instead of silence.
+    {
+        AudioBank fallbackBank;
+        fallbackBank.addClip(makeConstClip("ws-rifle-fire", 22050, 256, 1000));
+        AudioCueTable emptyCues;
+        SoftwareAudioMixer fbMixer(44100);
+        WeaponLoopController fbCtrl;
+        check(fbCtrl.update(fbMixer, fallbackBank, emptyCues, "Railgun", listener, 1.0f) &&
+                  fbCtrl.isActive() && fbMixer.isPlaying(fbCtrl.activeVoice()),
+              "unbound WeaponLoopController::update falls back to WeaponFire");
+        fbCtrl.stop(fbMixer);
+    }
 }
 
 void testSoundRuntimeWeaponLoop() {
