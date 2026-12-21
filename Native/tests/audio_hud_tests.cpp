@@ -1172,9 +1172,47 @@ void runCorpusTests(int argc, char** argv) {
 
                 SpatialSoundParams dp{};
                 dp.position = {12.0f, 0.0f, 8.0f};
+                auto toLowerStem = [](std::string_view s) {
+                    std::string out;
+                    out.reserve(s.size());
+                    for (unsigned char c : s) {
+                        out.push_back(static_cast<char>(std::tolower(c)));
+                    }
+                    return out;
+                };
+                const auto triPain = runtime.playDinoCueAt("Triceratops", DinoCueKind::Pain, dp);
+                const auto triDeath = runtime.playDinoCueAt("Triceratops", DinoCueKind::Death, dp);
+                const auto triVocal = runtime.playDinoCueAt("Triceratops", DinoCueKind::Vocal, dp);
+                const auto trexPain = runtime.playDinoCueAt("T-Rex", DinoCueKind::Pain, dp);
+                const auto trexVocal = runtime.playDinoCueAt("T-Rex", DinoCueKind::Vocal, dp);
+                check(triPain.ok() && toLowerStem(triPain.stem) == "as-triceratops-pain",
+                      "corpus Triceratops pain resolves to species WAV");
+                check(triDeath.ok() && toLowerStem(triDeath.stem) == "as-triceratops-pain",
+                      "corpus Triceratops death resolves to species pain WAV before death-drop");
+                check(triVocal.ok() &&
+                          toLowerStem(triVocal.stem).rfind("as-triceratops-roar", 0) == 0,
+                      "corpus Triceratops vocal resolves to species roar WAV");
+                check(trexPain.ok() && toLowerStem(trexPain.stem) == "as-trex-pain",
+                      "corpus T-Rex pain normalizes to as-trex-pain");
+                check(trexVocal.ok() &&
+                          toLowerStem(trexVocal.stem).rfind("as-trex-roar", 0) == 0,
+                      "corpus T-Rex vocal normalizes to as-trex-roar*");
+                bool qSkippedOld = true;
+                for (std::size_t v = 0u; v < 6u; ++v) {
+                    const auto qv = runtime.playDinoCueAt("Quetzalcoatlus", DinoCueKind::Vocal, dp, v);
+                    const std::string qStem = toLowerStem(qv.stem);
+                    if (!qv.ok() || qStem.rfind("as-quetzalcoatlus-roar", 0) != 0 ||
+                        (qStem.size() >= 3u && qStem.compare(qStem.size() - 3u, 3u, "old") == 0)) {
+                        qSkippedOld = false;
+                        break;
+                    }
+                }
+                check(qSkippedOld, "corpus Quetzalcoatlus vocal uses species roars and skips roar3old");
                 runtime.scheduleDinoDeathDrop("TRex", dp);
                 auto afterDeath = runtime.update(s1, 10.0);
-                check(!afterDeath.empty(), "SoundRuntime fires scheduled death-drop");
+                check(!afterDeath.empty() && afterDeath[0].ok() &&
+                          afterDeath[0].stem == "dyno-death-drop",
+                      "SoundRuntime fires scheduled death-drop");
 
                 // Ambient map emitter smoke check using corpus rain loop.
                 AmbientEmitter em{};
@@ -2521,6 +2559,91 @@ void testSoundScene() {
     check(due.size() == 1 && due[0].ok() && due[0].stem == "generic_death" &&
               q.pendingCount() == 0,
           "ScheduledSoundQueue fires death-drop when delay expires");
+
+    // When shared kDinoCueDeathDrop is bound (real corpus), species without a
+    // dedicated :deathdrop override play dyno-death-drop instead of DinoDeath.
+    AudioClip dropClip;
+    dropClip.stem = "dyno-death-drop";
+    dropClip.category = AudioCueCategory::Unknown;
+    dropClip.formatTag = pp::kWaveFormatPcm;
+    dropClip.sampleRate = 44100;
+    dropClip.pcm.assign(128, 3000);
+    bank.addClip(dropClip);
+    cues.bind(kDinoCueDeathDrop, "dyno-death-drop");
+    q.scheduleDinoDeathDrop(cfg, "Utahraptor", p);
+    auto sharedDrop = q.tick(0.60, mixer, bank, cues, listener);
+    check(sharedDrop.size() == 1 && sharedDrop[0].ok() &&
+              sharedDrop[0].stem == "dyno-death-drop",
+          "ScheduledSoundQueue prefers kDinoCueDeathDrop over generic DinoDeath");
+    // Dedicated per-species override still takes precedence.
+    AudioClip spDropClip = dropClip;
+    spDropClip.stem = "raptor-body-thud";
+    bank.addClip(spDropClip);
+    cues.bind("dino:utahraptor:deathdrop", "raptor-body-thud");
+    q.scheduleDinoDeathDrop(cfg, "Utahraptor", p);
+    auto speciesDrop = q.tick(0.60, mixer, bank, cues, listener);
+    check(speciesDrop.size() == 1 && speciesDrop[0].ok() &&
+              speciesDrop[0].stem == "raptor-body-thud",
+          "ScheduledSoundQueue prefers per-species :deathdrop override");
+
+    // playDinoCue matches normalized As-<species>-roar*/pain WAVs in the bank
+    // before falling back to a generic category, and skips *old variants.
+    AudioBank spBank;
+    AudioCueTable spCues;
+    auto addStem = [&](std::string stem, AudioCueCategory cat) {
+        AudioClip c;
+        c.stem = std::move(stem);
+        c.category = cat;
+        c.formatTag = pp::kWaveFormatPcm;
+        c.sampleRate = 44100;
+        c.pcm.assign(64, 2000);
+        spBank.addClip(std::move(c));
+    };
+    addStem("As-Gastonia-pain", AudioCueCategory::DinoPain);
+    addStem("As-Utahraptor-pain", AudioCueCategory::DinoPain);
+    addStem("As-Utahraptor-roar", AudioCueCategory::DinoVocal);
+    addStem("As-Utahraptor-roar2", AudioCueCategory::DinoVocal);
+    addStem("As-Utahraptor-roar3old", AudioCueCategory::DinoVocal);
+    addStem("dyno-death-drop", AudioCueCategory::DinoDeath);
+    const auto rPain = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Pain, listener, p);
+    const auto rDeath = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Death, listener, p);
+    const auto rVoc0 = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Vocal, listener, p, 0);
+    const auto rVoc1 = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Vocal, listener, p, 1);
+    const auto rVoc2 = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Vocal, listener, p, 2);
+    const auto rUnknownDeath = playDinoCue(mixer, spBank, spCues, "UnknownSpecies", DinoCueKind::Death, listener, p);
+    check(rPain.ok() && rPain.stem == "as-utahraptor-pain",
+          "playDinoCue matches normalized species pain WAV");
+    check(rDeath.ok() && rDeath.stem == "as-utahraptor-pain",
+          "playDinoCue uses species pain WAV for death before generic DinoDeath");
+    check(rVoc0.ok() && rVoc0.stem == "as-utahraptor-roar" &&
+              rVoc1.ok() && rVoc1.stem == "as-utahraptor-roar2" &&
+              rVoc2.ok() && rVoc2.stem == "as-utahraptor-roar",
+          "playDinoCue cycles species roar variants and skips *old");
+    check(rUnknownDeath.ok() && rUnknownDeath.stem == "dyno-death-drop",
+          "playDinoCue falls back to DinoDeath category when species WAV is absent");
+
+    // Dino footsteps select authentic big/small land/water WAVs instead of player footsteps.
+    addStem("footstep01", AudioCueCategory::FootstepDirt);
+    addStem("footstep-water01", AudioCueCategory::FootstepWater);
+    addStem("As-footstep-big01", AudioCueCategory::FootstepDirt);
+    addStem("As-footstep-big-water01", AudioCueCategory::FootstepWater);
+    addStem("As-footstep-small01", AudioCueCategory::FootstepDirt);
+    addStem("As-footstep-small-water01", AudioCueCategory::FootstepWater);
+    const auto rBigFoot = playDinoCue(mixer, spBank, spCues, "Triceratops", DinoCueKind::Foot, listener, p, 0);
+    const auto rBigSplash = playDinoCue(mixer, spBank, spCues, "T-Rex", DinoCueKind::Splash, listener, p, 0);
+    const auto rSmallFoot = playDinoCue(mixer, spBank, spCues, "Troodon", DinoCueKind::Foot, listener, p, 0);
+    const auto rSmallSplash = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Splash, listener, p, 0);
+    const auto rUnnamedFoot = playDinoCue(mixer, spBank, spCues, {}, DinoCueKind::Foot, listener, p, 0);
+    check(rBigFoot.ok() && rBigFoot.stem == "as-footstep-big01",
+          "playDinoCue selects big land footstep WAV for Triceratops");
+    check(rBigSplash.ok() && rBigSplash.stem == "as-footstep-big-water01",
+          "playDinoCue selects big water footstep WAV for T-Rex splash");
+    check(rSmallFoot.ok() && rSmallFoot.stem == "as-footstep-small01",
+          "playDinoCue selects small land footstep WAV for Troodon");
+    check(rSmallSplash.ok() && rSmallSplash.stem == "as-footstep-small-water01",
+          "playDinoCue selects small water footstep WAV for Utah Raptor splash");
+    check(rUnnamedFoot.ok() && rUnnamedFoot.stem == "as-footstep-big01",
+          "playDinoCue selects authentic dino footstep WAV when species is empty");
 }
 
 void testSoundRuntimeAndWindConstants() {
@@ -6625,6 +6748,26 @@ static void testVoiceQueriesAndBulkControls() {
           "setStemPaused normalizes .WAV extension and mixed case");
     check(mixer.setStemPaused("bulk_tone_b.wav", false) == 1 && !mixer.isVoicePaused(hB),
           "setStemPaused resumes matching voice with .wav extension");
+    check(mixer.activeStemCount("Bulk_Tone_B.WAV") == 1,
+          "activeStemCount normalizes .WAV extension and mixed case");
+    check(mixer.setStemGain("bulk_tone_b.wav", 0.5f) == 1 &&
+          near(mixer.voiceGain(hB), 0.5f, 1e-5f),
+          "setStemGain normalizes .wav extension");
+    check(mixer.setStemPlaybackRate("Bulk_Tone_B.WAV", 1.5f) == 1 &&
+          near(mixer.voicePlaybackRate(hB), 1.5f, 1e-5f),
+          "setStemPlaybackRate normalizes .WAV extension");
+    check(mixer.setStemLoop("bulk_tone_b.wav", true) == 1 && mixer.isVoiceLooping(hB),
+          "setStemLoop normalizes .wav extension");
+    check(mixer.setStemPositional("Bulk_Tone_B.WAV", false) == 1 && !mixer.isVoicePositional(hB),
+          "setStemPositional normalizes .WAV extension");
+    check(mixer.setStemRange("bulk_tone_b.wav", 5.0f, 50.0f, 1.0f) == 1,
+          "setStemRange normalizes .wav extension");
+    check(mixer.setStemPosition("Bulk_Tone_B.WAV", Vec3{3.0f, 0.0f, 4.0f}) == 1,
+          "setStemPosition normalizes .WAV extension");
+    check(mixer.setStemPositionSec("bulk_tone_b.wav", 0.01) == 1,
+          "setStemPositionSec normalizes .wav extension");
+    check(mixer.fadeStem("Bulk_Tone_B.WAV", 0.25f, 0.1, false) == 1,
+          "fadeStem normalizes .WAV extension");
     check(mixer.stopStem("Bulk_Tone_B.WAV") == 1 && !mixer.isPlaying(hB),
           "stopStem stops matching voice when .WAV extension is supplied");
 
@@ -11934,8 +12077,8 @@ void testLiveAudioHudIntegration() {
     }
 
     const auto r2 = bridge.updateFromFieldTick(tick2, actors, in1);
-    check(r2.fieldSoundEvents.size() == 3u,
-          "live bridge dispatches weapon, dino vocal, and player footstep cues");
+    check(r2.fieldSoundEvents.size() == 4u,
+          "live bridge dispatches weapon, dino vocal, player footstep, and dino hit pain cues");
     check(mixer.activeVoiceCount() >= 3u,
           "live bridge activates voices on backend mixer for dispatched cues");
     std::vector<float> pcm;
@@ -11950,6 +12093,7 @@ void testLiveAudioHudIntegration() {
     // Frame 3: optics (scope) + callbox + night vision + hurt flash.
     pp::FieldTickResult tick3 = tick2;
     tick3.sim.audioCues.clear();
+    tick3.sim.shotHitAnimal = false;
     tick3.sim.playerDamageTaken = 200.0f;
     tick3.sim.playerHealth = 1800.0f;
     tick3.sim.hurtFlash.active = true;
@@ -11970,7 +12114,7 @@ void testLiveAudioHudIntegration() {
     check(r3.overlay.callBoxActive, "live bridge emits callbox overlay quads");
     check(bridge.stats().framesProcessed == 3u &&
               bridge.stats().listenerUpdates == 3u &&
-              bridge.stats().fieldAudioCuesDispatched == 3u &&
+              bridge.stats().fieldAudioCuesDispatched == 4u &&
               bridge.stats().hurtFlashFrames == 1u &&
               bridge.stats().nightVisionFrames == 1u,
           "live bridge tracks accurate per-frame stats");
@@ -19482,6 +19626,216 @@ static void testCombatBannersAndOpticsToggle() {
         hook.setAiming(false);
         check(!hook.isAiming() && !hook.scopeActive(),
               "AudioHudGameLoopHook::setAiming(false) clears scope state");
+    }
+
+    // 12. Dino hit, defeat, and sedation dispatch spatial DinoPain/DinoDeath
+    //     audio cues (and schedule a death-drop thud on defeat).
+    {
+        SoftwareAudioMixer dinoMixer(44100u);
+        LiveAudioHudConfig dinoCfg{};
+        dinoCfg.emitOverlayDrawList = false;
+        dinoCfg.enableAmbientLoop = false;
+        dinoCfg.enableWeatherAudio = false;
+        LiveAudioHudIntegration dinoBridge(dinoMixer, dinoCfg);
+
+        auto& bank = dinoBridge.session().sound().bank();
+        auto makeTone = [](const char* stem, AudioCueCategory cat) {
+            AudioClip c{};
+            c.basename = std::string(stem) + ".wav";
+            c.stem = stem;
+            c.formatTag = 1u;
+            c.channels = 1u;
+            c.sampleRate = 44100u;
+            c.decodedFrames = 441u;
+            c.category = cat;
+            c.pcm.assign(441u, static_cast<std::int16_t>(8192));
+            return c;
+        };
+        bank.addClip(makeTone("raptor_pain", AudioCueCategory::DinoPain));
+        bank.addClip(makeTone("raptor_death", AudioCueCategory::DinoDeath));
+        bank.addClip(makeTone("raptor_vocal", AudioCueCategory::DinoVocal));
+        dinoBridge.session().sound().cues().bind("dino:utahraptor:pain", "raptor_pain");
+        dinoBridge.session().sound().cues().bind("dino:utahraptor:death", "raptor_death");
+        dinoBridge.session().sound().cues().bind("dino:utahraptor:vocal", "raptor_vocal");
+
+        pp::FieldTickResult dTick{};
+        dTick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+        dTick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        dTick.sim.playerHealth = 2000.0f;
+
+        pp::FieldActorSyncState target{};
+        target.actorId = 202u;
+        target.actorName = "raptor_2";
+        target.speciesName = "Utahraptor";
+        target.position = {12.0f, 0.0f, 16.0f};
+
+        LiveAudioHudFrameInputs dIn{};
+        dIn.dtSec = 0.05;
+
+        // 12a. Hit dispatches DinoPain.
+        target.hitThisTick = true;
+        target.incapacitatedThisTick = false;
+        target.defeated = false;
+        target.asleep = false;
+        auto rPain = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rPain.fieldSoundEvents.size() == 1u &&
+                  rPain.fieldSoundEvents[0].stem == "raptor_pain" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 1u &&
+                  dinoBridge.session().sound().stats().pendingScheduled == 0u,
+              "Dino hit dispatches spatial DinoPain cue without scheduling death drop");
+
+        // 12b. Defeat dispatches DinoDeath and schedules delayed death-drop thud.
+        target.hitThisTick = false;
+        target.incapacitatedThisTick = true;
+        target.defeated = true;
+        auto rDeath = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rDeath.fieldSoundEvents.size() == 1u &&
+                  rDeath.fieldSoundEvents[0].stem == "raptor_death" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 2u &&
+                  dinoBridge.session().sound().stats().pendingScheduled == 1u,
+              "Dino defeat dispatches spatial DinoDeath cue and schedules death-drop thud");
+
+        // 12c. Sedation dispatches DinoPain (not DinoDeath) and does not schedule a new death drop.
+        //      (The 0s-delay death drop queued by 12b fires during this step's scheduler tick.)
+        target.defeated = false;
+        target.asleep = true;
+        target.incapacitatedThisTick = true;
+        auto rSed = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rSed.fieldSoundEvents.size() == 1u &&
+                  rSed.fieldSoundEvents[0].stem == "raptor_pain" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 3u &&
+                  dinoBridge.session().sound().stats().pendingScheduled == 0u,
+              "Dino sedation dispatches spatial DinoPain cue without scheduling death drop");
+
+        // 12d. Provoked / Charge transition / wake-up dispatch spatial DinoVocal;
+        //      hit + provoked in the same tick dispatches only DinoPain (no duplicate vocal).
+        target.asleep = false;
+        target.incapacitatedThisTick = false;
+        target.hitThisTick = false;
+        target.provokedThisTick = true;
+        auto rProv = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rProv.fieldSoundEvents.size() == 1u &&
+                  rProv.fieldSoundEvents[0].stem == "raptor_vocal" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 4u,
+              "Dino provokedThisTick dispatches spatial DinoVocal cue");
+
+        target.provokedThisTick = false;
+        target.behaviorChangedThisTick = true;
+        target.behavior = pp::WildlifeBehaviorState::Charge;
+        auto rCharge = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rCharge.fieldSoundEvents.size() == 1u &&
+                  rCharge.fieldSoundEvents[0].stem == "raptor_vocal" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 5u,
+              "Dino Charge transition dispatches spatial DinoVocal cue");
+
+        target.behaviorChangedThisTick = false;
+        target.wokeThisTick = true;
+        auto rWake = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rWake.fieldSoundEvents.size() == 1u &&
+                  rWake.fieldSoundEvents[0].stem == "raptor_vocal" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 6u,
+              "Dino wokeThisTick dispatches spatial DinoVocal cue");
+
+        target.wokeThisTick = false;
+        target.hitThisTick = true;
+        target.provokedThisTick = true;
+        auto rHitProv = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rHitProv.fieldSoundEvents.size() == 1u &&
+                  rHitProv.fieldSoundEvents[0].stem == "raptor_pain" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 7u,
+              "Dino hit + provoked in same tick dispatches only DinoPain");
+
+        // 12e. Mission status edge transitions display HUNT COMPLETE / MISSION FAILED banners.
+        target.hitThisTick = false;
+        target.provokedThisTick = false;
+        dTick.mission.status = pp::MissionStatus::Succeeded;
+        auto rWin = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rWin.snapshot.callboxActive && rWin.snapshot.callboxText == "HUNT COMPLETE",
+              "Mission Succeeded edge transition shows HUNT COMPLETE callbox banner");
+
+        dTick.mission.status = pp::MissionStatus::Failed;
+        dTick.mission.failureDetail = "TIME EXPIRED";
+        auto rFail = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rFail.snapshot.callboxActive &&
+                  rFail.snapshot.callboxText == "MISSION FAILED: TIME EXPIRED",
+              "Mission Failed edge transition shows MISSION FAILED callbox banner with detail");
+
+        // 12f. reset() clears prevMissionStatus_ so a new hunt's Succeeded transition
+        // shows HUNT COMPLETE again, and 12g. a hunt-completing kill keeps HUNT COMPLETE
+        // instead of being overwritten by TROPHY DOWN while still flashing red reticle.
+        dinoBridge.reset();
+        dTick.mission.status = pp::MissionStatus::Succeeded;
+        dTick.mission.failureDetail.clear();
+        target.incapacitatedThisTick = true;
+        target.defeated = true;
+        auto rFinalKill = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rFinalKill.snapshot.callboxActive &&
+                  rFinalKill.snapshot.callboxText == "HUNT COMPLETE" &&
+                  rFinalKill.snapshot.reticleColor == pp::hud::ReticleColor::Red,
+              "Hunt-completing kill after reset keeps HUNT COMPLETE banner and red reticle");
+    }
+
+    // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
+    {
+        LiveAudioHudConfig cfg{};
+        cfg.useWasapiIfAvailable = false;
+        cfg.enableAmbientLoop = false;
+        cfg.enableWeatherAudio = false;
+        cfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration speciesBridge(cfg);
+        auto& sBank = speciesBridge.session().sound().bank();
+        auto& sCues = speciesBridge.session().sound().cues();
+        auto addS = [&](const char* stem, AudioCueCategory cat) {
+            AudioClip c = makeConstClip(stem, 22050, 64, 4000);
+            c.category = cat;
+            sBank.addClip(c);
+        };
+        addS("As-Triceratops-roar", AudioCueCategory::DinoVocal);
+        addS("As-Troodon-roar", AudioCueCategory::DinoVocal);
+        addS("As-footstep-big01", AudioCueCategory::FootstepDirt);
+        addS("As-footstep-small01", AudioCueCategory::FootstepDirt);
+        sCues.populateDefaultsFromBank(sBank);
+
+        pp::FieldActorSyncState trike{};
+        trike.actorId = 101u;
+        trike.speciesName = "Triceratops";
+        trike.position = {10.0f, 0.0f, 10.0f};
+        pp::FieldActorSyncState troodon{};
+        troodon.actorId = 202u;
+        troodon.speciesName = "Troodon";
+        troodon.position = {-5.0f, 0.0f, 8.0f};
+
+        pp::FieldTickResult sTick{};
+        sTick.sim.playerHealth = 100.0f;
+        pp::FieldAudioCueEvent trikeCall{};
+        trikeCall.actorId = 101u;
+        trikeCall.animalIndex = 0u;
+        trikeCall.position = trike.position;
+        pp::FieldAudioCueEvent troodonCall{};
+        troodonCall.actorId = 202u;
+        troodonCall.animalIndex = 1u;
+        troodonCall.position = troodon.position;
+        pp::FieldAudioCueEvent troodonFoot{};
+        troodonFoot.actorId = 202u;
+        troodonFoot.animalIndex = 1u;
+        troodonFoot.soundGroup = pp::kDinosaurFootSoundGroup;
+        troodonFoot.position = troodon.position;
+        pp::FieldAudioCueEvent trikeFoot{};
+        trikeFoot.actorId = 101u;
+        trikeFoot.animalIndex = 0u;
+        trikeFoot.soundGroup = pp::kDinosaurFootSoundGroup;
+        trikeFoot.position = trike.position;
+        sTick.sim.audioCues = {trikeCall, troodonCall, troodonFoot, trikeFoot};
+
+        LiveAudioHudFrameInputs sIn{};
+        sIn.dtSec = 1.0 / 60.0;
+        auto sRes = speciesBridge.updateFromFieldTick(sTick, {trike, troodon}, sIn);
+        check(sRes.fieldSoundEvents.size() == 4u &&
+                  sRes.fieldSoundEvents[0].stem == "as-triceratops-roar" &&
+                  sRes.fieldSoundEvents[1].stem == "as-troodon-roar" &&
+                  sRes.fieldSoundEvents[2].stem == "as-footstep-small01" &&
+                  sRes.fieldSoundEvents[3].stem == "as-footstep-big01",
+              "Unnamed wildlife calls and dino footsteps resolve actor species by actorId");
     }
 }
 

@@ -1,5 +1,7 @@
 #include "audio/sound_scene.hpp"
 
+#include "audio/hud_audio_bridge.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -17,6 +19,117 @@ std::string toLowerAscii(std::string_view sv) {
         out.push_back(static_cast<char>(std::tolower(c)));
     }
     return out;
+}
+
+std::string normalizeSpeciesToken(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char c : sv) {
+        if (std::isalnum(c)) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+        }
+    }
+    return out;
+}
+
+bool isSmallDinoSpecies(std::string_view species) noexcept {
+    return species == "troodon" ||
+           species == "utahraptor" ||
+           species == "raptor" ||
+           species == "velociraptor" ||
+           species == "quetzalcoatlus" ||
+           species == "oviraptor" ||
+           species == "coelophysis" ||
+           species == "compsognathus" ||
+           species == "compy" ||
+           species == "microraptor" ||
+           species == "smalldino";
+}
+
+const AudioClip* findDinoFootstepClip(const AudioBank& bank,
+                                      std::string_view dinoName,
+                                      bool splash,
+                                      std::size_t variantIndex) {
+    const std::string species = normalizeSpeciesToken(dinoName);
+    const bool preferSmall = !species.empty() && isSmallDinoSpecies(species);
+
+    auto collect = [&](bool small) {
+        std::vector<const AudioClip*> matches;
+        const std::string prefix = small
+                                       ? (splash ? "as-footstep-small-water" : "as-footstep-small")
+                                       : (splash ? "as-footstep-big-water" : "as-footstep-big");
+        for (const AudioClip& clip : bank.clips()) {
+            const std::string stem = toLowerAscii(clip.stem);
+            if (stem.rfind(prefix, 0) != 0) {
+                continue;
+            }
+            if (!splash && stem.find("water") != std::string::npos) {
+                continue;
+            }
+            matches.push_back(&clip);
+        }
+        return matches;
+    };
+
+    std::vector<const AudioClip*> matches = collect(preferSmall);
+    if (matches.empty()) {
+        matches = collect(!preferSmall);
+    }
+    if (matches.empty()) {
+        return nullptr;
+    }
+    return matches[variantIndex % matches.size()];
+}
+
+const AudioClip* findSpeciesDinoClip(const AudioBank& bank,
+                                     std::string_view dinoName,
+                                     DinoCueKind kind,
+                                     std::size_t variantIndex) {
+    if (kind == DinoCueKind::Foot || kind == DinoCueKind::Splash) {
+        return findDinoFootstepClip(bank, dinoName, kind == DinoCueKind::Splash, variantIndex);
+    }
+    if (dinoName.empty() ||
+        (kind != DinoCueKind::Vocal &&
+         kind != DinoCueKind::Pain &&
+         kind != DinoCueKind::Death)) {
+        return nullptr;
+    }
+    const std::string species = normalizeSpeciesToken(dinoName);
+    if (species.empty()) {
+        return nullptr;
+    }
+
+    auto collectMatches = [&](std::string_view token) {
+        std::vector<const AudioClip*> matches;
+        const std::string prefix = "as-" + species + "-" + std::string(token);
+        for (const AudioClip& clip : bank.clips()) {
+            const std::string stem = toLowerAscii(clip.stem);
+            if (stem.rfind(prefix, 0) != 0) {
+                continue;
+            }
+            if (stem.size() >= 3u && stem.compare(stem.size() - 3u, 3u, "old") == 0) {
+                continue;
+            }
+            matches.push_back(&clip);
+        }
+        return matches;
+    };
+
+    std::vector<const AudioClip*> matches;
+    if (kind == DinoCueKind::Vocal) {
+        matches = collectMatches("roar");
+    } else if (kind == DinoCueKind::Pain) {
+        matches = collectMatches("pain");
+    } else if (kind == DinoCueKind::Death) {
+        matches = collectMatches("death");
+        if (matches.empty()) {
+            matches = collectMatches("pain");
+        }
+    }
+    if (matches.empty()) {
+        return nullptr;
+    }
+    return matches[variantIndex % matches.size()];
 }
 
 float clamp01(float v) noexcept {
@@ -96,6 +209,16 @@ CuePlayResult playDinoCue(IAudioBackend& backend,
     if (res.ok()) {
         return res;
     }
+    if (const AudioClip* clip = findSpeciesDinoClip(bank, dinoName, kind, fallbackVariantIndex)) {
+        const SpatialSoundParams safe = sanitizeSpatialParams(params);
+        res.stem = clip->stem;
+        res.gains = computeSpatialGains(listener, safe);
+        backend.setListener(listener);
+        res.handle = backend.play(*clip, safe);
+        if (res.ok()) {
+            return res;
+        }
+    }
     return playCategoryAt(backend,
                           bank,
                           dinoCueFallbackCategory(kind),
@@ -173,6 +296,13 @@ std::vector<CuePlayResult> ScheduledSoundQueue::tick(
             CuePlayResult res{};
             if (!ev.cueId.empty()) {
                 res = playCueAt(backend, bank, cues, ev.cueId, listener, playParams);
+                // When a species has no dedicated "dino:<name>:deathdrop" binding,
+                // prefer the authentic corpus "dino:death_drop" (dyno-death-drop)
+                // body-thud cue before falling back to a generic DinoDeath roar.
+                if (!res.ok() && ev.cueId.size() > 10u &&
+                    ev.cueId.compare(ev.cueId.size() - 10u, 10u, ":deathdrop") == 0) {
+                    res = playCueAt(backend, bank, cues, kDinoCueDeathDrop, listener, playParams);
+                }
             }
             if (!res.ok() && ev.fallbackCategory != AudioCueCategory::Unknown) {
                 res = playCategoryAt(backend,

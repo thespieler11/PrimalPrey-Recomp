@@ -524,7 +524,8 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     const ListenerState& listener,
     std::size_t& outStoppedCount,
     bool skipPlayerHurtCue,
-    bool skipPlayerDeathCue) {
+    bool skipPlayerDeathCue,
+    const std::vector<pp::FieldActorSyncState>* actors) {
     std::vector<CuePlayResult> results;
     outStoppedCount = 0u;
     if (cues.empty() || !activeBackend_) {
@@ -572,8 +573,54 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                                      tick.walk.cameraPose.eye.z};
         params = sr.buses().applyBusGain(AudioBus::Sfx, params);
 
+        auto resolveActorSpecies = [&](const pp::FieldAudioCueEvent& ev) -> std::string_view {
+            if (actors == nullptr || actors->empty() || ev.actorId == pp::kInvalidActorId) {
+                return {};
+            }
+            for (const pp::FieldActorSyncState& actor : *actors) {
+                if (actor.actorId == ev.actorId) {
+                    return !actor.speciesName.empty()
+                               ? std::string_view(actor.speciesName)
+                               : std::string_view(actor.actorName);
+                }
+            }
+            return {};
+        };
+
         CuePlayResult played{};
-        if (!cueId.empty()) {
+        if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
+            const char* rawName = pp::resolveCueSoundName(cue);
+            if (rawName == nullptr || *rawName == '\0') {
+                const bool isSplash =
+                    (cue.soundGroup != nullptr &&
+                     std::string_view(cue.soundGroup).find("Splash") != std::string_view::npos);
+                played = playDinoCue(
+                    *activeBackend_,
+                    sr.bank(),
+                    sr.cues(),
+                    resolveActorSpecies(cue),
+                    isSplash ? DinoCueKind::Splash : DinoCueKind::Foot,
+                    listener,
+                    params,
+                    static_cast<std::size_t>(cue.animalIndex));
+            }
+        }
+        if (played.handle == kInvalidVoice && category == AudioCueCategory::DinoVocal &&
+            cueId.empty()) {
+            const std::string_view species = resolveActorSpecies(cue);
+            if (!species.empty()) {
+                played = playDinoCue(
+                    *activeBackend_,
+                    sr.bank(),
+                    sr.cues(),
+                    species,
+                    DinoCueKind::Vocal,
+                    listener,
+                    params,
+                    static_cast<std::size_t>(cue.animalIndex));
+            }
+        }
+        if (played.handle == kInvalidVoice && !cueId.empty()) {
             played = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, params);
             if (played.handle == kInvalidVoice) {
                 // Direct WAV stem lookup for raw stems emitted by FieldSession::step()
@@ -700,21 +747,41 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         }
     }
 
-    if (downedActor != nullptr) {
-        const std::string label = formatActorLabel(downedActor);
-        if (downedActor->defeated) {
-            combatBannerText_ = label.empty() ? std::string("TROPHY DOWN") : ("TROPHY DOWN: " + label);
-        } else if (downedActor->asleep) {
-            combatBannerText_ = label.empty() ? std::string("TARGET SEDATED") : ("TARGET SEDATED: " + label);
-        } else {
-            combatBannerText_ = label.empty() ? std::string("TARGET DOWN") : ("TARGET DOWN: " + label);
+    bool missionOutcomeTriggered = false;
+    if (tick.mission.status != prevMissionStatus_) {
+        if (tick.mission.status == pp::MissionStatus::Succeeded) {
+            combatBannerText_ = "HUNT COMPLETE";
+            combatBannerRemainingSec_ = 4.0;
+            missionOutcomeTriggered = true;
+        } else if (tick.mission.status == pp::MissionStatus::Failed) {
+            combatBannerText_ = tick.mission.failureDetail.empty()
+                                    ? std::string("MISSION FAILED")
+                                    : ("MISSION FAILED: " + tick.mission.failureDetail);
+            combatBannerRemainingSec_ = 4.0;
+            missionOutcomeTriggered = true;
         }
-        combatBannerRemainingSec_ = 3.0;
+        prevMissionStatus_ = tick.mission.status;
+    }
+
+    if (downedActor != nullptr) {
+        if (!missionOutcomeTriggered) {
+            const std::string label = formatActorLabel(downedActor);
+            if (downedActor->defeated) {
+                combatBannerText_ = label.empty() ? std::string("TROPHY DOWN") : ("TROPHY DOWN: " + label);
+            } else if (downedActor->asleep) {
+                combatBannerText_ = label.empty() ? std::string("TARGET SEDATED") : ("TARGET SEDATED: " + label);
+            } else {
+                combatBannerText_ = label.empty() ? std::string("TARGET DOWN") : ("TARGET DOWN: " + label);
+            }
+            combatBannerRemainingSec_ = 3.0;
+        }
         reticleHitConfirmRemainingSec_ = 0.35;
     } else if (tick.sim.shotHitAnimal || hitActor != nullptr) {
-        const std::string label = formatActorLabel(hitActor);
-        combatBannerText_ = label.empty() ? std::string("HIT CONFIRMED") : ("WOUND: " + label);
-        combatBannerRemainingSec_ = 1.75;
+        if (!missionOutcomeTriggered) {
+            const std::string label = formatActorLabel(hitActor);
+            combatBannerText_ = label.empty() ? std::string("HIT CONFIRMED") : ("WOUND: " + label);
+            combatBannerRemainingSec_ = 1.75;
+        }
         reticleHitConfirmRemainingSec_ = 0.25;
     }
 
@@ -760,10 +827,86 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         out.listener,
         out.stoppedLoopCount,
         skipHurtCueThisFrame,
-        skipDeathCueThisFrame);
+        skipDeathCueThisFrame,
+        &actors);
 
     // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();
+
+    // Dispatch spatial dino pain / death audio (+ delayed death-drop thud) when
+    // FieldRuntime reports a hit or incapacitation, since FieldSession::step()
+    // only emits idle vocal calls and footsteps.
+    if (sr.soundEnabled()) {
+        std::size_t dispatchedActors = 0u;
+        for (const pp::FieldActorSyncState& actor : actors) {
+            const bool isHitTarget =
+                actor.hitThisTick ||
+                (tick.sim.shotHitAnimal &&
+                 tick.sim.hitAnimalId != pp::kInvalidActorId &&
+                 actor.actorId == tick.sim.hitAnimalId);
+            const bool isVocalReaction =
+                actor.provokedThisTick ||
+                actor.wokeThisTick ||
+                (actor.behaviorChangedThisTick &&
+                 (actor.behavior == pp::WildlifeBehaviorState::Charge ||
+                  actor.behavior == pp::WildlifeBehaviorState::Alert));
+            if (!actor.incapacitatedThisTick && !isHitTarget && !isVocalReaction) {
+                continue;
+            }
+            const std::string_view speciesOrName =
+                !actor.speciesName.empty()
+                    ? std::string_view(actor.speciesName)
+                    : std::string_view(actor.actorName);
+            SpatialSoundParams dinoParams{};
+            dinoParams.positional = true;
+            dinoParams.loop = false;
+            dinoParams.baseGain = 1.0f;
+            dinoParams.minDistance = config_.defaultMinDistance;
+            dinoParams.maxDistance = config_.maxAudioDistance;
+            dinoParams.position = Vec3{actor.position.x, actor.position.y, actor.position.z};
+            const std::size_t variant = static_cast<std::size_t>(actor.actorId);
+            if (actor.incapacitatedThisTick && actor.defeated) {
+                const CuePlayResult res =
+                    sr.playDinoCueAt(speciesOrName, DinoCueKind::Death, dinoParams, variant);
+                sr.scheduleDinoDeathDrop(speciesOrName, dinoParams, variant);
+                if (res.ok()) {
+                    out.fieldSoundEvents.push_back(res);
+                    ++stats_.fieldAudioCuesDispatched;
+                }
+            } else if (actor.incapacitatedThisTick || isHitTarget) {
+                const CuePlayResult res =
+                    sr.playDinoCueAt(speciesOrName, DinoCueKind::Pain, dinoParams, variant);
+                if (res.ok()) {
+                    out.fieldSoundEvents.push_back(res);
+                    ++stats_.fieldAudioCuesDispatched;
+                }
+            } else if (isVocalReaction) {
+                const CuePlayResult res =
+                    sr.playDinoCueAt(speciesOrName, DinoCueKind::Vocal, dinoParams, variant);
+                if (res.ok()) {
+                    out.fieldSoundEvents.push_back(res);
+                    ++stats_.fieldAudioCuesDispatched;
+                }
+            }
+            ++dispatchedActors;
+        }
+        if (dispatchedActors == 0u && tick.sim.shotHitAnimal &&
+            tick.sim.hitAnimalId == pp::kInvalidActorId) {
+            SpatialSoundParams dinoParams{};
+            dinoParams.positional = true;
+            dinoParams.loop = false;
+            dinoParams.baseGain = 1.0f;
+            dinoParams.minDistance = config_.defaultMinDistance;
+            dinoParams.maxDistance = config_.maxAudioDistance;
+            dinoParams.position = out.listener.position;
+            const CuePlayResult res =
+                sr.playDinoCueAt({}, DinoCueKind::Pain, dinoParams, 0u);
+            if (res.ok()) {
+                out.fieldSoundEvents.push_back(res);
+                ++stats_.fieldAudioCuesDispatched;
+            }
+        }
+    }
     if (sr.ambientSoundsEnabled() != config_.enableAmbientLoop) {
         sr.setAmbientSoundsEnabled(config_.enableAmbientLoop);
     }
@@ -919,6 +1062,7 @@ void LiveAudioHudIntegration::reset() {
     combatBannerText_.clear();
     combatBannerRemainingSec_ = 0.0;
     reticleHitConfirmRemainingSec_ = 0.0;
+    prevMissionStatus_ = pp::MissionStatus::Active;
 }
 
 } // namespace pp::audio

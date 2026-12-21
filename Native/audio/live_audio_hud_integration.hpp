@@ -160,7 +160,8 @@ private:
         const ListenerState& listener,
         std::size_t& outStoppedCount,
         bool skipPlayerHurtCue = false,
-        bool skipPlayerDeathCue = false);
+        bool skipPlayerDeathCue = false,
+        const std::vector<pp::FieldActorSyncState>* actors = nullptr);
 
     LiveAudioHudConfig config_{};
     std::unique_ptr<WasapiAudioBackend> ownedWasapi_;
@@ -179,6 +180,7 @@ private:
     std::string combatBannerText_;
     double combatBannerRemainingSec_ = 0.0;
     double reticleHitConfirmRemainingSec_ = 0.0;
+    pp::MissionStatus prevMissionStatus_ = pp::MissionStatus::Active;
 };
 
 } // namespace pp::audio

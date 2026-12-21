@@ -790,11 +790,11 @@ std::size_t SoftwareAudioMixer::setAllVoicesPaused(bool paused) {
 }
 
 std::size_t SoftwareAudioMixer::activeStemCount(std::string_view stem) const {
-    if (stem.empty()) return 0;
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t count = 0;
     for (const auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             ++count;
         }
     }
@@ -802,12 +802,13 @@ std::size_t SoftwareAudioMixer::activeStemCount(std::string_view stem) const {
 }
 
 std::size_t SoftwareAudioMixer::setStemGain(std::string_view stem, float gain) {
-    if (stem.empty() || !std::isfinite(gain)) return 0;
-    const std::string target = normalizeAsciiLower(stem);
+    if (!std::isfinite(gain)) return 0;
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     const float clampedGain = clampf(gain, 0.0f, 2.0f);
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v.fadeActive = false;
             v.fadeStopAtEnd = false;
             v.params.baseGain = clampedGain;
@@ -819,12 +820,13 @@ std::size_t SoftwareAudioMixer::setStemGain(std::string_view stem, float gain) {
 }
 
 std::size_t SoftwareAudioMixer::setStemPlaybackRate(std::string_view stem, float rate) {
-    if (stem.empty() || !std::isfinite(rate)) return 0;
-    const std::string target = normalizeAsciiLower(stem);
+    if (!std::isfinite(rate)) return 0;
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     const float clampedRate = clampf(rate, kMinPlaybackRate, kMaxPlaybackRate);
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v.params.playbackRate = clampedRate;
             ++updated;
         }
@@ -833,11 +835,11 @@ std::size_t SoftwareAudioMixer::setStemPlaybackRate(std::string_view stem, float
 }
 
 std::size_t SoftwareAudioMixer::setStemLoop(std::string_view stem, bool loop) {
-    if (stem.empty()) return 0;
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v.params.loop = loop;
             ++updated;
         }
@@ -846,11 +848,11 @@ std::size_t SoftwareAudioMixer::setStemLoop(std::string_view stem, bool loop) {
 }
 
 std::size_t SoftwareAudioMixer::setStemPositional(std::string_view stem, bool positional) {
-    if (stem.empty()) return 0;
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v.params.positional = positional;
             v.cachedGains = computeSpatialGains(listener_, v.params);
             ++updated;
@@ -863,17 +865,17 @@ std::size_t SoftwareAudioMixer::setStemRange(std::string_view stem,
                                              float minDistance,
                                              float maxDistance,
                                              float rolloffFactor) {
-    if (stem.empty() ||
-        !std::isfinite(minDistance) || !std::isfinite(maxDistance) ||
+    if (!std::isfinite(minDistance) || !std::isfinite(maxDistance) ||
         !std::isfinite(rolloffFactor) ||
         minDistance < 0.0f || maxDistance <= minDistance ||
         rolloffFactor < 0.0f) {
         return 0;
     }
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v.params.minDistance = minDistance;
             v.params.maxDistance = maxDistance;
             v.params.rolloffFactor = rolloffFactor;
@@ -886,14 +888,15 @@ std::size_t SoftwareAudioMixer::setStemRange(std::string_view stem,
 
 std::size_t SoftwareAudioMixer::setStemPosition(std::string_view stem,
                                                 const Vec3& position) {
-    if (stem.empty() || !std::isfinite(position.x) ||
+    if (!std::isfinite(position.x) ||
         !std::isfinite(position.y) || !std::isfinite(position.z)) {
         return 0;
     }
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v.params.position = position;
             v.cachedGains = computeSpatialGains(listener_, v.params);
             ++updated;
@@ -904,14 +907,15 @@ std::size_t SoftwareAudioMixer::setStemPosition(std::string_view stem,
 
 std::size_t SoftwareAudioMixer::setStemPositionSec(std::string_view stem,
                                                    double seconds) {
-    if (stem.empty() || !std::isfinite(seconds)) {
+    if (!std::isfinite(seconds)) {
         return 0;
     }
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t updated = 0;
     for (auto& v : voices_) {
         if (v.active && v.clip && v.clip->sampleRate > 0 &&
-            normalizeAsciiLower(v.clip->stem) == target) {
+            normalizeWavStem(v.clip->stem) == target) {
             const std::size_t srcLen = v.clip->pcm.size();
             if (srcLen == 0) {
                 v.frameCursor = 0.0;
@@ -938,15 +942,16 @@ std::size_t SoftwareAudioMixer::fadeStem(std::string_view stem,
                                          float targetGain,
                                          double durationSec,
                                          bool stopAtEnd) {
-    if (stem.empty() || !std::isfinite(targetGain) ||
+    if (!std::isfinite(targetGain) ||
         !std::isfinite(durationSec) || durationSec < 0.0) {
         return 0;
     }
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     const float clampedTarget = clampf(targetGain, 0.0f, 2.0f);
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             if (durationSec == 0.0) {
                 v.fadeActive = false;
                 v.fadeStopAtEnd = false;
