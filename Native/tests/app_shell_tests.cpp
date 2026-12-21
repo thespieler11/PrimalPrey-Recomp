@@ -48651,6 +48651,181 @@ void testMenuAnalogStickAllSlotsAndDisplayDpiCursorCycle() {
 #endif
 }
 
+void testMenuEpisodeTabsBuyDeleteAndPadNeutralEdges() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint16_t>(x));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    const std::filesystem::path realHome = "H:/PP-playtest-unified";
+#ifdef _WIN32
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const bool haveRealCursor = hooks.loadAuthenticCursor(realHome);
+    if (haveRealCursor) {
+        CHECK(approxEq(hooks.authenticCursorScale(), 2.0f, 0.01f));
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    FieldTickInput in{};
+
+    // 1. Neutral/sub-threshold, non-finite, and disconnected analog stick must not trigger Menu edges.
+    RawFrameInput pad{};
+    pad.focused = true;
+    pad.padConnected = false;
+    pad.moveStickX = 1.0f;
+    pad.moveStickY = 1.0f;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().leftPressed);
+    CHECK(!hooks.lastMenuInput().rightPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.padConnected = true;
+    pad.moveStickX = 0.59f;
+    pad.moveStickY = -0.59f;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().leftPressed);
+    CHECK(!hooks.lastMenuInput().rightPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.moveStickX = std::numeric_limits<float>::quiet_NaN();
+    pad.moveStickY = std::numeric_limits<float>::infinity();
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().leftPressed);
+    CHECK(!hooks.lastMenuInput().rightPressed);
+    hooks.onAfterStep(ctx);
+    hooks.clearRawInputOverride();
+
+    // 2. Hit-test episode_1..4, non-overlapping tab_equip, buy, delete_hunter, and MainMenu buttons
+    //    via real WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_LBUTTONUP routing at 1280x960 and 1280x720.
+    auto clickAndVerify = [&](AuthenticScreen screen, float vx, float vy,
+                              std::string_view expectedName, std::int32_t expectedId) {
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+        const CanvasPoint pt = vp.virtualToClient(vx, vy);
+        const std::int16_t cx = static_cast<std::int16_t>(std::lround(pt.x));
+        const std::int16_t cy = static_cast<std::int16_t>(std::lround(pt.y));
+
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(cx, cy));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->name == expectedName && hit->id == expectedId);
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(cx, cy));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        hooks.onAfterStep(ctx);
+    };
+
+    auto verifySecondaryControls = [&](std::int32_t w, std::int32_t h, float expectedScale) {
+        hooks.onResize(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+        CHECK(approxEq(hooks.canvasViewport().scale, expectedScale, 0.001f));
+        clickAndVerify(AuthenticScreen::MainMenu, 320.0f, 206.0f, "hunt", 500);
+        clickAndVerify(AuthenticScreen::MainMenu, 312.0f, 251.0f, "new_hunter", 501);
+        clickAndVerify(AuthenticScreen::MainMenu, 320.0f, 296.0f, "trophy_room", 502);
+        clickAndVerify(AuthenticScreen::MainMenu, 320.0f, 341.0f, "options", 503);
+        clickAndVerify(AuthenticScreen::MainMenu, 320.0f, 386.0f, "quit", 504);
+
+        clickAndVerify(AuthenticScreen::CreateHunter, 522.0f, 406.0f, "delete_hunter", 450);
+
+        // ChooseMission episode_1..4 (with overlap-aware centers inside each tab).
+        clickAndVerify(AuthenticScreen::ChooseMission, 120.0f, 164.0f, "episode_1", 200);
+        clickAndVerify(AuthenticScreen::ChooseMission, 142.0f, 164.0f, "episode_2", 201);
+        clickAndVerify(AuthenticScreen::ChooseMission, 162.0f, 164.0f, "episode_3", 202);
+        clickAndVerify(AuthenticScreen::ChooseMission, 184.0f, 164.0f, "episode_4", 203);
+
+        // ChooseEquipment non-overlapping tab_equip (right of tab_weapons x=126) and buy button.
+        clickAndVerify(AuthenticScreen::ChooseEquipment, 150.0f, 164.0f, "tab_equip", 351);
+        clickAndVerify(AuthenticScreen::ChooseEquipment, 547.0f, 397.0f, "buy", 380);
+    };
+
+    verifySecondaryControls(1280, 960, 2.0f);
+    verifySecondaryControls(1280, 720, 1.5f);
+
+    // 3. Pillarbox left/right margin clicks at 1280x720 must remain outside canvas.
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(80, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(1200, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    // 4. Playing hides cursor; Escape pauses and restores authentic cursor; KillFocus restores IDC_ARROW.
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+
+    hooks.onShutdown();
+#ifdef _WIN32
+    CHECK(GetCursor() == osArrow);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -49061,6 +49236,7 @@ int main(int argc, char** argv) {
             testMenuOptionsSettingsIdZeroPillarboxAndCaptureCycle();
             testMenuSecondaryControlsQuickExitAndMinimizeCursorCycle();
             testMenuAnalogStickAllSlotsAndDisplayDpiCursorCycle();
+            testMenuEpisodeTabsBuyDeleteAndPadNeutralEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

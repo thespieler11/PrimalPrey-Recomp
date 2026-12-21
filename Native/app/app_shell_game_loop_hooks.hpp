@@ -1016,14 +1016,16 @@ private:
             return k != AppKey::None &&
                    (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
         };
+        const bool stickXFinite = raw.padConnected && std::isfinite(raw.moveStickX);
+        const bool stickYFinite = raw.padConnected && std::isfinite(raw.moveStickY);
         const bool up = raw.hasKey(AppKey::Up) || raw.hasKey(AppKey::W) ||
-                        raw.hasPad(AppPadBtn::DPadUp) || (raw.padConnected && raw.moveStickY > 0.6f);
+                        raw.hasPad(AppPadBtn::DPadUp) || (stickYFinite && raw.moveStickY > 0.6f);
         const bool down = raw.hasKey(AppKey::Down) || raw.hasKey(AppKey::S) ||
-                          raw.hasPad(AppPadBtn::DPadDown) || (raw.padConnected && raw.moveStickY < -0.6f);
+                          raw.hasPad(AppPadBtn::DPadDown) || (stickYFinite && raw.moveStickY < -0.6f);
         const bool left = raw.hasKey(AppKey::Left) || raw.hasKey(AppKey::A) ||
-                          raw.hasPad(AppPadBtn::DPadLeft) || (raw.padConnected && raw.moveStickX < -0.6f);
+                          raw.hasPad(AppPadBtn::DPadLeft) || (stickXFinite && raw.moveStickX < -0.6f);
         const bool right = raw.hasKey(AppKey::Right) || raw.hasKey(AppKey::D) ||
-                           raw.hasPad(AppPadBtn::DPadRight) || (raw.padConnected && raw.moveStickX > 0.6f);
+                           raw.hasPad(AppPadBtn::DPadRight) || (stickXFinite && raw.moveStickX > 0.6f);
         const bool confirm = controls_.actionHeld(raw, AppAction::Confirm) ||
                              raw.hasKey(AppKey::Enter);
         const bool cancel = controls_.actionHeld(raw, AppAction::Cancel) ||
