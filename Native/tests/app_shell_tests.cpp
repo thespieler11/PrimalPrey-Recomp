@@ -45955,6 +45955,14 @@ static void testWin32WindowAdapterEnforcesOsArrowOnUnfocusedOrMinimizedDisplayCh
     CHECK(adapter.applyDisplayMode(disp, false));
     CHECK(GetCursor() == arrowCursor);
 
+    // Re-attaching a minimized/unfocused host via attachHost must also restore IDC_ARROW.
+    SetCursor(menuCursor);
+    adapter.attachHost(host);
+    CHECK(GetCursor() == arrowCursor);
+    SetCursor(nullptr);
+    adapter.attachHost(host);
+    CHECK(GetCursor() == arrowCursor);
+
     adapter.destroy();
     host.shutdown(false);
 #endif
