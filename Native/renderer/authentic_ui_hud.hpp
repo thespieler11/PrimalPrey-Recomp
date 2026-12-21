@@ -2042,18 +2042,46 @@ public:
             case pp::ui::ScreenId::PostHuntSummary: {
                 // Authentic post-hunt summary framed with screens.scr:windialog / losedialog dialog_bg.
                 drawCommonChrome("main_menu:pp_screen_02");
-                drawText(fTitle, "Mission Over", 320.0f, 114.0f, true, 0.85f);
+                const auto& outcome = menu.flow().lastOutcome();
+                const std::string titleText = outcome.has_value()
+                    ? (outcome->succeeded ? "Mission Complete" : "Mission Failed")
+                    : "Mission Over";
+                drawText(fTitle, titleText, 320.0f, 114.0f, true, 0.85f);
                 drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
-                float lineY = 240.0f - 52.0f;
-                int shown = 0;
-                for (const auto& p : uiFallback.primitives) {
-                    if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty() && shown < 5) {
-                        drawText(fDlg, p.text.substr(0u, 32u), 320.0f, lineY, true);
-                        lineY += 17.0f;
-                        ++shown;
+                float lineY = 240.0f - 48.0f;
+                if (outcome.has_value()) {
+                    if (!outcome->missionObjectName.empty()) {
+                        const std::string missionLine = "Mission: " + outcome->missionObjectName;
+                        drawText(fDlg, missionLine.substr(0u, 34u), 320.0f, lineY, true);
+                        lineY += 18.0f;
                     }
-                }
-                if (shown == 0) {
+                    drawText(fDlg, "Prize money: $" + std::to_string(outcome->prizeMoney),
+                             320.0f, lineY, true);
+                    lineY += 18.0f;
+                    drawText(fDlg, "Elapsed: " + std::to_string(outcome->elapsedSeconds) + "s",
+                             320.0f, lineY, true);
+                    lineY += 18.0f;
+                    if (const auto& prof = menu.flow().activeProfile(); prof.has_value()) {
+                        drawText(fDlg, "Total earned: $" + std::to_string(prof->totalEarned),
+                                 320.0f, lineY, true);
+                        lineY += 18.0f;
+                    }
+                    if (outcome->trophy.has_value()) {
+                        const auto& tr = *outcome->trophy;
+                        std::string trophyLine = "Trophy: " + (tr.species.empty() ? "Unknown" : tr.species);
+                        if (!tr.sex.empty()) {
+                            trophyLine += " (" + tr.sex + ")";
+                        }
+                        if (tr.weight > 0) {
+                            trophyLine += " " + std::to_string(tr.weight) + " lbs";
+                        }
+                        drawText(fDlg, trophyLine.substr(0u, 34u), 320.0f, lineY, true);
+                    }
+                    if (outcome->succeeded) {
+                        drawText(fSmall, pp::ui::kMissionCompleteBonusPrompt,
+                                 320.0f, 326.0f, true);
+                    }
+                } else {
                     drawText(fDlg, "Hunt Complete", 320.0f, 240.0f - 12.0f, true);
                 }
                 const bool hoverPostHuntFooter = (hoveredBtnId == "back" || hoveredBtnId == "ok");
