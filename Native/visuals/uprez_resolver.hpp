@@ -756,21 +756,7 @@ public:
         if (cat == TextureVisualCategory::Weapon) {
             std::string_view canonicalWeaponStem = resolveWeaponTextureStem(baseStem);
             if (canonicalWeaponStem.empty()) {
-                if (compact == "tranquilizerrifle" || compact == "tranqrifle" ||
-                    compact == "trankrifle") {
-                    canonicalWeaponStem = "tranquilizer_rifle";
-                } else if (compact == "tranquilizerpistol" || compact == "tranqpistol" ||
-                           compact == "trankpistol") {
-                    canonicalWeaponStem = "tranquilizer_pistol";
-                } else if (compact == "shockrod") {
-                    canonicalWeaponStem = "shock_rod";
-                } else if (compact == "shrinkray") {
-                    canonicalWeaponStem = "shrink_ray";
-                } else if (compact == "sonicgun") {
-                    canonicalWeaponStem = "sonic_gun";
-                } else if (compact == "stasisgun") {
-                    canonicalWeaponStem = "stasis_gun";
-                }
+                canonicalWeaponStem = resolveWeaponTextureStem(compact);
             }
             if (!canonicalWeaponStem.empty() && canonicalWeaponStem != unprefixed) {
                 const UprezTextureEntry* canon = resolve(canonicalWeaponStem, cat);

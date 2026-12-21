@@ -24016,6 +24016,29 @@ static void testUprezTextureResolverSynthetic() {
                   spacedStasisMine->isUprez() &&
                   spacedStasisMine->dimensions.valid,
               "resolveWeaponOrViewmodel resolves space-separated Stasis Mine alias to uprez Equipment texture");
+        const UprezTextureEntry* hyphenSdwRifle =
+            pipeline.resolveWeaponOrViewmodel("SDW-Rifle");
+        check(hyphenSdwRifle != nullptr &&
+                  hyphenSdwRifle->category == TextureVisualCategory::Weapon &&
+                  hyphenSdwRifle->isUprez() &&
+                  hyphenSdwRifle->dimensions.width == 1024u &&
+                  hyphenSdwRifle->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel resolves hyphenated SDW-Rifle alias to 1024x1024 uprez Weapon texture");
+        const UprezTextureEntry* spacedElectroProj =
+            pipeline.resolveWeaponOrViewmodel("Electro Proj");
+        check(spacedElectroProj != nullptr &&
+                  spacedElectroProj->category == TextureVisualCategory::Weapon &&
+                  spacedElectroProj->isUprez() &&
+                  spacedElectroProj->dimensions.width == 512u &&
+                  spacedElectroProj->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves space-separated Electro Proj alias to 512x512 uprez Weapon texture");
+        const UprezTextureEntry* spacedTrankRifleProj =
+            pipeline.resolveWeaponOrViewmodel("Trank Rifle Proj");
+        check(spacedTrankRifleProj != nullptr &&
+                  spacedTrankRifleProj->category == TextureVisualCategory::Weapon &&
+                  spacedTrankRifleProj->isUprez() &&
+                  spacedTrankRifleProj->dimensions.valid,
+              "resolveWeaponOrViewmodel resolves space-separated Trank Rifle Proj alias to uprez Weapon texture");
         const UprezTextureEntry* stasisEffectKey =
             pipeline.resolveWeaponOrViewmodel("0180-stasis_effect.stx");
         check(stasisEffectKey != nullptr &&
