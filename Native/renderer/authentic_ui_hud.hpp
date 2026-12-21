@@ -1513,8 +1513,10 @@ public:
                 }
                 seenItemIndices.push_back(p.itemIndex);
                 const float ry = 178.0f + static_cast<float>(row) * rowStep;
-                const bool isHi = (p.focused || p.hovered || focused == row || hovered == row ||
-                                   (hoveredBtnId == "settings_row" && hoveredBtnIdx == row));
+                const bool hoverSettingsRow = (hoveredBtnId == "settings_row" && hoveredBtnIdx >= 0);
+                const bool isHi = hoverSettingsRow
+                    ? (hoveredBtnIdx == row)
+                    : (p.focused || p.hovered || focused == row || hovered == row);
                 if (isHi) {
                     drawQuadNdc(whiteSrv_.get(),
                                 vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(288.0f), vt.toPxH(16.0f),
