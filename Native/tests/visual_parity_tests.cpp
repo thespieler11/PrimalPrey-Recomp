@@ -3609,6 +3609,249 @@ object WeatherElementRain:WeatherElement
                               "submitLiveVisualsFrame WaterRipple renders cleanly above water plane");
                     }
 
+                    // Verify MuzzleFlash, RailTrail, SpecialArc, StasisField (unfogged at night),
+                    // WaterSplash, and FootprintDecal (lifted above y=0 ground) in WARP pixels.
+                    {
+                        auto measureFxCenter = [&](const TransientVisualFx& fx,
+                                                   float daylight,
+                                                   double& outR,
+                                                   double& outG,
+                                                   double& outB) {
+                            const std::vector<TransientVisualFx> list{fx};
+                            LiveVisualsFrameOutput ff = snowFrame;
+                            ff.submission.celestialDraws.clear();
+                            ff.celestial.daylightFactor = daylight;
+                            if (daylight <= 0.05f) {
+                                ff.lighting.clearColor = {0.02f, 0.03f, 0.06f};
+                            }
+                            ff.submission.uniforms.weather.lightningFlash = 0.0f;
+                            ff.weatherParticles.clear();
+                            ff.viewmodel.opticsOverlay.reset();
+
+                            pp::DrawBatch backdrop =
+                                makeQuadBatch(0.5f, -1.0f, 1.0f, AlphaMode::Opaque, DepthMode::Disabled);
+                            backdrop.viewProjection = pp::identityMatrix();
+                            backdrop.world = pp::identityMatrix();
+                            for (auto& v : backdrop.vertices) {
+                                v.color = {0u, 0u, 0u};
+                                v.alpha = 255u;
+                            }
+                            backdrop.state.vertexColor = VertexColorMode::ModulateRgb;
+                            backdrop.state.cull = CullMode::None;
+                            backdrop.texture.bound = true;
+                            LiveSceneBatchEntry bgEntry{};
+                            bgEntry.batch = &backdrop;
+                            bgEntry.textureSrv = whiteSrv.get();
+                            bgEntry.item.materialStem = "no_fog";
+                            const std::vector<LiveSceneBatchEntry> bgEntries{bgEntry};
+                            VisualMaterialCache fxMats = windPipe.session().rig.materials;
+                            VisualMaterialTags bgNoFog{};
+                            bgNoFog.fogEnabled = false;
+                            fxMats.setFromTags("no_fog", bgNoFog);
+
+                            LiveVisualsFramePassInput fi{};
+                            fi.frame = &ff;
+                            fi.materials = &fxMats;
+                            fi.sceneBatches = &bgEntries;
+                            fi.viewProjection = pp::identityMatrix();
+                            fi.cameraRight = {1.0f, 0.0f, 0.0f};
+                            fi.cameraUp = {0.0f, 1.0f, 0.0f};
+                            fi.transientFx = &list;
+                            fi.fxSrv = whiteSrv.get();
+                            fi.fxSrvIsFallbackWhite = true;
+
+                            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult fr =
+                                submitLiveVisualsFrame(submitter, target, fi);
+                            check(fr.succeeded() && fr.fxSubmitted == 1u,
+                                  "submitLiveVisualsFrame transient FX pass succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map transient FX readback succeeded");
+                            const auto* fbytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = fbytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    sumR += row[x * 4u + 0u];
+                                    sumG += row[x * 4u + 1u];
+                                    sumB += row[x * 4u + 2u];
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outR = sumR / static_cast<double>(n);
+                            outG = sumG / static_cast<double>(n);
+                            outB = sumB / static_cast<double>(n);
+                        };
+
+                        // MuzzleFlash at night stays bright warm gold (unfogged additive).
+                        {
+                            TransientVisualFx mf{};
+                            mf.kind = TransientFxKind::MuzzleFlash;
+                            mf.assetStem = "flash_rifle";
+                            mf.position = {0.0f, 0.0f, 0.0f};
+                            mf.scale = 0.9f;
+                            mf.remainingLifeSec = 0.08f;
+                            mf.initialLifeSec = 0.08f;
+                            double r = 0.0, g = 0.0, b = 0.0;
+                            measureFxCenter(mf, 0.0f, r, g, b);
+                            check(r > 180.0 && g > 140.0 && r > b + 40.0,
+                                  "submitLiveVisualsFrame MuzzleFlash stays warm bright at night");
+                        }
+
+                        // RailTrail at night stays bright cyan-blue (unfogged additive).
+                        {
+                            TransientVisualFx rt{};
+                            rt.kind = TransientFxKind::RailTrail;
+                            rt.assetStem = "rail_trail0000";
+                            rt.position = {0.0f, 0.0f, 0.0f};
+                            rt.scale = 0.9f;
+                            rt.remainingLifeSec = 1.10f;
+                            rt.initialLifeSec = 1.10f;
+                            double r = 0.0, g = 0.0, b = 0.0;
+                            measureFxCenter(rt, 0.0f, r, g, b);
+                            check(b > 180.0 && g > 150.0 && b > r + 40.0,
+                                  "submitLiveVisualsFrame RailTrail stays bright cyan at night");
+                        }
+
+                        // SpecialArc and StasisField at night stay electric blue (unfogged).
+                        for (TransientFxKind kind : {TransientFxKind::SpecialArc, TransientFxKind::StasisField}) {
+                            TransientVisualFx sf{};
+                            sf.kind = kind;
+                            sf.position = {0.0f, 0.0f, 0.0f};
+                            sf.scale = 0.9f;
+                            sf.remainingLifeSec = 0.5f;
+                            sf.initialLifeSec = 0.5f;
+                            double r = 0.0, g = 0.0, b = 0.0;
+                            measureFxCenter(sf, 0.0f, r, g, b);
+                            check(b > 180.0 && b > r + 50.0,
+                                  "submitLiveVisualsFrame SpecialArc/StasisField stays bright blue at night");
+                        }
+
+                        // WaterSplash renders bright aqua in daylight fallback tint.
+                        {
+                            TransientVisualFx ws{};
+                            ws.kind = TransientFxKind::WaterSplash;
+                            ws.surface = ImpactSurfaceKind::Water;
+                            ws.position = {0.0f, 0.0f, 0.0f};
+                            ws.scale = 0.9f;
+                            ws.remainingLifeSec = 0.6f;
+                            ws.initialLifeSec = 0.6f;
+                            double r = 0.0, g = 0.0, b = 0.0;
+                            measureFxCenter(ws, 1.0f, r, g, b);
+                            check(b > 180.0 && g > 160.0 && b >= r,
+                                  "submitLiveVisualsFrame WaterSplash renders aqua fallback tint");
+                        }
+
+                        // FootprintDecal horizontal lift (+0.025m) renders visibly above y=0 ground.
+                        {
+                            pp::CameraPose fpPose{};
+                            fpPose.eye = {0.0f, 3.0f, 0.0f};
+                            fpPose.lookDirection = {0.0f, -0.8f, 0.6f};
+                            fpPose.up = {0.0f, 0.6f, 0.8f};
+                            pp::PerspectiveParams fpPersp{};
+                            fpPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                            fpPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                            fpPersp.nearPlane = 0.1f;
+                            fpPersp.farPlane = 100.0f;
+                            const pp::CameraMatrices fpCam = pp::buildCameraMatrices(fpPose, fpPersp);
+
+                            pp::DrawBatch groundPlane =
+                                makeQuadBatch(0.0f, -10.0f, 10.0f, AlphaMode::Opaque, DepthMode::ReadWrite);
+                            groundPlane.viewProjection = fpCam.viewProjection;
+                            groundPlane.world = pp::identityMatrix();
+                            groundPlane.vertices[0].position = {-10.0f, 0.0f, -10.0f};
+                            groundPlane.vertices[1].position = {-10.0f, 0.0f, 10.0f};
+                            groundPlane.vertices[2].position = {10.0f, 0.0f, 10.0f};
+                            groundPlane.vertices[3].position = {10.0f, 0.0f, -10.0f};
+                            for (auto& v : groundPlane.vertices) {
+                                v.color = {180u, 180u, 180u};
+                                v.alpha = 255u;
+                            }
+                            groundPlane.state.vertexColor = VertexColorMode::ModulateRgb;
+                            groundPlane.state.cull = CullMode::None;
+                            groundPlane.texture.bound = true;
+                            LiveSceneBatchEntry gpe{};
+                            gpe.batch = &groundPlane;
+                            gpe.textureSrv = whiteSrv.get();
+                            gpe.item.materialStem = "no_fog";
+                            const std::vector<LiveSceneBatchEntry> gpEntries{gpe};
+
+                            VisualMaterialCache fpMats = windPipe.session().rig.materials;
+                            VisualMaterialTags noFogTags{};
+                            noFogTags.fogEnabled = false;
+                            fpMats.setFromTags("no_fog", noFogTags);
+
+                            auto measureFootprint = [&](bool withFootprint, double& outLuma) {
+                                std::vector<TransientVisualFx> fps;
+                                if (withFootprint) {
+                                    TransientVisualFx fp{};
+                                    fp.kind = TransientFxKind::FootprintDecal;
+                                    fp.assetStem = "footprint_trex";
+                                    fp.position = {0.0f, 0.0f, 2.25f};
+                                    fp.scale = 6.0f;
+                                    fp.remainingLifeSec = 4.0f;
+                                    fp.initialLifeSec = 4.0f;
+                                    fps.push_back(fp);
+                                }
+                                LiveVisualsFrameOutput ff = snowFrame;
+                                ff.submission.celestialDraws.clear();
+                                ff.celestial.daylightFactor = 1.0f;
+                                ff.submission.uniforms.weather.lightningFlash = 0.0f;
+                                ff.weatherParticles.clear();
+                                ff.viewmodel.opticsOverlay.reset();
+
+                                LiveVisualsFramePassInput fi{};
+                                fi.frame = &ff;
+                                fi.materials = &fpMats;
+                                fi.viewProjection = fpCam.viewProjection;
+                                fi.cameraPos = {0.0f, 3.0f, 0.0f};
+                                fi.cameraRight = {1.0f, 0.0f, 0.0f};
+                                fi.cameraUp = {0.0f, 0.6f, 0.8f};
+                                fi.sceneBatches = &gpEntries;
+                                fi.transientFx = withFootprint ? &fps : nullptr;
+                                fi.fxSrv = withFootprint ? whiteSrv.get() : nullptr;
+                                fi.fxSrvIsFallbackWhite = true;
+
+                                const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                const LiveVisualsFramePassResult fr =
+                                    submitLiveVisualsFrame(submitter, target, fi);
+                                check(fr.succeeded() && fr.sceneSubmitted == 1u &&
+                                          fr.fxSubmitted == (withFootprint ? 1u : 0u),
+                                      "submitLiveVisualsFrame FootprintDecal pass succeeded");
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE fm{};
+                                check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                      "map FootprintDecal readback succeeded");
+                                const auto* fbytes = static_cast<const std::uint8_t*>(fm.pData);
+                                double sum = 0.0;
+                                std::size_t n = 0u;
+                                for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                    const auto* row = fbytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                    for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                        sum += (row[x * 4u + 0u] + row[x * 4u + 1u] + row[x * 4u + 2u]) / 3.0;
+                                        ++n;
+                                    }
+                                }
+                                context->Unmap(stagingTex.get(), 0u);
+                                outLuma = sum / static_cast<double>(n);
+                            };
+                            double baseGround = 0.0, withFp = 0.0;
+                            measureFootprint(false, baseGround);
+                            measureFootprint(true, withFp);
+                            check(withFp + 40.0 < baseGround,
+                                  "submitLiveVisualsFrame FootprintDecal renders cleanly above ground plane");
+                        }
+                    }
+
                     // Verify viewmodelDepthClearContext prevents a close foreground wall from
                     // occluding the first-person weapon viewmodel on the live frame.
                     {
