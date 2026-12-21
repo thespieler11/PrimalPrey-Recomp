@@ -19582,10 +19582,21 @@ void testAudioHudGameLoopHook() {
     // Verify owning default-constructed hook honors setUseWasapiIfAvailable(false)
     // before onInit() (main.cpp offscreen swap pattern) and never opens WASAPI.
     AudioHudGameLoopHook owningHook{};
+    owningHook.integration().backend().setMasterGain(0.42f);
+    owningHook.integration().backend().setMuted(true);
+    owningHook.integration().backend().setLimiterMode(OutputLimiterMode::SoftClip);
+    owningHook.integration().backend().setOutputBalance(-0.35f);
+    owningHook.integration().backend().setOutputMono(true);
     owningHook.setUseWasapiIfAvailable(false);
     check(owningHook.integration().backendStatus() == "software_mixer" &&
               !owningHook.integration().isWasapiActive(),
           "Default-constructed AudioHudGameLoopHook switches to software_mixer when WASAPI disabled before onInit");
+    check(std::fabs(owningHook.integration().backend().masterGain() - 0.42f) < 1e-4f &&
+              owningHook.integration().backend().isMuted() &&
+              owningHook.integration().backend().limiterMode() == OutputLimiterMode::SoftClip &&
+              std::fabs(owningHook.integration().backend().outputBalance() - (-0.35f)) < 1e-4f &&
+              owningHook.integration().backend().isOutputMono(),
+          "AudioHudGameLoopHook preserves mixer output settings across WASAPI->software switch");
     owningHook.onInit(initCtx);
     check(owningHook.isInitialized() &&
               !owningHook.integration().isWasapiActive() &&
