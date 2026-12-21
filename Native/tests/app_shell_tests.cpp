@@ -52481,6 +52481,98 @@ void testAltEnterSysKeyUpAndMenuScreensRoundTrip() {
     stepper.shutdown();
 }
 
+void testWin32WindowAdapterAltEnterSysKeyUpSymmetry() {
+    using namespace pp::app;
+
+    const std::intptr_t kAltDown = static_cast<std::intptr_t>(1u << 29);
+    const std::intptr_t kRepeat = static_cast<std::intptr_t>(1u << 30);
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.cliArgs = {"PreyNative", "--width", "1280", "--height", "960", "--mode", "windowed"};
+    CHECK(host.startup(cfg));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+
+    // Seed Enter held directly on the host accumulator to prove Alt+Enter
+    // WM_SYSKEYUP is intercepted symmetrically and does not clear/leak through
+    // Win32InputAccumulator::handleMessage.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 0x0Du, 0);
+    CHECK(host.host().windowPump().accumulator().consumeFrameInput().hasKey(AppKey::Enter));
+
+    // 1. Alt+Enter key-down toggles Windowed -> BorderlessFullscreen once.
+    const WindowPumpResult downRes =
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDown);
+    CHECK(downRes.handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    const std::size_t appliesAfterDown = adapter.displayApplyCount();
+
+    // 2. Auto-repeat Alt+Enter key-down is handled without toggling again.
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDown | kRepeat).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.displayApplyCount() == appliesAfterDown);
+
+    // 3. Alt+Enter key-up is intercepted symmetrically (handled==true) without
+    //    touching Win32InputAccumulator or toggling display mode.
+    const WindowPumpResult upRes =
+        adapter.routeMessage(win32_msg::kSysKeyUp, 0x0Du, kAltDown);
+    CHECK(upRes.handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.displayApplyCount() == appliesAfterDown);
+    CHECK(host.host().windowPump().accumulator().consumeFrameInput().hasKey(AppKey::Enter));
+
+    // 4. Clean up held Enter, then verify Alt+Tab/Space/Esc key-up pass through.
+    host.dispatchWindowMessage(win32_msg::kKeyUp, 0x0Du, 0);
+    CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp, 0x09u, kAltDown).handled);
+    CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp, 0x20u, kAltDown).handled);
+    CHECK(!adapter.routeMessage(win32_msg::kSysKeyUp, 0x1Bu, kAltDown).handled);
+
+    // 5. Toggle back to Windowed via Alt+Enter restores 1280x960 cleanly.
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, kAltDown).handled);
+    CHECK(adapter.routeMessage(win32_msg::kSysKeyUp, 0x0Du, kAltDown).handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 960);
+
+    // 6. Verify 1280x960 -> 1280x720 pillarbox scale & authentic cursor lifecycle.
+    const std::intptr_t lp720 = static_cast<std::intptr_t>(
+        (static_cast<std::uint32_t>(720u) << 16) | 1280u);
+    CHECK(adapter.routeMessage(win32_window_msg::kSize,
+                               win32_window_msg::kSizeRestored,
+                               lp720).sizeChanged);
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 720);
+    const CanvasViewport640x480 vp =
+        computeCanvasViewport640x480(adapter.lastAppliedWidth(), adapter.lastAppliedHeight());
+    CHECK(vp.isPillarboxed());
+    CHECK(std::fabs(vp.offsetX - 160.0f) < 0.01f);
+    CHECK(std::fabs(vp.scale - 1.5f) < 0.01f);
+#ifdef _WIN32
+    HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        CHECK(adapter.loadAuthenticCursor(playtestRoot));
+        CHECK(std::fabs(adapter.authenticCursorScale() - 1.5f) < 0.01f);
+        CHECK(adapter.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+        // Focus loss restores standard OS arrow cursor.
+        adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+        CHECK(!adapter.handleSetCursor());
+        CHECK(GetCursor() == osArrow);
+    }
+#endif
+
+    adapter.destroy();
+    host.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -52913,6 +53005,7 @@ int main(int argc, char** argv) {
             testHeldLmbAcrossMenuPlayPauseResumeAndFocusLoss();
             testSuppressedReleaseReclickInPausedAndSysKeyIsolation();
             testAltEnterSysKeyUpAndMenuScreensRoundTrip();
+            testWin32WindowAdapterAltEnterSysKeyUpSymmetry();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -89,20 +89,24 @@ public:
     WindowPumpResult routeMessage(std::uint32_t msg,
                                   std::uintptr_t wParam,
                                   std::intptr_t lParam) noexcept {
-        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
-        // instead of leaking as AppKey::Enter / menu Confirm.
-        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du /* VK_RETURN */ &&
+        // Intercept Alt+Enter (both key-down and key-up) so it toggles
+        // Windowed <-> BorderlessFullscreen instead of leaking as AppKey::Enter
+        // or menu Confirm.
+        if ((msg == win32_msg::kSysKeyDown || msg == win32_msg::kSysKeyUp) &&
+            wParam == 0x0Du /* VK_RETURN */ &&
             (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
             WindowPumpResult res{};
             res.handled = true;
-            const bool isRepeat =
-                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
-            if (!isRepeat) {
-                bool keepVisible = false;
+            if (msg == win32_msg::kSysKeyDown) {
+                const bool isRepeat =
+                    (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+                if (!isRepeat) {
+                    bool keepVisible = false;
 #ifdef _WIN32
-                keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
+                    keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
 #endif
-                toggleFullscreenBorderless(keepVisible);
+                    toggleFullscreenBorderless(keepVisible);
+                }
             }
             return res;
         }
@@ -526,7 +530,7 @@ private:
                 self->handleSetCursor()) {
                 return TRUE;
             }
-            if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
+            if ((msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && wParam == VK_RETURN &&
                 (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
                 return 0;
             }
