@@ -27346,6 +27346,94 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     fs::remove_all(tempRoot, ec);
 }
 
+void testMenuArtUprezResolutionSynthetic() {
+    using namespace pp::visuals;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path tempRoot = fs::temp_directory_path(ec) / "pp_menu_art_uprez_test";
+    fs::remove_all(tempRoot, ec);
+    const fs::path homeDir = tempRoot / "Home";
+    const fs::path topazDir = tempRoot / "Topaz";
+
+    auto touch = [](const fs::path& p) {
+        std::error_code mkEc;
+        fs::create_directories(p.parent_path(), mkEc);
+        std::ofstream out(p, std::ios::binary);
+        out << "stx";
+    };
+    auto writeFakePng = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+        std::error_code mkEc;
+        fs::create_directories(p.parent_path(), mkEc);
+        std::ofstream out(p, std::ios::binary);
+        const unsigned char bytes[24]{
+            0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+            static_cast<unsigned char>((w >> 24u) & 0xFFu),
+            static_cast<unsigned char>((w >> 16u) & 0xFFu),
+            static_cast<unsigned char>((w >> 8u) & 0xFFu),
+            static_cast<unsigned char>(w & 0xFFu),
+            static_cast<unsigned char>((h >> 24u) & 0xFFu),
+            static_cast<unsigned char>((h >> 16u) & 0xFFu),
+            static_cast<unsigned char>((h >> 8u) & 0xFFu),
+            static_cast<unsigned char>(h & 0xFFu),
+        };
+        out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+    };
+
+    // Trophy Room background: low-res Home/2d PNG vs high-res Topaz/2d PNG,
+    // plus an unrelated higher-res Particle PNG that must never shadow menu art.
+    writeFakePng(homeDir / "2d" / "trophy_bg.png", 640u, 480u);
+    writeFakePng(topazDir / "2d" / "trophy_bg.png", 2560u, 1920u);
+    writeFakePng(topazDir / "2d art" / "Particles" / "trophy_bg.png", 4096u, 4096u);
+
+    // Choose Mission preview images (random & e1_m1).
+    writeFakePng(homeDir / "2d" / "random.png", 320u, 240u);
+    writeFakePng(topazDir / "2d" / "random.png", 1280u, 960u);
+    writeFakePng(homeDir / "2d" / "e1_m1.png", 320u, 240u);
+    writeFakePng(topazDir / "2d" / "e1_m1.png", 1280u, 960u);
+
+    // Quit / interface dialog art overriding .stx fallback.
+    touch(homeDir / "2d" / "interface" / "quit_dialog.stx");
+    writeFakePng(topazDir / "2d" / "interface" / "quit_dialog.png", 1024u, 512u);
+
+    UprezTextureIndex idx;
+    idx.buildFromDirectories(homeDir, topazDir);
+
+    const UprezTextureEntry* trophyBg = idx.resolveMenuArt("trophy_bg");
+    check(trophyBg != nullptr && trophyBg->isUprez() &&
+              trophyBg->tier == UprezTextureTier::TopazEmbeddedPng &&
+              trophyBg->dimensions.valid &&
+              trophyBg->dimensions.width == 2560u &&
+              trophyBg->dimensions.height == 1920u,
+          "resolveMenuArt selects 2560x1920 Topaz trophy_bg over 640x480 and Particle");
+
+    const UprezTextureEntry* randomPreview = idx.resolveMenuArt("random.jpg");
+    check(randomPreview != nullptr && randomPreview->isUprez() &&
+              randomPreview->dimensions.width == 1280u &&
+              randomPreview->dimensions.height == 960u,
+          "resolveMenuArt selects 1280x960 Topaz random preview");
+
+    const UprezTextureEntry* missionPreview = idx.resolveMenuArt("2d/e1_m1.jpg");
+    check(missionPreview != nullptr && missionPreview->isUprez() &&
+              missionPreview->dimensions.width == 1280u &&
+              missionPreview->dimensions.height == 960u,
+          "resolveMenuArt selects 1280x960 Topaz e1_m1 mission preview");
+
+    const UprezTextureEntry* quitDialog = idx.resolveMenuArt("2d/interface/quit_dialog.bmp");
+    check(quitDialog != nullptr && quitDialog->isUprez() &&
+              quitDialog->dimensions.width == 1024u &&
+              quitDialog->dimensions.height == 512u,
+          "resolveMenuArt selects 1024x512 Topaz quit_dialog over .stx");
+
+    LiveVisualsHook hook;
+    hook.attachUprezIndex(&idx);
+    const UprezTextureEntry* hookedTrophy = hook.resolveMenuArt("trophy_bg");
+    check(hookedTrophy != nullptr && hookedTrophy->path == trophyBg->path,
+          "LiveVisualsHook::resolveMenuArt forwards to UprezTextureIndex");
+
+    fs::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -27516,6 +27604,7 @@ int main(int argc, char** argv) {
         testLiveVisualsHookThermalSuppressesNvWithBinocularsSynthetic();
         testUprezTextureResolverSynthetic();
         testAuthenticIsoHudRoutingAndUprez();
+        testMenuArtUprezResolutionSynthetic();
     }
 
     if (g_failures != 0) {

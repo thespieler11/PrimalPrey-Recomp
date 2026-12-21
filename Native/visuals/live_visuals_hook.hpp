@@ -133,6 +133,11 @@ public:
         return pipeline_.resolveHudOverlay(stemOrRelPath);
     }
 
+    [[nodiscard]] const UprezTextureEntry* resolveMenuArt(
+        std::string_view stemOrRelPath) const noexcept {
+        return pipeline_.resolveMenuArt(stemOrRelPath);
+    }
+
     // Optional hook to supply host-specific inputs each frame (flora instances,
     // weapon key, active optic, view/projection overrides, extra material stems).
     void setFrameInputProvider(FrameInputProvider provider) {

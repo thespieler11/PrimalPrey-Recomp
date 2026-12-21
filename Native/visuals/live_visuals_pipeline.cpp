@@ -377,6 +377,11 @@ const UprezTextureEntry* LiveVisualsPipeline::resolveHudOverlay(
     return uprezIndex_ ? uprezIndex_->resolveHudOverlay(stemOrRelPath) : nullptr;
 }
 
+const UprezTextureEntry* LiveVisualsPipeline::resolveMenuArt(
+    std::string_view stemOrRelPath) const noexcept {
+    return uprezIndex_ ? uprezIndex_->resolveMenuArt(stemOrRelPath) : nullptr;
+}
+
 void LiveVisualsPipeline::configure(const LiveVisualsConfig& config) {
     config_ = config;
     ZoneVisualSession& sess = session();

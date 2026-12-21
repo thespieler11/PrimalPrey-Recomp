@@ -404,6 +404,17 @@ inline bool isViewmodelRoutableNonWeaponCategory(TextureVisualCategory c) noexce
            c == TextureVisualCategory::RailTrail;
 }
 
+inline bool isMenuOrInterfaceRelPath(std::string_view normRelStem) noexcept {
+    return normRelStem.rfind("2d/", 0u) == 0u ||
+           normRelStem.find("/2d/") != std::string_view::npos ||
+           normRelStem.rfind("interface/", 0u) == 0u ||
+           normRelStem.find("/interface/") != std::string_view::npos ||
+           normRelStem.rfind("menus/", 0u) == 0u ||
+           normRelStem.find("/menus/") != std::string_view::npos ||
+           normRelStem.rfind("2d art/interface/", 0u) == 0u ||
+           normRelStem.find("/2d art/interface/") != std::string_view::npos;
+}
+
 inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
                                    const UprezTextureEntry& current,
                                    TextureVisualCategory preferredCategory) noexcept {
@@ -841,6 +852,72 @@ public:
                 tryAlias(std::string_view(baseStem).substr(4u)); // "icon_*"
             } else if (baseStem.rfind("icon_", 0u) == 0u) {
                 tryAlias("hud_" + baseStem); // "hud_icon_*"
+            }
+        }
+        return best;
+    }
+
+    // Resolves authentic 2D menu/interface art (e.g. Trophy Room "trophy_bg",
+    // Choose Mission "random.JPG" / "e1_m1.JPG", Options/Pause/Quit screens,
+    // Choose Equipment weapon pictures) through the uprez index.
+    // Prefers files under 2d/ / interface/ / menus/ / 2d art/interface/ and
+    // rejects unrelated world categories (particles, terrain, flora, skyboxes,
+    // decals, water, dino skins) so world textures can never shadow menu art.
+    // Within eligible candidates, always selects Clint's highest-resolution
+    // uprez image over low-res originals or .stx fallbacks.
+    [[nodiscard]] const UprezTextureEntry* resolveMenuArt(
+        std::string_view stemOrRelPath) const noexcept {
+        if (stemOrRelPath.empty() || entries_.empty()) {
+            return nullptr;
+        }
+        const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
+        const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
+        if (relStem.empty() && baseStem.empty()) {
+            return nullptr;
+        }
+
+        auto isEligibleMenuCandidate = [](const UprezTextureEntry& e) noexcept {
+            if (detail::isMenuOrInterfaceRelPath(e.normalizedRelStem)) {
+                return true;
+            }
+            return e.category == TextureVisualCategory::Unknown ||
+                   e.category == TextureVisualCategory::HudOverlay;
+        };
+
+        auto isBetterMenuCandidate = [](const UprezTextureEntry& cand,
+                                        const UprezTextureEntry& current) noexcept {
+            const bool candMenuDir = detail::isMenuOrInterfaceRelPath(cand.normalizedRelStem);
+            const bool curMenuDir = detail::isMenuOrInterfaceRelPath(current.normalizedRelStem);
+            if (candMenuDir != curMenuDir) {
+                return candMenuDir;
+            }
+            return detail::isBetterUprezCandidate(cand, current, TextureVisualCategory::Unknown);
+        };
+
+        const UprezTextureEntry* best = nullptr;
+        auto consider = [&](const UprezTextureEntry& cand) noexcept {
+            if (!isEligibleMenuCandidate(cand)) {
+                return;
+            }
+            if (best == nullptr || isBetterMenuCandidate(cand, *best)) {
+                best = &cand;
+            }
+        };
+
+        if (!relStem.empty()) {
+            const auto relIt = byRelStem_.find(relStem);
+            if (relIt != byRelStem_.end()) {
+                for (std::size_t idx : relIt->second) {
+                    consider(entries_[idx]);
+                }
+            }
+        }
+        if (!baseStem.empty()) {
+            const auto baseIt = byBaseStem_.find(baseStem);
+            if (baseIt != byBaseStem_.end()) {
+                for (std::size_t idx : baseIt->second) {
+                    consider(entries_[idx]);
+                }
             }
         }
         return best;

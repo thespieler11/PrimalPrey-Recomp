@@ -283,6 +283,8 @@ public:
         std::string_view weaponOrViewmodelStemOrPath) const noexcept;
     [[nodiscard]] const UprezTextureEntry* resolveHudOverlay(
         std::string_view stemOrRelPath) const noexcept;
+    [[nodiscard]] const UprezTextureEntry* resolveMenuArt(
+        std::string_view stemOrRelPath) const noexcept;
     void configure(const LiveVisualsConfig& config);
     const LiveVisualsConfig& config() const noexcept { return config_; }
 
