@@ -25,9 +25,12 @@ std::string normalizeSpeciesToken(std::string_view sv) {
     std::string out;
     out.reserve(sv.size());
     for (unsigned char c : sv) {
-        if (std::isalnum(c)) {
+        if (std::isalpha(c)) {
             out.push_back(static_cast<char>(std::tolower(c)));
         }
+    }
+    if (out == "tyrannosaurus" || out == "tyrannosaurusrex") {
+        return "trex";
     }
     return out;
 }

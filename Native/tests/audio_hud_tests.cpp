@@ -19836,6 +19836,30 @@ static void testCombatBannersAndOpticsToggle() {
                   sRes.fieldSoundEvents[2].stem == "as-footstep-small01" &&
                   sRes.fieldSoundEvents[3].stem == "as-footstep-big01",
               "Unnamed wildlife calls and dino footsteps resolve actor species by actorId");
+
+        // 12g. Instance-numbered actor names and Tyrannosaurus aliases match corpus WAV stems.
+        addS("As-TRex-roar", AudioCueCategory::DinoVocal);
+        addS("As-TRex-pain", AudioCueCategory::DinoPain);
+        pp::FieldActorSyncState numberedTrike{};
+        numberedTrike.actorId = 303u;
+        numberedTrike.actorName = "Triceratops 02";
+        numberedTrike.position = {4.0f, 0.0f, 6.0f};
+        pp::FieldActorSyncState rex{};
+        rex.actorId = 404u;
+        rex.speciesName = "Tyrannosaurus Rex";
+        rex.position = {8.0f, 0.0f, 12.0f};
+        pp::FieldAudioCueEvent numberedTrikeCall{};
+        numberedTrikeCall.actorId = 303u;
+        numberedTrikeCall.position = numberedTrike.position;
+        pp::FieldAudioCueEvent rexCall{};
+        rexCall.actorId = 404u;
+        rexCall.position = rex.position;
+        sTick.sim.audioCues = {numberedTrikeCall, rexCall};
+        auto aRes = speciesBridge.updateFromFieldTick(sTick, {numberedTrike, rex}, sIn);
+        check(aRes.fieldSoundEvents.size() == 2u &&
+                  aRes.fieldSoundEvents[0].stem == "as-triceratops-roar" &&
+                  aRes.fieldSoundEvents[1].stem == "as-trex-roar",
+              "Instance-numbered actor names and Tyrannosaurus Rex alias match species WAV stems");
     }
 }
 
