@@ -679,8 +679,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             blip);
 
         if (p.visibleOnCompassStrip) {
-            const double blipSizeD = 8.0;
-            const float blipSize = static_cast<float>(blipSizeD);
+            const double blipSizeD = 8.0 * uiScale;
+            const float blipSize = clampToFloat(blipSizeD);
             const float relRad = p.relativeBearingDeg * kDegToRad;
             const double bx = compassCx + std::sin(relRad) * compassBlipRadius;
             const double by = compassCy - std::cos(relRad) * compassBlipRadius;

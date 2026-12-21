@@ -527,6 +527,32 @@ void testHudReticleCompassAndLayout() {
     check(vitalsClearOfAnchors,
           "bottom-center health and stamina strips anchor along the bottom edge");
     {
+        HudConfig cfg640 = cfg;
+        cfg640.viewportWidth = 640.0f;
+        cfg640.viewportHeight = 480.0f;
+        cfg640.showRadarDisc = false;
+        HudConfig cfg1280 = cfg640;
+        cfg1280.viewportWidth = 1280.0f;
+        cfg1280.viewportHeight = 720.0f;
+        HudSnapshot scaleSnap = snap;
+        scaleSnap.blips.push_back({"dino_ahead", CompassBlipKind::Dino, 0.0f, 30.0f});
+        auto findW = [](const HudLayout& l, std::string_view id) -> float {
+            for (const auto& s : l.sprites) {
+                if (s.id == id) return s.rect.w;
+            }
+            return 0.0f;
+        };
+        const HudLayout lay640 = computeHudLayout(cfg640, scaleSnap);
+        const HudLayout lay1280 = computeHudLayout(cfg1280, scaleSnap);
+        check(near(findW(lay640, "hud_compass_strip"), 96.0f) &&
+                  near(findW(lay1280, "hud_compass_strip"), 144.0f) &&
+                  near(findW(lay640, "reticle_primary"), 32.0f) &&
+                  near(findW(lay1280, "reticle_primary"), 48.0f) &&
+                  near(findW(lay640, "compass_blip_dino_ahead"), 8.0f) &&
+                  near(findW(lay1280, "compass_blip_dino_ahead"), 12.0f),
+              "bottom-center compass, reticle, and compass blips scale proportionally from 640x480 to 1280x720");
+    }
+    {
         HudSnapshot noScentSnap = snap;
         noScentSnap.vitals.coverScentActive = false;
         noScentSnap.vitals.stamina = 60.0f;
