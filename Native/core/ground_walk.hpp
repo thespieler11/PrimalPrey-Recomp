@@ -594,16 +594,24 @@ inline CandidateEval evaluateCandidate(double candX,
         }
     }
 
+    const double sampleGroundY = static_cast<double>(sample.groundY);
+    const bool movingDownhill =
+        checkTransition && std::isfinite(curGroundY) && (sampleGroundY < curGroundY);
+
     // Temporary surface-normal slope cutoff.
     // PLACEHOLDER: pending PrimalPrey.exe parity
     if (sample.hasNormal) {
-        if (unitNormalY <= 0.0 || (unitNormalY + kSlopeEpsilon) < cosMaxSlope) {
+        if (unitNormalY <= 0.0) {
+            out.reason = GroundRejectReason::SteepSlope;
+            return out;
+        }
+        if ((unitNormalY + kSlopeEpsilon) < cosMaxSlope &&
+            (config.rejectSteepDownhill || !movingDownhill)) {
             out.reason = GroundRejectReason::SteepSlope;
             return out;
         }
     }
 
-    const double sampleGroundY = static_cast<double>(sample.groundY);
     if (checkTransition) {
         const double dx = static_cast<double>(candXF) - curX;
         const double dz = static_cast<double>(candZF) - curZ;

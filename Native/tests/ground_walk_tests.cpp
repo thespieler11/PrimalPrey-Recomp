@@ -646,6 +646,28 @@ void testSlopeRejectionAndDownhillPolicy() {
         PP_REQUIRE(sAllow.z < 4.6f);
     }
 
+    // Steep downhill drop with surface normals: still allowed when rejectSteepDownhill=false.
+    {
+        const auto ramp60Norm = makeRamp(60.0, true);
+        pp::GroundWalkState sTop{};
+        sTop.z = 5.0f;
+        sTop.groundY = static_cast<float>(5.0 * std::tan(60.0 * kPi / 180.0));
+        sTop.grounded = true;
+        pp::GroundWalkConfig cfgAllow{};
+        cfgAllow.rejectSteepDownhill = false;
+        pp::GroundWalkInput down{};
+        down.forward = -1.0f;
+        const pp::GroundStepResult rDown = pp::stepGroundWalk(sTop, down, 0.1f, ramp60Norm, cfgAllow);
+        PP_REQUIRE(rDown.moved && !rDown.blocked);
+        PP_REQUIRE(sTop.z < 4.6f);
+
+        pp::GroundWalkInput up{};
+        up.forward = 1.0f;
+        const pp::GroundStepResult rUp = pp::stepGroundWalk(sTop, up, 0.1f, ramp60Norm, cfgAllow);
+        PP_REQUIRE(!rUp.moved && rUp.blocked);
+        PP_REQUIRE(rUp.rejectReason == pp::GroundRejectReason::SteepSlope);
+    }
+
     // Sheer vertical cliff ledge between two flat plateaus (even with vertical up normals).
     {
         const auto cliffLedge = [](float /*x*/, float z) -> pp::GroundSample {
