@@ -6845,6 +6845,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             const auto& wcfg = app.fieldRuntime.session().weaponConfig();
                             (void)app.fieldRuntime.setWeapon(wcfg, makeFieldWeaponState(wcfg));
                             app.stepOneFrame(app.config.fixedDtSeconds);
+                            const auto& m12Overlay = app.audioHudHook.lastResult().overlay;
+                            require(std::fabs(m12Overlay.viewportWidth - static_cast<float>(fbW)) < 0.5f &&
+                                        std::fabs(m12Overlay.viewportHeight - static_cast<float>(fbH)) < 0.5f,
+                                    "audioHud overlay viewport drifted after hunt reload");
                             if (!smokeCapDir.empty()) {
                                 std::vector<std::uint8_t> m12Bgra;
                                 if (readbackOffscreenBgra(

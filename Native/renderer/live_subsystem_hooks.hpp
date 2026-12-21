@@ -1087,6 +1087,9 @@ public:
         if (initialized_ && audioHud_) {
             audioHud_->backend().stopAll();
             audioHud_->reset();
+            if (lastViewportWidth_ > 0.0f && lastViewportHeight_ > 0.0f) {
+                audioHud_->setViewportSize(lastViewportWidth_, lastViewportHeight_);
+            }
         }
     }
     void setBinocularsActive(bool active) noexcept {
@@ -1118,6 +1121,8 @@ public:
         cfg.useWasapiIfAvailable = useWasapi_;
         cfg.viewportWidth = ctx.viewportWidth > 0u ? static_cast<float>(ctx.viewportWidth) : 1280.0f;
         cfg.viewportHeight = ctx.viewportHeight > 0u ? static_cast<float>(ctx.viewportHeight) : 720.0f;
+        lastViewportWidth_ = cfg.viewportWidth;
+        lastViewportHeight_ = cfg.viewportHeight;
         cfg.emitOverlayDrawList = true;
         audioHud_ = std::make_unique<pp::audio::LiveAudioHudIntegration>(cfg);
         corpusLoaded_ = false;
@@ -1212,14 +1217,27 @@ public:
     }
 
     void onResize(std::uint32_t width, std::uint32_t height) override {
-        if (audioHud_ && width > 0u && height > 0u) {
-            audioHud_->setViewportSize(static_cast<float>(width), static_cast<float>(height));
+        if (width > 0u && height > 0u) {
+            lastViewportWidth_ = static_cast<float>(width);
+            lastViewportHeight_ = static_cast<float>(height);
+            if (audioHud_) {
+                audioHud_->setViewportSize(lastViewportWidth_, lastViewportHeight_);
+            }
         }
     }
 
     void onAfterStep(const GameLoopFrameContext& ctx) override {
         if (!initialized_ || !audioHud_) {
             return;
+        }
+        if (ctx.viewportWidth > 0u && ctx.viewportHeight > 0u) {
+            const float vw = static_cast<float>(ctx.viewportWidth);
+            const float vh = static_cast<float>(ctx.viewportHeight);
+            if (vw != lastViewportWidth_ || vh != lastViewportHeight_) {
+                lastViewportWidth_ = vw;
+                lastViewportHeight_ = vh;
+                audioHud_->setViewportSize(vw, vh);
+            }
         }
         pp::audio::LiveAudioHudFrameInputs in{};
         in.dtSec = (std::isfinite(ctx.simDtSeconds) && ctx.simDtSeconds > 0.0)
@@ -1490,6 +1508,8 @@ private:
     bool nightVisionActive_ = false;
     bool hasViewmodel_ = false;
     float muzzleFlashIntensity_ = 0.0f;
+    float lastViewportWidth_ = 1280.0f;
+    float lastViewportHeight_ = 720.0f;
     bool initialized_ = false;
     bool hasResult_ = false;
     std::uint64_t framesStepped_ = 0u;
