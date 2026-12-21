@@ -380,6 +380,18 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
     return TextureVisualCategory::Unknown;
 }
 
+inline bool isViewmodelRoutableNonWeaponCategory(TextureVisualCategory c) noexcept {
+    return c == TextureVisualCategory::Equipment ||
+           c == TextureVisualCategory::EquipmentFx ||
+           c == TextureVisualCategory::TsuOverlay ||
+           c == TextureVisualCategory::CrosshairOverlay ||
+           c == TextureVisualCategory::OpticsOverlay ||
+           c == TextureVisualCategory::HudOverlay ||
+           c == TextureVisualCategory::ProjectileFx ||
+           c == TextureVisualCategory::MuzzleFlash ||
+           c == TextureVisualCategory::RailTrail;
+}
+
 inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
                                    const UprezTextureEntry& current,
                                    TextureVisualCategory preferredCategory) noexcept {
@@ -692,15 +704,10 @@ public:
         }
 
         const TextureVisualCategory baseCat = resolveTextureVisualRoute(baseStem).category;
-        if (baseCat == TextureVisualCategory::Equipment ||
-            baseCat == TextureVisualCategory::EquipmentFx ||
-            baseCat == TextureVisualCategory::TsuOverlay ||
-            baseCat == TextureVisualCategory::CrosshairOverlay ||
-            baseCat == TextureVisualCategory::OpticsOverlay ||
-            baseCat == TextureVisualCategory::HudOverlay ||
-            baseCat == TextureVisualCategory::ProjectileFx ||
-            baseCat == TextureVisualCategory::MuzzleFlash ||
-            baseCat == TextureVisualCategory::RailTrail) {
+        const TextureVisualCategory unprefixedCat =
+            hasViewmodelPrefix ? resolveTextureVisualRoute(unprefixed).category
+                               : TextureVisualCategory::Unknown;
+        if (detail::isViewmodelRoutableNonWeaponCategory(baseCat)) {
             cat = baseCat;
         } else if (baseCat == TextureVisualCategory::Unknown &&
                    (baseStem.rfind("crosshair", 0u) == 0u ||
@@ -717,9 +724,8 @@ public:
                     (hasViewmodelPrefix && unprefixed.rfind("icon_", 0u) == 0u))) {
             cat = TextureVisualCategory::HudOverlay;
         } else if (hasViewmodelPrefix &&
-                   resolveTextureVisualRoute(unprefixed).category ==
-                       TextureVisualCategory::Equipment) {
-            cat = TextureVisualCategory::Equipment;
+                   detail::isViewmodelRoutableNonWeaponCategory(unprefixedCat)) {
+            cat = unprefixedCat;
         } else if (baseCat == TextureVisualCategory::Unknown) {
             const std::string relStem =
                 detail::normalizeRelativeTextureStem(weaponOrViewmodelStemOrPath);

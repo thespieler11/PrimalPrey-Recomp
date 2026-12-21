@@ -23947,6 +23947,38 @@ static void testUprezTextureResolverSynthetic() {
                   tsuBeamKey->dimensions.width == 512u &&
                   tsuBeamKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves tsu_beam to 512x512 EquipmentFx Topaz PNG");
+        const UprezTextureEntry* vTsuMapKey =
+            pipeline.resolveWeaponOrViewmodel("v_tsu_map.stx");
+        check(vTsuMapKey != nullptr &&
+                  vTsuMapKey->category == TextureVisualCategory::TsuOverlay &&
+                  vTsuMapKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vTsuMapKey->dimensions.width == 512u &&
+                  vTsuMapKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves v_tsu_map to 512x512 TsuOverlay Topaz PNG");
+        const UprezTextureEntry* vTsuBeamKey =
+            pipeline.resolveWeaponOrViewmodel("v_tsu_beam.stx");
+        check(vTsuBeamKey != nullptr &&
+                  vTsuBeamKey->category == TextureVisualCategory::EquipmentFx &&
+                  vTsuBeamKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vTsuBeamKey->dimensions.width == 512u &&
+                  vTsuBeamKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves v_tsu_beam to 512x512 EquipmentFx Topaz PNG");
+        const UprezTextureEntry* vFlashRailgunKey =
+            pipeline.resolveWeaponOrViewmodel("v_flash_railgun.stx");
+        check(vFlashRailgunKey != nullptr &&
+                  vFlashRailgunKey->category == TextureVisualCategory::MuzzleFlash &&
+                  vFlashRailgunKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vFlashRailgunKey->dimensions.width == 512u &&
+                  vFlashRailgunKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves v_flash_railgun to 512x512 MuzzleFlash Topaz PNG");
+        const UprezTextureEntry* vStasisEffectKey =
+            pipeline.resolveWeaponOrViewmodel("v_stasis_effect.stx");
+        check(vStasisEffectKey != nullptr &&
+                  vStasisEffectKey->category == TextureVisualCategory::EquipmentFx &&
+                  vStasisEffectKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vStasisEffectKey->dimensions.width == 512u &&
+                  vStasisEffectKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves v_stasis_effect to 512x512 EquipmentFx Topaz PNG");
         const UprezTextureEntry* stasisEffectKey =
             pipeline.resolveWeaponOrViewmodel("0180-stasis_effect.stx");
         check(stasisEffectKey != nullptr &&
