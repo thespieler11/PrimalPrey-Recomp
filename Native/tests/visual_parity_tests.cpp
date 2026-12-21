@@ -22227,13 +22227,19 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
                           resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
                           resolveWeaponTextureStem("SDWShockRod") == "shock_rod" &&
+                          resolveWeaponTextureStem("shockarc") == "shock_rod" &&
+                          resolveWeaponTextureStem("shrinkarc") == "shrink_ray" &&
+                          resolveWeaponTextureStem("railtrail") == "railgun" &&
+                          resolveWeaponTextureStem("tranquilizer") == "tranquilizer_pistol" &&
+                          resolveWeaponTextureStem("tranquilizerpistol") == "tranquilizer_pistol" &&
+                          resolveWeaponTextureStem("tranquilizerrifle") == "tranquilizer_rifle" &&
                           resolveWeaponTextureStem("trank_pistol") == "tranquilizer_pistol" &&
                           resolveWeaponTextureStem("trankrifle") == "tranquilizer_rifle" &&
                           resolveWeaponTextureStem("shockrod") == "shock_rod" &&
                           resolveWeaponTextureStem("shrinkray") == "shrink_ray" &&
                           resolveWeaponTextureStem("sonicgun") == "sonic_gun" &&
                           resolveWeaponTextureStem("stasisgun") == "stasis_gun",
-                      "resolveWeaponTextureStem handles SDWSonic/SDWShock/trank/collapsed weapon aliases");
+                      "resolveWeaponTextureStem handles SDWSonic/SDWShock/arc/trail/trank/collapsed weapon aliases");
 
                 payloadPipe.session().transientFx.clear();
                 LiveVisualsFrameInput shockClassIn = trankRifleIn;
