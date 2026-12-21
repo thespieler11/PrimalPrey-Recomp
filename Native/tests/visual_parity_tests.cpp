@@ -8214,6 +8214,27 @@ object WeatherElementRain:WeatherElement
                     makeBox21b(-0.18f, -1.00f, -0.22f, 0.18f, -0.45f, 0.22f, {25u, 65u, 235u}, t19),
                     makeBox21b(-0.05f, 0.35f, -0.05f, 0.05f, 1.00f, 0.05f, {235u, 35u, 35u}, t19),
                     1, 1);
+
+                // -Z barrel: wide blue stock at +Z, narrow red barrel at -Z.
+                verifyAxis21b(
+                    "section 21b inferViewmodelBarrelOrientation detects -Z barrel",
+                    makeBox21b(-0.18f, -0.22f, 0.45f, 0.18f, 0.22f, 1.00f, {25u, 65u, 235u}, t19),
+                    makeBox21b(-0.05f, -0.05f, -1.00f, 0.05f, 0.05f, -0.35f, {235u, 35u, 35u}, t19),
+                    2, -1);
+
+                // +X barrel: wide blue stock at -X, narrow red barrel at +X.
+                verifyAxis21b(
+                    "section 21b inferViewmodelBarrelOrientation detects +X barrel",
+                    makeBox21b(-1.00f, -0.22f, -0.18f, -0.45f, 0.22f, 0.18f, {25u, 65u, 235u}, t19),
+                    makeBox21b(0.35f, -0.05f, -0.05f, 1.00f, 0.05f, 0.05f, {235u, 35u, 35u}, t19),
+                    0, 1);
+
+                // -X barrel: wide blue stock at +X, narrow red barrel at -X.
+                verifyAxis21b(
+                    "section 21b inferViewmodelBarrelOrientation detects -X barrel",
+                    makeBox21b(0.45f, -0.22f, -0.18f, 1.00f, 0.22f, 0.18f, {25u, 65u, 235u}, t19),
+                    makeBox21b(-1.00f, -0.05f, -0.05f, -0.35f, 0.05f, 0.05f, {235u, 35u, 35u}, t19),
+                    0, -1);
             }
         }
 
@@ -13139,6 +13160,8 @@ void testSurfaceFloraSynthetic() {
           "strip path prefix and ext from swamp_water");
     check(detail::stripAssetStemAndPrefix("araucaria.SSM") == "araucaria",
           "strip ext from SSM");
+    check(detail::stripAssetStemAndPrefix("Models/Weapons/file;0274-v_shotgun.png") == "v_shotgun",
+          "strip dir, embedded file; prefix, archive index, and ext");
 
     // Flora rules & material tag routing
     const auto* lily = resolveFloraAssetRule("0205-Lilly_pad.stx");

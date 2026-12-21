@@ -45,6 +45,14 @@ inline std::string_view stripAssetStemAndPrefix(std::string_view input) noexcept
     if (slash != std::string_view::npos) {
         input = input.substr(slash + 1);
     }
+    if (input.size() >= 5u &&
+        (input[0] == 'f' || input[0] == 'F') &&
+        (input[1] == 'i' || input[1] == 'I') &&
+        (input[2] == 'l' || input[2] == 'L') &&
+        (input[3] == 'e' || input[3] == 'E') &&
+        input[4] == ';') {
+        input.remove_prefix(5u);
+    }
     const std::size_t dot = input.rfind('.');
     if (dot != std::string_view::npos) {
         input = input.substr(0, dot);
