@@ -1706,6 +1706,216 @@ object WeatherElementRain:WeatherElement
                     }
                 }
 
+                // Real corpus .SSM weapon orientation & offscreen pixel verification.
+                if (!modelRoot.empty()) {
+                    constexpr UINT kCW = 160u;
+                    constexpr UINT kCH = 90u;
+                    D3D11_TEXTURE2D_DESC cColorDesc{};
+                    cColorDesc.Width = kCW;
+                    cColorDesc.Height = kCH;
+                    cColorDesc.MipLevels = 1u;
+                    cColorDesc.ArraySize = 1u;
+                    cColorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    cColorDesc.SampleDesc.Count = 1u;
+                    cColorDesc.Usage = D3D11_USAGE_DEFAULT;
+                    cColorDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                    d3d11::ComRef<ID3D11Texture2D> cColorTex;
+                    d3d11::ComRef<ID3D11RenderTargetView> cRtv;
+                    check(SUCCEEDED(device->CreateTexture2D(&cColorDesc, nullptr, cColorTex.put())) &&
+                              SUCCEEDED(device->CreateRenderTargetView(cColorTex.get(), nullptr, cRtv.put())),
+                          "create 160x90 corpus weapon RTV");
+
+                    D3D11_TEXTURE2D_DESC cDepthDesc{};
+                    cDepthDesc.Width = kCW;
+                    cDepthDesc.Height = kCH;
+                    cDepthDesc.MipLevels = 1u;
+                    cDepthDesc.ArraySize = 1u;
+                    cDepthDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+                    cDepthDesc.SampleDesc.Count = 1u;
+                    cDepthDesc.Usage = D3D11_USAGE_DEFAULT;
+                    cDepthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+                    d3d11::ComRef<ID3D11Texture2D> cDepthTex;
+                    d3d11::ComRef<ID3D11DepthStencilView> cDsv;
+                    check(SUCCEEDED(device->CreateTexture2D(&cDepthDesc, nullptr, cDepthTex.put())) &&
+                              SUCCEEDED(device->CreateDepthStencilView(cDepthTex.get(), nullptr, cDsv.put())),
+                          "create 160x90 corpus weapon DSV");
+
+                    D3D11_TEXTURE2D_DESC cStageDesc = cColorDesc;
+                    cStageDesc.Usage = D3D11_USAGE_STAGING;
+                    cStageDesc.BindFlags = 0u;
+                    cStageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    d3d11::ComRef<ID3D11Texture2D> cStageTex;
+                    check(SUCCEEDED(device->CreateTexture2D(&cStageDesc, nullptr, cStageTex.put())),
+                          "create 160x90 corpus weapon staging tex");
+
+                    d3d11::OffscreenPassTarget cTarget{};
+                    cTarget.colorTarget = cRtv.get();
+                    cTarget.depthTarget = cDsv.get();
+                    cTarget.viewport.width = static_cast<float>(kCW);
+                    cTarget.viewport.height = static_cast<float>(kCH);
+                    cTarget.viewport.minDepth = 0.0f;
+                    cTarget.viewport.maxDepth = 1.0f;
+                    cTarget.boundaryFog = nullptr;
+                    cTarget.boundaryFogRangePolicy =
+                        d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+
+                    const char* corpusWeapons[]{
+                        "rifle.SSM",
+                        "shotgun.SSM",
+                        "railgun.ssm",
+                        "tranquilizer_rifle.SSM",
+                        "tranquilizer_pistol.SSM",
+                    };
+                    std::size_t loadedCorpusWeapons = 0u;
+                    for (const char* filename : corpusWeapons) {
+                        std::filesystem::path foundPath;
+                        std::error_code ec;
+                        for (std::filesystem::recursive_directory_iterator it(modelRoot, ec), end;
+                             !ec && it != end; it.increment(ec)) {
+                            if (!it->is_regular_file(ec)) {
+                                continue;
+                            }
+                            const std::string nameLow = pp::visuals::detail::toLowerAscii(it->path().filename().string());
+                            if (nameLow == pp::visuals::detail::toLowerAscii(filename)) {
+                                foundPath = it->path();
+                                break;
+                            }
+                        }
+                        if (foundPath.empty()) {
+                            continue;
+                        }
+                        pp::Reader r(foundPath);
+                        pp::Model mdl(r);
+                        if (mdl.frames.empty() || mdl.faces.empty()) {
+                            continue;
+                        }
+                        ++loadedCorpusWeapons;
+                        const auto& frame0 = mdl.frames[0];
+
+                        pp::DrawBatch wBatch{};
+                        wBatch.source = pp::BatchSourceKind::Custom;
+                        wBatch.world = pp::identityMatrix();
+                        wBatch.state.alpha = AlphaMode::Opaque;
+                        wBatch.state.depth = DepthMode::ReadWrite;
+                        wBatch.state.cull = CullMode::None;
+                        wBatch.state.vertexColor = VertexColorMode::ModulateRgb;
+                        wBatch.texture.bound = true;
+                        wBatch.vertices.reserve(mdl.faces.size() * 3u);
+                        wBatch.indices.reserve(mdl.faces.size() * 3u);
+                        for (const pp::Face& f : mdl.faces) {
+                            for (int k = 0; k < 3; ++k) {
+                                const unsigned vi = f.idx[k];
+                                if (vi >= frame0.size()) {
+                                    continue;
+                                }
+                                const pp::Point& pt = frame0[vi];
+                                wBatch.indices.push_back(static_cast<std::uint32_t>(wBatch.vertices.size()));
+                                wBatch.vertices.push_back(pp::SceneVertex{
+                                    pt, f.uv[k * 2], f.uv[k * 2 + 1], {200u, 200u, 200u}, 255u});
+                            }
+                        }
+                        const ViewmodelBarrelOrientation orient =
+                            inferViewmodelBarrelOrientation({&wBatch}, 0.58f);
+                        check(orient.valid && orient.barrelHalfLength > 0.1f,
+                              (std::string("corpus weapon orientation valid for ") + filename).c_str());
+
+                        // Color-code rear 35% blue and front 35% red along the inferred barrel axis+sign
+                        // so offscreen readback verifies screen-space barrel direction directly.
+                        float minA = 0.0f, maxA = 0.0f;
+                        bool anyA = false;
+                        for (const pp::SceneVertex& v : wBatch.vertices) {
+                            const float p[3]{v.position.x, v.position.y, v.position.z};
+                            const float a = p[orient.axis] * static_cast<float>(orient.sign);
+                            if (!anyA) {
+                                minA = maxA = a;
+                                anyA = true;
+                            } else {
+                                minA = std::min(minA, a);
+                                maxA = std::max(maxA, a);
+                            }
+                        }
+                        const float spanA = maxA - minA;
+                        for (pp::SceneVertex& v : wBatch.vertices) {
+                            const float p[3]{v.position.x, v.position.y, v.position.z};
+                            const float t = (spanA > 1e-4f)
+                                                ? ((p[orient.axis] * static_cast<float>(orient.sign) - minA) / spanA)
+                                                : 0.5f;
+                            if (t <= 0.35f) {
+                                v.color = {20u, 60u, 240u};
+                            } else if (t >= 0.65f) {
+                                v.color = {245u, 30u, 30u};
+                            } else {
+                                v.color = {180u, 180u, 180u};
+                            }
+                        }
+
+                        ViewmodelCameraSpaceParams wp{};
+                        wp.boundsCenter = orient.center;
+                        wp.scale = orient.normScale;
+                        wp.barrelAxis = orient.axis;
+                        wp.barrelSign = orient.sign;
+                        wp.barrelHalfLength = orient.barrelHalfLength;
+                        wp.aiming = false;
+                        wp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                        wBatch.viewProjection = buildViewmodelCameraSpaceMvp(wp);
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                        context->ClearDepthStencilView(cDsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const HRESULT subHr = submitViewmodelBatchWithVisualFrame(
+                            submitter, cTarget, D3D11VisualFrameBinding{}, wBatch, whiteSrv.get(),
+                            /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                        check(SUCCEEDED(subHr),
+                              (std::string("corpus weapon offscreen render succeeded for ") + filename).c_str());
+
+                        context->CopyResource(cStageTex.get(), cColorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE wm{};
+                        if (SUCCEEDED(context->Map(cStageTex.get(), 0u, D3D11_MAP_READ, 0u, &wm)) &&
+                            wm.pData != nullptr) {
+                            double blueX = 0.0, blueY = 0.0, redX = 0.0, redY = 0.0;
+                            std::size_t blueN = 0u, redN = 0u;
+                            const auto* baseBytes = static_cast<const std::uint8_t*>(wm.pData);
+                            for (UINT y = 0u; y < kCH; ++y) {
+                                const auto* row = baseBytes + static_cast<std::size_t>(y) * wm.RowPitch;
+                                for (UINT x = 0u; x < kCW; ++x) {
+                                    const std::uint8_t r = row[x * 4u + 0u];
+                                    const std::uint8_t g = row[x * 4u + 1u];
+                                    const std::uint8_t b = row[x * 4u + 2u];
+                                    if (b > 120u && r < 80u && g < 120u) {
+                                        blueX += static_cast<double>(x);
+                                        blueY += static_cast<double>(y);
+                                        ++blueN;
+                                    } else if (r > 120u && b < 80u && g < 120u) {
+                                        redX += static_cast<double>(x);
+                                        redY += static_cast<double>(y);
+                                        ++redN;
+                                    }
+                                }
+                            }
+                            context->Unmap(cStageTex.get(), 0u);
+                            const double sX = (blueN > 0u) ? (blueX / static_cast<double>(blueN)) : 0.0;
+                            const double sY = (blueN > 0u) ? (blueY / static_cast<double>(blueN)) : 0.0;
+                            const double mX = (redN > 0u) ? (redX / static_cast<double>(redN)) : 0.0;
+                            const double mY = (redN > 0u) ? (redY / static_cast<double>(redN)) : 0.0;
+                            const double centerX = static_cast<double>(kCW) * 0.5;
+                            const double dx = mX - sX;
+                            const double dy = mY - sY;
+                            const bool ok = blueN > 0u && redN > 0u &&
+                                            mY < sY &&
+                                            std::fabs(mX - centerX) < std::fabs(sX - centerX) &&
+                                            std::fabs(dy) > 0.25 * std::fabs(dx);
+                            std::fprintf(stderr,
+                                         "  [corpus-weapon] %s axis=%d sign=%+d stock=(n=%zu %.1f,%.1f) muzzle=(n=%zu %.1f,%.1f) ok=%d\n",
+                                         filename, orient.axis, orient.sign, blueN, sX, sY, redN, mX, mY, ok ? 1 : 0);
+                            check(ok,
+                                  (std::string("corpus weapon barrel points upward/forward toward crosshair for ") +
+                                      filename).c_str());
+                        }
+                    }
+                    check(loadedCorpusWeapons >= 5u,
+                          "corpus weapon orientation test loaded all 5 primary weapon SSM meshes");
+                }
+
                 // Live submitLiveVisualsFrame animated 3D dinosaur visibility & pose motion
                 // via dinoBatches + dinoAnims map lookup (no explicit animInstance pointer).
                 {
