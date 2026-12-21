@@ -742,10 +742,26 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
             detail::applyBlackLuminanceAlpha(rgba);
             hasAlpha = true;
         }
+        std::vector<std::uint8_t> lumRgba;
+        if (stem == "hud_bar_full") {
+            lumRgba.resize(rgba.size());
+            for (std::size_t i = 0u; i + 3u < rgba.size(); i += 4u) {
+                const std::uint8_t lum = std::max(rgba[i + 0u], std::max(rgba[i + 1u], rgba[i + 2u]));
+                lumRgba[i + 0u] = lum;
+                lumRgba[i + 1u] = lum;
+                lumRgba[i + 2u] = lum;
+                lumRgba[i + 3u] = rgba[i + 3u];
+            }
+        }
         const pp::TextureUploadPlan plan =
             detail::buildFullMipPlanFromRgba(w, h, std::move(rgba), hasAlpha, false);
         if (SUCCEEDED(overlay.registerTexturePlan(stem, plan))) {
             ++loaded;
+            if (!lumRgba.empty()) {
+                const pp::TextureUploadPlan lumPlan =
+                    detail::buildFullMipPlanFromRgba(w, h, std::move(lumRgba), hasAlpha, false);
+                (void)overlay.registerTexturePlan("hud_bar_full_tint", lumPlan);
+            }
             if (isUprez && outBoundUprez) {
                 const std::string entry = rgbPath.string() + "(" + std::to_string(w) + "x" + std::to_string(h) + ")";
                 if (std::find(outBoundUprez->begin(), outBoundUprez->end(), entry) == outBoundUprez->end()) {

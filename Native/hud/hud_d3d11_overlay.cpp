@@ -927,7 +927,28 @@ HRESULT HudD3D11Overlay::registerImageFile(std::string_view stemOrFilename,
     if (FAILED(hr)) {
         return hr;
     }
-    return storeTextureEntry(stemOrFilename, img.width, img.height, std::move(srv), preserveHigherRes);
+    const HRESULT storeHr =
+        storeTextureEntry(stemOrFilename, img.width, img.height, std::move(srv), preserveHigherRes);
+    // Clint's hud_bar_full Topaz PNG is pure green (0,255,0), so ModulateRgba
+    // tinting for red/yellow status segments only dims green. Build a luminance
+    // sibling ("hud_bar_full_tint") at full resolution with identical alpha.
+    if (SUCCEEDED(storeHr) && HudSpriteCatalog::normalizeStxStem(stemOrFilename) == "hud_bar_full") {
+        std::vector<std::uint32_t> lumPixels(img.pixels.size());
+        for (std::size_t i = 0u; i < img.pixels.size(); ++i) {
+            const std::uint32_t px = img.pixels[i];
+            const std::uint8_t r = static_cast<std::uint8_t>(px & 0xFFu);
+            const std::uint8_t g = static_cast<std::uint8_t>((px >> 8u) & 0xFFu);
+            const std::uint8_t b = static_cast<std::uint8_t>((px >> 16u) & 0xFFu);
+            const std::uint8_t a = static_cast<std::uint8_t>((px >> 24u) & 0xFFu);
+            const std::uint8_t lum = std::max(r, std::max(g, b));
+            lumPixels[i] = packRgbaU32(lum, lum, lum, a);
+        }
+        d3d11::ComRef<ID3D11ShaderResourceView> tintSrv;
+        if (SUCCEEDED(createRgbaTextureSrv(device_, img.width, img.height, lumPixels, tintSrv))) {
+            (void)storeTextureEntry("hud_bar_full_tint", img.width, img.height, std::move(tintSrv), preserveHigherRes);
+        }
+    }
+    return storeHr;
 }
 
 std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path& homeDir,
@@ -1568,8 +1589,18 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
             continue;
         }
 
+        ID3D11ShaderResourceView* drawSrv = srv;
+        if (isTextured &&
+            HudSpriteCatalog::normalizeStxStem(q.stem) == "hud_bar_full" &&
+            (q.spriteTint.r > q.spriteTint.g + 0.05f || q.spriteTint.b > q.spriteTint.g + 0.05f)) {
+            bool tintFound = false;
+            ID3D11ShaderResourceView* tintSrv = resolveSrv("hud_bar_full_tint", tintFound);
+            if (tintFound && tintSrv) {
+                drawSrv = tintSrv;
+            }
+        }
         const HudOverlayColor drawColor = isTextured ? q.spriteTint : q.color;
-        const HRESULT hr = pushQuad(srv, mode, q.ndcMinX, q.ndcMinY, q.ndcMaxX, q.ndcMaxY,
+        const HRESULT hr = pushQuad(drawSrv, mode, q.ndcMinX, q.ndcMinY, q.ndcMaxX, q.ndcMaxY,
                                     q.uvMinX, q.uvMinY, q.uvMaxX, q.uvMaxY, drawColor, isTextured,
                                     q.rotationRad);
         if (FAILED(hr)) {
