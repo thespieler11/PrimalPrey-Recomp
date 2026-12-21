@@ -849,6 +849,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             if (session_) {
                 session_->resetDeployables();
                 session_->hud().clearPendingEquipmentEvents();
+                session_->hud().callBox().unequip(&session_->hud().screens());
+                (void)session_->hud().callBox().drainAudioEvents();
                 session_->sound().scheduler().clear();
                 session_->sound().stopCallBoxLoop();
                 session_->sound().stopWeaponLoop();
@@ -863,6 +865,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             if (session_) {
                 session_->resetDeployables();
                 session_->hud().clearPendingEquipmentEvents();
+                session_->hud().callBox().unequip(&session_->hud().screens());
+                (void)session_->hud().callBox().drainAudioEvents();
                 session_->sound().scheduler().clear();
                 session_->sound().stopCallBoxLoop();
                 session_->sound().stopWeaponLoop();

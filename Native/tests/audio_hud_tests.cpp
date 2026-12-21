@@ -20819,6 +20819,28 @@ static void testCombatBannersAndOpticsToggle() {
             }
             check(!firedMineBeep,
                   "Mission-outcome transition does not emit stasis mine beep or deploy cue");
+
+            // Reset to Active, equip callbox and trigger a call (queuing CallBox audio
+            // events), then transition Active -> Failed: callbox must be unequipped
+            // and no stale CallBox Switch/Roar/LoopStart event may fire on outcome frame.
+            nlTick.mission.status = pp::MissionStatus::Active;
+            nlInputs.dtSec = 1.0 / 60.0;
+            (void)noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            AudioClip cbSwitch = makeConstClip("callbox-switch", 22050, 64, 4000);
+            cbSwitch.category = AudioCueCategory::UiClick;
+            nlSr.bank().addClip(cbSwitch);
+            nlSr.cues().bind(std::string(kCallBoxCueSwitch), "callbox-switch");
+            noLoopBridge.session().hud().callBox().equip(&noLoopBridge.session().hud().screens());
+            (void)noLoopBridge.session().hud().callBox().cycleNext();
+            check(noLoopBridge.session().hud().callBox().isEquipped(),
+                  "CallBox equips before mission-outcome transition");
+
+            nlTick.mission.status = pp::MissionStatus::Failed;
+            const auto cbOutcomeRes = noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            check(!noLoopBridge.session().hud().callBox().isEquipped(),
+                  "Mission-outcome transition unequips active CallBox");
+            check(cbOutcomeRes.sessionStep.callBoxSoundEvents.empty(),
+                  "Mission-outcome transition drains pending CallBox audio events without firing");
         }
     }
 
