@@ -864,9 +864,13 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerRemainingSec_ = 0.0;
             reticleHitConfirmRemainingSec_ = 0.0;
             prevHurtFlashActive_ = false;
+            prevInputScopeActive_ = false;
+            prevInputBinocActive_ = false;
+            prevInputNightVisionActive_ = false;
             if (session_) {
                 session_->resetPlayerLifeState();
                 session_->resetDeployables();
+                session_->hud().optics().clearOptics();
                 session_->hud().callBox().unequip(&session_->hud().screens());
                 (void)session_->hud().callBox().drainAudioEvents();
                 session_->sound().resetHudDispatcher();

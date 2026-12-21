@@ -20472,6 +20472,21 @@ static void testCombatBannersAndOpticsToggle() {
                   zCallBox.pendingAudioEventCount() == 0u &&
                   !zScreens.isVisible(pp::hud::ScreenLayoutSlot::HudCallbox),
               "Active mission retry unequips callbox, clears pending events, and hides HudCallbox");
+
+        // Regression: console-driven or stale scope/binocular optics must clear
+        // on Active mission retry so the next hunt does not start stuck in optics.
+        auto& zOptics = zeroStepOutcomeHook.integration().session().hud().optics();
+        zOptics.setBinoc(true, true);
+        check(zOptics.mode() == pp::hud::OpticsMode::NightVisionBinocs && zOptics.isNightVisionActive(),
+              "Binoculars and night vision activate before mission end");
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        zTick.mission.status = pp::MissionStatus::Active;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zOptics.mode() == pp::hud::OpticsMode::None && !zOptics.isNightVisionActive(),
+              "Active mission retry clears optics mode and night vision state");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
