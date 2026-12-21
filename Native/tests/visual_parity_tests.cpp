@@ -12670,14 +12670,23 @@ void testEquipVisualsSynthetic() {
     const EquipAssetBinding* binocBind = resolveEquipAssetBinding("Binoculars");
     check(binocBind != nullptr &&
               resolveEquipAssetBinding("SDEBinoc") == binocBind &&
+              resolveEquipAssetBinding("SDEBinoculars") == binocBind &&
               resolveEquipAssetBinding("binoc") == binocBind,
-          "resolveEquipAssetBinding maps SDEBinoc and binoc to Binoculars");
+          "resolveEquipAssetBinding maps SDEBinoc, SDEBinoculars, and binoc to Binoculars");
     check(classifyOpticsOverlay("binoc") == OpticsOverlayKind::Binoculars &&
               classifyOpticsOverlay("SDEBinoc") == OpticsOverlayKind::Binoculars &&
+              classifyOpticsOverlay("SDEBinoculars") == OpticsOverlayKind::Binoculars &&
+              classifyOpticsOverlay("SDEWeaponScope") == OpticsOverlayKind::WeaponScope &&
+              classifyOpticsOverlay("SDEScope") == OpticsOverlayKind::WeaponScope &&
               classifyOpticsOverlay("themal_optics") == OpticsOverlayKind::ThermalOptics &&
               classifyOpticsOverlay("SDEThermalOptics") == OpticsOverlayKind::ThermalOptics &&
               classifyOpticsOverlay("SDEThermal") == OpticsOverlayKind::ThermalOptics,
-          "classifyOpticsOverlay maps binoc, SDEBinoc, themal_optics, and SDEThermal* aliases");
+          "classifyOpticsOverlay maps binoc, SDEBinoc*, SDEScope*, themal_optics, and SDEThermal* aliases");
+    const EquipAssetBinding* scopeBind = resolveEquipAssetBinding("WeaponScope");
+    check(scopeBind != nullptr &&
+              resolveEquipAssetBinding("SDEWeaponScope") == scopeBind &&
+              resolveEquipAssetBinding("SDEScope") == scopeBind,
+          "resolveEquipAssetBinding maps SDEWeaponScope and SDEScope to WeaponScope");
     check(thermalBind != nullptr &&
               resolveEquipAssetBinding("SDEThermalOptics") == thermalBind &&
               resolveEquipAssetBinding("SDEThermal") == thermalBind,
@@ -23315,7 +23324,13 @@ static void testUprezTextureResolverSynthetic() {
               "resolveWeaponOrViewmodel routes Models/Equipment/themal_optics.SSM to 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* weaponScopeKey =
             pipeline.resolveWeaponOrViewmodel("WeaponScope");
+        const UprezTextureEntry* sdeWeaponScopeKey =
+            pipeline.resolveWeaponOrViewmodel("SDEWeaponScope");
+        const UprezTextureEntry* sdeScopeKey =
+            pipeline.resolveWeaponOrViewmodel("SDEScope");
         check(weaponScopeKey != nullptr &&
+                  sdeWeaponScopeKey == weaponScopeKey &&
+                  sdeScopeKey == weaponScopeKey &&
                   weaponScopeKey->category == TextureVisualCategory::Equipment &&
                   weaponScopeKey->tier == UprezTextureTier::TopazEmbeddedPng &&
                   weaponScopeKey->dimensions.valid &&

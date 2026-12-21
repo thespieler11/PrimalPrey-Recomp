@@ -48,10 +48,12 @@ inline constexpr const char* opticsOverlayKey(OpticsOverlayKind kind) noexcept {
 inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) noexcept {
     const std::string low = detail::toLowerAscii(nameOrCommand);
     if (low == "binoculars" || low == "binoc" || low == "sdebinoc" ||
-        low == "usebinoculars" || low == "crosshair_binoculars") {
+        low == "sdebinoculars" || low == "usebinoculars" ||
+        low == "crosshair_binoculars") {
         return OpticsOverlayKind::Binoculars;
     }
-    if (low == "weaponscope" || low == "scope" || low == "usescope" || low == "normal_scope" ||
+    if (low == "weaponscope" || low == "scope" || low == "sdeweaponscope" ||
+        low == "sdescope" || low == "usescope" || low == "normal_scope" ||
         low == "crosshair_scope") {
         return OpticsOverlayKind::WeaponScope;
     }
@@ -228,11 +230,12 @@ inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOr
         low == "sdecallbox" || low == "usecallbox") {
         return &kStockEquipAssetBindings[0];
     }
-    if (low == "binoc" || low == "sdebinoc" || low == "usebinoculars" ||
-        low == "crosshair_binoculars") {
+    if (low == "binoc" || low == "sdebinoc" || low == "sdebinoculars" ||
+        low == "usebinoculars" || low == "crosshair_binoculars") {
         return &kStockEquipAssetBindings[1];
     }
-    if (low == "usescope" || low == "crosshair_scope" || low == "normal_scope") {
+    if (low == "usescope" || low == "sdeweaponscope" || low == "sdescope" ||
+        low == "crosshair_scope" || low == "normal_scope") {
         return &kStockEquipAssetBindings[2];
     }
     if (low == "dino_bait" || low == "v_dino_bait" || low == "dinobait" ||

@@ -634,10 +634,11 @@ public:
                    unprefixed == "sdethermaloptics" || unprefixed == "sdethermal") {
             canonicalEquipStem = "thermal_optics";
         } else if (unprefixed == "weaponscope" || unprefixed == "normal_scope" ||
+                   unprefixed == "sdeweaponscope" || unprefixed == "sdescope" ||
                    unprefixed == "usescope") {
             canonicalEquipStem = "scope";
         } else if (unprefixed == "binoc" || unprefixed == "sdebinoc" ||
-                   unprefixed == "usebinoculars") {
+                   unprefixed == "sdebinoculars" || unprefixed == "usebinoculars") {
             canonicalEquipStem = "binoculars";
         } else if (unprefixed == "mappingdevice" || unprefixed == "sdemappingdevice") {
             canonicalEquipStem = "tsu";
