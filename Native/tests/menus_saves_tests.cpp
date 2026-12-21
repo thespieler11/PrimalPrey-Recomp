@@ -20338,6 +20338,15 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
     hr = rasterizer.initialize(device);
     pp::require(SUCCEEDED(hr) && rasterizer.isInitialized(),
                 "MenuD3D11Rasterizer::initialize must succeed");
+    {
+        const std::filesystem::path discovered = discoverInterfaceRoot();
+        pp::require(rasterizer.hasAuthenticAssets() == !discovered.empty(),
+                    "MenuD3D11Rasterizer::initialize must auto-discover authentic 2d art root when unset");
+        if (!discovered.empty()) {
+            pp::require(rasterizer.interfaceRoot() == discovered,
+                        "MenuD3D11Rasterizer::initialize must store discovered authentic root");
+        }
+    }
 
     auto renderToPixels = [&](const UiDrawList& dl) -> std::vector<std::uint8_t> {
         const FLOAT clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};

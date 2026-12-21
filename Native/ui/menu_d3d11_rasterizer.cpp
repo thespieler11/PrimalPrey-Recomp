@@ -729,6 +729,16 @@ HRESULT MenuD3D11Rasterizer::initialize(ID3D11Device* device) noexcept {
         return hr;
     }
 
+    try {
+        if (!assetCache_.hasInterfaceRoot()) {
+            std::filesystem::path discovered = discoverInterfaceRoot();
+            if (!discovered.empty()) {
+                assetCache_.setInterfaceRoot(std::move(discovered));
+            }
+        }
+    } catch (...) {
+    }
+
     lastError_.clear();
     initialized_ = true;
     return S_OK;
