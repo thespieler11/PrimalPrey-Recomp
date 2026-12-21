@@ -181,7 +181,7 @@ void testSoftwareMixer() {
           "classify dino pain");
     check(classifyWavStem("As-Iguanodon-roar.wav") == AudioCueCategory::DinoVocal,
           "classify dino vocal");
-    check(classifyWavStem("bone crunch.wav") == AudioCueCategory::DinoPain,
+    check(classifyWavStem("bone crunch.wav") == AudioCueCategory::PlayerPain,
           "classify bone crunch (VA 0x005FAE10)");
     check(classifyWavStem("as-smalldino01.wav") == AudioCueCategory::DinoVocal,
           "classify as-smalldino01");
@@ -20344,6 +20344,36 @@ static void testCombatBannersAndOpticsToggle() {
                       res.fieldSoundEvents[2].stem == "weapon-noammo-fb" &&
                       res.fieldSoundEvents[3].stem == "weapon-noammo-fb",
                   "mapFieldCueToCueId routes splash footsteps to FootstepWater and hyphenated/underscored no-ammo weapon cues to WeaponNoAmmo");
+
+            AudioBank fbBank;
+            AudioCueTable fbCues;
+            SoftwareAudioMixer fbMixer(44100);
+            fbBank.addClip(makeDummyClip("player-pain-fb", AudioCueCategory::PlayerPain));
+            fbBank.addClip(makeDummyClip("weapon-reload-fb", AudioCueCategory::WeaponReload));
+            fbBank.addClip(makeDummyClip("weapon-fire-fb", AudioCueCategory::WeaponFire));
+            fbBank.addClip(makeDummyClip("ui-click-fb", AudioCueCategory::UiClick));
+
+            HudAudioDispatcher disp;
+            pp::hud::HudSnapshot prevSnap{};
+            prevSnap.vitals.health = 100.0f;
+            prevSnap.weapon.slotIndex = 0;
+            prevSnap.weapon.name = "rifle";
+            (void)disp.dispatch(fbMixer, fbBank, fbCues, prevSnap, {});
+
+            pp::hud::HudSnapshot switchSnap = prevSnap;
+            switchSnap.weapon.slotIndex = 1;
+            switchSnap.weapon.name = "Railgun";
+            HudAudioTriggers trig{};
+            trig.boneCrunch = true;
+            trig.mineBeep = true;
+            trig.mineExplosion = true;
+            const auto fbRes = disp.dispatch(fbMixer, fbBank, fbCues, switchSnap, trig);
+            check(fbRes.size() == 4u &&
+                      fbRes[0].stem == "weapon-reload-fb" &&
+                      fbRes[1].stem == "player-pain-fb" &&
+                      fbRes[2].stem == "ui-click-fb" &&
+                      fbRes[3].stem == "weapon-fire-fb",
+                  "HudAudioDispatcher falls back unbound powerup, boneCrunch, mineBeep, and mineExplosion cues to audible categories");
         }
     }
 }

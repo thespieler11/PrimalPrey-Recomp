@@ -271,7 +271,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 const std::string_view powerupCue = weaponPowerupCueForName(current.weapon.name);
                 if (!powerupCue.empty()) {
                     events.push_back(HudAudioEvent{
-                        AudioCueCategory::Unknown,
+                        AudioCueCategory::WeaponReload,
                         std::string(powerupCue),
                         makeNonPositionalParams(pos, 0.8f),
                     });
@@ -321,7 +321,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
     }
     if (triggers.boneCrunch) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::PlayerPain,
             std::string(kPlayerCueBoneCrunch),
             makeNonPositionalParams(pos, 0.95f),
         });
@@ -335,14 +335,14 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
     }
     if (triggers.mineBeep) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::UiClick,
             std::string(kWeaponCueMineBeep),
             makeNonPositionalParams(pos, 0.85f),
         });
     }
     if (triggers.mineExplosion) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::WeaponFire,
             std::string(kWeaponCueMineExplosion),
             makeNonPositionalParams(pos, 1.0f),
         });
