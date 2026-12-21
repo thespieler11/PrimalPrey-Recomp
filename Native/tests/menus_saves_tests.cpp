@@ -5495,6 +5495,13 @@ void testLastMissionAndPreviewAssetKeys() {
         pp::require(missionPreviewAssetKey(randomContract) == "mission_previews:random",
                     "preview_keys: random contract");
 
+        ContractEntry trophyContract;
+        trophyContract.isTrophyHunt = true;
+        trophyContract.requiredBaseEpisode = 1;
+        trophyContract.requiredSubEpisode = 1;
+        pp::require(missionPreviewAssetKey(trophyContract) == "mission_previews:trophy",
+                    "preview_keys: trophy contract matches mission_previews trophy.JPG");
+
         ContractEntry epContract;
         epContract.requiredBaseEpisode = 3;
         epContract.requiredSubEpisode = 2;
@@ -5587,6 +5594,9 @@ void testViewModelAssetKeyWiringAndLastMissionController() {
     pp::require(contractVm.findRow("RandomMission") != nullptr &&
                     contractVm.findRow("RandomMission")->previewAssetKey == "mission_previews:random",
                 "vm_wiring: random contract previewAssetKey");
+    pp::require(contractVm.findRow("TrophyRex") != nullptr &&
+                    contractVm.findRow("TrophyRex")->previewAssetKey == "mission_previews:trophy",
+                "vm_wiring: trophy contract previewAssetKey");
 
     const auto loadoutVm = buildLoadoutStoreView(flow, catalog);
     pp::require(loadoutVm.creditsBadge == "CREDIT: $1500", "vm_wiring: loadout creditsBadge");

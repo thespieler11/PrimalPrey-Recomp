@@ -105,6 +105,9 @@ inline std::string missionPreviewAssetKey(const ContractEntry& contract) {
     if (contract.isRandom) {
         return "mission_previews:random";
     }
+    if (contract.isTrophyHunt) {
+        return "mission_previews:trophy";
+    }
     if (contract.requiredBaseEpisode >= 1 && contract.requiredBaseEpisode <= 4 &&
         contract.requiredSubEpisode >= 1 && contract.requiredSubEpisode <= 6) {
         return "mission_previews:e" + std::to_string(contract.requiredBaseEpisode) +
