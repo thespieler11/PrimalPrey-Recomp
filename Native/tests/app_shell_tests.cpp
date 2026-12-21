@@ -54648,6 +54648,186 @@ void testMenuResizeInvalidatesStaleCursorAndQuickQuitResume() {
     std::filesystem::remove_all(tmpRoot, ec);
 }
 
+void testMenuFallbackCursorPillarboxAndQuickQuitYesOverlap() {
+    using namespace pp::app;
+
+    auto makeLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    std::error_code ec;
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path() / "pp_menu_fallback_cursor_qq_yes";
+    std::filesystem::remove_all(tmpRoot, ec);
+    // Use fallback layout <homeRoot>/Interface/cursors/c_menu.bmp (no "2d art" prefix).
+    const std::filesystem::path cursorDir = tmpRoot / "Interface" / "cursors";
+    std::filesystem::create_directories(cursorDir, ec);
+    CHECK(!ec);
+
+    // 24-bit bottom-up 11x19 BMP with magenta colorkey background and opaque black border.
+    {
+        const std::int32_t w = kAuthenticCursorWidth;
+        const std::int32_t h = kAuthenticCursorHeight;
+        const std::size_t rowBytes = static_cast<std::size_t>(w) * 3u;
+        const std::size_t rowStride = (rowBytes + 3u) & ~static_cast<std::size_t>(3u);
+        const std::uint32_t fileSize =
+            static_cast<std::uint32_t>(54u + rowStride * static_cast<std::size_t>(h));
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u;
+        bmp[14] = 40u;
+        bmp[18] = static_cast<std::uint8_t>(w);
+        bmp[22] = static_cast<std::uint8_t>(h);
+        bmp[26] = 1u;
+        bmp[28] = 24u;
+        for (std::int32_t y = 0; y < h; ++y) {
+            std::uint8_t* row = bmp.data() + 54u + static_cast<std::size_t>(y) * rowStride;
+            for (std::int32_t x = 0; x < w; ++x) {
+                const bool isOutline = (x == 0 && y == h - 1);
+                row[x * 3 + 0] = isOutline ? 0u : 255u;   // B
+                row[x * 3 + 1] = isOutline ? 0u : 0u;     // G
+                row[x * 3 + 2] = isOutline ? 0u : 255u;   // R
+            }
+        }
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmp.data()),
+                  static_cast<std::streamsize>(bmp.size()));
+    }
+
+    // Verify magenta colorkey becomes transparent while black outline stays opaque.
+    RgbaBitmap parsed{};
+    CHECK(loadUncompressedBmpFileToRgba(
+        resolveAuthenticMenuCursorPath(tmpRoot), parsed, BmpColorKey::Magenta));
+    CHECK(parsed.valid());
+    CHECK(parsed.width == kAuthenticCursorWidth && parsed.height == kAuthenticCursorHeight);
+    CHECK(parsed.rgba[3] == 255u); // top-left black outline pixel stays opaque
+    CHECK(parsed.rgba[7] == 0u);   // adjacent magenta background pixel keyed out
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+#ifdef _WIN32
+    CHECK(hooks.loadAuthenticCursor(tmpRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 1e-3f);
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() != nullptr);
+#endif
+
+    FieldTickInput tickInput{};
+
+    // Pillarbox edge checks at 1280x720 (offsetX=160, scaledWidth=960 -> [160, 1119]).
+    const CanvasViewport640x480 vp = hooks.canvasViewport();
+    CHECK(vp.isPillarboxed());
+    CHECK(std::fabs(vp.offsetX - 160.0f) < 1e-3f);
+    CHECK(!vp.isInsideCanvas(159.0f, 360.0f));
+    CHECK(vp.isInsideCanvas(160.0f, 360.0f));
+    CHECK(vp.isInsideCanvas(1119.0f, 360.0f));
+    CHECK(!vp.isInsideCanvas(1120.0f, 360.0f));
+
+    // Verify MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment -> Play
+    // keyboard navigation edges (Up/Down/Left/Right/Enter) all reach Menu.
+    auto tapKey = [&](std::uint32_t vk, bool expectUp, bool expectDown,
+                      bool expectLeft, bool expectRight, bool expectConfirm) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        const MenuInputSnapshot& mi = hooks.lastMenuInput();
+        CHECK(mi.focused);
+        CHECK(mi.upPressed == expectUp);
+        CHECK(mi.downPressed == expectDown);
+        CHECK(mi.leftPressed == expectLeft);
+        CHECK(mi.rightPressed == expectRight);
+        CHECK(mi.confirmPressed == expectConfirm);
+        hooks.onAfterStep(ctx);
+    };
+    tapKey(0x28u /* VK_DOWN */,  false, true,  false, false, false);
+    tapKey(0x26u /* VK_UP */,    true,  false, false, false, false);
+    tapKey(0x25u /* VK_LEFT */,  false, false, true,  false, false);
+    tapKey(0x27u /* VK_RIGHT */, false, false, false, true,  false);
+    tapKey(0x0Du /* VK_RETURN */,false, false, false, false, true);
+
+    // Enter Playing -> OS cursor hidden.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    // Escape opens Paused with c_menu.bmp restored at 1.5f scale.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 1e-3f);
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() != nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    // QuickQuitDialog "yes" (220..296, 272..292) overlaps MainMenu "trophy_room" (189..452, 280..312).
+    // Press LMB on QuickQuitDialog "yes", transition Paused -> Menu while LMB is still held,
+    // and release on Menu: the trailing release MUST be suppressed so trophy_room is not clicked.
+    const ScreenButtonRect* qqYes = findButtonByName(AuthenticScreen::QuickQuitDialog, "yes");
+    const ScreenButtonRect* trophyBtn = findButtonByName(AuthenticScreen::MainMenu, "trophy_room");
+    CHECK(qqYes != nullptr && trophyBtn != nullptr);
+    const CanvasPoint overlapClient = vp.virtualToClient(258.0f, 286.0f);
+    const std::intptr_t overlapLp = makeLParam(
+        static_cast<std::int32_t>(std::lround(overlapClient.x)),
+        static_cast<std::int32_t>(std::lround(overlapClient.y)));
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::QuickQuitDialog,
+                                   static_cast<std::int32_t>(std::lround(overlapClient.x)),
+                                   static_cast<std::int32_t>(std::lround(overlapClient.y))) == qqYes);
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::MainMenu,
+                                   static_cast<std::int32_t>(std::lround(overlapClient.x)),
+                                   static_cast<std::int32_t>(std::lround(overlapClient.y))) == trophyBtn);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1, overlapLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    hooks.onAfterStep(ctx);
+
+    // Transition Paused -> Menu and release LMB before Menu frame polls.
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, overlapLp);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+    std::filesystem::remove_all(tmpRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -55096,6 +55276,7 @@ int main(int argc, char** argv) {
             testMenuAllKeysMidPlayResizeCursorRescaleAndPause();
             testMenuLoadCursorBeforeInitAndFullPillarboxFlow();
             testMenuResizeInvalidatesStaleCursorAndQuickQuitResume();
+            testMenuFallbackCursorPillarboxAndQuickQuitYesOverlap();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
