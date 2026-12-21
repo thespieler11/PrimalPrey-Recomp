@@ -1765,6 +1765,10 @@ object WeatherElementRain:WeatherElement
                         "railgun.ssm",
                         "tranquilizer_rifle.SSM",
                         "tranquilizer_pistol.SSM",
+                        "shock_rod.SSM",
+                        "shrink_ray.SSM",
+                        "sonic_gun.SSM",
+                        "stasis_gun.SSM",
                         "v_rifle.SSM",
                         "v_shotgun.SSM",
                         "v_railgun.SSM",
@@ -2107,8 +2111,8 @@ object WeatherElementRain:WeatherElement
                             }
                         }
                     }
-                    check(loadedCorpusWeapons >= 14u,
-                          "corpus weapon orientation test loaded all 5 world + 9 v_* viewmodel SSM meshes");
+                    check(loadedCorpusWeapons >= 18u,
+                          "corpus weapon orientation test loaded all 9 world + 9 v_* viewmodel SSM meshes");
                 }
 
                 // Live submitLiveVisualsFrame animated 3D dinosaur visibility & pose motion
