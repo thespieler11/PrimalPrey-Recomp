@@ -51849,6 +51849,91 @@ static void testChooseEquipmentTabOverlapAndMenuToPauseCursorFlow() {
 #endif
 }
 
+static void testSameFrameDownUpDownEmitsBothMenuClickEdges() {
+    using namespace pp::app;
+
+    auto packPos = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16u));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = false;
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &hooks;
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(stepper.phase() == pp::GameLoopPhase::Menu);
+
+    auto step = [&]() {
+        pp::FieldTickInput in{};
+        stepper.runFrame(1.0 / 60.0, in, true,
+                         [](const pp::GameLoopFrameContext&) {},
+                         [](const pp::GameLoopFrameContext&) {});
+    };
+
+    // Baseline frame: LMB released (prevMenuMouseLeft_ == false).
+    step();
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+    // Same-frame down -> up -> down on MainMenu "hunt" button at 1280x720 (1.5x, offsetX=160).
+    // Must emit BOTH mouseLeftPressed and mouseLeftReleased without dropping the release edge.
+    const CanvasPoint huntPt = hooks.canvasViewport().virtualToClient(320.0f, 206.0f);
+    const std::intptr_t huntPos = packPos(
+        static_cast<std::int32_t>(std::lround(huntPt.x)),
+        static_cast<std::int32_t>(std::lround(huntPt.y)));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, huntPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, huntPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, huntPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, huntPos);
+    step();
+
+    const MenuInputSnapshot& mi = hooks.lastMenuInput();
+    CHECK(mi.focused);
+    CHECK(mi.cursorInsideCanvas);
+    CHECK(mi.mouseLeftDown);
+    CHECK(mi.mouseLeftPressed);
+    CHECK(mi.mouseLeftReleased);
+    const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hit != nullptr && hit->name == "hunt");
+
+    // Following release frame emits only mouseLeftReleased.
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, huntPos);
+    step();
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+
+    // Same-frame down -> up -> down starting from held state also emits both edges.
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, huntPos);
+    step();
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, huntPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, huntPos);
+    step();
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -52276,6 +52361,7 @@ int main(int argc, char** argv) {
             testMenuFullFlowKeyboardMouseCaptureLostAndAltTabCursorRestore();
             testConfirmDeleteHunterBoundsAndPillarboxHitTesting();
             testChooseEquipmentTabOverlapAndMenuToPauseCursorFlow();
+            testSameFrameDownUpDownEmitsBothMenuClickEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

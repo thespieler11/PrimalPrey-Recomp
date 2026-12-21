@@ -1048,8 +1048,7 @@ private:
                                tap(pauseBinding.secondaryKey);
         const bool mouseLeft = raw.hasMouse(AppMouseBtn::Left);
         const bool mouseLeftPulse = sameFrameLeftPress && !mouseLeft && !prevMenuMouseLeft_;
-        const bool mouseLeftReclick =
-            sameFrameLeftPress && sameFrameLeftRelease && prevMenuMouseLeft_;
+        const bool mouseLeftReclick = sameFrameLeftPress && sameFrameLeftRelease;
 
         out.upPressed = (up && !prevMenuUp_) || upTap;
         out.downPressed = (down && !prevMenuDown_) || downTap;
