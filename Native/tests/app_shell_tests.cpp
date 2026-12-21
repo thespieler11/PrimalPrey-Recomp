@@ -52197,6 +52197,135 @@ static void testHeldLmbAcrossMenuPlayPauseResumeAndFocusLoss() {
     stepper.shutdown();
 }
 
+void testSuppressedReleaseReclickInPausedAndSysKeyIsolation() {
+    using namespace pp::app;
+
+    auto packPos = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+    const std::intptr_t kAltDown = static_cast<std::intptr_t>(1u << 29);
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+#ifdef _WIN32
+    HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    std::error_code ec;
+    const bool hasRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec);
+    if (hasRealCursor) {
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(hooks.hasAuthenticCursor());
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+    }
+#endif
+
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 960u;
+    loopCfg.startInPlaying = false;
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &hooks;
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(stepper.phase() == pp::GameLoopPhase::Menu);
+
+    auto step = [&]() {
+        pp::FieldTickInput in{};
+        stepper.runFrame(1.0 / 60.0, in, true,
+                         [](const pp::GameLoopFrameContext&) {},
+                         [](const pp::GameLoopFrameContext&) {});
+    };
+
+    // 1. At 1280x960 (2.0x, offsetX=0), Alt+Tab / Alt+Space / Alt+Esc return handled=false
+    //    and never trigger Menu confirm/cancel or pause.
+    CHECK(!hooks.canvasViewport().isPillarboxed());
+    CHECK(std::fabs(hooks.canvasViewport().scale - 2.0f) < 0.01f);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, kAltDown).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, kAltDown).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, kAltDown).handled);
+    step();
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.paused());
+
+    // 2. Resize to 1280x720 (1.5x, offsetX=160): cursor rescales to 1.5x and
+    //    pillarbox clicks miss while authentic screens.scr centers hit cleanly.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packPos(1280, 720));
+    step();
+    CHECK(hooks.canvasViewport().isPillarboxed());
+    CHECK(std::fabs(hooks.canvasViewport().scale - 1.5f) < 0.01f);
+    CHECK(std::fabs(hooks.canvasViewport().offsetX - 160.0f) < 0.01f);
+#ifdef _WIN32
+    if (hasRealCursor) {
+        CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+    }
+#endif
+
+    // Enter Playing, hold LMB, and press Escape to open Paused with
+    // suppressMenuMouseRelease_ armed.
+    stepper.setPhase(pp::GameLoopPhase::Playing);
+    const ScreenButtonRect* noBtn = findButtonByName(AuthenticScreen::QuickQuitDialog, "no");
+    CHECK(noBtn != nullptr);
+    const CanvasPoint noPt = hooks.canvasViewport().virtualToClient(
+        noBtn->rect.x + noBtn->rect.w * 0.5f, noBtn->rect.y + noBtn->rect.h * 0.5f);
+    const std::intptr_t noLp = packPos(
+        static_cast<std::int32_t>(std::lround(noPt.x)),
+        static_cast<std::int32_t>(std::lround(noPt.y)));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, noLp);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, noLp);
+    step();
+    CHECK(hooks.isCursorHidden());
+    CHECK(hooks.lastSnapshot().primaryFire);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    step();
+    CHECK(hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    stepper.setPaused(true);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+
+    // 3. Same-frame up -> down re-click in Paused while suppressMenuMouseRelease_
+    //    is armed must emit BOTH click edges and hit QuickQuitDialog "no".
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, noLp);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, noLp);
+    step();
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.lastMenuInput().mouseLeftDown);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    const ScreenButtonRect* hitNo = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+    CHECK(hitNo != nullptr && hitNo->name == "no");
+#ifdef _WIN32
+    if (hasRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    // 4. Alt-Tab / WM_KILLFOCUS yields OS cursor back and clears held LMB.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    step();
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -52627,6 +52756,7 @@ int main(int argc, char** argv) {
             testSameFrameDownUpDownEmitsBothMenuClickEdges();
             testMenuSuppressesTrailingReleaseFromPlayingAndPausedBeforeNewClick();
             testHeldLmbAcrossMenuPlayPauseResumeAndFocusLoss();
+            testSuppressedReleaseReclickInPausedAndSysKeyIsolation();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
