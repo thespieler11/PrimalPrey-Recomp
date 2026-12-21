@@ -70,6 +70,58 @@ inline std::string normalizeWeaponFxKey(std::string_view weaponKey) {
     return low;
 }
 
+inline std::string_view resolveWeaponProjectileKey(
+    std::string_view weaponKey,
+    bool isSleepPayload,
+    std::string_view defaultDamageKey,
+    std::string_view defaultSleepKey) {
+    if (!weaponKey.empty()) {
+        std::string low = normalizeWeaponFxKey(weaponKey);
+        if (low.rfind("v_", 0) == 0) {
+            low.erase(0, 2u);
+        }
+        const std::string key = stripSeparatorsLower(low);
+        if (key == "tranquilizerrifle" || key == "tranqrifle" ||
+            key == "sdwtranqr" || key == "trankrifleproj") {
+            return "TrankRifleProj";
+        }
+        if (key == "tranquilizerpistol" || key == "tranqpistol" ||
+            key == "tranq" || key == "sdwtranq" || key == "trankproj") {
+            return "TrankProj";
+        }
+        if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
+            return "ShotgunProj";
+        }
+        if (key == "railgun" || key == "rail" || key == "sdwrail" ||
+            key == "railproj") {
+            return "RailProj";
+        }
+        if (key == "shockrod" || key == "shock" || key == "electro" ||
+            key == "electroproj") {
+            return "ElectroProj";
+        }
+        if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" ||
+            key == "shrinkproj") {
+            return "ShrinkProj";
+        }
+        if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
+            return "SonicProj";
+        }
+        if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
+            key == "stasisproj") {
+            return "StasisProj";
+        }
+        if (key == "foamgun" || key == "foam" || key == "sdwfoam" ||
+            key == "foamproj") {
+            return "FoamProj";
+        }
+        if (key == "rifle" || key == "sdwrifle" || key == "rifleproj") {
+            return isSleepPayload ? defaultSleepKey : std::string_view("RifleProj");
+        }
+    }
+    return isSleepPayload ? defaultSleepKey : defaultDamageKey;
+}
+
 inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (weaponKey.empty()) {
         return "v_rifle";
@@ -476,9 +528,10 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
 
     const std::string_view weaponKey =
         input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
-    const std::string_view projKey = input.weaponIsSleepPayload
-        ? std::string_view(config_.defaultSleepProjectileKey)
-        : std::string_view(config_.defaultDamageProjectileKey);
+    const std::string_view projKey = resolveWeaponProjectileKey(
+        weaponKey, input.weaponIsSleepPayload,
+        config_.defaultDamageProjectileKey,
+        config_.defaultSleepProjectileKey);
 
     if (outFired) {
         (void)fireSessionWeapon(sess);
@@ -772,9 +825,12 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
     out.wasReloadingPrevFrame = wasReloading_;
 
     // 1. Sync dinosaur animation machines from gameplay actors.
-    const std::string_view activeProjKey = input.weaponIsSleepPayload
-        ? std::string_view(config_.defaultSleepProjectileKey)
-        : std::string_view(config_.defaultDamageProjectileKey);
+    const std::string_view reqWeaponForProj =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    const std::string_view activeProjKey = resolveWeaponProjectileKey(
+        reqWeaponForProj, input.weaponIsSleepPayload,
+        config_.defaultDamageProjectileKey,
+        config_.defaultSleepProjectileKey);
     ActorId shotHitActorId = kInvalidActorId;
     if (tick != nullptr && tick->sim.weapon.fired && tick->sim.weapon.shotResolved &&
         tick->sim.weapon.shot.trace.hitKind == ShotHitKind::Actor) {

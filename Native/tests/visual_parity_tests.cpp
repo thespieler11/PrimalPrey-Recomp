@@ -21817,8 +21817,9 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             check(bloodDecalCount == 1u && exactRayPointScaled,
                   "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales by shrinkScale");
 
-            // Verify Projectiles.sss-backed animal hit FX scales by actor shrinkScale,
-            // and file;-prefixed .SSM railgun key still emits flash_railgun + RailTrail.
+            // Verify Projectiles.sss-backed animal hit FX resolves the weapon's own
+            // projectile key (RailProj rather than default RifleProj), scales by actor
+            // shrinkScale, and file;-prefixed .SSM railgun key still emits flash_railgun + RailTrail.
             ProjectilesVisualTable scaledProjTable{};
             ProjectileVisualSpec rifleSpec{};
             rifleSpec.objectName = "RifleProj";
@@ -21826,6 +21827,12 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             rifleSpec.actorHoleScale = 2.0f;
             rifleSpec.actorSpanSec = 4.0f;
             scaledProjTable.projectiles.push_back(rifleSpec);
+            ProjectileVisualSpec railSpec{};
+            railSpec.objectName = "RailProj";
+            railSpec.actorHitClassId = "Blood";
+            railSpec.actorHoleScale = 3.0f;
+            railSpec.actorSpanSec = 4.0f;
+            scaledProjTable.projectiles.push_back(railSpec);
             payloadPipe.session().projectiles = &scaledProjTable;
             payloadPipe.session().transientFx.clear();
 
@@ -21842,14 +21849,14 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                     sawRailTrail = true;
                 } else if (fx.kind == TransientFxKind::ImpactDecal &&
                            fx.assetStem == "Blood" &&
-                           std::abs(fx.scale - 0.8f) < 1e-4f) {
+                           std::abs(fx.scale - 1.2f) < 1e-4f) {
                     sawScaledProjDecal = true;
                 }
             }
             check(sawRailFlash && sawRailTrail,
                   "file;v_railgun.SSM emits flash_railgun MuzzleFlash and RailTrail");
             check(sawScaledProjDecal,
-                  "Projectiles.sss animal hit decal scales by actor shrinkScale");
+                  "file;v_railgun.SSM resolves RailProj and scales Projectiles.sss animal hit decal by shrinkScale");
             payloadPipe.session().projectiles = nullptr;
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
