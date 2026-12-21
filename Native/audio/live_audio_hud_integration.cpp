@@ -974,6 +974,15 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         tick.walk.cameraPose.eye.y - tick.walk.footPosition.y,
         activeBackend_);
 
+    if (missionOutcomeTriggered && session_) {
+        // session_->step() invokes WeaponLoopController::update() and may
+        // forward a queued CallBox LoopStart, which would otherwise restart
+        // continuous weapon/callbox loops on a mission-outcome transition.
+        session_->sound().stopCallBoxLoop();
+        session_->sound().stopWeaponLoop();
+        session_->sound().scheduler().clear();
+    }
+
     out.fieldSoundEvents = dispatchFieldAudioCues(
         tick.sim.audioCues,
         tick,

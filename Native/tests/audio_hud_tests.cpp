@@ -20257,6 +20257,35 @@ static void testCombatBannersAndOpticsToggle() {
               "Mission-outcome transition suppresses looping field audio cues");
         aTick.sim.audioCues.clear();
 
+        // Direct updateFromFieldTick() on a mission-outcome transition with an
+        // equipped looping weapon ("railgun") must not restart WeaponLoopController.
+        {
+            LiveAudioHudConfig wCfg{};
+            wCfg.useWasapiIfAvailable = false;
+            wCfg.enableAmbientLoop = false;
+            wCfg.enableWeatherAudio = false;
+            LiveAudioHudIntegration wInt(wCfg);
+            auto& wSr = wInt.session().sound();
+            wSr.bank().addClip(aRailLoop);
+            wSr.bank().addClip(aClaim);
+            wSr.cues().bind(kWeaponCueRailgunLoop, "ws-railgun-loop");
+            wSr.cues().bind(kWorldCueVortexClaim, "claimvortex");
+            LiveAudioHudFrameInputs wInputs{};
+            wInputs.weaponName = "railgun";
+            wInputs.dtSec = 1.0 / 60.0;
+            pp::FieldTickResult wTick = aTick;
+            wTick.sim.playerHealth = 100.0f;
+            wTick.mission.status = pp::MissionStatus::Active;
+            wInt.updateFromFieldTick(wTick, {}, wInputs);
+            check(wInt.session().sound().activeWeaponLoop() != kInvalidVoice,
+                  "Railgun idle loop starts while mission is Active");
+            wTick.mission.status = pp::MissionStatus::Succeeded;
+            wInt.updateFromFieldTick(wTick, {}, wInputs);
+            check(wInt.session().sound().activeWeaponLoop() == kInvalidVoice &&
+                      wInt.backend().activeStemCount("ws-railgun-loop") == 0u,
+                  "Mission-outcome transition stops and does not restart railgun idle loop");
+        }
+
         // Also verify a looping map sound emitter started on a Summary
         // mission-outcome transition is paused while claimvortex stays unpaused.
         AudioHudHookConfig emitCfg = ambCfg;
