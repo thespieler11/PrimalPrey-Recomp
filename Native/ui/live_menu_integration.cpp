@@ -775,6 +775,7 @@ bool LiveMenuIntegration::openHuntBriefing() {
 bool LiveMenuIntegration::beginHuntLoad() {
     pauseMenuOpen_ = false;
     settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::Loading);
     if (!res.ok) {
         lastStatus_ = res.error;
@@ -1261,13 +1262,6 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     const bool succeeded = (runtime.missionStatus() == pp::MissionStatus::Succeeded) ||
                            (sum.status == pp::MissionStatus::Succeeded);
 
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
-    settingsReturnToPause_ = false;
-    if (shell_->router().state() == pp::app::AppState::PauseMenu) {
-        shell_->router().resume();
-    }
-
     const auto contract = menu_.flow().selectedContract();
     if (!trophy.has_value() && succeeded) {
         const std::string_view fallbackMap = contract.has_value()
@@ -1301,11 +1295,17 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
     lastStatus_ = out.message;
 
-    if (tr.ok && (shell_->router().state() == pp::app::AppState::LiveHunt ||
-                  shell_->router().state() == pp::app::AppState::PauseMenu)) {
-        shell_->router().completeHunt(sum);
-    }
     if (tr.ok) {
+        pauseMenuOpen_ = false;
+        settingsOpen_ = false;
+        settingsReturnToPause_ = false;
+        if (shell_->router().state() == pp::app::AppState::PauseMenu) {
+            shell_->router().resume();
+        }
+        if (shell_->router().state() == pp::app::AppState::LiveHunt ||
+            shell_->router().state() == pp::app::AppState::PauseMenu) {
+            shell_->router().completeHunt(sum);
+        }
         syncNavigation();
     }
     return out;

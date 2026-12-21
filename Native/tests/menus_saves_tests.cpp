@@ -21347,9 +21347,24 @@ void testMenusSavesHookOwningMode() {
         require(completeCallbacks == 0 && menu->isInLiveHunt(),
                 "onAfterStep must not auto-complete/fail when ctx.field has no session");
 
-        // Verify completeHuntFromFieldRuntime clears stale PauseMenu/Settings overlays.
+        // Verify failed completeHuntFromFieldRuntime leaves PauseMenu/Settings overlays and router intact.
         require(menu->openPauseMenu() && menu->openSettings() && menu->isSettingsOpen(),
                 "opened PauseMenu -> Settings overlay before hunt completion");
+        const auto prefsPath =
+            hook.sandboxDir() / "profiles" / "EmptyFieldGuardHunter" / "DinoPrefs.txt";
+        const auto prefsBakPath =
+            hook.sandboxDir() / "profiles" / "EmptyFieldGuardHunter" / "DinoPrefs.txt.bak";
+        std::filesystem::rename(prefsPath, prefsBakPath);
+        std::filesystem::create_directory(prefsPath);
+        const auto failedComplete = menu->completeHuntFromFieldRuntime(emptyField);
+        std::filesystem::remove(prefsPath);
+        std::filesystem::rename(prefsBakPath, prefsPath);
+        require(!failedComplete.handled &&
+                    !failedComplete.stateChanged &&
+                    menu->currentScreen() == pp::ui::ScreenId::InHunt &&
+                    menu->isSettingsOpen() &&
+                    menu->router().state() == pp::app::AppState::PauseMenu,
+                "failed completeHuntFromFieldRuntime must not clear PauseMenu/Settings or resume router");
         const auto completeFromOverlay = menu->completeHuntFromFieldRuntime(emptyField);
         require(completeFromOverlay.handled &&
                     menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary &&
