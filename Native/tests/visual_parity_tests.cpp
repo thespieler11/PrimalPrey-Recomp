@@ -12631,6 +12631,38 @@ void testEquipVisualsSynthetic() {
               tsuBind->beamModelStem == "tsu_hologram" && tsuBind->overlayMaterialStem == "tsu",
           "resolveEquipAssetBinding maps TSU to map/hologram and tsu material");
 
+    check(resolveEquipAssetBinding("usecallbox") == callboxBind &&
+              resolveEquipAssetBinding("SDECallBox") == callboxBind,
+          "resolveEquipAssetBinding maps usecallbox and SDECallBox to CallBox");
+
+    const EquipAssetBinding* baitBind = resolveEquipAssetBinding("DinoBait");
+    check(baitBind != nullptr &&
+              resolveEquipAssetBinding("usebait") == baitBind &&
+              resolveEquipAssetBinding("SDEDinoBait") == baitBind &&
+              resolveEquipAssetBinding("bait") == baitBind,
+          "resolveEquipAssetBinding maps usebait, SDEDinoBait, and bait to DinoBait");
+
+    const EquipAssetBinding* mineBind = resolveEquipAssetBinding("StasisMine");
+    check(mineBind != nullptr &&
+              resolveEquipAssetBinding("usestasismine") == mineBind &&
+              resolveEquipAssetBinding("SDEStasisMine") == mineBind &&
+              resolveEquipAssetBinding("mine") == mineBind,
+          "resolveEquipAssetBinding maps usestasismine, SDEStasisMine, and mine to StasisMine");
+
+    const EquipAssetBinding* binocBind = resolveEquipAssetBinding("Binoculars");
+    check(binocBind != nullptr &&
+              resolveEquipAssetBinding("SDEBinoc") == binocBind &&
+              resolveEquipAssetBinding("binoc") == binocBind,
+          "resolveEquipAssetBinding maps SDEBinoc and binoc to Binoculars");
+
+    check(resolveEquipAssetBinding("SDEMappingDevice") == tsuBind,
+          "resolveEquipAssetBinding maps SDEMappingDevice to MappingDevice");
+
+    const EquipAssetBinding* coverScentBind = resolveEquipAssetBinding("CoverScent");
+    check(coverScentBind != nullptr &&
+              resolveEquipAssetBinding("SDECoverScent") == coverScentBind,
+          "resolveEquipAssetBinding maps SDECoverScent to CoverScent");
+
     check(resolveEquipAssetBinding("UnknownGadget") == nullptr,
           "resolveEquipAssetBinding returns null for unknown equipment");
 
@@ -22213,25 +22245,196 @@ void testLiveVisualsHookAndMotionsSynthetic() {
 
                 check(resolveMuzzleFlashTextureStem("SDWShotgun") == "flash_shotgun" &&
                           resolveMuzzleFlashTextureStem("SDWSonic") == "flash_sonic" &&
+                          resolveMuzzleFlashTextureStem("railtrail") == "flash_railgun" &&
+                          resolveMuzzleFlashTextureStem("shockarc") == "flash_shock" &&
+                          resolveMuzzleFlashTextureStem("shrinkarc") == "flash_shrink" &&
+                          resolveMuzzleFlashTextureStem("tranquilizerpistol") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("tranquilizerrifle") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trank") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trankpistol") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer",
-                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/trank aliases");
+                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/arc/trail/trank aliases");
 
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
+                const SpecialWeaponFxAsset* shockArcAlias = resolveSpecialWeaponFxAsset("shockarc");
+                const SpecialWeaponFxAsset* shrinkArcAlias = resolveSpecialWeaponFxAsset("shrinkarc");
+                const SpecialWeaponFxAsset* stasisProjAlias = resolveSpecialWeaponFxAsset("stasisprojectile");
+                const SpecialWeaponFxAsset* sonicProjAlias = resolveSpecialWeaponFxAsset("sonicprojectile");
+                const SpecialWeaponFxAsset* trankPistolFull = resolveSpecialWeaponFxAsset("tranquilizerpistol");
+                const SpecialWeaponFxAsset* trankRifleFull = resolveSpecialWeaponFxAsset("tranquilizerrifle");
                 check(trankAsset != nullptr && trankAsset->modelStem == "dart" &&
-                          trankRifleAsset != nullptr && trankRifleAsset->modelStem == "dart",
-                      "resolveSpecialWeaponFxAsset routes SDWTranq/trank_rifle aliases to dart");
+                          trankRifleAsset != nullptr && trankRifleAsset->modelStem == "dart" &&
+                          shockArcAlias != nullptr && shockArcAlias->modelStem == "shock_arc" &&
+                          shrinkArcAlias != nullptr && shrinkArcAlias->modelStem == "shrink_arc" &&
+                          stasisProjAlias != nullptr && stasisProjAlias->modelStem == "stasis_projectile" &&
+                          sonicProjAlias != nullptr && sonicProjAlias->modelStem == "sonic_projectile" &&
+                          trankPistolFull != nullptr && trankPistolFull->modelStem == "dart" &&
+                          trankRifleFull != nullptr && trankRifleFull->modelStem == "dart",
+                      "resolveSpecialWeaponFxAsset routes SDWTranq/arc/projectile/full tranquilizer aliases");
+
+                payloadPipe.session().transientFx.clear();
+                const std::size_t railTrailSpawned = emitWeaponFireFx(
+                    payloadPipe.session(), "railtrail", {0.0f, 1.0f, 2.0f}, 0.0f, 1.0f, true, 1.0f);
+                bool sawRailTrailAliasFlash = false;
+                bool sawRailTrailAliasBeam = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                        sawRailTrailAliasFlash = true;
+                    } else if (fx.kind == TransientFxKind::RailTrail) {
+                        sawRailTrailAliasBeam = true;
+                    }
+                }
+                check(railTrailSpawned == 2u && sawRailTrailAliasFlash && sawRailTrailAliasBeam,
+                      "emitWeaponFireFx emits flash_railgun and RailTrail for railtrail alias");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput railTrailIn = trankRifleIn;
+                railTrailIn.weaponKey = "railtrail";
+                const LiveVisualsFrameOutput railTrailOut =
+                    payloadPipe.stepFrame(railTrailIn, &trankHitTick, &hitVec);
+                bool sawRtFlash = false;
+                bool sawRtBeam = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                        sawRtFlash = true;
+                    } else if (fx.kind == TransientFxKind::RailTrail) {
+                        sawRtBeam = true;
+                    }
+                }
+                check(railTrailOut.viewmodel.modelStem == "v_railgun" && sawRtFlash && sawRtBeam,
+                      "LiveVisualsPipeline routes 'railtrail' to v_railgun, flash_railgun, and RailTrail");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shrinkArcIn = trankRifleIn;
+                shrinkArcIn.weaponKey = "shrinkarc";
+                const LiveVisualsFrameOutput shrinkArcOut =
+                    payloadPipe.stepFrame(shrinkArcIn, &trankHitTick, &hitVec);
+                bool sawSaFlash = false;
+                bool sawSaArc = false;
+                bool sawSaBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shrink") {
+                        sawSaFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shrink_arc") {
+                        sawSaArc = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawSaBlood = true;
+                    }
+                }
+                check(shrinkArcOut.viewmodel.modelStem == "v_shrink_ray" &&
+                          sawSaFlash && sawSaArc && !sawSaBlood,
+                      "LiveVisualsPipeline routes 'shrinkarc' to v_shrink_ray, flash_shrink, shrink_arc, and no Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput sonicProjIn = trankRifleIn;
+                sonicProjIn.weaponKey = "sonicprojectile";
+                const LiveVisualsFrameOutput sonicProjOut =
+                    payloadPipe.stepFrame(sonicProjIn, &trankHitTick, &hitVec);
+                bool sawSpFlash = false;
+                bool sawSpBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_sonic") {
+                        sawSpFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawSpBlood = true;
+                    }
+                }
+                check(sonicProjOut.viewmodel.modelStem == "v_sonic_gun" &&
+                          sawSpFlash && !sawSpBlood,
+                      "LiveVisualsPipeline routes 'sonicprojectile' to v_sonic_gun, flash_sonic, and no Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput stasisProjIn = trankRifleIn;
+                stasisProjIn.weaponKey = "stasisprojectile";
+                const LiveVisualsFrameOutput stasisProjOut =
+                    payloadPipe.stepFrame(stasisProjIn, &trankHitTick, &hitVec);
+                bool sawStFlash = false;
+                bool sawStBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_stasis") {
+                        sawStFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawStBlood = true;
+                    }
+                }
+                check(stasisProjOut.viewmodel.modelStem == "v_stasis_gun" &&
+                          sawStFlash && !sawStBlood,
+                      "LiveVisualsPipeline routes 'stasisprojectile' to v_stasis_gun, flash_stasis, and no Blood");
+
+                LiveVisualsFrameInput equipCmdIn = trankRifleIn;
+                equipCmdIn.weaponKey = "usecallbox";
+                const LiveVisualsFrameOutput useCallBoxVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                equipCmdIn.weaponKey = "usebait";
+                const LiveVisualsFrameOutput useBaitVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                equipCmdIn.weaponKey = "usestasismine";
+                const LiveVisualsFrameOutput useMineVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                check(useCallBoxVmOut.viewmodel.modelStem == "v_call_box" &&
+                          useBaitVmOut.viewmodel.modelStem == "v_dino_bait" &&
+                          useMineVmOut.viewmodel.modelStem == "v_stasis_mine",
+                      "LiveVisualsPipeline routes usecallbox/usebait/usestasismine to equipment viewmodel stems");
 
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
+                          resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
+                          resolveWeaponTextureStem("SDWShockRod") == "shock_rod" &&
+                          resolveWeaponTextureStem("shockarc") == "shock_rod" &&
+                          resolveWeaponTextureStem("shrinkarc") == "shrink_ray" &&
+                          resolveWeaponTextureStem("railtrail") == "railgun" &&
+                          resolveWeaponTextureStem("tranquilizer") == "tranquilizer_pistol" &&
+                          resolveWeaponTextureStem("tranquilizerpistol") == "tranquilizer_pistol" &&
+                          resolveWeaponTextureStem("tranquilizerrifle") == "tranquilizer_rifle" &&
                           resolveWeaponTextureStem("trank_pistol") == "tranquilizer_pistol" &&
                           resolveWeaponTextureStem("trankrifle") == "tranquilizer_rifle" &&
                           resolveWeaponTextureStem("shockrod") == "shock_rod" &&
                           resolveWeaponTextureStem("shrinkray") == "shrink_ray" &&
                           resolveWeaponTextureStem("sonicgun") == "sonic_gun" &&
                           resolveWeaponTextureStem("stasisgun") == "stasis_gun",
-                      "resolveWeaponTextureStem handles SDWSonic/trank/collapsed weapon aliases");
+                      "resolveWeaponTextureStem handles SDWSonic/SDWShock/arc/trail/trank/collapsed weapon aliases");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shockClassIn = trankRifleIn;
+                shockClassIn.weaponKey = "SDWShock";
+                const LiveVisualsFrameOutput shockClassOut =
+                    payloadPipe.stepFrame(shockClassIn, &trankHitTick, &hitVec);
+                bool sawShockClassFlash = false;
+                bool sawShockClassArc = false;
+                bool sawShockClassBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shock") {
+                        sawShockClassFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shock_arc") {
+                        sawShockClassArc = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawShockClassBlood = true;
+                    }
+                }
+                check(shockClassOut.viewmodel.modelStem == "v_shock_rod" &&
+                          sawShockClassFlash && sawShockClassArc && !sawShockClassBlood,
+                      "Class alias 'SDWShock' routes to v_shock_rod, flash_shock, shock_arc, and no fallback Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shockRodClassIn = trankRifleIn;
+                shockRodClassIn.weaponKey = "SDWShockRod";
+                const LiveVisualsFrameOutput shockRodClassOut =
+                    payloadPipe.stepFrame(shockRodClassIn, &trankHitTick, &hitVec);
+                bool sawShockRodFlash = false;
+                bool sawShockRodArc = false;
+                bool sawShockRodBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shock") {
+                        sawShockRodFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shock_arc") {
+                        sawShockRodArc = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawShockRodBlood = true;
+                    }
+                }
+                check(shockRodClassOut.viewmodel.modelStem == "v_shock_rod" &&
+                          sawShockRodFlash && sawShockRodArc && !sawShockRodBlood,
+                      "Class alias 'SDWShockRod' routes to v_shock_rod, flash_shock, shock_arc, and no fallback Blood");
             }
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
@@ -23092,6 +23295,30 @@ static void testUprezTextureResolverSynthetic() {
                   useBinocKey->dimensions.width == 512u &&
                   useBinocKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel routes usebinoculars to 512x512 Equipment binoculars Topaz PNG");
+        const UprezTextureEntry* useCallBoxKey =
+            pipeline.resolveWeaponOrViewmodel("usecallbox");
+        check(useCallBoxKey != nullptr &&
+                  useCallBoxKey->category == TextureVisualCategory::Equipment &&
+                  useCallBoxKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useCallBoxKey->dimensions.width == 1024u &&
+                  useCallBoxKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes usecallbox to 1024x1024 Equipment call_box Topaz PNG");
+        const UprezTextureEntry* useBaitKey =
+            pipeline.resolveWeaponOrViewmodel("usebait");
+        check(useBaitKey != nullptr &&
+                  useBaitKey->category == TextureVisualCategory::Equipment &&
+                  useBaitKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useBaitKey->dimensions.width == 1024u &&
+                  useBaitKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes usebait to 1024x1024 Equipment dino_bait Topaz PNG");
+        const UprezTextureEntry* useMineKey =
+            pipeline.resolveWeaponOrViewmodel("usestasismine");
+        check(useMineKey != nullptr &&
+                  useMineKey->category == TextureVisualCategory::Equipment &&
+                  useMineKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useMineKey->dimensions.width == 1024u &&
+                  useMineKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes usestasismine to 1024x1024 Equipment stasis_mine Topaz PNG");
         const UprezTextureEntry* nvAliasKey =
             pipeline.resolveWeaponOrViewmodel("sdenightvision");
         check(nvAliasKey != nullptr &&

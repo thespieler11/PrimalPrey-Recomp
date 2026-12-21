@@ -394,7 +394,8 @@ inline std::size_t emitWeaponFireFx(
     const std::string low = detail::toLowerAscii(weaponOrProjectileKey);
     const bool isRailgun =
         low == "rail" || low == "railgun" || low == "railproj" ||
-        low == "sdwrail" || low == "v_railgun" || low == "rail_trail";
+        low == "sdwrail" || low == "v_railgun" ||
+        low == "rail_trail" || low == "railtrail";
     if (isRailgun) {
         session.transientFx.spawnRailTrail(muzzlePos, yawRad, scale, -1.0f, cameraDistance);
         ++spawned;

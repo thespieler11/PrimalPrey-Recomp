@@ -625,6 +625,7 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
     };
 
     if (eqLower(weaponOrProjectileName, "shock_arc") ||
+        eqLower(weaponOrProjectileName, "shockarc") ||
         eqLower(weaponOrProjectileName, "shock") ||
         eqLower(weaponOrProjectileName, "shockrod") ||
         eqLower(weaponOrProjectileName, "shock_rod") ||
@@ -636,6 +637,7 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         return &kStockSpecialWeaponFxAssets[0];
     }
     if (eqLower(weaponOrProjectileName, "shrink_arc") ||
+        eqLower(weaponOrProjectileName, "shrinkarc") ||
         eqLower(weaponOrProjectileName, "shrink") ||
         eqLower(weaponOrProjectileName, "shrinkray") ||
         eqLower(weaponOrProjectileName, "shrink_ray") ||
@@ -656,6 +658,7 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         return &kStockSpecialWeaponFxAssets[3];
     }
     if (eqLower(weaponOrProjectileName, "stasis_projectile") ||
+        eqLower(weaponOrProjectileName, "stasisprojectile") ||
         eqLower(weaponOrProjectileName, "stasisproj") ||
         eqLower(weaponOrProjectileName, "stasis") ||
         eqLower(weaponOrProjectileName, "stasisgun") ||
@@ -665,6 +668,7 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         return &kStockSpecialWeaponFxAssets[4];
     }
     if (eqLower(weaponOrProjectileName, "sonic_projectile") ||
+        eqLower(weaponOrProjectileName, "sonicprojectile") ||
         eqLower(weaponOrProjectileName, "sonicproj") ||
         eqLower(weaponOrProjectileName, "sonicvisible") ||
         eqLower(weaponOrProjectileName, "sonic") ||
@@ -683,11 +687,13 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         eqLower(weaponOrProjectileName, "trankpistol") ||
         eqLower(weaponOrProjectileName, "tranq_pistol") ||
         eqLower(weaponOrProjectileName, "trank_pistol") ||
+        eqLower(weaponOrProjectileName, "tranquilizerpistol") ||
         eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
         eqLower(weaponOrProjectileName, "tranqrifle") ||
         eqLower(weaponOrProjectileName, "trankrifle") ||
         eqLower(weaponOrProjectileName, "tranq_rifle") ||
         eqLower(weaponOrProjectileName, "trank_rifle") ||
+        eqLower(weaponOrProjectileName, "tranquilizerrifle") ||
         eqLower(weaponOrProjectileName, "tranquilizer_rifle") ||
         eqLower(weaponOrProjectileName, "v_tranquilizer_pistol") ||
         eqLower(weaponOrProjectileName, "v_tranquilizer_rifle") ||
@@ -786,6 +792,8 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
     if (eqLower(weaponOrProjectileName, "railgun") ||
         eqLower(weaponOrProjectileName, "rail") ||
         eqLower(weaponOrProjectileName, "railproj") ||
+        eqLower(weaponOrProjectileName, "railtrail") ||
+        eqLower(weaponOrProjectileName, "rail_trail") ||
         eqLower(weaponOrProjectileName, "v_railgun") ||
         eqLower(weaponOrProjectileName, "sdwrail") ||
         eqLower(weaponOrProjectileName, "flash_railgun")) {
@@ -799,6 +807,8 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         return "flash_rifle";
     }
     if (eqLower(weaponOrProjectileName, "shock") ||
+        eqLower(weaponOrProjectileName, "shockarc") ||
+        eqLower(weaponOrProjectileName, "shock_arc") ||
         eqLower(weaponOrProjectileName, "shockrod") ||
         eqLower(weaponOrProjectileName, "shock_rod") ||
         eqLower(weaponOrProjectileName, "electro") ||
@@ -817,6 +827,8 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         return "flash_shotgun";
     }
     if (eqLower(weaponOrProjectileName, "shrink") ||
+        eqLower(weaponOrProjectileName, "shrinkarc") ||
+        eqLower(weaponOrProjectileName, "shrink_arc") ||
         eqLower(weaponOrProjectileName, "shrinkray") ||
         eqLower(weaponOrProjectileName, "shrink_ray") ||
         eqLower(weaponOrProjectileName, "shrinkproj") ||
@@ -850,11 +862,13 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         eqLower(weaponOrProjectileName, "trankpistol") ||
         eqLower(weaponOrProjectileName, "tranq_pistol") ||
         eqLower(weaponOrProjectileName, "trank_pistol") ||
+        eqLower(weaponOrProjectileName, "tranquilizerpistol") ||
         eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
         eqLower(weaponOrProjectileName, "tranqrifle") ||
         eqLower(weaponOrProjectileName, "trankrifle") ||
         eqLower(weaponOrProjectileName, "tranq_rifle") ||
         eqLower(weaponOrProjectileName, "trank_rifle") ||
+        eqLower(weaponOrProjectileName, "tranquilizerrifle") ||
         eqLower(weaponOrProjectileName, "tranquilizer_rifle") ||
         eqLower(weaponOrProjectileName, "trankproj") ||
         eqLower(weaponOrProjectileName, "trankrifleproj") ||
