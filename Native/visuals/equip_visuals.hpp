@@ -47,10 +47,13 @@ inline constexpr const char* opticsOverlayKey(OpticsOverlayKind kind) noexcept {
 
 inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) noexcept {
     const std::string low = detail::toLowerAscii(nameOrCommand);
-    if (low == "binoculars" || low == "usebinoculars" || low == "crosshair_binoculars") {
+    if (low == "binoculars" || low == "binoc" || low == "sdebinoc" ||
+        low == "sdebinoculars" || low == "usebinoculars" ||
+        low == "crosshair_binoculars") {
         return OpticsOverlayKind::Binoculars;
     }
-    if (low == "weaponscope" || low == "scope" || low == "usescope" || low == "normal_scope" ||
+    if (low == "weaponscope" || low == "scope" || low == "sdeweaponscope" ||
+        low == "sdescope" || low == "usescope" || low == "normal_scope" ||
         low == "crosshair_scope") {
         return OpticsOverlayKind::WeaponScope;
     }
@@ -58,8 +61,9 @@ inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) n
         low == "usenightvision" || low == "sdenightvision") {
         return OpticsOverlayKind::NightVision;
     }
-    if (low == "thermaloptics" || low == "thermal_optics" || low == "thermal" ||
-        low == "usethermal") {
+    if (low == "thermaloptics" || low == "thermal_optics" || low == "themal_optics" ||
+        low == "thermal" || low == "usethermal" || low == "sdethermaloptics" ||
+        low == "sdethermal") {
         return OpticsOverlayKind::ThermalOptics;
     }
     return OpticsOverlayKind::None;
@@ -226,18 +230,20 @@ inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOr
         low == "sdecallbox" || low == "usecallbox") {
         return &kStockEquipAssetBindings[0];
     }
-    if (low == "binoc" || low == "sdebinoc" || low == "usebinoculars" ||
-        low == "crosshair_binoculars") {
+    if (low == "binoc" || low == "sdebinoc" || low == "sdebinoculars" ||
+        low == "usebinoculars" || low == "crosshair_binoculars") {
         return &kStockEquipAssetBindings[1];
     }
-    if (low == "usescope" || low == "crosshair_scope" || low == "normal_scope") {
+    if (low == "usescope" || low == "sdeweaponscope" || low == "sdescope" ||
+        low == "crosshair_scope" || low == "normal_scope") {
         return &kStockEquipAssetBindings[2];
     }
     if (low == "dino_bait" || low == "v_dino_bait" || low == "dinobait" ||
         low == "bait" || low == "sdedinobait" || low == "usebait") {
         return &kStockEquipAssetBindings[3];
     }
-    if (low == "night_vision" || low == "usenightvision" || low == "sdenightvision") {
+    if (low == "night_vision" || low == "usenightvision" || low == "sdenightvision" ||
+        low == "nightvisionbinocs") {
         return &kStockEquipAssetBindings[4];
     }
     if (low == "stasis_mine" || low == "v_stasis_mine" || low == "stasismine" ||
@@ -245,7 +251,7 @@ inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOr
         return &kStockEquipAssetBindings[5];
     }
     if (low == "thermal_optics" || low == "themal_optics" || low == "usethermal" ||
-        low == "thermal") {
+        low == "thermal" || low == "sdethermaloptics" || low == "sdethermal") {
         return &kStockEquipAssetBindings[6];
     }
     if (low == "v_tsu" || low == "tsu_map" || low == "tsu_hologram" ||

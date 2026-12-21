@@ -585,7 +585,8 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
             return stem;
         }
     }
-    if (low == "rail" || low == "sdwrail" || low == "railproj" || low == "railtrail") {
+    if (low == "rail" || low == "sdwrail" || low == "railproj" ||
+        low == "railtrail" || low == "rail_trail") {
         return "railgun";
     }
     if (low == "sdwrifle" || low == "rifleproj") {
@@ -593,20 +594,24 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
     }
     if (low == "shock" || low == "shockrod" || low == "electro" ||
         low == "sdwshock" || low == "sdwshockrod" ||
-        low == "electroproj" || low == "shockarc") {
+        low == "electroproj" || low == "shockarc" || low == "shock_arc") {
         return "shock_rod";
     }
     if (low == "sdwshotgun" || low == "shotgunproj") {
         return "shotgun";
     }
     if (low == "shrink" || low == "shrinkray" || low == "sdwshrink" ||
-        low == "shrinkproj" || low == "shrinkarc") {
+        low == "shrinkproj" || low == "shrinkarc" || low == "shrink_arc") {
         return "shrink_ray";
     }
-    if (low == "sonic" || low == "sonicgun" || low == "sdwsonic" || low == "sonicproj") {
+    if (low == "sonic" || low == "sonicgun" || low == "sdwsonic" ||
+        low == "sonicproj" || low == "sonicprojectile" ||
+        low == "sonic_projectile" || low == "sonicvisible") {
         return "sonic_gun";
     }
-    if (low == "stasis" || low == "stasisgun" || low == "sdwstasis" || low == "stasisproj") {
+    if (low == "stasis" || low == "stasisgun" || low == "sdwstasis" ||
+        low == "stasisproj" || low == "stasisprojectile" ||
+        low == "stasis_projectile") {
         return "stasis_gun";
     }
     if (low == "tranq" || low == "trank" || low == "tranquilizer" ||

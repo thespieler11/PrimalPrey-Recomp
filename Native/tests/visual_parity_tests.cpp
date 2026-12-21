@@ -12234,6 +12234,17 @@ void testFootprintAndTransientFxQueueSynthetic() {
     check(resolveFootprintTextureStem("Triceratops") == "footprint_triceratops", "footprint triceratops");
     check(resolveFootprintTextureStem("Troodon") == "footprint_troodon", "footprint troodon");
     check(resolveFootprintTextureStem("Utahraptor") == "footprint_utahraptor", "footprint utahraptor");
+    check(resolveFootprintTextureStem("file;2D Art\\Overlays\\0034-footprint_gastonia.stx") ==
+              "footprint_gastonia",
+          "footprint normalizes file; prefix, path, 4-digit archive prefix, and ext");
+    check(resolveFootprintTextureStem("0040-footprint_trex.stx") == "footprint_trex",
+          "footprint normalizes numbered trex stx");
+    check(resolveFootprintTextureStem("footprint_t_rex") == "footprint_trex",
+          "footprint accepts footprint_t_rex alias");
+    check(resolveFootprintTextureStem("footprint_iguanodon") == "footprint_iguanadon",
+          "footprint accepts footprint_iguanodon spelling alias");
+    check(resolveFootprintTextureStem("footprint_styracosaurus") == "footprint_styrachosaurus",
+          "footprint accepts footprint_styracosaurus spelling alias");
     check(resolveFootprintTextureStem("Quetzalcoatlus").empty(), "flyer has no land footprint stem");
 
     // 2. StepFrame event -> land footprint decal & water ripple conversion.
@@ -12404,8 +12415,20 @@ void testMuzzleFlashAndRailTrailSynthetic() {
           "SDWShrink resolves flash_shrink");
     check(resolveMuzzleFlashTextureStem("SonicProj") == "flash_sonic",
           "SonicProj resolves flash_sonic");
+    check(resolveMuzzleFlashTextureStem("sonic_projectile") == "flash_sonic" &&
+              resolveMuzzleFlashTextureStem("SonicVisible") == "flash_sonic",
+          "sonic_projectile and SonicVisible resolve flash_sonic");
     check(resolveMuzzleFlashTextureStem("StasisGun") == "flash_stasis",
           "StasisGun resolves flash_stasis");
+    check(resolveMuzzleFlashTextureStem("stasis_projectile") == "flash_stasis",
+          "stasis_projectile resolves flash_stasis");
+    check(resolveWeaponTextureStem("rail_trail") == "railgun" &&
+              resolveWeaponTextureStem("shock_arc") == "shock_rod" &&
+              resolveWeaponTextureStem("shrink_arc") == "shrink_ray" &&
+              resolveWeaponTextureStem("sonic_projectile") == "sonic_gun" &&
+              resolveWeaponTextureStem("SonicVisible") == "sonic_gun" &&
+              resolveWeaponTextureStem("stasis_projectile") == "stasis_gun",
+          "resolveWeaponTextureStem handles underscored FX/arc/projectile and SonicVisible aliases");
     check(resolveMuzzleFlashTextureStem("TrankRifleProj") == "flash_tranquilizer",
           "TrankRifleProj resolves flash_tranquilizer");
     check(resolveMuzzleFlashTextureStem("FoamGun").empty(),
@@ -12643,6 +12666,12 @@ void testEquipVisualsSynthetic() {
           "resolveEquipAssetBinding maps usebait, SDEDinoBait, and bait to DinoBait");
 
     const EquipAssetBinding* mineBind = resolveEquipAssetBinding("StasisMine");
+    const EquipAssetBinding* nvBind = resolveEquipAssetBinding("Nightvision");
+    check(nvBind != nullptr &&
+              resolveEquipAssetBinding("NightVisionBinocs") == nvBind &&
+              resolveEquipAssetBinding("SDENightVision") == nvBind &&
+              resolveEquipAssetBinding("usenightvision") == nvBind,
+          "resolveEquipAssetBinding maps NightVisionBinocs, SDENightVision, and usenightvision to Nightvision");
     check(mineBind != nullptr &&
               resolveEquipAssetBinding("usestasismine") == mineBind &&
               resolveEquipAssetBinding("SDEStasisMine") == mineBind &&
@@ -12652,8 +12681,27 @@ void testEquipVisualsSynthetic() {
     const EquipAssetBinding* binocBind = resolveEquipAssetBinding("Binoculars");
     check(binocBind != nullptr &&
               resolveEquipAssetBinding("SDEBinoc") == binocBind &&
+              resolveEquipAssetBinding("SDEBinoculars") == binocBind &&
               resolveEquipAssetBinding("binoc") == binocBind,
-          "resolveEquipAssetBinding maps SDEBinoc and binoc to Binoculars");
+          "resolveEquipAssetBinding maps SDEBinoc, SDEBinoculars, and binoc to Binoculars");
+    check(classifyOpticsOverlay("binoc") == OpticsOverlayKind::Binoculars &&
+              classifyOpticsOverlay("SDEBinoc") == OpticsOverlayKind::Binoculars &&
+              classifyOpticsOverlay("SDEBinoculars") == OpticsOverlayKind::Binoculars &&
+              classifyOpticsOverlay("SDEWeaponScope") == OpticsOverlayKind::WeaponScope &&
+              classifyOpticsOverlay("SDEScope") == OpticsOverlayKind::WeaponScope &&
+              classifyOpticsOverlay("themal_optics") == OpticsOverlayKind::ThermalOptics &&
+              classifyOpticsOverlay("SDEThermalOptics") == OpticsOverlayKind::ThermalOptics &&
+              classifyOpticsOverlay("SDEThermal") == OpticsOverlayKind::ThermalOptics,
+          "classifyOpticsOverlay maps binoc, SDEBinoc*, SDEScope*, themal_optics, and SDEThermal* aliases");
+    const EquipAssetBinding* scopeBind = resolveEquipAssetBinding("WeaponScope");
+    check(scopeBind != nullptr &&
+              resolveEquipAssetBinding("SDEWeaponScope") == scopeBind &&
+              resolveEquipAssetBinding("SDEScope") == scopeBind,
+          "resolveEquipAssetBinding maps SDEWeaponScope and SDEScope to WeaponScope");
+    check(thermalBind != nullptr &&
+              resolveEquipAssetBinding("SDEThermalOptics") == thermalBind &&
+              resolveEquipAssetBinding("SDEThermal") == thermalBind,
+          "resolveEquipAssetBinding maps SDEThermalOptics and SDEThermal to ThermalOptics");
 
     check(resolveEquipAssetBinding("SDEMappingDevice") == tsuBind,
           "resolveEquipAssetBinding maps SDEMappingDevice to MappingDevice");
@@ -12813,9 +12861,16 @@ void testSpecialWeaponFxSynthetic() {
     check(stasisFx != nullptr && stasisFx->kind == SpecialWeaponFxKind::StasisEffect &&
               stasisFx->secondaryTextureStem == "stasis_effect_ring",
           "StasisMine resolves to stasis_effect with stasis_effect_ring secondary");
+    const auto* useStasisMine = resolveSpecialWeaponFxAsset("usestasismine");
+    check(useStasisMine != nullptr && useStasisMine->kind == SpecialWeaponFxKind::StasisEffect,
+          "usestasismine resolves to stasis_effect FX");
     check(stasisRing != nullptr && stasisRing->kind == SpecialWeaponFxKind::StasisEffectRing &&
               stasisRing->textureStem == "stasis_effect_ring",
           "stasis_effect_ring resolves to ring texture");
+    const auto* stasisRingCompact = resolveSpecialWeaponFxAsset("stasiseffectring");
+    check(stasisRingCompact != nullptr &&
+              stasisRingCompact->kind == SpecialWeaponFxKind::StasisEffectRing,
+          "stasiseffectring resolves to ring texture");
     check(stasisProj != nullptr && stasisProj->kind == SpecialWeaponFxKind::StasisProjectile &&
               stasisProj->textureStem == "stasis_projectile",
           "StasisProj resolves to stasis_projectile");
@@ -15470,6 +15525,40 @@ object WeatherElementRain:WeatherElement
     check(n == 1u && session.transientFx.size() == 1u &&
               session.transientFx.active()[0].kind == TransientFxKind::StasisField,
           "emitWeaponFireFx handles v_stasis_mine alias");
+
+    // Verify file; prefix, numbered archive prefix, and extensions normalize cleanly.
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "file;v_railgun.ssm", {2.0f, 3.0f, 4.0f}, 0.0f);
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_railgun" &&
+              session.transientFx.active()[1].kind == TransientFxKind::RailTrail,
+          "emitWeaponFireFx normalizes file;v_railgun.ssm");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "0260-rail_trail.stx", {2.0f, 3.0f, 4.0f}, 0.0f);
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_railgun" &&
+              session.transientFx.active()[1].kind == TransientFxKind::RailTrail,
+          "emitWeaponFireFx normalizes 0260-rail_trail.stx");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "0252-flash_railgun.stx", {2.0f, 3.0f, 4.0f}, 0.0f);
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_railgun" &&
+              session.transientFx.active()[1].kind == TransientFxKind::RailTrail,
+          "emitWeaponFireFx normalizes 0252-flash_railgun.stx");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "file;v_shock_rod.ssm", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_shock" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shock_arc",
+          "emitWeaponFireFx normalizes file;v_shock_rod.ssm");
 
     const SpecialWeaponFxAsset* trankDartAsset = resolveSpecialWeaponFxAsset("v_tranquilizer_rifle");
     check(trankDartAsset != nullptr && trankDartAsset->kind == SpecialWeaponFxKind::TrankDart,
@@ -21424,13 +21513,27 @@ object TRex:Carnivore
               "LiveVisualsPipeline syncs switched weapon key on first frame");
     }
 
-    // Verify dino transition classification helper on defeated actor.
+    // Verify dino transition classification helper on defeated and stunned actors.
     pp::FieldActorSyncState deadRex{};
     deadRex.actorId = 100u;
     deadRex.defeated = true;
     deadRex.vitalStatus = pp::ActorVitalStatus::Defeated;
     check(LiveVisualsPipeline::classifyDinoAnimState(deadRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Death,
           "LiveVisualsPipeline classifies defeated actor as Death anim state");
+    pp::FieldActorSyncState stunnedRex{};
+    stunnedRex.actorId = 101u;
+    stunnedRex.vitalStatus = pp::ActorVitalStatus::Awake;
+    stunnedRex.stunDelaySpeedScale = 0.5f;
+    check(LiveVisualsPipeline::classifyDinoAnimState(stunnedRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Stunned,
+          "LiveVisualsPipeline classifies slow actor with stunDelaySpeedScale < 1 as Stunned");
+    check(LiveVisualsPipeline::classifyDinoAnimState(stunnedRex, 6.0f, 0.1f, 5.5f) == DinoAnimState::Run,
+          "LiveVisualsPipeline keeps fast fleeing actor in Run despite stunDelaySpeedScale < 1");
+    pp::FieldActorSyncState pendingSleepRex{};
+    pendingSleepRex.actorId = 102u;
+    pendingSleepRex.vitalStatus = pp::ActorVitalStatus::Awake;
+    pendingSleepRex.sleepPendingSeconds = 1.5f;
+    check(LiveVisualsPipeline::classifyDinoAnimState(pendingSleepRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Stunned,
+          "LiveVisualsPipeline classifies slow actor with sleepPendingSeconds > 0 as Stunned");
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION in testLiveVisualsPipelineEndToEndSynthetic: " << e.what() << "\n";
         check(false, "testLiveVisualsPipelineEndToEndSynthetic threw unexpected exception");
@@ -22252,8 +22355,24 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                           resolveMuzzleFlashTextureStem("tranquilizerrifle") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trank") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trankpistol") == "flash_tranquilizer" &&
-                          resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer",
-                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/arc/trail/trank aliases");
+                          resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("file;2D Art\\Particles\\0252-flash_railgun.stx") == "flash_railgun" &&
+                          resolveMuzzleFlashTextureStem("Models\\Weapons\\v_shotgun.SSM") == "flash_shotgun",
+                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/arc/trail/trank aliases and normalized paths");
+
+                const SpecialWeaponFxAsset* prefixedShock =
+                    resolveSpecialWeaponFxAsset("file;Models\\Equipment\\0274-shock_arc.stx");
+                const SpecialWeaponFxAsset* prefixedStasis =
+                    resolveSpecialWeaponFxAsset("0180-stasis_effect.stx");
+                const SpecialWeaponFxAsset* prefixedStasisRing =
+                    resolveSpecialWeaponFxAsset("Models/Equipment/0181-stasis_effect_ring.stx");
+                const SpecialWeaponFxAsset* prefixedShrink =
+                    resolveSpecialWeaponFxAsset("file;Models/Weapons/shrink_arc.SSM");
+                check(prefixedShock != nullptr && prefixedShock->kind == SpecialWeaponFxKind::ShockArc &&
+                          prefixedStasis != nullptr && prefixedStasis->kind == SpecialWeaponFxKind::StasisEffect &&
+                          prefixedStasisRing != nullptr && prefixedStasisRing->kind == SpecialWeaponFxKind::StasisEffectRing &&
+                          prefixedShrink != nullptr && prefixedShrink->kind == SpecialWeaponFxKind::ShrinkArc,
+                      "resolveSpecialWeaponFxAsset strips file;/dir/archive-prefix/ext");
 
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
@@ -22372,10 +22491,14 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                 equipCmdIn.weaponKey = "usestasismine";
                 const LiveVisualsFrameOutput useMineVmOut =
                     payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                equipCmdIn.weaponKey = "SDEMappingDevice";
+                const LiveVisualsFrameOutput tsuClassVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
                 check(useCallBoxVmOut.viewmodel.modelStem == "v_call_box" &&
                           useBaitVmOut.viewmodel.modelStem == "v_dino_bait" &&
-                          useMineVmOut.viewmodel.modelStem == "v_stasis_mine",
-                      "LiveVisualsPipeline routes usecallbox/usebait/usestasismine to equipment viewmodel stems");
+                          useMineVmOut.viewmodel.modelStem == "v_stasis_mine" &&
+                          tsuClassVmOut.viewmodel.modelStem == "v_tsu",
+                      "LiveVisualsPipeline routes usecallbox/usebait/usestasismine/SDEMappingDevice to equipment viewmodel stems");
 
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
                           resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
@@ -23253,6 +23376,18 @@ static void testUprezTextureResolverSynthetic() {
                   themalTypoKey->dimensions.width == 1024u &&
                   themalTypoKey->dimensions.height == 1024u,
               "resolveWeaponOrViewmodel routes stock typo themal_optics to 1024x1024 OpticsOverlay Topaz PNG");
+        const UprezTextureEntry* sdeThermalKey =
+            pipeline.resolveWeaponOrViewmodel("SDEThermalOptics");
+        const UprezTextureEntry* sdeThermalShortKey =
+            pipeline.resolveWeaponOrViewmodel("SDEThermal");
+        check(sdeThermalKey != nullptr &&
+                  sdeThermalKey->category == TextureVisualCategory::OpticsOverlay &&
+                  sdeThermalKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  sdeThermalKey->dimensions.valid &&
+                  sdeThermalKey->dimensions.width == 1024u &&
+                  sdeThermalKey->dimensions.height == 1024u &&
+                  sdeThermalShortKey == sdeThermalKey,
+              "resolveWeaponOrViewmodel routes SDEThermalOptics and SDEThermal to 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* themalPathKey =
             pipeline.resolveWeaponOrViewmodel("Models/Equipment/themal_optics.SSM");
         check(themalPathKey != nullptr &&
@@ -23264,7 +23399,13 @@ static void testUprezTextureResolverSynthetic() {
               "resolveWeaponOrViewmodel routes Models/Equipment/themal_optics.SSM to 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* weaponScopeKey =
             pipeline.resolveWeaponOrViewmodel("WeaponScope");
+        const UprezTextureEntry* sdeWeaponScopeKey =
+            pipeline.resolveWeaponOrViewmodel("SDEWeaponScope");
+        const UprezTextureEntry* sdeScopeKey =
+            pipeline.resolveWeaponOrViewmodel("SDEScope");
         check(weaponScopeKey != nullptr &&
+                  sdeWeaponScopeKey == weaponScopeKey &&
+                  sdeScopeKey == weaponScopeKey &&
                   weaponScopeKey->category == TextureVisualCategory::Equipment &&
                   weaponScopeKey->tier == UprezTextureTier::TopazEmbeddedPng &&
                   weaponScopeKey->dimensions.valid &&

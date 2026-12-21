@@ -99,7 +99,8 @@ inline std::string resolveWeaponFireFxKey(std::string_view weaponKey) {
         return "shrinkray";
     }
     if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-        key == "sonicproj" || key == "sonicprojectile") {
+        key == "sonicproj" || key == "sonicprojectile" ||
+        key == "sonicvisible") {
         return "sonicgun";
     }
     if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
@@ -159,7 +160,8 @@ inline std::string_view resolveWeaponProjectileKey(
             return "ShrinkProj";
         }
         if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-            key == "sonicproj" || key == "sonicprojectile") {
+            key == "sonicproj" || key == "sonicprojectile" ||
+            key == "sonicvisible") {
             return "SonicProj";
         }
         if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
@@ -219,7 +221,8 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         return "v_shrink_ray";
     }
     if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-        key == "sonicproj" || key == "sonicprojectile") {
+        key == "sonicproj" || key == "sonicprojectile" ||
+        key == "sonicvisible") {
         return "v_sonic_gun";
     }
     if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
@@ -237,7 +240,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         key == "usestasismine") {
         return "v_stasis_mine";
     }
-    if (key == "tsu" || key == "mappingdevice") {
+    if (key == "tsu" || key == "mappingdevice" || key == "sdemappingdevice") {
         return "v_tsu";
     }
     if (hadVPrefix) {
@@ -443,6 +446,11 @@ DinoAnimState LiveVisualsPipeline::classifyDinoAnimState(
     }
     if (actor.behavior == WildlifeBehaviorState::Alert) {
         return DinoAnimState::Roar;
+    }
+    if (speedMps < walkSpeedThreshold &&
+        ((std::isfinite(actor.stunDelaySpeedScale) && actor.stunDelaySpeedScale < 0.999f) ||
+         (std::isfinite(actor.sleepPendingSeconds) && actor.sleepPendingSeconds > 0.0f))) {
+        return DinoAnimState::Stunned;
     }
     if (speedMps >= runSpeedThreshold ||
         actor.behavior == WildlifeBehaviorState::Charge ||
