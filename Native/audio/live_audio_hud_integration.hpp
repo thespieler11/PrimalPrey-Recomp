@@ -151,6 +151,7 @@ public:
     bool combatBannerActive() const noexcept { return combatBannerRemainingSec_ > 0.0; }
     const std::string& combatBannerText() const noexcept { return combatBannerText_; }
     pp::MissionStatus previousMissionStatus() const noexcept { return prevMissionStatus_; }
+    VoiceHandle ambientLoopVoice() const noexcept { return ambientLoopVoice_; }
 
 private:
     class BackendProxy;

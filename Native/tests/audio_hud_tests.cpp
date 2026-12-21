@@ -20118,6 +20118,59 @@ static void testCombatBannersAndOpticsToggle() {
         outcomeHook.onAfterStep(hCtx);
         check(outcomeHook.integration().stats().framesProcessed == framesAfterTransition,
               "AudioHudGameLoopHook does not replay outcome frame on subsequent Summary ticks");
+
+        // Regression: persistent ambient loop started on a Summary mission-outcome
+        // transition frame must be paused while the one-shot outcome cue stays unpaused.
+        AudioHudHookConfig ambCfg{};
+        ambCfg.live.useWasapiIfAvailable = false;
+        ambCfg.live.enableAmbientLoop = true;
+        ambCfg.live.enableWeatherAudio = true;
+        ambCfg.live.emitOverlayDrawList = false;
+        ambCfg.autoLoadCorpus = false;
+        ambCfg.autoStartOutput = false;
+        ambCfg.enableHudOverlayD3D11 = false;
+        AudioHudGameLoopHook ambHook(ambCfg);
+        auto& aBank = ambHook.integration().session().sound().bank();
+        auto& aCues = ambHook.integration().session().sound().cues();
+        AudioClip aClaim = makeConstClip("claimvortex", 22050, 64, 4000);
+        aClaim.category = AudioCueCategory::UiClick;
+        aBank.addClip(aClaim);
+        AudioClip aAmb = makeConstClip("amb-wildlife-loop", 22050, 64, 2000);
+        aAmb.category = AudioCueCategory::AmbientLoop;
+        aBank.addClip(aAmb);
+        aCues.bind(kWorldCueVortexClaim, "claimvortex");
+        aCues.bind(kAmbientCueWildlifeLoop, "amb-wildlife-loop");
+
+        pp::FieldTickResult aTick{};
+        aTick.sim.playerHealth = 100.0f;
+        aTick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+        aTick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        aTick.mission.status = pp::MissionStatus::Active;
+
+        pp::GameLoopFrameContext aCtx{};
+        aCtx.phase = pp::GameLoopPhase::Playing;
+        aCtx.simStepsThisFrame = 1u;
+        aCtx.simDtSeconds = 1.0 / 60.0;
+        aCtx.lastTick = &aTick;
+        ambHook.integration().session().sound().setSoundEnabled(false);
+        ambHook.onAfterStep(aCtx);
+        // Re-enable sound right before the Summary transition so the ambient bed
+        // would newly start on the transition frame if not paused.
+        ambHook.integration().session().sound().setSoundEnabled(true);
+        aTick.mission.status = pp::MissionStatus::Succeeded;
+        aCtx.phase = pp::GameLoopPhase::Summary;
+        ambHook.onAfterStep(aCtx);
+        VoiceHandle claimVoice = kInvalidVoice;
+        for (const auto& ev : ambHook.lastFrameResult().sessionStep.soundEvents) {
+            if (ev.stem == "claimvortex") claimVoice = ev.handle;
+        }
+        const VoiceHandle ambVoice = ambHook.integration().ambientLoopVoice();
+        check(claimVoice != kInvalidVoice &&
+                  !ambHook.integration().backend().isVoicePaused(claimVoice),
+              "Summary transition leaves claimvortex outcome cue unpaused");
+        check(ambVoice != kInvalidVoice &&
+                  ambHook.integration().backend().isVoicePaused(ambVoice),
+              "Summary transition pauses ambient loop started on transition frame");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
