@@ -3849,6 +3849,124 @@ object WeatherElementRain:WeatherElement
                             measureFootprint(true, withFp);
                             check(withFp + 40.0 < baseGround,
                                   "submitLiveVisualsFrame FootprintDecal renders cleanly above ground plane");
+
+                            auto measureGroundDecal = [&](const TransientVisualFx* decal, double& outLuma) {
+                                std::vector<TransientVisualFx> dlist;
+                                if (decal != nullptr) {
+                                    dlist.push_back(*decal);
+                                }
+                                LiveVisualsFrameOutput df = snowFrame;
+                                df.submission.celestialDraws.clear();
+                                df.celestial.daylightFactor = 1.0f;
+                                df.submission.uniforms.weather.lightningFlash = 0.0f;
+                                df.weatherParticles.clear();
+                                df.viewmodel.opticsOverlay.reset();
+
+                                LiveVisualsFramePassInput di{};
+                                di.frame = &df;
+                                di.materials = &fpMats;
+                                di.viewProjection = fpCam.viewProjection;
+                                di.cameraPos = {0.0f, 3.0f, 0.0f};
+                                di.cameraRight = {1.0f, 0.0f, 0.0f};
+                                di.cameraUp = {0.0f, 0.6f, 0.8f};
+                                di.sceneBatches = &gpEntries;
+                                di.transientFx = decal ? &dlist : nullptr;
+                                di.fxSrv = decal ? whiteSrv.get() : nullptr;
+                                di.fxSrvIsFallbackWhite = true;
+
+                                const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                                context->ClearRenderTargetView(rtv.get(), clearBlack);
+                                context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                const LiveVisualsFramePassResult dr =
+                                    submitLiveVisualsFrame(submitter, target, di);
+                                check(dr.succeeded() && dr.sceneSubmitted == 1u &&
+                                          dr.fxSubmitted == (decal ? 1u : 0u),
+                                      "submitLiveVisualsFrame ground decal pass succeeded");
+                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                D3D11_MAPPED_SUBRESOURCE dm{};
+                                check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &dm)),
+                                      "map ground decal readback succeeded");
+                                const auto* dbytes = static_cast<const std::uint8_t*>(dm.pData);
+                                double sum = 0.0;
+                                std::size_t n = 0u;
+                                for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                    const auto* row = dbytes + static_cast<std::size_t>(y) * dm.RowPitch;
+                                    for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                        sum += (row[x * 4u + 0u] + row[x * 4u + 1u] + row[x * 4u + 2u]) / 3.0;
+                                        ++n;
+                                    }
+                                }
+                                context->Unmap(stagingTex.get(), 0u);
+                                outLuma = sum / static_cast<double>(n);
+                            };
+
+                            TransientVisualFx hole{};
+                            hole.kind = TransientFxKind::ImpactDecal;
+                            hole.surface = ImpactSurfaceKind::Dirt;
+                            hole.assetStem = "bullet_hole";
+                            hole.position = {0.0f, 0.0f, 2.25f};
+                            hole.scale = 6.0f;
+                            hole.remainingLifeSec = 4.0f;
+                            hole.initialLifeSec = 4.0f;
+                            double withHole = 0.0;
+                            measureGroundDecal(&hole, withHole);
+                            check(withHole + 40.0 < baseGround,
+                                  "submitLiveVisualsFrame ground ImpactDecal renders cleanly above ground plane");
+
+                            TransientVisualFx gshadow{};
+                            gshadow.kind = TransientFxKind::GroundShadow;
+                            gshadow.assetStem = "generic_shadow";
+                            gshadow.position = {0.0f, 0.0f, 2.25f};
+                            gshadow.scale = 6.0f;
+                            gshadow.remainingLifeSec = 4.0f;
+                            gshadow.initialLifeSec = 4.0f;
+                            double withShadow = 0.0;
+                            measureGroundDecal(&gshadow, withShadow);
+                            check(withShadow + 30.0 < baseGround,
+                                  "submitLiveVisualsFrame GroundShadow renders cleanly above ground plane");
+                        }
+
+                        // ImpactParticle blood/dirt fallback tints in daylight.
+                        {
+                            TransientVisualFx blood{};
+                            blood.kind = TransientFxKind::ImpactParticle;
+                            blood.surface = ImpactSurfaceKind::Animal;
+                            blood.assetStem = "blood";
+                            blood.position = {0.0f, 0.0f, 0.0f};
+                            blood.scale = 0.9f;
+                            blood.remainingLifeSec = 0.6f;
+                            blood.initialLifeSec = 0.6f;
+                            double r = 0.0, g = 0.0, b = 0.0;
+                            measureFxCenter(blood, 1.0f, r, g, b);
+                            check(r > 150.0 && r > g + 80.0 && r > b + 80.0,
+                                  "submitLiveVisualsFrame ImpactParticle blood renders red fallback tint");
+
+                            TransientVisualFx dirt{};
+                            dirt.kind = TransientFxKind::ImpactParticle;
+                            dirt.surface = ImpactSurfaceKind::Dirt;
+                            dirt.assetStem = "dirt";
+                            dirt.position = {0.0f, 0.0f, 0.0f};
+                            dirt.scale = 0.9f;
+                            dirt.remainingLifeSec = 0.6f;
+                            dirt.initialLifeSec = 0.6f;
+                            measureFxCenter(dirt, 1.0f, r, g, b);
+                            check(r > 120.0 && r > g && g > b,
+                                  "submitLiveVisualsFrame ImpactParticle dirt renders tan fallback tint");
+                        }
+
+                        // LensFlare stays bright white at night (unfogged additive).
+                        {
+                            TransientVisualFx flare{};
+                            flare.kind = TransientFxKind::LensFlare;
+                            flare.assetStem = "generic_flare";
+                            flare.position = {0.0f, 0.0f, 0.0f};
+                            flare.scale = 0.9f;
+                            flare.remainingLifeSec = 0.5f;
+                            flare.initialLifeSec = 0.5f;
+                            double r = 0.0, g = 0.0, b = 0.0;
+                            measureFxCenter(flare, 0.0f, r, g, b);
+                            check(r > 180.0 && g > 180.0 && b > 180.0,
+                                  "submitLiveVisualsFrame LensFlare stays bright white at night");
                         }
                     }
 
