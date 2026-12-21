@@ -129,6 +129,7 @@ public:
         if (res.closeRequested || res.destroyReceived) {
             quitRequested_ = true;
             effectiveFocused_ = false;
+            modalLoopCursorReleased_ = false;
             windowPump_.clearTransientState();
             controls_.releaseAll();
             suppressFireUntilRelease_ = false;
@@ -148,11 +149,16 @@ public:
             enforceActiveCursor();
         }
         if (res.modalLoopEntered) {
+            modalLoopCursorReleased_ = true;
             controls_.releaseAll();
             suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
+        }
+        if (res.modalLoopExited) {
+            modalLoopCursorReleased_ = false;
+            enforceActiveCursor();
         }
         if (res.sizeChanged) {
             if (res.minimized || res.width <= 0 || res.height <= 0) {
@@ -394,7 +400,7 @@ public:
     // When unfocused (Alt-Tab / WM_KILLFOCUS / ctx.focused==false) or minimized,
     // returns false so DefWindowProcW restores the standard OS cursor.
     bool handleSetCursor() const noexcept {
-        if (!effectiveFocused_ || minimized_) {
+        if (!effectiveFocused_ || minimized_ || modalLoopCursorReleased_) {
             return false;
         }
         if (cursorHidden_) {
@@ -430,6 +436,7 @@ public:
         fullscreenTogglePending_ = false;
         minimized_ = false;
         maximized_ = false;
+        modalLoopCursorReleased_ = false;
         effectiveFocused_ = ctx.focused && windowPump_.accumulator().isFocused();
         if (viewportChanged) {
             refreshAuthenticCursorScale();
@@ -470,6 +477,9 @@ public:
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
         frameStart_ = std::chrono::steady_clock::now();
         hasFrameStart_ = true;
+        // Once the main loop resumes stepping, any Win32 modal loop has exited
+        // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
+        modalLoopCursorReleased_ = false;
 
         RawFrameInput raw = hasRawInputOverride_
             ? rawInputOverride_
@@ -792,6 +802,7 @@ public:
     void onShutdown() override {
         hasFrameStart_ = false;
         effectiveFocused_ = false;
+        modalLoopCursorReleased_ = false;
         suppressFireUntilRelease_ = false;
         controls_.releaseAll();
         resetMenuInputState();
@@ -877,6 +888,10 @@ private:
     }
 
     void enforceActiveCursor() noexcept {
+        if (modalLoopCursorReleased_) {
+            updateCursorClip(false, false);
+            return;
+        }
         const bool keepHidden =
             (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
         if (keepHidden) {
@@ -1146,6 +1161,7 @@ private:
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
     bool maximized_ = false;
+    bool modalLoopCursorReleased_ = false;
     bool effectiveFocused_ = true;
     bool paused_ = false;
     GameLoopPhase lastSeenPhase_ = GameLoopPhase::Menu;

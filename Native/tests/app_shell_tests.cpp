@@ -55907,6 +55907,87 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     host.shutdown(false);
 }
 
+void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    pp::GameLoopFrameContext ctx{};
+    ctx.phase = pp::GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    pp::FieldTickInput tick{};
+    hooks.onBeforeStep(ctx, tick);
+    CHECK(hooks.isCursorHidden());
+
+    // Hold W + Escape, then enter title-bar drag/resize modal loop.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    const auto sizeEnter = hooks.routeWindowMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(sizeEnter.modalLoopEntered);
+    CHECK(!sizeEnter.handled);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
+
+    // Intermediate WM_SIZE during modal drag updates display size but keeps cursor unhidden.
+    const std::intptr_t wh960 = static_cast<std::intptr_t>((960u << 16) | 1280u);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    CHECK(hooks.display().width == 1280);
+    CHECK(hooks.display().height == 960);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
+
+    // Exit modal drag/resize: cursor re-hides, no stuck W or spurious Escape pause.
+    const auto sizeExit = hooks.routeWindowMessage(win32_window_msg::kExitSizeMove, 0, 0);
+    CHECK(sizeExit.modalLoopExited);
+    CHECK(!sizeExit.handled);
+    CHECK(hooks.isCursorHidden());
+    tick = pp::FieldTickInput{};
+    hooks.onBeforeStep(ctx, tick);
+    CHECK(ctx.phase == pp::GameLoopPhase::Playing);
+    CHECK(!hooks.paused());
+    CHECK(approxEq(tick.walk.forward, 0.0f));
+    CHECK(!hooks.lastSnapshot().pausePressed);
+
+    // System menu modal loop toggles hidden -> unhidden -> hidden.
+    const auto menuEnter = hooks.routeWindowMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(menuEnter.modalLoopEntered);
+    CHECK(!menuEnter.handled);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
+    const auto menuExit = hooks.routeWindowMessage(win32_window_msg::kExitMenuLoop, 0, 0);
+    CHECK(menuExit.modalLoopExited);
+    CHECK(!menuExit.handled);
+    CHECK(hooks.isCursorHidden());
+
+    // Fresh Escape pauses cleanly and unhides cursor.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    tick = pp::FieldTickInput{};
+    hooks.onBeforeStep(ctx, tick);
+    CHECK(ctx.phase == pp::GameLoopPhase::Paused);
+    CHECK(hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.isCursorHidden());
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56367,6 +56448,7 @@ int main(int argc, char** argv) {
             testLiveGameHostMinimizeClearsHeldKeysNoSpuriousEdges();
             testWin32WindowAdapterMinimizeClearsHeldKeysAndCursor();
             testWin32WindowAdapterModalLoopCursorLifecycle();
+            testAppShellGameLoopHooksModalLoopCursorLifecycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
