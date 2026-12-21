@@ -509,6 +509,7 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                 ImpactFxSpawnDesc fallback{};
                 fallback.surface = ImpactSurfaceKind::Animal;
                 fallback.particleTexture = "Blood";
+                fallback.trailParticleScale = config_.bloodImpactScale * inst.lastShrinkScale;
                 fallback.decalClassId = "Blood";
                 fallback.decalScale = config_.bloodImpactScale * inst.lastShrinkScale;
                 fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
@@ -627,6 +628,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                     ImpactFxSpawnDesc fallback{};
                     fallback.surface = ImpactSurfaceKind::Animal;
                     fallback.particleTexture = "Blood";
+                    fallback.trailParticleScale = config_.bloodImpactScale * hitShrinkScale;
                     fallback.decalClassId = "Blood";
                     fallback.decalScale = config_.bloodImpactScale * hitShrinkScale;
                     fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
@@ -650,6 +652,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                         fallback.trailParticleScale = config_.dustImpactScale;
                     } else {
                         fallback.particleTexture = "Dirt";
+                        fallback.trailParticleScale = config_.dustImpactScale;
                         fallback.decalClassId = "Dirt";
                         fallback.decalScale = config_.dustImpactScale;
                         fallback.decalLifeSpanSec = kPlaceholderImpactModelLifeSec;
@@ -675,6 +678,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         ImpactFxSpawnDesc blood{};
         blood.surface = ImpactSurfaceKind::Animal;
         blood.particleTexture = "Blood";
+        blood.trailParticleScale = config_.bloodImpactScale * rawScale;
         blood.decalClassId = "Blood";
         blood.decalScale = config_.bloodImpactScale * rawScale;
         blood.decalLifeSpanSec = kPlaceholderFootprintLifeSec;

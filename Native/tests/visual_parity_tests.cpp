@@ -21784,14 +21784,19 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             dmgIn.weaponIsSleepPayload = false;
             (void)payloadPipe.stepFrame(dmgIn, nullptr, &hitVec);
             bool sawScaledHitBlood = false;
+            bool sawScaledHitBloodParticle = false;
             for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
                 if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood" &&
                     std::abs(fx.scale - 0.4f) < 1e-4f) {
                     sawScaledHitBlood = true;
                 }
+                if (fx.kind == TransientFxKind::ImpactParticle && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.4f) < 1e-4f) {
+                    sawScaledHitBloodParticle = true;
+                }
             }
-            check(sawScaledHitBlood,
-                  "Damage hit fallback Blood decal scales by actor shrinkScale");
+            check(sawScaledHitBlood && sawScaledHitBloodParticle,
+                  "Damage hit fallback Blood decal and particle scale by actor shrinkScale");
 
             payloadPipe.session().transientFx.clear();
             pp::FieldTickResult dmgShotTick{};
@@ -21803,6 +21808,7 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             (void)payloadPipe.stepFrame(dmgIn, &dmgShotTick, &hitVec);
             std::size_t bloodDecalCount = 0u;
             bool exactRayPointScaled = false;
+            bool exactRayParticleScaled = false;
             for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
                 if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
                     ++bloodDecalCount;
@@ -21813,9 +21819,13 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                         exactRayPointScaled = true;
                     }
                 }
+                if (fx.kind == TransientFxKind::ImpactParticle && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.4f) < 1e-4f) {
+                    exactRayParticleScaled = true;
+                }
             }
-            check(bloodDecalCount == 1u && exactRayPointScaled,
-                  "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales by shrinkScale");
+            check(bloodDecalCount == 1u && exactRayPointScaled && exactRayParticleScaled,
+                  "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales decal/particle by shrinkScale");
 
             // Verify Projectiles.sss-backed animal hit FX resolves the weapon's own
             // projectile key (RailProj rather than default RifleProj), scales by actor
