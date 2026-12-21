@@ -60,7 +60,8 @@ inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) n
         return OpticsOverlayKind::NightVision;
     }
     if (low == "thermaloptics" || low == "thermal_optics" || low == "themal_optics" ||
-        low == "thermal" || low == "usethermal") {
+        low == "thermal" || low == "usethermal" || low == "sdethermaloptics" ||
+        low == "sdethermal") {
         return OpticsOverlayKind::ThermalOptics;
     }
     return OpticsOverlayKind::None;
@@ -247,7 +248,7 @@ inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOr
         return &kStockEquipAssetBindings[5];
     }
     if (low == "thermal_optics" || low == "themal_optics" || low == "usethermal" ||
-        low == "thermal") {
+        low == "thermal" || low == "sdethermaloptics" || low == "sdethermal") {
         return &kStockEquipAssetBindings[6];
     }
     if (low == "v_tsu" || low == "tsu_map" || low == "tsu_hologram" ||

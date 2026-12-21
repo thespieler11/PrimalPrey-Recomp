@@ -12674,8 +12674,14 @@ void testEquipVisualsSynthetic() {
           "resolveEquipAssetBinding maps SDEBinoc and binoc to Binoculars");
     check(classifyOpticsOverlay("binoc") == OpticsOverlayKind::Binoculars &&
               classifyOpticsOverlay("SDEBinoc") == OpticsOverlayKind::Binoculars &&
-              classifyOpticsOverlay("themal_optics") == OpticsOverlayKind::ThermalOptics,
-          "classifyOpticsOverlay maps binoc, SDEBinoc, and themal_optics aliases");
+              classifyOpticsOverlay("themal_optics") == OpticsOverlayKind::ThermalOptics &&
+              classifyOpticsOverlay("SDEThermalOptics") == OpticsOverlayKind::ThermalOptics &&
+              classifyOpticsOverlay("SDEThermal") == OpticsOverlayKind::ThermalOptics,
+          "classifyOpticsOverlay maps binoc, SDEBinoc, themal_optics, and SDEThermal* aliases");
+    check(thermalBind != nullptr &&
+              resolveEquipAssetBinding("SDEThermalOptics") == thermalBind &&
+              resolveEquipAssetBinding("SDEThermal") == thermalBind,
+          "resolveEquipAssetBinding maps SDEThermalOptics and SDEThermal to ThermalOptics");
 
     check(resolveEquipAssetBinding("SDEMappingDevice") == tsuBind,
           "resolveEquipAssetBinding maps SDEMappingDevice to MappingDevice");
@@ -23286,6 +23292,18 @@ static void testUprezTextureResolverSynthetic() {
                   themalTypoKey->dimensions.width == 1024u &&
                   themalTypoKey->dimensions.height == 1024u,
               "resolveWeaponOrViewmodel routes stock typo themal_optics to 1024x1024 OpticsOverlay Topaz PNG");
+        const UprezTextureEntry* sdeThermalKey =
+            pipeline.resolveWeaponOrViewmodel("SDEThermalOptics");
+        const UprezTextureEntry* sdeThermalShortKey =
+            pipeline.resolveWeaponOrViewmodel("SDEThermal");
+        check(sdeThermalKey != nullptr &&
+                  sdeThermalKey->category == TextureVisualCategory::OpticsOverlay &&
+                  sdeThermalKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  sdeThermalKey->dimensions.valid &&
+                  sdeThermalKey->dimensions.width == 1024u &&
+                  sdeThermalKey->dimensions.height == 1024u &&
+                  sdeThermalShortKey == sdeThermalKey,
+              "resolveWeaponOrViewmodel routes SDEThermalOptics and SDEThermal to 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* themalPathKey =
             pipeline.resolveWeaponOrViewmodel("Models/Equipment/themal_optics.SSM");
         check(themalPathKey != nullptr &&
