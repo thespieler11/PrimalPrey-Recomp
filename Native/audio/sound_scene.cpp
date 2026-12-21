@@ -32,6 +32,9 @@ std::string normalizeSpeciesToken(std::string_view sv) {
     if (out == "tyrannosaurus" || out == "tyrannosaurusrex") {
         return "trex";
     }
+    if (out == "velociraptor") {
+        return "raptor";
+    }
     return out;
 }
 
@@ -123,10 +126,16 @@ const AudioClip* findSpeciesDinoClip(const AudioBank& bank,
         matches = collectMatches("roar");
     } else if (kind == DinoCueKind::Pain) {
         matches = collectMatches("pain");
+        if (matches.empty()) {
+            matches = collectMatches("roar");
+        }
     } else if (kind == DinoCueKind::Death) {
         matches = collectMatches("death");
         if (matches.empty()) {
             matches = collectMatches("pain");
+        }
+        if (matches.empty()) {
+            matches = collectMatches("roar");
         }
     }
     if (matches.empty()) {
@@ -269,7 +278,14 @@ void ScheduledSoundQueue::scheduleDinoDeathDrop(const ScriptAudioConfig& cfg,
                                                 const SpatialSoundParams& params,
                                                 std::size_t fallbackVariantIndex) {
     double delay = 0.0;
-    if (const DinoAudioEntry* dino = cfg.findDino(dinoName)) {
+    const DinoAudioEntry* dino = cfg.findDino(dinoName);
+    if (dino == nullptr) {
+        const std::string normalized = normalizeSpeciesToken(dinoName);
+        if (!normalized.empty()) {
+            dino = cfg.findDino(normalized);
+        }
+    }
+    if (dino != nullptr) {
         delay = (std::isfinite(dino->deathDropSoundDelaySec) &&
                  dino->deathDropSoundDelaySec > 0.0f)
                     ? static_cast<double>(dino->deathDropSoundDelaySec)

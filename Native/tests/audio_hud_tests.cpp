@@ -19860,6 +19860,68 @@ static void testCombatBannersAndOpticsToggle() {
                   aRes.fieldSoundEvents[0].stem == "as-triceratops-roar" &&
                   aRes.fieldSoundEvents[1].stem == "as-trex-roar",
               "Instance-numbered actor names and Tyrannosaurus Rex alias match species WAV stems");
+
+        // 12h. Velociraptor alias, same-species pain/death roar fallback, and normalized death-drop delay.
+        addS("As-Raptor-roar", AudioCueCategory::DinoVocal);
+        ListenerState dinoListener{};
+        SpatialSoundParams dinoParams{};
+        dinoParams.position = {2.0f, 0.0f, 3.0f};
+        dinoParams.baseGain = 1.0f;
+        const CuePlayResult velociraptorVocal = playDinoCue(
+            speciesBridge.backend(),
+            speciesBridge.session().sound().bank(),
+            speciesBridge.session().sound().cues(),
+            "Velociraptor",
+            DinoCueKind::Vocal,
+            dinoListener,
+            dinoParams);
+        const CuePlayResult troodonPain = playDinoCue(
+            speciesBridge.backend(),
+            speciesBridge.session().sound().bank(),
+            speciesBridge.session().sound().cues(),
+            "Troodon",
+            DinoCueKind::Pain,
+            dinoListener,
+            dinoParams);
+        const CuePlayResult troodonDeath = playDinoCue(
+            speciesBridge.backend(),
+            speciesBridge.session().sound().bank(),
+            speciesBridge.session().sound().cues(),
+            "Troodon",
+            DinoCueKind::Death,
+            dinoListener,
+            dinoParams);
+        check(velociraptorVocal.ok() && velociraptorVocal.stem == "as-raptor-roar" &&
+                  troodonPain.ok() && troodonPain.stem == "as-troodon-roar" &&
+                  troodonDeath.ok() && troodonDeath.stem == "as-troodon-roar",
+              "Velociraptor aliases to raptor and roar-only species stay species-matched for pain/death");
+
+        ScriptAudioConfig delayCfg{};
+        DinoAudioEntry trikeDelay{};
+        trikeDelay.name = "Triceratops";
+        trikeDelay.deathDropSoundDelaySec = 0.75f;
+        DinoAudioEntry trexDelay{};
+        trexDelay.name = "TRex";
+        trexDelay.deathDropSoundDelaySec = 1.25f;
+        delayCfg.dinos = {trikeDelay, trexDelay};
+        ScheduledSoundQueue delayQueue;
+        delayQueue.scheduleDinoDeathDrop(delayCfg, "Triceratops 02", dinoParams);
+        delayQueue.scheduleDinoDeathDrop(delayCfg, "Tyrannosaurus Rex", dinoParams);
+        auto earlyTick = delayQueue.tick(0.5, speciesBridge.backend(),
+                                         speciesBridge.session().sound().bank(),
+                                         speciesBridge.session().sound().cues(),
+                                         dinoListener);
+        auto trikeTick = delayQueue.tick(0.3, speciesBridge.backend(),
+                                         speciesBridge.session().sound().bank(),
+                                         speciesBridge.session().sound().cues(),
+                                         dinoListener);
+        auto trexTick = delayQueue.tick(0.5, speciesBridge.backend(),
+                                        speciesBridge.session().sound().bank(),
+                                        speciesBridge.session().sound().cues(),
+                                        dinoListener);
+        check(earlyTick.empty() && trikeTick.size() == 1u && trexTick.size() == 1u &&
+                  delayQueue.pendingCount() == 0u,
+              "scheduleDinoDeathDrop resolves Dinosaurs.sss delay for numbered and aliased names");
     }
 }
 
