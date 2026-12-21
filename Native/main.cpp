@@ -3160,6 +3160,9 @@ struct LiveGameApp {
             << " chargeContacts=" << st.chargeContacts
             << " playerDmg=" << st.totalPlayerDamageTaken
             << " weightTaken=" << snap.totalWeightTaken
+            << " audioCues=" << audioHudHook.audioCuesDispatched()
+            << " wasapi=" << (audioHudHook.isOutputInitialized() ? 1 : 0)
+            << " audioPaused=" << (audioHudHook.isAudioPaused() ? 1 : 0)
             << " mission=" << fieldMissionStatusLabel(ms) << "\n";
     }
 
