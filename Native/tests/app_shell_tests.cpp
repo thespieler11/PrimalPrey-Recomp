@@ -46766,6 +46766,63 @@ static void testLiveGameHostUnfocusedResizeAndDisplayChangeKeepOsArrow() {
 #endif
 }
 
+static void testLiveGameHostUnfocusedLiveHuntKeepsCursorVisible() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.displayModeOverride = DisplayMode::Windowed;
+    cfg.cliArgs = {
+        "--headless",
+        "--width", "1280",
+        "--height", "720",
+        "--mode", "windowed",
+    };
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    // Advance directly into LiveHunt while focused.
+    ContractSelection sel{};
+    sel.contractId = "hunt_focus_guard";
+    sel.title = "Focus Guard Hunt";
+    sel.zoneFile = "test.zon";
+    CHECK(host.host().driver().controller().shell().router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(host.shouldHideCursor(true));
+    CHECK(host.shouldCaptureCursor(true));
+
+    // Lose focus via WM_KILLFOCUS: even if a caller passes focused=true,
+    // pump accumulator focus state must prevent hiding or clipping the cursor.
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(!host.shouldHideCursor(true));
+    CHECK(!host.shouldCaptureCursor(true));
+    CHECK(!host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+
+    // Regain focus: cursor hiding/capture are allowed again in LiveHunt.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(host.shouldHideCursor(true));
+    CHECK(host.shouldCaptureCursor(true));
+#ifdef _WIN32
+    CHECK(GetCursor() == nullptr);
+#endif
+    CHECK(host.isCursorHidden());
+
+    host.shutdown(false);
+#ifdef _WIN32
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(GetCursor() == arrowCursor);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -47165,6 +47222,7 @@ int main(int argc, char** argv) {
             testHooksOnInitUsesFreshFocusBeforeCursorRescale();
             testHooksOnInitFromHiddenPlayingRescalesAndRestoresCursor();
             testLiveGameHostUnfocusedResizeAndDisplayChangeKeepOsArrow();
+            testLiveGameHostUnfocusedLiveHuntKeepsCursorVisible();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

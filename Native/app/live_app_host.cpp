@@ -510,7 +510,7 @@ bool LiveGameHost::toggleOpticsScope() noexcept {
 }
 
 bool LiveGameHost::shouldHideCursor(bool focused) const noexcept {
-    if (!focused || host_.isMinimized()) {
+    if (!focused || host_.isMinimized() || !host_.windowPump().accumulator().isFocused()) {
         return false;
     }
     const AppState state = host_.driver().controller().shell().router().state();
