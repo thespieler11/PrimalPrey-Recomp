@@ -12835,9 +12835,16 @@ void testSpecialWeaponFxSynthetic() {
     check(stasisFx != nullptr && stasisFx->kind == SpecialWeaponFxKind::StasisEffect &&
               stasisFx->secondaryTextureStem == "stasis_effect_ring",
           "StasisMine resolves to stasis_effect with stasis_effect_ring secondary");
+    const auto* useStasisMine = resolveSpecialWeaponFxAsset("usestasismine");
+    check(useStasisMine != nullptr && useStasisMine->kind == SpecialWeaponFxKind::StasisEffect,
+          "usestasismine resolves to stasis_effect FX");
     check(stasisRing != nullptr && stasisRing->kind == SpecialWeaponFxKind::StasisEffectRing &&
               stasisRing->textureStem == "stasis_effect_ring",
           "stasis_effect_ring resolves to ring texture");
+    const auto* stasisRingCompact = resolveSpecialWeaponFxAsset("stasiseffectring");
+    check(stasisRingCompact != nullptr &&
+              stasisRingCompact->kind == SpecialWeaponFxKind::StasisEffectRing,
+          "stasiseffectring resolves to ring texture");
     check(stasisProj != nullptr && stasisProj->kind == SpecialWeaponFxKind::StasisProjectile &&
               stasisProj->textureStem == "stasis_projectile",
           "StasisProj resolves to stasis_projectile");

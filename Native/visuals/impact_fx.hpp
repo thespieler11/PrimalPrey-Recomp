@@ -651,10 +651,12 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         eqLower(weaponOrProjectileName, "stasismine") ||
         eqLower(weaponOrProjectileName, "stasis_mine") ||
         eqLower(weaponOrProjectileName, "sdestasismine") ||
+        eqLower(weaponOrProjectileName, "usestasismine") ||
         eqLower(weaponOrProjectileName, "v_stasis_mine")) {
         return &kStockSpecialWeaponFxAssets[2];
     }
-    if (eqLower(weaponOrProjectileName, "stasis_effect_ring")) {
+    if (eqLower(weaponOrProjectileName, "stasis_effect_ring") ||
+        eqLower(weaponOrProjectileName, "stasiseffectring")) {
         return &kStockSpecialWeaponFxAssets[3];
     }
     if (eqLower(weaponOrProjectileName, "stasis_projectile") ||
