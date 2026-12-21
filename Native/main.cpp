@@ -6210,6 +6210,12 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     "HUD weapon label changed after pause menu resume");
             app.binocularsActive = true;
             app.nightVisionActive = true;
+            app.muzzleFlashTimer = 0.25f;
+            app.audioHudHook.setBinocularsActive(true);
+            app.audioHudHook.setNightVisionActive(true);
+            app.audioHudHook.setMuzzleFlashActive(1.0f);
+            app.visualsHook.setBinocularsActive(true);
+            app.visualsHook.setNightVisionActive(true);
             app.stepper.setPaused(true);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(menu->isPauseMenuOpen(), "pause menu did not reopen for restart_hunt");
@@ -6231,6 +6237,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "restart_hunt did not resume Playing phase");
                 require(!app.binocularsActive && !app.nightVisionActive,
                         "restart_hunt did not clear optics state");
+                require(app.muzzleFlashTimer <= 0.0f &&
+                            app.audioHudHook.muzzleFlashIntensity() <= 0.0f,
+                        "restart_hunt did not clear muzzle flash state");
+                require(!app.audioHudHook.binocularsActive() &&
+                            !app.audioHudHook.nightVisionActive() &&
+                            !app.audioHudHook.isAudioPaused(),
+                        "restart_hunt did not reset AudioHudHook optics/audio pause state");
+                require(!app.visualsHook.binocularsActive() &&
+                            !app.visualsHook.nightVisionActive(),
+                        "restart_hunt did not clear VisualsHook optics state");
                 require(!app.huntCompletionRouted,
                         "restart_hunt did not clear huntCompletionRouted");
                 app.stepOneFrame(app.config.fixedDtSeconds);
@@ -6492,6 +6508,13 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.stepper.setPhase(GameLoopPhase::Menu);
                 app.walkDevice.setCursorEngaged(false);
             }
+            require(!app.audioHudHook.binocularsActive() &&
+                        !app.audioHudHook.nightVisionActive() &&
+                        !app.audioHudHook.isAudioPaused() &&
+                        app.audioHudHook.muzzleFlashIntensity() <= 0.0f &&
+                        !app.visualsHook.binocularsActive() &&
+                        !app.visualsHook.nightVisionActive(),
+                    "post-hunt transition left stale AudioHudHook or VisualsHook state");
             // Render PostHuntSummary and verify authentic dialog font has no magenta color-key leaks.
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
