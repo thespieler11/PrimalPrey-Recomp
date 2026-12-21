@@ -23955,6 +23955,19 @@ static void testUprezTextureResolverSynthetic() {
                   hookWeapon->dimensions.valid && hookWeapon->dimensions.width == 1024u &&
                   hookWeapon->dimensions.height == 1024u,
               "LiveVisualsHook::resolveWeaponOrViewmodel resolves 1024x1024 Topaz rifle.png");
+        // Explicit preferredCategory must reject cross-category exact relative-path matches.
+        const UprezTextureEntry* hookTerrainOverride =
+            hook.resolveWorldTexture("2D Art/Particles/Dirt.stx", TextureVisualCategory::Terrain);
+        check(hookTerrainOverride != nullptr &&
+                  hookTerrainOverride->category == TextureVisualCategory::Terrain &&
+                  hookTerrainOverride->dimensions.valid &&
+                  hookTerrainOverride->dimensions.width == 2048u &&
+                  hookTerrainOverride->dimensions.height == 2048u,
+              "LiveVisualsHook::resolveWorldTexture honors explicit Terrain category over exact Particles path");
+        const UprezTextureEntry* hookCrossCatDino =
+            hook.resolveDinoSkin("2D Art/Particles/Dirt.png");
+        check(hookCrossCatDino == nullptr,
+              "LiveVisualsHook::resolveDinoSkin rejects cross-category exact Particles path");
         hook.setWeaponKey("Rifle");
         pp::GameLoopFrameContext hookCtx{};
         hookCtx.simDtSeconds = 1.0 / 60.0;

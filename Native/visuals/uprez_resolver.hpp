@@ -556,16 +556,17 @@ public:
         //    Keep searching step 2/3 so a higher-resolution same-category uprez image
         //    in another directory (e.g., flat topaz-out-clint/embedded/) or a non-v_
         //    weapon uprez image is never shadowed by a lower-res exact-path file.
-        //    When relStem is a flat filename (no '/'), enforce category compatibility
-        //    so duplicate archive stems (e.g. 0030-Blood decal vs 0047-Blood particle)
-        //    cannot cross-match in a flat Topaz directory when one counterpart is absent.
+        //    Enforce category compatibility when the query is a flat filename (no '/')
+        //    or when the caller passed an explicit preferredCategory.
         if (!relStem.empty()) {
             const auto relIt = byRelStem_.find(relStem);
             if (relIt != byRelStem_.end() && !relIt->second.empty()) {
-                const bool isFlatRel = (relStem.find('/') == std::string::npos);
+                const bool enforceCat =
+                    (relStem.find('/') == std::string::npos) ||
+                    (preferredCategory != TextureVisualCategory::Unknown);
                 considerCandidate(
-                    pickBest(relIt->second, isFlatRel ? catHint : TextureVisualCategory::Unknown),
-                    isFlatRel);
+                    pickBest(relIt->second, enforceCat ? catHint : TextureVisualCategory::Unknown),
+                    enforceCat);
             }
         }
 
@@ -694,6 +695,18 @@ public:
                 resolveTextureVisualRoute(unprefixed).category;
             if (strippedCat == TextureVisualCategory::Equipment) {
                 cat = TextureVisualCategory::Equipment;
+            }
+        } else if (baseCat == TextureVisualCategory::Unknown) {
+            const std::string relStem =
+                detail::normalizeRelativeTextureStem(weaponOrViewmodelStemOrPath);
+            if (relStem.find('/') != std::string::npos) {
+                const std::string rawFileStem =
+                    detail::extractRawFileStemLower(weaponOrViewmodelStemOrPath);
+                const TextureVisualCategory folderCat =
+                    detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
+                if (folderCat != TextureVisualCategory::Unknown) {
+                    cat = folderCat;
+                }
             }
         }
         const UprezTextureEntry* direct = resolve(lookup, cat);
