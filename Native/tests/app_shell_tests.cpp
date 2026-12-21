@@ -44315,6 +44315,136 @@ static void testHooksAttachNullClearsCursorAndMenuEscapeDoesNotPause() {
 #endif
 }
 
+static void testHooksMenuArrowKeysAnd1280x960To720PillarboxBounds() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput in{};
+
+    // Prove Up/Down/Left/Right/Enter/Escape rising-edge routing in Menu phase.
+    struct KeyCase {
+        std::uintptr_t vk;
+        bool (*check)(const MenuInputSnapshot&);
+    };
+    const KeyCase cases[] = {
+        {0x26u /* VK_UP */,     [](const MenuInputSnapshot& m) { return m.upPressed; }},
+        {0x28u /* VK_DOWN */,   [](const MenuInputSnapshot& m) { return m.downPressed; }},
+        {0x25u /* VK_LEFT */,   [](const MenuInputSnapshot& m) { return m.leftPressed; }},
+        {0x27u /* VK_RIGHT */,  [](const MenuInputSnapshot& m) { return m.rightPressed; }},
+        {0x0Du /* VK_RETURN */, [](const MenuInputSnapshot& m) { return m.confirmPressed; }},
+        {0x1Bu /* VK_ESCAPE */, [](const MenuInputSnapshot& m) { return m.cancelPressed; }},
+    };
+    for (const auto& kc : cases) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, kc.vk, 0);
+        hooks.onBeforeStep(ctx, in);
+        CHECK(kc.check(hooks.lastMenuInput()));
+        CHECK(ctx.phase == GameLoopPhase::Menu);
+        CHECK(!hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+        hooks.onAfterStep(ctx);
+
+        // Held key must not re-fire rising edge on the next frame.
+        hooks.onBeforeStep(ctx, in);
+        CHECK(!kc.check(hooks.lastMenuInput()));
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kKeyUp, kc.vk, 0);
+        hooks.onBeforeStep(ctx, in);
+        CHECK(!kc.check(hooks.lastMenuInput()));
+        hooks.onAfterStep(ctx);
+    }
+
+    // 1280x960: exact 2x uniform scale, no pillarbox offsets.
+    const CanvasViewport640x480 vp960 = hooks.canvasViewport();
+    CHECK(std::fabs(vp960.scale - 2.0f) < 0.001f);
+    CHECK(std::fabs(vp960.offsetX) < 0.001f);
+    CHECK(std::fabs(vp960.offsetY) < 0.001f);
+    const ScreenButtonRect* huntBtn = findButtonById(AuthenticScreen::MainMenu, 500);
+    CHECK(huntBtn != nullptr);
+    if (huntBtn != nullptr) {
+        const CanvasPoint c960 = vp960.virtualToClient(
+            huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+            huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+        hooks.routeWindowMessage(
+            win32_msg::kMouseMove, 0,
+            packXY(static_cast<std::int16_t>(c960.x), static_cast<std::int16_t>(c960.y)));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
+        hooks.onAfterStep(ctx);
+    }
+
+    // Resize to 1280x720: 1.5x uniform scale, 160px pillarbox on left & right.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1280, 720));
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    CHECK(std::fabs(vp720.scale - 1.5f) < 0.001f);
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.001f);
+    CHECK(std::fabs(vp720.offsetY) < 0.001f);
+
+    // Left (x=159) and right (x=1120) pillarbox margins must stay outside canvas.
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(159, 300));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(1120, 300));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    // Inside left (x=160) and right (x=1119) edges are valid canvas coordinates.
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(160, 300));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(1119, 300));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    hooks.onAfterStep(ctx);
+
+    // Hit-test MainMenu "hunt" button at its 1280x720 scaled center.
+    if (huntBtn != nullptr) {
+        const CanvasPoint c720 = vp720.virtualToClient(
+            huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+            huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+        hooks.routeWindowMessage(
+            win32_msg::kMouseMove, 0,
+            packXY(static_cast<std::int16_t>(c720.x), static_cast<std::int16_t>(c720.y)));
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
+        hooks.onAfterStep(ctx);
+    }
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -44690,6 +44820,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip();
             testHooksRealBmpTrailingPadCursorAndFullFlow();
             testHooksAttachNullClearsCursorAndMenuEscapeDoesNotPause();
+            testHooksMenuArrowKeysAnd1280x960To720PillarboxBounds();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
