@@ -3137,6 +3137,12 @@ void testHudScreensAndDialogs() {
     check(panel.bounds.x > 0.0f && panel.bounds.y > 0.0f &&
               panel.bounds.right() < 1024.0f && panel.bounds.bottom() < 768.0f,
           "gameinfo panel centered inside viewport");
+    check(!panel.sprites.empty() &&
+              panel.sprites[0].id == "panel_bg" &&
+              panel.sprites[0].textureStem == "dialog_bg" &&
+              panel.sprites[0].tint.r == 255 && panel.sprites[0].tint.g == 255 &&
+              panel.sprites[0].tint.b == 255 && panel.sprites[0].tint.a == 255,
+          "gameinfo panel uses authentic untinted dialog_bg backdrop");
     bool sawTitle = false, sawStats = false, sawFooter = false;
     for (const auto& t : panel.texts) {
         if (t.id == "panel_title" && t.text == "MISSION COMPLETE") sawTitle = true;
@@ -12715,6 +12721,11 @@ void testHudD3D11OverlayWarp() {
               "HudD3D11Overlay loads authentic HUD sprites from Home/uprez");
         check(overlay.hasFontAtlas() && overlay.loadedFontName() == "f_info_14.tga",
               "HudD3D11Overlay loads authentic Interface/fonts/f_info_14.tga bitmap font");
+        if (std::filesystem::is_regular_file(
+                authenticHome / "2d art" / "Interface" / "in_game" / "dialog_bg.tga", fsEc)) {
+            check(overlay.hasTexture("dialog_bg"),
+                  "HudD3D11Overlay loads authentic Interface/in_game/dialog_bg.tga backdrop");
+        }
 
         if (std::filesystem::is_directory(uprezEmbedded, fsEc)) {
             check(overlay.loadedTextureWidth("hud_compass") == 1024u &&

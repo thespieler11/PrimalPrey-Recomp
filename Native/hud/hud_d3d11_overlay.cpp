@@ -1077,6 +1077,22 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
         }
     }
 
+    // 6. Authentic in-game dialog background (screens.scr: img("in_game:dialog_bg", ...)).
+    if (!homeDir.empty()) {
+        const std::filesystem::path inGameDir = homeDir / "2d art" / "Interface" / "in_game";
+        const std::filesystem::path dialogTga = inGameDir / "dialog_bg.tga";
+        const std::filesystem::path dialogBmp = inGameDir / "dialog_bg.bmp";
+        if (std::filesystem::is_regular_file(dialogTga, ec)) {
+            if (registerImageFile("dialog_bg", dialogTga, {}, nullptr, true) == S_OK) {
+                ++loaded;
+            }
+        } else if (std::filesystem::is_regular_file(dialogBmp, ec)) {
+            if (registerImageFile("dialog_bg", dialogBmp, {}, nullptr, true) == S_OK) {
+                ++loaded;
+            }
+        }
+    }
+
     return loaded;
 }
 
