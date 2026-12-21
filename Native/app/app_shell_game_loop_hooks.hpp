@@ -372,6 +372,9 @@ public:
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
+            if (!cursorHidden_ && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
         } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
             SetCursor(authenticCursor_);
         }
@@ -933,6 +936,9 @@ private:
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
+                    if (!cursorHidden_ && GetCursor() == nullptr) {
+                        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                    }
                 } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
                     SetCursor(authenticCursor_);
                 }

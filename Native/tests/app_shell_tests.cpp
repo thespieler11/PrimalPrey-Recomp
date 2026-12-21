@@ -46287,6 +46287,135 @@ static void testSteadyStateFocusedMenuRestoresAuthenticCursorFromNull() {
 #endif
 }
 
+static void testFailedCursorLoadAndRescaleRestoreOsArrowFromNull() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(arrowCursor != nullptr);
+
+    std::error_code ec;
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path(ec) / "pp_cursor_failed_reload_test";
+    const std::filesystem::path missingRoot = tmpRoot / "does_not_exist";
+    const std::filesystem::path cursorDir = tmpRoot / "Interface" / "cursors";
+    std::filesystem::remove_all(tmpRoot, ec);
+    std::filesystem::create_directories(cursorDir, ec);
+    const std::filesystem::path bmpPath = cursorDir / "c_menu.bmp";
+    auto writeTinyBmp = [&]() {
+        std::uint8_t bmp[70] = {};
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        bmp[2] = 70;
+        bmp[10] = 54;
+        bmp[14] = 40;
+        bmp[18] = 2;
+        bmp[22] = 2;
+        bmp[26] = 1;
+        bmp[28] = 24;
+        bmp[54] = 255; bmp[55] = 0; bmp[56] = 255;
+        bmp[57] = 0;   bmp[58] = 0; bmp[59] = 0;
+        bmp[62] = 255; bmp[63] = 255; bmp[64] = 255;
+        bmp[65] = 255; bmp[66] = 0;   bmp[67] = 255;
+        std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmp), sizeof(bmp));
+    };
+
+    // 1. AppShellGameLoopHooks: failed load & failed rescale restore IDC_ARROW from nullptr in Menu.
+    {
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.display.width = 1280;
+        cfg.display.height = 720;
+
+        AppShellGameLoopHooks hooks(cfg);
+        GameLoopFrameContext ctx{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.focused = true;
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        CHECK(hooks.onInit(ctx));
+
+        SetCursor(nullptr);
+        CHECK(!hooks.loadAuthenticCursor(missingRoot));
+        CHECK(GetCursor() == arrowCursor);
+
+        writeTinyBmp();
+        CHECK(hooks.loadAuthenticCursor(tmpRoot));
+        CHECK(hooks.hasAuthenticCursor());
+        std::filesystem::remove(bmpPath, ec);
+        SetCursor(nullptr);
+        hooks.onResize(1280u, 960u); // scale 1.5 -> 2.0 forces rescale reload
+        CHECK(!hooks.hasAuthenticCursor());
+        CHECK(GetCursor() == arrowCursor);
+
+        // During Playing, failed cursor load must keep the cursor hidden.
+        ctx.phase = GameLoopPhase::Playing;
+        FieldTickInput tickInput{};
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.isCursorHidden());
+        CHECK(GetCursor() == nullptr);
+        CHECK(!hooks.loadAuthenticCursor(missingRoot));
+        CHECK(GetCursor() == nullptr);
+
+        hooks.onShutdown();
+        CHECK(GetCursor() == arrowCursor);
+    }
+
+    // 2. Win32WindowAdapter: failed load & failed rescale restore IDC_ARROW from nullptr in MainMenu.
+    {
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.loadAudioHudCorpus = false;
+        cfg.loadVisualAssetPack = false;
+        cfg.enableZoneVisuals = false;
+        cfg.persistSettingsOnShutdown = false;
+        cfg.cliArgs = {"PreyNative", "--headless", "--width", "1280", "--height", "720"};
+
+        LiveGameHost host;
+        std::string err;
+        CHECK(host.startup(cfg, &err));
+
+        DisplayConfig disp{};
+        disp.mode = DisplayMode::Windowed;
+        disp.width = 1280;
+        disp.height = 720;
+        disp.refreshHz = 60;
+
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        CHECK(adapter.applyDisplayMode(disp, false));
+
+        SetCursor(nullptr);
+        CHECK(!adapter.loadAuthenticCursor(missingRoot));
+        CHECK(GetCursor() == arrowCursor);
+
+        writeTinyBmp();
+        CHECK(adapter.loadAuthenticCursor(tmpRoot));
+        CHECK(adapter.hasAuthenticCursor());
+        std::filesystem::remove(bmpPath, ec);
+        SetCursor(nullptr);
+        disp.height = 960; // scale 1.5 -> 2.0 forces rescale reload
+        CHECK(adapter.applyDisplayMode(disp, false));
+        CHECK(!adapter.hasAuthenticCursor());
+        CHECK(GetCursor() == arrowCursor);
+
+        adapter.destroy();
+        host.shutdown(false);
+        CHECK(GetCursor() == arrowCursor);
+    }
+
+    std::filesystem::remove_all(tmpRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46681,6 +46810,7 @@ int main(int argc, char** argv) {
             testLiveGameHostEnforceActiveCursorRestoresOsArrowWithoutCustomCursor();
             testMenuCursorRestoreOnUnfocusedAndRefocusStepWithoutCustomCursor();
             testSteadyStateFocusedMenuRestoresAuthenticCursorFromNull();
+            testFailedCursorLoadAndRescaleRestoreOsArrowFromNull();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
