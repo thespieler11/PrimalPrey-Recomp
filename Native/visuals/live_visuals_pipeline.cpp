@@ -616,9 +616,11 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         config_.defaultDamageProjectileKey,
         config_.defaultSleepProjectileKey);
 
-    if (outFired) {
-        (void)fireSessionWeapon(sess);
-        // Place muzzle flash forward of the camera eye so it is not clipped by the near plane.
+    const std::string weaponFxKey = resolveWeaponFireFxKey(weaponKey);
+    constexpr float kMuzzleForwardOffsetMeters = 0.85f;
+    std::array<float, 3> muzzlePos = input.cameraPos;
+    if (outFired || tick.sim.railTrailSpawned || tick.sim.showShrinkBeam) {
+        // Place muzzle/beam FX forward of the camera eye so it is not clipped by the near plane.
         std::array<float, 3> fwd{0.0f, 0.0f, 1.0f};
         if (input.hasCameraForward) {
             const float lenSq = input.cameraForward[0] * input.cameraForward[0] +
@@ -653,10 +655,9 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             fwd[2] * right[0] - fwd[0] * right[2],
             fwd[0] * right[1] - fwd[1] * right[0],
         };
-        constexpr float kMuzzleForwardOffsetMeters = 0.85f;
         const float muzzleRightOffsetMeters = input.weaponAiming ? 0.0f : 0.16f;
         const float muzzleDownOffsetMeters = input.weaponAiming ? 0.08f : 0.14f;
-        const std::array<float, 3> muzzlePos{
+        muzzlePos = {
             input.cameraPos[0] + fwd[0] * kMuzzleForwardOffsetMeters +
                 right[0] * muzzleRightOffsetMeters - camUp[0] * muzzleDownOffsetMeters,
             input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters +
@@ -664,7 +665,10 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
                 right[2] * muzzleRightOffsetMeters - camUp[2] * muzzleDownOffsetMeters,
         };
-        const std::string weaponFxKey = resolveWeaponFireFxKey(weaponKey);
+    }
+
+    if (outFired) {
+        (void)fireSessionWeapon(sess);
         spawned += emitWeaponFireFx(
             sess, weaponFxKey, muzzlePos, input.cameraYawRad, 1.0f, true,
             kMuzzleForwardOffsetMeters);
@@ -739,6 +743,20 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                         fallback, fxHitPos, input.cameraYawRad, fxCamDist);
                 }
             }
+        }
+    }
+
+    if (tick.sim.railTrailSpawned && (!outFired || weaponFxKey != "railgun")) {
+        sess.transientFx.spawnRailTrail(
+            muzzlePos, input.cameraYawRad, 1.0f, -1.0f, kMuzzleForwardOffsetMeters);
+        ++spawned;
+    }
+
+    if (tick.sim.showShrinkBeam && (!outFired || weaponFxKey != "shrinkray")) {
+        if (sess.transientFx.spawnSpecialArc(
+                "shrinkray", muzzlePos, input.cameraYawRad, 1.0f, -1.0f,
+                kMuzzleForwardOffsetMeters)) {
+            ++spawned;
         }
     }
 

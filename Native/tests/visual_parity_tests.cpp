@@ -26929,6 +26929,86 @@ static void testUprezTextureResolverSynthetic() {
     fs::remove_all(tempRoot, ec);
 }
 
+void testLiveVisualsRailTrailAndShrinkBeamFxSynthetic() {
+    using namespace pp::visuals;
+    using pp::FieldTickResult;
+    auto countFx = [](const LiveVisualsPipeline& pipe, TransientFxKind kind) {
+        std::size_t n = 0u;
+        for (const TransientVisualFx& fx : pipe.session().transientFx.active()) {
+            if (fx.kind == kind && fx.isAlive()) {
+                ++n;
+            }
+        }
+        return n;
+    };
+
+    // 1. railTrailSpawned spawns a single RailTrail even when weaponKey is left at "rifle".
+    {
+        LiveVisualsPipeline pipe{};
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.weaponKey = "rifle";
+        in.cameraPos = {0.0f, 1.7f, 0.0f};
+        in.cameraForward = {0.0f, 0.0f, 1.0f};
+        in.hasCameraForward = true;
+        FieldTickResult tick{};
+        tick.sim.railTrailSpawned = true;
+        (void)pipe.stepFrame(in, &tick, nullptr);
+        check(countFx(pipe, TransientFxKind::RailTrail) == 1u,
+              "railTrailSpawned spawns 1 RailTrail FX even with default rifle weaponKey");
+    }
+
+    // 2. No duplicate RailTrail when firing railgun with railTrailSpawned already true.
+    {
+        LiveVisualsPipeline pipe{};
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.weaponKey = "railgun";
+        in.cameraPos = {0.0f, 1.7f, 0.0f};
+        in.cameraForward = {0.0f, 0.0f, 1.0f};
+        in.hasCameraForward = true;
+        FieldTickResult tick{};
+        tick.sim.weapon.fired = true;
+        tick.sim.railTrailSpawned = true;
+        (void)pipe.stepFrame(in, &tick, nullptr);
+        check(countFx(pipe, TransientFxKind::RailTrail) == 1u,
+              "railgun fired + railTrailSpawned does not duplicate RailTrail FX");
+    }
+
+    // 3. showShrinkBeam spawns a SpecialArc on a non-fired frame.
+    {
+        LiveVisualsPipeline pipe{};
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.weaponKey = "rifle";
+        in.cameraPos = {0.0f, 1.7f, 0.0f};
+        in.cameraForward = {0.0f, 0.0f, 1.0f};
+        in.hasCameraForward = true;
+        FieldTickResult tick{};
+        tick.sim.showShrinkBeam = true;
+        (void)pipe.stepFrame(in, &tick, nullptr);
+        check(countFx(pipe, TransientFxKind::SpecialArc) == 1u,
+              "showShrinkBeam spawns 1 SpecialArc FX on non-fired frame");
+    }
+
+    // 4. No duplicate SpecialArc when firing shrinkray with showShrinkBeam already true.
+    {
+        LiveVisualsPipeline pipe{};
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.weaponKey = "shrinkray";
+        in.cameraPos = {0.0f, 1.7f, 0.0f};
+        in.cameraForward = {0.0f, 0.0f, 1.0f};
+        in.hasCameraForward = true;
+        FieldTickResult tick{};
+        tick.sim.weapon.fired = true;
+        tick.sim.showShrinkBeam = true;
+        (void)pipe.stepFrame(in, &tick, nullptr);
+        check(countFx(pipe, TransientFxKind::SpecialArc) == 1u,
+              "shrinkray fired + showShrinkBeam does not duplicate SpecialArc FX");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -27093,6 +27173,7 @@ int main(int argc, char** argv) {
         testLiveVisualsPipelineEndToEndSynthetic();
         testLiveVisualsD3D11BindingAndOpticsSynthetic();
         testLiveVisualsHookAndMotionsSynthetic();
+        testLiveVisualsRailTrailAndShrinkBeamFxSynthetic();
         testUprezTextureResolverSynthetic();
     }
 
