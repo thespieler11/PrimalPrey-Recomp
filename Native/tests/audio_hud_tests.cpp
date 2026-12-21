@@ -20413,8 +20413,15 @@ static void testCombatBannersAndOpticsToggle() {
         check(retrySoundEvents.empty(),
               "Active mission retry resets HudAudioDispatcher and suppresses phantom weapon/health cues");
 
-        // Regression: armed stasis mine and spent dino bait must reset on Active
-        // mission retry so stale deployables do not emit phantom mine-beep cues.
+        // Regression: armed stasis mine, spent dino bait, and equipped/calling
+        // callbox state must reset on Active mission retry so stale deployables
+        // and callbox overlays/events do not leak into the next hunt.
+        auto& zCallBox = zeroStepOutcomeHook.integration().session().hud().callBox();
+        auto& zScreens = zeroStepOutcomeHook.integration().session().hud().screens();
+        zCallBox.equip(&zScreens);
+        zCallBox.triggerCall();
+        check(zCallBox.isCalling() && zScreens.isVisible(pp::hud::ScreenLayoutSlot::HudCallbox),
+              "Callbox equips and calls before Summary mission end");
         zeroStepOutcomeHook.integration().session().resetDeployables(2, 1);
         const auto mineDeploy =
             zeroStepOutcomeHook.integration().session().deployStasisMine(42u);
@@ -20432,6 +20439,10 @@ static void testCombatBannersAndOpticsToggle() {
         zeroStepOutcomeHook.onAfterStep(zCtx);
         check(zeroStepOutcomeHook.integration().session().stasisMineState().handle == 0u,
               "Active mission retry resets armed stasis mine deployable state");
+        check(!zCallBox.isEquipped() &&
+                  zCallBox.pendingAudioEventCount() == 0u &&
+                  !zScreens.isVisible(pp::hud::ScreenLayoutSlot::HudCallbox),
+              "Active mission retry unequips callbox, clears pending events, and hides HudCallbox");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
