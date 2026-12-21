@@ -43575,6 +43575,91 @@ static void testPlayingImmediateCursorHideOnRestoreAndRefocus() {
     CHECK(!appShell.isCursorHidden());
 }
 
+static void testLiveGameHostImmediateCursorHideAndAnchorReset() {
+    using namespace pp::app;
+
+    auto packPos = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+
+    LiveGameHost host;
+    LiveGameHostConfig hCfg{};
+    hCfg.headless = true;
+    hCfg.enableCursorClip = true;
+    hCfg.cliArgs = {"--headless", "--width", "1280", "--height", "720"};
+    CHECK(host.startup(hCfg));
+
+    // Enter active LiveHunt and step one frame so cursor is hidden & clipped.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    ContractSelection sel{};
+    sel.contractId = "w5_live_cursor_restore";
+    sel.title = "W5 Live Cursor Restore";
+    sel.zoneFile = "synthetic.zon";
+    CHECK(host.host().driver().controller().shell().router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(host.isCursorHidden());
+    CHECK(host.isCursorClipped());
+
+    // 1. Minimize clears hide+clip; SIZE_RESTORED immediately re-hides cursor (no clip yet).
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(!host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packPos(1280, 720));
+    CHECK(host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+    // Seed an unclipped WM_MOUSEMOVE between restore and next stepFrame; re-entering clip must reset anchor.
+    host.dispatchWindowMessage(win32_msg::kMouseMove, 0u, packPos(640, 360));
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(host.isCursorHidden());
+    CHECK(host.isCursorClipped());
+    // Next frame should not see a jump from the stale pre-clip anchor.
+    const auto jumpCheck = host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(std::fabs(jumpCheck.hostReport.session.controller.frame.input.lookYawDeltaRad) < 1e-4f);
+    CHECK(std::fabs(jumpCheck.hostReport.session.controller.frame.input.lookPitchDeltaRad) < 1e-4f);
+
+    // 2. WM_KILLFOCUS clears hide+clip; WM_SETFOCUS immediately re-hides cursor.
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(!host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+
+    // 3. WM_ACTIVATE(WA_INACTIVE) clears hide+clip; WA_ACTIVE immediately re-hides cursor.
+    host.dispatchWindowMessage(win32_window_msg::kActivate, win32_window_msg::kActivateInactive, 0);
+    CHECK(!host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+    host.dispatchWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+    CHECK(host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+
+    // 4. PauseMenu keeps cursor visible across refocus.
+    CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(!host.isCursorHidden());
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(!host.isCursorHidden());
+
+    // 5. WM_SETFOCUS while minimized during LiveHunt must NOT hide cursor prematurely.
+    CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(host.isCursorHidden());
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(!host.isCursorHidden());
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(!host.isCursorHidden());
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -43943,6 +44028,7 @@ int main(int argc, char** argv) {
             testMenuPadPauseKillFocusAndFullEquipmentMissionFlow();
             testAuthenticMenuStateFlowPillarboxEdgesAndSettingsCursor();
             testPlayingImmediateCursorHideOnRestoreAndRefocus();
+            testLiveGameHostImmediateCursorHideAndAnchorReset();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
