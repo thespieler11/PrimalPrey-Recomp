@@ -55669,6 +55669,72 @@ void testAppShellWin32HostMinimizeClearsHeldKeysNoSpuriousEdges() {
     host.shutdown(false);
 }
 
+void testLiveGameHostMinimizeClearsHeldKeysNoSpuriousEdges() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractSelection contract{};
+    contract.contractId = "m_live_min_keys";
+    contract.title = "Live Host Minimize Keys Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    // Focus and consume the Loading -> LiveHunt transition frame.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    const auto entryRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(entryRep.focused);
+    CHECK(host.isCursorHidden());
+
+    // Hold W + Escape, then minimize without WM_KILLFOCUS or WM_KEYUP.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.host().isMinimized());
+    CHECK(!host.isCursorHidden());
+
+    // Restore: stale W and Escape must be gone so LiveHunt neither moves forward
+    // nor opens PauseMenu, and cursor hides again for active gameplay.
+    const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    CHECK(!host.host().isMinimized());
+    const auto restoredRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(restoredRep.focused);
+    CHECK(host.isCursorHidden());
+    CHECK(restoredRep.hostReport.session.controller.stateAfter == AppState::LiveHunt);
+    CHECK(approxEq(restoredRep.hostReport.session.controller.frame.input.moveForward, 0.0));
+    CHECK(!restoredRep.hostReport.session.controller.frame.input.pausePressed);
+
+    // Fresh W moves forward cleanly.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    const auto moveRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(moveRep.hostReport.session.controller.frame.input.moveForward > 0.9f);
+    host.dispatchWindowMessage(win32_msg::kKeyUp, static_cast<std::uintptr_t>('W'), 0);
+
+    // Fresh Escape pauses cleanly and restores cursor visibility.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    const auto pauseRep = host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(pauseRep.hostReport.session.controller.stateAfter == AppState::PauseMenu);
+    CHECK(!host.isCursorHidden());
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56126,6 +56192,7 @@ int main(int argc, char** argv) {
             testAppShellWin32HostMinimizedReleasesInputAndRestores();
             testAppShellHooksMinimizeClearsHeldKeysNoSpuriousEdges();
             testAppShellWin32HostMinimizeClearsHeldKeysNoSpuriousEdges();
+            testLiveGameHostMinimizeClearsHeldKeysNoSpuriousEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
