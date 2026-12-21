@@ -662,8 +662,10 @@ public:
         }
         lastSnapshot_ = snap;
 
-        // Escape / Start toggles pause on rising edge while focused, including
-        // fast same-frame Escape taps (WM_KEYDOWN + WM_KEYUP before polling).
+        // Pause binding (default Escape / Start) toggles pause on rising edge while
+        // focused, including fast same-frame key taps (WM_KEYDOWN + WM_KEYUP before
+        // polling). Only check the active Pause bindings so rebinding Pause away
+        // from Escape does not allow a fast Escape tap to bypass the rebind.
         const ActionBinding& pauseBinding = controls_.bindings().get(AppAction::Pause);
         auto keyTapped = [sameFrameKeyPressMask](AppKey k) noexcept -> bool {
             return k != AppKey::None &&
@@ -673,8 +675,7 @@ public:
             !externalPhaseSync &&
             (prevPhase == GameLoopPhase::Playing || prevPhase == GameLoopPhase::Paused) &&
             (sameFrameKeyPressMask != 0ULL) &&
-            (keyTapped(AppKey::Escape) ||
-             keyTapped(pauseBinding.primaryKey) ||
+            (keyTapped(pauseBinding.primaryKey) ||
              keyTapped(pauseBinding.secondaryKey));
         if (effectiveFocused && (snap.pausePressed || sameFramePauseTap) &&
             (ctx.phase == GameLoopPhase::Playing || ctx.phase == GameLoopPhase::Paused)) {

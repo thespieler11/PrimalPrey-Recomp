@@ -53293,6 +53293,93 @@ void testMenuReboundPauseKeyHeldOnPlayAndAuthenticMenuClickFlow() {
     hooks.onShutdown();
 }
 
+void testReboundPauseUnboundEscapeSameFrameTapDoesNotBypass() {
+    using namespace pp;
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    // Rebind Pause primary to Q and clear secondary so Escape is no longer bound to Pause.
+    hooks.controls().bindings().bindKey(AppAction::Pause, AppKey::Q, false);
+    hooks.controls().bindings().bindKey(AppAction::Pause, AppKey::None, true);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput tickInput{};
+
+    // 1. In Menu phase, Escape same-frame tap still emits cancelPressed even when Pause is rebound.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.consumePauseToggle());
+    hooks.onAfterStep(ctx);
+
+    // 2. Enter Playing phase.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.paused());
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // 3. In Playing phase, same-frame Escape tap must NOT bypass the Pause rebind.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // 4. Same-frame tap of the rebound Pause key (Q) pauses Playing and restores cursor visibility.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 'Q', 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 'Q', 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // 5. Same-frame Escape tap in Paused must NOT resume Playing when Pause is bound to Q.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // 6. Same-frame Q tap resumes Playing and hides cursor again.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 'Q', 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 'Q', 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -53733,6 +53820,7 @@ int main(int argc, char** argv) {
             testMenuSameFrameKeyTapsAutoRepeatAndEscapePauseToggle();
             testMenuSameFrameKeyReTapAndEscapeRePressPause();
             testMenuReboundPauseKeyHeldOnPlayAndAuthenticMenuClickFlow();
+            testReboundPauseUnboundEscapeSameFrameTapDoesNotBypass();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
