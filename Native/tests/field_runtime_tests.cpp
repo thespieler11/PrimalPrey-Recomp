@@ -7230,7 +7230,7 @@ OBJECT Quetzalcoatlus:Dinosaur
         bloodSpawn.species.maxBloodDropRateMs = 200;
         bloodSpawn.species.minBloodDropTimeMs = 1000;
         bloodSpawn.species.maxBloodDropTimeMs = 1000;
-        bloodSpawn.species.bloodSize = 0.5f;
+        bloodSpawn.species.bloodSize = 50.0f;
         pp::FieldSession bloodSession(sCfg, {bloodSpawn});
         bloodSession.placeAnimals(flatGround);
 
@@ -7255,7 +7255,7 @@ OBJECT Quetzalcoatlus:Dinosaur
                 const auto& drop = tick.bloodDrops[d];
                 FR_REQUIRE(drop.actorId == 8804u);
                 FR_REQUIRE(drop.animalIndex == 0u);
-                // actorScale (1.0 unshrunk) * bloodSize (0.5) * rng(0.8..1.2) = [0.4, 0.6]
+                // actorScale (1.0 unshrunk) * (bloodSize 50.0 * 0.01) * rng(0.8..1.2) = [0.4, 0.6]
                 FR_REQUIRE(drop.scale >= 0.39f && drop.scale <= 0.61f);
                 // Initial jitter [-1, +1] + (step+1) random-walk steps of [-1, +1].
                 const std::size_t walkIdx = d % pp::kBloodDropDecalCountPerSpawn;
@@ -7313,7 +7313,7 @@ OBJECT Quetzalcoatlus:Dinosaur
         loadedBlood.speciesOverride->maxBloodDropRateMs = 50;
         loadedBlood.speciesOverride->minBloodDropTimeMs = 1000;
         loadedBlood.speciesOverride->maxBloodDropTimeMs = 1000;
-        loadedBlood.speciesOverride->bloodSize = 0.5f;
+        loadedBlood.speciesOverride->bloodSize = 50.0f;
         const std::vector<pp::FieldLoadedActor> loadedBloodActors{loadedBlood};
 
         pp::FieldRuntime rtBlood =

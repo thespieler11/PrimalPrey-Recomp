@@ -1518,7 +1518,8 @@ public:
                         animal.agent.position.y,
                         animal.agent.position.z + wStep.bloodDropWalkJitterZ[d],
                     };
-                    drop.scale = wStep.bloodDropScale;
+                    // PLACEHOLDER: pending original binary parity (BloodSize 100 = full size normalization, matching FootPrintScale).
+                    drop.scale = wStep.bloodDropScale * 0.01f;
                     result.bloodDrops.push_back(drop);
                 }
             }
