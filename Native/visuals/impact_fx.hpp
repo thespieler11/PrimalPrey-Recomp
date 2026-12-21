@@ -466,6 +466,33 @@ inline constexpr float kPlaceholderImpactModelLifeSec = 10.0f;
 // corpus footprint STX stem (note stock spelling: iguanadon, styrachosaurus).
 // Returns empty string_view if no matching stock footprint exists (e.g. flyer).
 inline constexpr std::string_view resolveFootprintTextureStem(std::string_view speciesName) noexcept {
+    // Strip optional "file;" prefix, directory path, image extension, and 4-digit
+    // archive prefix in-place without allocating so this stays constexpr-friendly.
+    if (speciesName.size() >= 5u &&
+        (speciesName[0] == 'f' || speciesName[0] == 'F') &&
+        (speciesName[1] == 'i' || speciesName[1] == 'I') &&
+        (speciesName[2] == 'l' || speciesName[2] == 'L') &&
+        (speciesName[3] == 'e' || speciesName[3] == 'E') &&
+        speciesName[4] == ';') {
+        speciesName.remove_prefix(5u);
+    }
+    const std::size_t slash = speciesName.find_last_of("/\\");
+    if (slash != std::string_view::npos) {
+        speciesName.remove_prefix(slash + 1u);
+    }
+    const std::size_t dot = speciesName.find_last_of('.');
+    if (dot != std::string_view::npos) {
+        speciesName = speciesName.substr(0u, dot);
+    }
+    if (speciesName.size() > 5u &&
+        speciesName[0] >= '0' && speciesName[0] <= '9' &&
+        speciesName[1] >= '0' && speciesName[1] <= '9' &&
+        speciesName[2] >= '0' && speciesName[2] <= '9' &&
+        speciesName[3] >= '0' && speciesName[3] <= '9' &&
+        speciesName[4] == '-') {
+        speciesName.remove_prefix(5u);
+    }
+
     // Compare ASCII lowercased without allocating so this works cleanly in tight paths.
     auto eqLower = [](std::string_view a, std::string_view b) constexpr noexcept -> bool {
         if (a.size() != b.size()) {
@@ -491,7 +518,8 @@ inline constexpr std::string_view resolveFootprintTextureStem(std::string_view s
         return "footprint_hunter";
     }
     if (eqLower(speciesName, "iguanodon") || eqLower(speciesName, "iguanadon") ||
-        eqLower(speciesName, "footprint_iguanadon")) {
+        eqLower(speciesName, "footprint_iguanadon") ||
+        eqLower(speciesName, "footprint_iguanodon")) {
         return "footprint_iguanadon";
     }
     if (eqLower(speciesName, "lambeosaurus") || eqLower(speciesName, "footprint_lambeosaurus")) {
@@ -502,12 +530,14 @@ inline constexpr std::string_view resolveFootprintTextureStem(std::string_view s
         return "footprint_raptor";
     }
     if (eqLower(speciesName, "styracosaurus") || eqLower(speciesName, "styrachosaurus") ||
-        eqLower(speciesName, "footprint_styrachosaurus")) {
+        eqLower(speciesName, "footprint_styrachosaurus") ||
+        eqLower(speciesName, "footprint_styracosaurus")) {
         return "footprint_styrachosaurus";
     }
     if (eqLower(speciesName, "trex") || eqLower(speciesName, "t_rex") ||
         eqLower(speciesName, "t-rex") || eqLower(speciesName, "tyrannosaurus") ||
-        eqLower(speciesName, "footprint_trex")) {
+        eqLower(speciesName, "footprint_trex") || eqLower(speciesName, "footprint_t_rex") ||
+        eqLower(speciesName, "footprint_t-rex") || eqLower(speciesName, "footprint_tyrannosaurus")) {
         return "footprint_trex";
     }
     if (eqLower(speciesName, "triceratops") || eqLower(speciesName, "footprint_triceratops")) {

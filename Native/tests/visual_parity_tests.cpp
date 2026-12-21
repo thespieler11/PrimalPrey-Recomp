@@ -12234,6 +12234,17 @@ void testFootprintAndTransientFxQueueSynthetic() {
     check(resolveFootprintTextureStem("Triceratops") == "footprint_triceratops", "footprint triceratops");
     check(resolveFootprintTextureStem("Troodon") == "footprint_troodon", "footprint troodon");
     check(resolveFootprintTextureStem("Utahraptor") == "footprint_utahraptor", "footprint utahraptor");
+    check(resolveFootprintTextureStem("file;2D Art\\Overlays\\0034-footprint_gastonia.stx") ==
+              "footprint_gastonia",
+          "footprint normalizes file; prefix, path, 4-digit archive prefix, and ext");
+    check(resolveFootprintTextureStem("0040-footprint_trex.stx") == "footprint_trex",
+          "footprint normalizes numbered trex stx");
+    check(resolveFootprintTextureStem("footprint_t_rex") == "footprint_trex",
+          "footprint accepts footprint_t_rex alias");
+    check(resolveFootprintTextureStem("footprint_iguanodon") == "footprint_iguanadon",
+          "footprint accepts footprint_iguanodon spelling alias");
+    check(resolveFootprintTextureStem("footprint_styracosaurus") == "footprint_styrachosaurus",
+          "footprint accepts footprint_styracosaurus spelling alias");
     check(resolveFootprintTextureStem("Quetzalcoatlus").empty(), "flyer has no land footprint stem");
 
     // 2. StepFrame event -> land footprint decal & water ripple conversion.
