@@ -719,6 +719,9 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
 #endif
     }
 
+    if (host_.isMinimized()) {
+        combinedInput.focused = false;
+    }
     out.focused = combinedInput.focused;
     out.controllerConnected = combinedInput.padConnected;
 

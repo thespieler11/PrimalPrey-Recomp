@@ -55407,6 +55407,83 @@ void testClearCarriedInputDropsPendingZoomOnFocusMinimizeModalAndSetPaused() {
     hooks.onShutdown();
 }
 
+void testLiveGameHostMinimizedReleasesInputAndCarriedZoom() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractSelection contract{};
+    contract.contractId = "min_test";
+    contract.title = "Minimize Input Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    // Consume the one-shot input-release flag emitted on Loading -> LiveHunt entry.
+    RawFrameInput neutral{};
+    neutral.focused = true;
+    (void)host.stepFrame(1.0 / 60.0, 0.001, &neutral, 0.0f);
+
+    // 1. Baseline focused LiveHunt frame hides cursor and allows scope/zoom.
+    RawFrameInput active{};
+    active.focused = true;
+    active.setMouse(AppMouseBtn::Right, true);
+    const auto r1 = host.stepFrame(1.0 / 60.0, 0.001, &active, 1.5f);
+    CHECK(r1.focused);
+    CHECK(host.isCursorHidden());
+    CHECK(r1.opticsScopeActive);
+    CHECK(!r1.hostReport.session.controller.frame.inputReleased);
+
+    // 2. Queue a 0-substep zoom delta (120/240 Hz frame), then minimize via WM_SIZE.
+    //    Win32WindowPump intentionally keeps accumulator_.isFocused() == true on minimize.
+    (void)host.stepFrame(1.0 / 240.0, 0.001, &active, 3.0f);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.host().isMinimized());
+    CHECK(host.host().windowPump().accumulator().isFocused());
+
+    // 3. Stepping while minimized must report unfocused, release gameplay input,
+    //    restore the cursor, reset scope optics, and drop stale zoom.
+    RawFrameInput heldWhileMin{};
+    heldWhileMin.focused = true;
+    heldWhileMin.setKey(AppKey::W, true);
+    heldWhileMin.setMouse(AppMouseBtn::Right, true);
+    const auto rMin = host.stepFrame(1.0 / 60.0, 0.001, &heldWhileMin, 2.0f);
+    CHECK(!rMin.focused);
+    CHECK(!host.isCursorHidden());
+    CHECK(!rMin.cursorClipped);
+    CHECK(!rMin.opticsScopeActive);
+    CHECK(rMin.hostReport.session.controller.frame.inputReleased);
+    CHECK(approxEq(rMin.hostReport.session.controller.frame.input.moveForward, 0.0));
+
+    // 4. Restore window and confirm focus resumes cleanly without stale zoom leak.
+    const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    CHECK(!host.host().isMinimized());
+
+    RawFrameInput restored{};
+    restored.focused = true;
+    const auto rRes = host.stepFrame(1.0 / 60.0, 0.001, &restored, 0.0f);
+    CHECK(rRes.focused);
+    CHECK(host.isCursorHidden());
+    CHECK(!rRes.hostReport.session.controller.frame.inputReleased);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -55860,6 +55937,7 @@ int main(int argc, char** argv) {
             testMenuAndPauseTransitionDropsStaleLookWheelAndZoom();
             testMenuGamepadAndStickNavigationWithFocusAndPause();
             testClearCarriedInputDropsPendingZoomOnFocusMinimizeModalAndSetPaused();
+            testLiveGameHostMinimizedReleasesInputAndCarriedZoom();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
