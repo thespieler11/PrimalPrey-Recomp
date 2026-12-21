@@ -20334,6 +20334,19 @@ static void testCombatBannersAndOpticsToggle() {
                   zeroStepOutcomeHook.lastFrameResult().sessionStep.hurtFlashAlpha == 0.0f &&
                   zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Active,
               "Transitioning back to Active after fatal death clears dead/hurt-flash state for retry");
+
+        // Regression: direct Playing Failed -> Active retry (without Summary transition)
+        // must also clear pending scheduled sounds such as delayed dino death drops.
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        zSound.scheduleDinoDeathDrop("TRex", zDropParams, 0u);
+        check(zSound.scheduler().pendingCount() > 0u,
+              "pending scheduled dino death-drop exists before direct Active retry");
+        zTick.mission.status = pp::MissionStatus::Active;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zSound.scheduler().pendingCount() == 0u,
+              "Direct Playing Failed -> Active retry clears pending scheduled sounds");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

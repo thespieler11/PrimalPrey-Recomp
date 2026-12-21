@@ -856,6 +856,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             prevHurtFlashActive_ = false;
             if (session_) {
                 session_->resetPlayerLifeState();
+                session_->sound().scheduler().clear();
             }
         }
         prevMissionStatus_ = tick.mission.status;
