@@ -782,11 +782,12 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const double digitSpacing = 1.0 * uiScale;
     const double ammoGap = 4.0 * uiScale;
 
-    // Anchor left & right strips flush against the compass circle sides.
-    const double leftBarRight = compassCx - compassRadD * 0.56;
+    // Anchor left & right strips flush against the outer arc of the compass circle
+    // so the curved ends hug the ring without poking inside the half-dial.
+    const double leftBarRight = compassCx - compassRadD * 0.78;
     const double leftBarX = leftBarRight - barW;
     const double healthIconX = leftBarX - healthIconGap - healthIconSize;
-    const double rightBarX = compassCx + compassRadD * 0.56;
+    const double rightBarX = compassCx + compassRadD * 0.78;
     const double rightBarRight = rightBarX + barW;
 
     const float healthFrac =

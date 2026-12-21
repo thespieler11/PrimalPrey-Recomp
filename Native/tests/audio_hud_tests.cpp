@@ -1729,6 +1729,244 @@ void runCorpusTests(int argc, char** argv) {
                 }
             }
         }
+
+        // Priority A pixel-level WARP verification: load authentic Home + Topaz uprez
+        // HUD assets at full resolution, render the default 640x480 hunt HUD over a
+        // known flat background, and assert by PIXELS that:
+        //   - top-left (radar) and top-center (old compass) are completely unchanged,
+        //   - center reticle has green pixels,
+        //   - bottom-center compass has green pixels,
+        //   - left strip has red '+' cross and bright green health bars,
+        //   - right strip has red/yellow/green stamina bar and yellow bullet/ammo pixels.
+        {
+            const std::filesystem::path homeDir = "H:\\PP-playtest-unified\\Home";
+            const std::filesystem::path uprezDir = "H:\\PP-lanes\\textures\\topaz-out-clint\\embedded";
+            std::error_code ec;
+            if (std::filesystem::is_directory(homeDir / "models" / "weapons" / "crosshair", ec)) {
+                pp::d3d11::ComRef<ID3D11Device> device;
+                pp::d3d11::ComRef<ID3D11DeviceContext> context;
+                D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_9_1;
+                const HRESULT devHr = D3D11CreateDevice(
+                    nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u, nullptr, 0u,
+                    D3D11_SDK_VERSION, device.put(), &featureLevel, context.put());
+                check(SUCCEEDED(devHr) && device && context,
+                      "priority-A WARP D3D11 device created");
+                if (SUCCEEDED(devHr) && device && context) {
+                    pp::d3d11::D3D11Renderer renderer;
+                    check(SUCCEEDED(renderer.initialize(device.get(), context.get())),
+                          "priority-A D3D11Renderer initialized on WARP");
+
+                    pp::hud::HudD3D11Overlay overlay;
+                    check(SUCCEEDED(overlay.initialize(device.get())),
+                          "priority-A HudD3D11Overlay initialized on WARP");
+
+                    std::vector<std::string> assetErrors;
+                    const std::size_t loadedAuthentic = overlay.loadAuthenticHudAssets(
+                        homeDir, uprezDir, texRoot, &assetErrors);
+                    check(loadedAuthentic > 0u,
+                          "priority-A loadAuthenticHudAssets loaded real assets");
+                    check(overlay.hasTexture("hud_compass") &&
+                              overlay.hasTexture("crosshair_green") &&
+                              overlay.hasTexture("hud_bar_full") &&
+                              overlay.hasTexture("hud_bar_empty") &&
+                              overlay.hasTexture("hud_stamina_bar_ryg") &&
+                              overlay.hasTexture("hud_icon_back") &&
+                              overlay.hasTexture("hud_icon_health") &&
+                              overlay.hasTexture("hud_icon_bullet") &&
+                              overlay.hasTexture("hud_icon_4"),
+                          "priority-A authentic asset cache contains all bottom-center HUD textures");
+
+                    pp::hud::HudConfig hudCfg{};
+                    hudCfg.viewportWidth = 640.0f;
+                    hudCfg.viewportHeight = 480.0f;
+                    hudCfg.clHud = true;
+                    hudCfg.clAmmoString = false;
+                    hudCfg.clShowWind = false;
+                    hudCfg.clLgunImage = true;
+                    hudCfg.showRadarDisc = false;
+
+                    pp::hud::HudSnapshot snap{};
+                    snap.viewerYawDeg = 180.0f; // Facing South ('S' at top of half-dial)
+                    snap.reticleMode = pp::hud::ReticleMode::Default;
+                    snap.reticleColor = pp::hud::ReticleColor::Green;
+                    snap.vitals.health = 100.0f;
+                    snap.vitals.maxHealth = 100.0f;
+                    snap.vitals.stamina = 100.0f;
+                    snap.vitals.maxStamina = 100.0f;
+                    snap.weapon.name = "Rifle";
+                    snap.weapon.ammoInMag = 4;
+                    snap.weapon.ammoReserve = 12;
+                    snap.weapon.ammoIcon = pp::hud::HudAmmoIcon::Bullet;
+
+                    const pp::hud::HudLayout layout = pp::hud::computeHudLayout(hudCfg, snap);
+                    pp::hud::HudFrameOutput frame{};
+                    frame.baseLayout = layout;
+                    frame.mergedSprites = layout.sprites;
+                    frame.mergedTexts = layout.texts;
+
+                    pp::hud::HudOverlayBuildOptions buildOpts{};
+                    buildOpts.includeTextBoxes = false;
+                    const pp::hud::HudOverlayDrawList drawList =
+                        pp::hud::buildHudOverlayDrawList(frame, 640.0f, 480.0f, false, 0.0f, nullptr, buildOpts);
+
+                    constexpr std::uint32_t kW = 640u;
+                    constexpr std::uint32_t kH = 480u;
+                    D3D11_TEXTURE2D_DESC rtDesc{};
+                    rtDesc.Width = kW;
+                    rtDesc.Height = kH;
+                    rtDesc.MipLevels = 1u;
+                    rtDesc.ArraySize = 1u;
+                    rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    rtDesc.SampleDesc.Count = 1u;
+                    rtDesc.Usage = D3D11_USAGE_DEFAULT;
+                    rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                    pp::d3d11::ComRef<ID3D11Texture2D> rtTex;
+                    pp::d3d11::ComRef<ID3D11RenderTargetView> rtv;
+                    check(SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
+                              SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put())),
+                          "priority-A 640x480 RGBA8 RTV created");
+
+                    // Clear to known flat blue-gray background (32, 64, 96, 255).
+                    const float bgColor[4] = {32.0f / 255.0f, 64.0f / 255.0f, 96.0f / 255.0f, 1.0f};
+                    context->ClearRenderTargetView(rtv.get(), bgColor);
+
+                    pp::d3d11::OffscreenPassTarget target{};
+                    target.colorTarget = rtv.get();
+                    target.viewport = {0.0f, 0.0f, static_cast<float>(kW), static_cast<float>(kH), 0.0f, 1.0f};
+
+                    const HRESULT drawHr = overlay.draw(renderer, target, drawList);
+                    check(SUCCEEDED(drawHr),
+                          "priority-A HudD3D11Overlay::draw succeeded");
+                    check(overlay.lastSubmittedQuadCount() > 0u &&
+                              overlay.lastTexturedQuadCount() == overlay.lastSubmittedQuadCount(),
+                          "priority-A all submitted HUD quads used real textures (no fallback quads)");
+
+                    D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
+                    stageDesc.Usage = D3D11_USAGE_STAGING;
+                    stageDesc.BindFlags = 0u;
+                    stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    pp::d3d11::ComRef<ID3D11Texture2D> stageTex;
+                    if (SUCCEEDED(device->CreateTexture2D(&stageDesc, nullptr, stageTex.put()))) {
+                        context->CopyResource(stageTex.get(), rtTex.get());
+                        D3D11_MAPPED_SUBRESOURCE mapped{};
+                        if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                            const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                            auto changedInRect = [&](std::uint32_t x0, std::uint32_t y0,
+                                                     std::uint32_t x1, std::uint32_t y1,
+                                                     std::size_t* outRed = nullptr,
+                                                     std::size_t* outGreen = nullptr,
+                                                     std::size_t* outYellow = nullptr) -> std::size_t {
+                                std::size_t changed = 0u;
+                                std::size_t reds = 0u;
+                                std::size_t greens = 0u;
+                                std::size_t yellows = 0u;
+                                for (std::uint32_t y = y0; y < y1; ++y) {
+                                    const auto* row = base + y * mapped.RowPitch;
+                                    for (std::uint32_t x = x0; x < x1; ++x) {
+                                        const int r = static_cast<int>(row[x * 4u + 0u]);
+                                        const int g = static_cast<int>(row[x * 4u + 1u]);
+                                        const int b = static_cast<int>(row[x * 4u + 2u]);
+                                        const int diff = std::abs(r - 32) + std::abs(g - 64) + std::abs(b - 96);
+                                        if (diff > 6) {
+                                            ++changed;
+                                            if (r > 120 && g < 80 && b < 80) ++reds;
+                                            if (g > 150 && r < 110 && b < 110) ++greens;
+                                            if (r > 160 && g > 140 && b < 110) ++yellows;
+                                        }
+                                    }
+                                }
+                                if (outRed) *outRed = reds;
+                                if (outGreen) *outGreen = greens;
+                                if (outYellow) *outYellow = yellows;
+                                return changed;
+                            };
+
+                            const std::size_t topLeftChanged = changedInRect(0u, 0u, 160u, 160u);
+                            const std::size_t topCenterChanged = changedInRect(260u, 0u, 380u, 90u);
+                            std::size_t retRed = 0u, retGreen = 0u, retYellow = 0u;
+                            const std::size_t reticleChanged =
+                                changedInRect(296u, 216u, 344u, 264u, &retRed, &retGreen, &retYellow);
+                            std::size_t cmpRed = 0u, cmpGreen = 0u, cmpYellow = 0u;
+                            const std::size_t compassChanged =
+                                changedInRect(272u, 424u, 368u, 480u, &cmpRed, &cmpGreen, &cmpYellow);
+                            std::size_t leftRed = 0u, leftGreen = 0u, leftYellow = 0u;
+                            const std::size_t leftChanged =
+                                changedInRect(160u, 450u, 295u, 480u, &leftRed, &leftGreen, &leftYellow);
+                            std::size_t rightRed = 0u, rightGreen = 0u, rightYellow = 0u;
+                            const std::size_t rightChanged =
+                                changedInRect(345u, 450u, 500u, 480u, &rightRed, &rightGreen, &rightYellow);
+
+                            // Write optional diagnostic BMP to scratch captures dir for visual inspection.
+                            {
+                                const std::filesystem::path capDir = "H:\\PP-scratch\\native\\captures";
+                                std::error_code capEc;
+                                if (std::filesystem::is_directory(capDir, capEc)) {
+                                    const std::filesystem::path bmpPath = capDir / "priority_a_warp_640x480.bmp";
+                                    std::ofstream bmp(bmpPath, std::ios::binary);
+                                    if (bmp) {
+                                        const std::uint32_t rowBytes = kW * 3u;
+                                        const std::uint32_t imgBytes = rowBytes * kH;
+                                        const std::uint32_t fileBytes = 54u + imgBytes;
+                                        std::uint8_t hdr[54] = {};
+                                        hdr[0] = 'B'; hdr[1] = 'M';
+                                        std::memcpy(hdr + 2, &fileBytes, 4);
+                                        const std::uint32_t off = 54u;
+                                        std::memcpy(hdr + 10, &off, 4);
+                                        const std::uint32_t bih = 40u;
+                                        std::memcpy(hdr + 14, &bih, 4);
+                                        const std::int32_t bw = static_cast<std::int32_t>(kW);
+                                        const std::int32_t bh = static_cast<std::int32_t>(kH);
+                                        std::memcpy(hdr + 18, &bw, 4);
+                                        std::memcpy(hdr + 22, &bh, 4);
+                                        const std::uint16_t planes = 1u, bpp = 24u;
+                                        std::memcpy(hdr + 26, &planes, 2);
+                                        std::memcpy(hdr + 28, &bpp, 2);
+                                        std::memcpy(hdr + 34, &imgBytes, 4);
+                                        bmp.write(reinterpret_cast<const char*>(hdr), 54);
+                                        std::vector<std::uint8_t> bgr(rowBytes);
+                                        for (std::int32_t y = static_cast<std::int32_t>(kH) - 1; y >= 0; --y) {
+                                            const auto* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+                                            for (std::uint32_t x = 0u; x < kW; ++x) {
+                                                bgr[x * 3u + 0u] = row[x * 4u + 2u];
+                                                bgr[x * 3u + 1u] = row[x * 4u + 1u];
+                                                bgr[x * 3u + 2u] = row[x * 4u + 0u];
+                                            }
+                                            bmp.write(reinterpret_cast<const char*>(bgr.data()),
+                                                      static_cast<std::streamsize>(rowBytes));
+                                        }
+                                    }
+                                }
+                            }
+
+                            context->Unmap(stageTex.get(), 0u);
+
+                            check(topLeftChanged == 0u,
+                                  "priority-A top-left corner is clear (no always-on TSU radar)");
+                            check(topCenterChanged == 0u,
+                                  "priority-A top-center is clear (no top-center compass)");
+                            check(reticleChanged > 40u && retGreen > 10u,
+                                  "priority-A center reticle renders green crosshair pixels");
+                            check(compassChanged > 100u && cmpGreen > 20u,
+                                  "priority-A bottom-center compass renders green half-dial pixels");
+                            check(leftChanged > 200u && leftRed > 10u && leftGreen > 100u,
+                                  "priority-A left strip renders red '+' cross and bright green health bars");
+                            check(rightChanged > 200u && rightRed > 20u && rightYellow > 20u && rightGreen > 20u,
+                                  "priority-A right strip renders red/yellow/green stamina bar and yellow ammo pixels");
+
+                            std::cout << "HUD_PRIORITY_A_WARP loaded=" << loadedAuthentic
+                                      << " quads=" << overlay.lastSubmittedQuadCount()
+                                      << " topLeft=" << topLeftChanged
+                                      << " topCenter=" << topCenterChanged
+                                      << " reticle=" << reticleChanged << "(g=" << retGreen << ")"
+                                      << " compass=" << compassChanged << "(g=" << cmpGreen << ")"
+                                      << " left=" << leftChanged << "(r=" << leftRed << ",g=" << leftGreen << ")"
+                                      << " right=" << rightChanged << "(r=" << rightRed << ",y=" << rightYellow << ",g=" << rightGreen << ")\n";
+                        }
+                    }
+                }
+            }
+        }
 #endif
     }
 }
@@ -18758,8 +18996,8 @@ void testAudioHudGameLoopHook() {
                                                     topLeftChg = countBox(0u, 0u, 220u, 220u);
                                                     topRightChg = countBox(804u, 0u, 1024u, 220u);
                                                     botLeftChg = countBox(0u, 650u, 260u, 768u);
-                                                    // At 1024x768 (uiScale=1.6), the right continuous hud_ammo_strip_bg ends near x=768.
-                                                    botRightChg = countBox(780u, 650u, 1024u, 768u);
+                                                    // At 1024x768 (uiScale=1.6), the right continuous hud_ammo_strip_bg ends near x=785.
+                                                    botRightChg = countBox(800u, 650u, 1024u, 768u);
                                                     midRightChg = countBox(880u, 300u, 1000u, 460u);
                                                     warpContext->Unmap(stS.get(), 0u);
                                                 }
