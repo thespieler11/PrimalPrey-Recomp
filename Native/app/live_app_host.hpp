@@ -293,6 +293,7 @@ public:
 
 private:
     void releaseCursorClipOnly() noexcept;
+    void keepCursorHiddenNoClip() noexcept;
     void updateCursorClipState(bool focused) noexcept;
     void applyOpticsToHud(bool binocActive, bool scopeActive) noexcept;
     void clearCarriedInput() noexcept {

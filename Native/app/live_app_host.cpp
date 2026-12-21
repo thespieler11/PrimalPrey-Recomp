@@ -445,10 +445,13 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
         updateCursorClipState(false);
     } else if (res.sizeChanged || res.displayChanged) {
         if (shouldHideCursor(host_.windowPump().accumulator().isFocused())) {
-            releaseCursorClipOnly();
+            keepCursorHiddenNoClip();
         } else {
             updateCursorClipState(false);
         }
+    } else if ((msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) &&
+               shouldHideCursor(host_.windowPump().accumulator().isFocused())) {
+        keepCursorHiddenNoClip();
     }
     return res;
 }
@@ -526,14 +529,27 @@ void LiveGameHost::releaseCursorClipOnly() noexcept {
 #endif
 }
 
+void LiveGameHost::keepCursorHiddenNoClip() noexcept {
+    const bool wasHidden = cursorHidden_;
+    cursorHidden_ = true;
+    releaseCursorClipOnly();
+    if (!wasHidden) {
+        host_.windowPump().resetCursorAnchor();
+    }
+#ifdef _WIN32
+    SetCursor(nullptr);
+#endif
+}
+
 void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     const bool wantHide = shouldHideCursor(focused);
     const bool wantClip = config_.enableCursorClip && wantHide;
     const bool wasHidden = cursorHidden_;
+    const bool wasClipped = cursorClipped_;
     cursorHidden_ = wantHide;
     cursorClipped_ = wantClip;
-    if (wantHide && !wasHidden) {
-        // Drop any stale menu/pause WM_MOUSEMOVE anchor so entering LiveHunt never jumps.
+    if ((wantHide && !wasHidden) || (wantClip && !wasClipped)) {
+        // Drop any stale menu/pause or unclipped WM_MOUSEMOVE anchor so entering LiveHunt never jumps.
         host_.windowPump().resetCursorAnchor();
     }
 #ifdef _WIN32
