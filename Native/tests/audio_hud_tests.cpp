@@ -20501,6 +20501,28 @@ static void testCombatBannersAndOpticsToggle() {
         zeroStepOutcomeHook.onAfterStep(zCtx);
         check(zeroStepOutcomeHook.lastFrameResult().sessionStep.hudFrame.equipmentUseEvents.empty(),
               "Active mission retry clears queued equipment-use events");
+
+        // Regression: Summary (Failed) -> Playing (Active) on a zero-substep frame
+        // (simStepsThisFrame == 0, simDtSeconds == 0) must still run retry cleanup
+        // immediately so the stale outcome banner clears without waiting for a sim tick.
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zCtx.simStepsThisFrame = 0u;
+        zCtx.simDtSeconds = 0.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Failed &&
+                  zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText.find("MISSION FAILED") !=
+                      std::string::npos,
+              "Zero-substep Summary Failed transition shows MISSION FAILED banner");
+        zTick.mission.status = pp::MissionStatus::Active;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zCtx.simStepsThisFrame = 0u;
+        zCtx.simDtSeconds = 0.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Active &&
+                  zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText.empty() &&
+                  !zeroStepOutcomeHook.lastFrameResult().snapshot.callboxActive,
+              "Zero-substep Playing Active retry clears stale MISSION FAILED banner immediately");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

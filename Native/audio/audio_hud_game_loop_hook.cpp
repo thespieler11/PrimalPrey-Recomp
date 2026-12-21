@@ -350,12 +350,23 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         voicesPaused_ = false;
     }
 
+    // Allow the single transition frame back into Playing with Active mission
+    // status so retry cleanup (banner, player life, deployables, optics,
+    // callbox, queued equipment, scheduler) runs immediately even on a
+    // zero-substep frame (e.g. >60 FPS displays).
+    const bool missionRetryTransition =
+        hasLastFrame_ &&
+        !ctx.paused &&
+        ctx.phase == pp::GameLoopPhase::Playing &&
+        ctx.lastTick->mission.status == pp::MissionStatus::Active &&
+        integration_.previousMissionStatus() != pp::MissionStatus::Active;
+
     // Do not replay a stale FieldTickResult's one-shot audio cues, damage hits,
     // dry-fire clicks, or thunder triggers on sub-step frames where
     // GameLoopStepper did not advance simulation (e.g. >60 FPS displays).
-    // Still process a Summary mission-outcome transition frame even if no sim
-    // step ran on that frame so the outcome cue is not silently dropped.
-    if (hasLastFrame_ && !missionOutcomeTransition &&
+    // Still process Summary mission-outcome and Playing mission-retry
+    // transition frames even if no sim step ran on that frame.
+    if (hasLastFrame_ && !missionOutcomeTransition && !missionRetryTransition &&
         (ctx.simStepsThisFrame == 0u && !(ctx.simDtSeconds > 0.0))) {
         return;
     }
