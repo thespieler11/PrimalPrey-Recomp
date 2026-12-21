@@ -27216,8 +27216,14 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     touch(chHome / "compass.stx");
     touch(chHome / "hud_compass.stx");
     writeFakePng(chTopaz / "compass.png", 1024u, 512u);
+    writeFakePng(chTopaz / "compass_a.png", 1024u, 512u);
     touch(chHome / "bars_full.stx");
     writeFakePng(chTopaz / "bars_full.png", 512u, 128u);
+    writeFakePng(chTopaz / "bars_a.png", 512u, 128u);
+    writeFakePng(chTopaz / "bars_solid_full.png", 512u, 128u);
+    writeFakePng(chTopaz / "bars_solid_a.png", 512u, 128u);
+    touch(chHome / "bars_empty.stx");
+    writeFakePng(chTopaz / "hud_bars_empty.png", 512u, 128u);
     touch(chHome / "icon_bullet_a.stx");
     writeFakePng(chTopaz / "icon_bullet_a.png", 256u, 256u);
     touch(chHome / "icon_health.stx");
@@ -27294,6 +27300,41 @@ static void testAuthenticIsoHudRoutingAndUprez() {
               isoHealth->dimensions.height == 256u &&
               isoHealth->normalizedBaseStem == "hud_icon_health",
           "resolveHudOverlay aliases icon_health to uprez hud_icon_health.png over icon_health.stx");
+
+    const UprezTextureEntry* hudCompassA = idx.resolveHudOverlay("hud_compass_a");
+    check(hudCompassA != nullptr && hudCompassA->isUprez() &&
+              hudCompassA->dimensions.width == 1024u &&
+              hudCompassA->dimensions.height == 512u &&
+              hudCompassA->normalizedBaseStem == "compass_a",
+          "resolveHudOverlay aliases hud_compass_a to uprez compass_a.png");
+
+    const UprezTextureEntry* hudBarsA = idx.resolveHudOverlay("hud_bars_a");
+    check(hudBarsA != nullptr && hudBarsA->isUprez() &&
+              hudBarsA->dimensions.width == 512u &&
+              hudBarsA->dimensions.height == 128u &&
+              hudBarsA->normalizedBaseStem == "bars_a",
+          "resolveHudOverlay aliases hud_bars_a to uprez bars_a.png");
+
+    const UprezTextureEntry* hudSolidFull = idx.resolveHudOverlay("hud_bar_solid_full");
+    check(hudSolidFull != nullptr && hudSolidFull->isUprez() &&
+              hudSolidFull->dimensions.width == 512u &&
+              hudSolidFull->dimensions.height == 128u &&
+              hudSolidFull->normalizedBaseStem == "bars_solid_full",
+          "resolveHudOverlay aliases hud_bar_solid_full to uprez bars_solid_full.png");
+
+    const UprezTextureEntry* hudSolidA = idx.resolveHudOverlay("hud_bars_solid_a");
+    check(hudSolidA != nullptr && hudSolidA->isUprez() &&
+              hudSolidA->dimensions.width == 512u &&
+              hudSolidA->dimensions.height == 128u &&
+              hudSolidA->normalizedBaseStem == "bars_solid_a",
+          "resolveHudOverlay aliases hud_bars_solid_a to uprez bars_solid_a.png");
+
+    const UprezTextureEntry* isoBarsEmpty = idx.resolveHudOverlay("bars_empty");
+    check(isoBarsEmpty != nullptr && isoBarsEmpty->isUprez() &&
+              isoBarsEmpty->dimensions.width == 512u &&
+              isoBarsEmpty->dimensions.height == 128u &&
+              isoBarsEmpty->normalizedBaseStem == "hud_bars_empty",
+          "resolveHudOverlay aliases bars_empty to uprez hud_bars_empty.png over bars_empty.stx");
 
     // Verify LiveVisualsHook forwards resolveHudOverlay cleanly.
     LiveVisualsHook hook;

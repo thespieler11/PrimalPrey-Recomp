@@ -277,8 +277,9 @@ inline bool isStockHudDigitIconStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
-    if (lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_icon_", 0) == 0 ||
-        lowStem == "hud_compass") {
+    if (lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_bars_", 0) == 0 ||
+        lowStem.rfind("hud_icon_", 0) == 0 ||
+        lowStem == "hud_compass" || lowStem == "hud_compass_a") {
         return true;
     }
     // Authentic ISO /Setup/Home/models/weapons/crosshair/ HUD sprite stems

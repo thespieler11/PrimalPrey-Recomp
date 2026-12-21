@@ -794,30 +794,53 @@ public:
         }
         const UprezTextureEntry* best = resolve(stemOrRelPath, cat);
         if (cat == TextureVisualCategory::HudOverlay) {
-            std::string alias;
-            if (baseStem == "hud_compass") {
-                alias = "compass";
-            } else if (baseStem == "compass") {
-                alias = "hud_compass";
-            } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty") {
-                alias = "bars_empty";
-            } else if (baseStem == "bars_empty") {
-                alias = "hud_bar_empty";
-            } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full") {
-                alias = "bars_full";
-            } else if (baseStem == "bars_full") {
-                alias = "hud_bar_full";
-            } else if (baseStem.rfind("hud_icon_", 0u) == 0u) {
-                alias = baseStem.substr(4u); // "icon_*"
-            } else if (baseStem.rfind("icon_", 0u) == 0u) {
-                alias = "hud_" + baseStem;   // "hud_icon_*"
-            }
-            if (!alias.empty()) {
+            auto tryAlias = [&](std::string_view alias) noexcept {
+                if (alias.empty() || alias == baseStem) {
+                    return;
+                }
                 const UprezTextureEntry* cand = resolve(alias, cat);
                 if (cand != nullptr &&
                     (best == nullptr || detail::isBetterUprezCandidate(*cand, *best, cat))) {
                     best = cand;
                 }
+            };
+            if (baseStem == "hud_compass") {
+                tryAlias("compass");
+            } else if (baseStem == "compass") {
+                tryAlias("hud_compass");
+            } else if (baseStem == "hud_compass_a") {
+                tryAlias("compass_a");
+            } else if (baseStem == "compass_a") {
+                tryAlias("hud_compass_a");
+            } else if (baseStem == "hud_bar_a" || baseStem == "hud_bars_a") {
+                tryAlias("bars_a");
+            } else if (baseStem == "bars_a") {
+                tryAlias("hud_bar_a");
+                tryAlias("hud_bars_a");
+            } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty") {
+                tryAlias("bars_empty");
+            } else if (baseStem == "bars_empty") {
+                tryAlias("hud_bar_empty");
+                tryAlias("hud_bars_empty");
+            } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full") {
+                tryAlias("bars_full");
+            } else if (baseStem == "bars_full") {
+                tryAlias("hud_bar_full");
+                tryAlias("hud_bars_full");
+            } else if (baseStem == "hud_bar_solid_a" || baseStem == "hud_bars_solid_a") {
+                tryAlias("bars_solid_a");
+            } else if (baseStem == "bars_solid_a") {
+                tryAlias("hud_bar_solid_a");
+                tryAlias("hud_bars_solid_a");
+            } else if (baseStem == "hud_bar_solid_full" || baseStem == "hud_bars_solid_full") {
+                tryAlias("bars_solid_full");
+            } else if (baseStem == "bars_solid_full") {
+                tryAlias("hud_bar_solid_full");
+                tryAlias("hud_bars_solid_full");
+            } else if (baseStem.rfind("hud_icon_", 0u) == 0u) {
+                tryAlias(std::string_view(baseStem).substr(4u)); // "icon_*"
+            } else if (baseStem.rfind("icon_", 0u) == 0u) {
+                tryAlias("hud_" + baseStem); // "hud_icon_*"
             }
         }
         return best;
