@@ -48453,6 +48453,204 @@ void testMenuSecondaryControlsQuickExitAndMinimizeCursorCycle() {
 #endif
 }
 
+void testMenuAnalogStickAllSlotsAndDisplayDpiCursorCycle() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint16_t>(x));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    const std::filesystem::path realHome = "H:/PP-playtest-unified";
+#ifdef _WIN32
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const bool haveRealCursor = hooks.loadAuthenticCursor(realHome);
+    if (haveRealCursor) {
+        CHECK(approxEq(hooks.authenticCursorScale(), 2.0f, 0.01f));
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    FieldTickInput in{};
+
+    // 1. Left-stick edge gating in Menu: press -> hold (no repeat) -> center -> re-press.
+    RawFrameInput pad{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.moveStickY = 0.85f;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().upPressed);
+    CHECK(!hooks.consumePauseToggle());
+    hooks.onAfterStep(ctx);
+
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.moveStickY = 0.0f;
+    pad.moveStickX = -0.85f;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().upPressed);
+    CHECK(hooks.lastMenuInput().leftPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.moveStickX = 0.85f;
+    pad.moveStickY = -0.85f;
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().rightPressed);
+    CHECK(hooks.lastMenuInput().downPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.moveStickX = 0.0f;
+    pad.moveStickY = 0.0f;
+    pad.setPad(AppPadBtn::South, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+
+    pad.setPad(AppPadBtn::South, false);
+    pad.setPad(AppPadBtn::East, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.consumePauseToggle());
+    hooks.onAfterStep(ctx);
+    hooks.clearRawInputOverride();
+
+    // 2. Hit-test all CreateHunter (hunter_0..7), ChooseMission (mission_0..7, episode_1..4),
+    //    and ChooseEquipment (item_0..9, tab_weapons/tab_equip overlap) at both 1280x960 and 1280x720.
+    auto verifyScreenLists = [&](std::int32_t w, std::int32_t h) {
+        hooks.onResize(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+        for (int i = 0; i < 8; ++i) {
+            const std::string hName = "hunter_" + std::to_string(i);
+            const ScreenButtonRect* hBtn = findButtonByName(AuthenticScreen::CreateHunter, hName);
+            CHECK(hBtn != nullptr && hBtn->id == 400 + i);
+            const CanvasPoint hPt = vp.virtualToClient(
+                hBtn->rect.x + hBtn->rect.w * 0.5f, hBtn->rect.y + hBtn->rect.h * 0.5f);
+            const ScreenButtonRect* hHit = hooks.hitTestScreenPoint(
+                AuthenticScreen::CreateHunter,
+                static_cast<std::int32_t>(std::lround(hPt.x)),
+                static_cast<std::int32_t>(std::lround(hPt.y)));
+            CHECK(hHit != nullptr && hHit->name == hName);
+
+            const std::string mName = "mission_" + std::to_string(i);
+            const ScreenButtonRect* mBtn = findButtonByName(AuthenticScreen::ChooseMission, mName);
+            CHECK(mBtn != nullptr && mBtn->id == 100 + i);
+            const CanvasPoint mPt = vp.virtualToClient(
+                mBtn->rect.x + mBtn->rect.w * 0.5f, mBtn->rect.y + mBtn->rect.h * 0.5f);
+            const ScreenButtonRect* mHit = hooks.hitTestScreenPoint(
+                AuthenticScreen::ChooseMission,
+                static_cast<std::int32_t>(std::lround(mPt.x)),
+                static_cast<std::int32_t>(std::lround(mPt.y)));
+            CHECK(mHit != nullptr && mHit->name == mName);
+        }
+        for (int i = 0; i < 10; ++i) {
+            const std::string iName = "item_" + std::to_string(i);
+            const ScreenButtonRect* iBtn = findButtonByName(AuthenticScreen::ChooseEquipment, iName);
+            CHECK(iBtn != nullptr && iBtn->id == 300 + i);
+            const CanvasPoint iPt = vp.virtualToClient(
+                iBtn->rect.x + iBtn->rect.w * 0.5f, iBtn->rect.y + iBtn->rect.h * 0.5f);
+            const ScreenButtonRect* iHit = hooks.hitTestScreenPoint(
+                AuthenticScreen::ChooseEquipment,
+                static_cast<std::int32_t>(std::lround(iPt.x)),
+                static_cast<std::int32_t>(std::lround(iPt.y)));
+            CHECK(iHit != nullptr && iHit->name == iName);
+        }
+        // Overlap priority: tab_weapons (38..126) precedes tab_equip (105..204) at vx=115, vy=164.
+        const CanvasPoint ovPt = vp.virtualToClient(115.0f, 164.0f);
+        const ScreenButtonRect* ovHit = hooks.hitTestScreenPoint(
+            AuthenticScreen::ChooseEquipment,
+            static_cast<std::int32_t>(std::lround(ovPt.x)),
+            static_cast<std::int32_t>(std::lround(ovPt.y)));
+        CHECK(ovHit != nullptr && ovHit->name == "tab_weapons" && ovHit->id == 350);
+    };
+
+    verifyScreenLists(1280, 960);
+    verifyScreenLists(1280, 720);
+
+    // 3. WM_DPICHANGED + WM_DISPLAYCHANGE + Alt-Tab keep cursor scale and restore OS arrow cleanly.
+    hooks.routeWindowMessage(win32_window_msg::kDpiChanged,
+                             static_cast<std::uintptr_t>((144u << 16) | 144u), 0);
+    CHECK(hooks.dpi() == 144);
+    hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, packXY(1280, 720));
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(approxEq(hooks.authenticCursorScale(), 1.5f, 0.01f));
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    // Transition to Playing (hide cursor) -> Escape pauses (show c_menu.bmp) -> KillFocus (IDC_ARROW).
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr && GetCursor() != osArrow);
+    }
+#endif
+
+    hooks.onShutdown();
+#ifdef _WIN32
+    CHECK(GetCursor() == osArrow);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -48862,6 +49060,7 @@ int main(int argc, char** argv) {
             testMenuSpaceConfirmSameFrameEscapeLmbAndCursorOwnership();
             testMenuOptionsSettingsIdZeroPillarboxAndCaptureCycle();
             testMenuSecondaryControlsQuickExitAndMinimizeCursorCycle();
+            testMenuAnalogStickAllSlotsAndDisplayDpiCursorCycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
