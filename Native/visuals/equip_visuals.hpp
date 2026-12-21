@@ -237,7 +237,8 @@ inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOr
         low == "bait" || low == "sdedinobait" || low == "usebait") {
         return &kStockEquipAssetBindings[3];
     }
-    if (low == "night_vision" || low == "usenightvision" || low == "sdenightvision") {
+    if (low == "night_vision" || low == "usenightvision" || low == "sdenightvision" ||
+        low == "nightvisionbinocs") {
         return &kStockEquipAssetBindings[4];
     }
     if (low == "stasis_mine" || low == "v_stasis_mine" || low == "stasismine" ||

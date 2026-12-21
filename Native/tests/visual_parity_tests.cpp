@@ -12643,6 +12643,12 @@ void testEquipVisualsSynthetic() {
           "resolveEquipAssetBinding maps usebait, SDEDinoBait, and bait to DinoBait");
 
     const EquipAssetBinding* mineBind = resolveEquipAssetBinding("StasisMine");
+    const EquipAssetBinding* nvBind = resolveEquipAssetBinding("Nightvision");
+    check(nvBind != nullptr &&
+              resolveEquipAssetBinding("NightVisionBinocs") == nvBind &&
+              resolveEquipAssetBinding("SDENightVision") == nvBind &&
+              resolveEquipAssetBinding("usenightvision") == nvBind,
+          "resolveEquipAssetBinding maps NightVisionBinocs, SDENightVision, and usenightvision to Nightvision");
     check(mineBind != nullptr &&
               resolveEquipAssetBinding("usestasismine") == mineBind &&
               resolveEquipAssetBinding("SDEStasisMine") == mineBind &&
