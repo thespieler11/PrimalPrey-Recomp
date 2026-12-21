@@ -5872,6 +5872,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             app.stepOneFrame(app.config.fixedDtSeconds);
                             ++extraShots;
                         }
+                        if (!smokeCapDir.empty() && menu->currentScreen() != pp::ui::ScreenId::PostHuntSummary) {
+                            std::vector<std::uint8_t> dinoKillPoseBgra;
+                            if (readbackOffscreenBgra(
+                                    app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                    dinoKillPoseBgra, fbW, fbH)) {
+                                (void)saveBgraBmp(smokeCapDir / "04d_hunt_dino_kill_pose.bmp", dinoKillPoseBgra, fbW, fbH);
+                            }
+                        }
                         // Advance a few frames so death/sleep animation visibly progresses.
                         for (int af = 0; af < 12; ++af) {
                             app.stepOneFrame(app.config.fixedDtSeconds);
