@@ -56772,6 +56772,20 @@ void testIsoSetupSyntheticIsoAndFolders() {
     CHECK(resSkip.filesSkipped == 2u);
     CHECK(readWholeTextFile(destFromIso / "Home" / "2d art" / "Crosshair_Green.jpg") == uprezArt);
 
+    // 4b. shouldSkip on an ISO directory prunes all descendants inside /Setup/.
+    {
+        SetupPrepareOptions isoPruneOpts{};
+        isoPruneOpts.sourcePath = isoPath;
+        isoPruneOpts.destRoot = baseTmp / "out_iso_prune";
+        isoPruneOpts.shouldSkip = [](std::string_view rel) { return rel == "Home"; };
+        const auto resIsoPrune = prepareGameData(isoPruneOpts);
+        CHECK(resIsoPrune.ok);
+        CHECK(resIsoPrune.filesExtracted == 1u);
+        CHECK(resIsoPrune.filesSkipped == 1u);
+        CHECK(fs::exists(baseTmp / "out_iso_prune" / "Dino.cat"));
+        CHECK(!fs::exists(baseTmp / "out_iso_prune" / "Home"));
+    }
+
     // 5. Extracted ISO folder (/Setup/Home) detection and prepare
     const fs::path extractedFolder = baseTmp / "extracted_iso";
     fs::create_directories(extractedFolder / "Setup" / "Home", ec);

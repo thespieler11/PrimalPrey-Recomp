@@ -902,6 +902,7 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         // Locate /Setup/ prefix case-insensitively.
         constexpr std::string_view kSetupPrefix = "/setup/";
         bool foundAnySetupEntry = false;
+        std::vector<std::string> skippedDirPrefixes;
         for (const auto& e : iso.entries()) {
             if (detail::isCrackPath(e.path)) {
                 continue;
@@ -920,7 +921,22 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 res.error = "Unsafe relative path inside ISO /Setup/.";
                 return res;
             }
+            const std::string relLower = detail::toLowerCopy(relStr);
+            bool insideSkippedDir = false;
+            for (const auto& prefix : skippedDirPrefixes) {
+                if (relLower.size() > prefix.size() &&
+                    relLower.compare(0, prefix.size(), prefix) == 0) {
+                    insideSkippedDir = true;
+                    break;
+                }
+            }
+            if (insideSkippedDir) {
+                continue;
+            }
             if (opts.shouldSkip && opts.shouldSkip(relStr)) {
+                if (e.isDirectory) {
+                    skippedDirPrefixes.push_back(relLower + "/");
+                }
                 ++res.filesSkipped;
                 continue;
             }
