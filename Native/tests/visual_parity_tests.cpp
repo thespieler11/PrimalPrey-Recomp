@@ -22355,8 +22355,24 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                           resolveMuzzleFlashTextureStem("tranquilizerrifle") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trank") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trankpistol") == "flash_tranquilizer" &&
-                          resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer",
-                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/arc/trail/trank aliases");
+                          resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("file;2D Art\\Particles\\0252-flash_railgun.stx") == "flash_railgun" &&
+                          resolveMuzzleFlashTextureStem("Models\\Weapons\\v_shotgun.SSM") == "flash_shotgun",
+                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/arc/trail/trank aliases and normalized paths");
+
+                const SpecialWeaponFxAsset* prefixedShock =
+                    resolveSpecialWeaponFxAsset("file;Models\\Equipment\\0274-shock_arc.stx");
+                const SpecialWeaponFxAsset* prefixedStasis =
+                    resolveSpecialWeaponFxAsset("0180-stasis_effect.stx");
+                const SpecialWeaponFxAsset* prefixedStasisRing =
+                    resolveSpecialWeaponFxAsset("Models/Equipment/0181-stasis_effect_ring.stx");
+                const SpecialWeaponFxAsset* prefixedShrink =
+                    resolveSpecialWeaponFxAsset("file;Models/Weapons/shrink_arc.SSM");
+                check(prefixedShock != nullptr && prefixedShock->kind == SpecialWeaponFxKind::ShockArc &&
+                          prefixedStasis != nullptr && prefixedStasis->kind == SpecialWeaponFxKind::StasisEffect &&
+                          prefixedStasisRing != nullptr && prefixedStasisRing->kind == SpecialWeaponFxKind::StasisEffectRing &&
+                          prefixedShrink != nullptr && prefixedShrink->kind == SpecialWeaponFxKind::ShrinkArc,
+                      "resolveSpecialWeaponFxAsset strips file;/dir/archive-prefix/ext");
 
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");

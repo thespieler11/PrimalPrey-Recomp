@@ -462,36 +462,46 @@ inline constexpr float kPlaceholderWaterSplashLifeSec = 1.0f;
 // PLACEHOLDER: pending original binary parity
 inline constexpr float kPlaceholderImpactModelLifeSec = 10.0f;
 
+namespace detail {
+
+// Strips optional "file;" prefix, directory path, file extension, and 4-digit
+// archive prefix (e.g. "0252-flash_railgun.stx" -> "flash_railgun") in-place
+// without allocating so callers remain constexpr-friendly.
+inline constexpr std::string_view stripAssetStemPrefixAndExt(std::string_view raw) noexcept {
+    if (raw.size() >= 5u &&
+        (raw[0] == 'f' || raw[0] == 'F') &&
+        (raw[1] == 'i' || raw[1] == 'I') &&
+        (raw[2] == 'l' || raw[2] == 'L') &&
+        (raw[3] == 'e' || raw[3] == 'E') &&
+        raw[4] == ';') {
+        raw.remove_prefix(5u);
+    }
+    const std::size_t slash = raw.find_last_of("/\\");
+    if (slash != std::string_view::npos) {
+        raw.remove_prefix(slash + 1u);
+    }
+    const std::size_t dot = raw.find_last_of('.');
+    if (dot != std::string_view::npos) {
+        raw = raw.substr(0u, dot);
+    }
+    if (raw.size() > 5u &&
+        raw[0] >= '0' && raw[0] <= '9' &&
+        raw[1] >= '0' && raw[1] <= '9' &&
+        raw[2] >= '0' && raw[2] <= '9' &&
+        raw[3] >= '0' && raw[3] <= '9' &&
+        raw[4] == '-') {
+        raw.remove_prefix(5u);
+    }
+    return raw;
+}
+
+} // namespace detail
+
 // Resolves a dinosaur/hunter species or Dinosaurs.sss object name to its
 // corpus footprint STX stem (note stock spelling: iguanadon, styrachosaurus).
 // Returns empty string_view if no matching stock footprint exists (e.g. flyer).
 inline constexpr std::string_view resolveFootprintTextureStem(std::string_view speciesName) noexcept {
-    // Strip optional "file;" prefix, directory path, image extension, and 4-digit
-    // archive prefix in-place without allocating so this stays constexpr-friendly.
-    if (speciesName.size() >= 5u &&
-        (speciesName[0] == 'f' || speciesName[0] == 'F') &&
-        (speciesName[1] == 'i' || speciesName[1] == 'I') &&
-        (speciesName[2] == 'l' || speciesName[2] == 'L') &&
-        (speciesName[3] == 'e' || speciesName[3] == 'E') &&
-        speciesName[4] == ';') {
-        speciesName.remove_prefix(5u);
-    }
-    const std::size_t slash = speciesName.find_last_of("/\\");
-    if (slash != std::string_view::npos) {
-        speciesName.remove_prefix(slash + 1u);
-    }
-    const std::size_t dot = speciesName.find_last_of('.');
-    if (dot != std::string_view::npos) {
-        speciesName = speciesName.substr(0u, dot);
-    }
-    if (speciesName.size() > 5u &&
-        speciesName[0] >= '0' && speciesName[0] <= '9' &&
-        speciesName[1] >= '0' && speciesName[1] <= '9' &&
-        speciesName[2] >= '0' && speciesName[2] <= '9' &&
-        speciesName[3] >= '0' && speciesName[3] <= '9' &&
-        speciesName[4] == '-') {
-        speciesName.remove_prefix(5u);
-    }
+    speciesName = detail::stripAssetStemPrefixAndExt(speciesName);
 
     // Compare ASCII lowercased without allocating so this works cleanly in tight paths.
     auto eqLower = [](std::string_view a, std::string_view b) constexpr noexcept -> bool {
@@ -638,6 +648,7 @@ inline constexpr std::array<SpecialWeaponFxAsset, 7> kStockSpecialWeaponFxAssets
 
 inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
     std::string_view weaponOrProjectileName) noexcept {
+    weaponOrProjectileName = detail::stripAssetStemPrefixAndExt(weaponOrProjectileName);
     auto eqLower = [](std::string_view a, std::string_view b) constexpr noexcept -> bool {
         if (a.size() != b.size()) {
             return false;
@@ -805,6 +816,7 @@ inline constexpr float kPlaceholderMuzzleFlashLifeSec = 0.08f;
 // flash texture (e.g. foam gun / equipment).
 inline constexpr std::string_view resolveMuzzleFlashTextureStem(
     std::string_view weaponOrProjectileName) noexcept {
+    weaponOrProjectileName = detail::stripAssetStemPrefixAndExt(weaponOrProjectileName);
     auto eqLower = [](std::string_view a, std::string_view b) constexpr noexcept -> bool {
         if (a.size() != b.size()) {
             return false;
