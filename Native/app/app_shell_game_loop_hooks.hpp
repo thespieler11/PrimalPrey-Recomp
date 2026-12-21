@@ -142,8 +142,16 @@ public:
             updateCursorClip(false, false);
         } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
             effectiveFocused_ = !minimized_;
-            if (effectiveFocused_ && lastSeenPhase_ == GameLoopPhase::Playing && !paused_) {
-                keepCursorHiddenNoClip();
+            if (effectiveFocused_) {
+                if (lastSeenPhase_ == GameLoopPhase::Playing && !paused_) {
+                    keepCursorHiddenNoClip();
+                } else {
+#ifdef _WIN32
+                    if (authenticCursor_ != nullptr) {
+                        SetCursor(authenticCursor_);
+                    }
+#endif
+                }
             }
         }
         if (res.modalLoopEntered) {
@@ -463,6 +471,11 @@ public:
             keepCursorHiddenNoClip();
         } else {
             updateCursorClip(false, false);
+#ifdef _WIN32
+            if (wasMinimized && effectiveFocused_ && authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         refreshAuthenticCursorScale();
     }
