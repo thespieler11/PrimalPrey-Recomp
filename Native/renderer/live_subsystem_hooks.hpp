@@ -765,6 +765,20 @@ public:
         return false;
 #endif
     }
+    std::string lastLoadoutInfoItemId() const {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.lastLoadoutInfoItemId();
+#else
+        return {};
+#endif
+    }
+    int lastLoadoutInfoTab() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.lastLoadoutInfoTab();
+#else
+        return 0;
+#endif
+    }
     std::vector<std::string> authenticUiTextureEntries() const {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         return authenticUi_.loadedTextureEntries();

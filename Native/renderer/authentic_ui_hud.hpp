@@ -1080,6 +1080,8 @@ public:
     }
 
     bool loadoutFocusHunt() const noexcept { return loadoutFocusHunt_; }
+    const std::string& lastLoadoutInfoItemId() const noexcept { return lastLoadoutInfoItemId_; }
+    int lastLoadoutInfoTab() const noexcept { return lastLoadoutInfoTab_; }
 
     std::vector<std::string> loadedTextureEntries() const {
         std::vector<std::string> out;
@@ -1902,7 +1904,10 @@ public:
                     }
                 }
                 // Populate the INFORMATION panel for the highlighted/selected weapon or equipment item.
+                lastLoadoutInfoItemId_.clear();
+                lastLoadoutInfoTab_ = activeLoadoutTab_;
                 if (infoPrim) {
+                    lastLoadoutInfoItemId_ = infoPrim->itemId;
                     std::string infoTitle = infoPrim->text;
                     std::string infoLine1;
                     std::string infoLine2;
@@ -2364,6 +2369,8 @@ private:
     int activeLoadoutTab_ = 0;
     int loadoutCursorRow_ = 0;
     bool loadoutFocusHunt_ = false;
+    std::string lastLoadoutInfoItemId_;
+    int lastLoadoutInfoTab_ = 0;
     bool confirmDeleteHunterOpen_ = false;
     bool quickExitDialogOpen_ = false;
     bool modalFocusYes_ = false;

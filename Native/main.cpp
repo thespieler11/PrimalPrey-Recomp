@@ -677,6 +677,17 @@ struct LiveGameApp {
     PlacedModelScene weaponViewmodelScene{};
     d3d11::PlacedModelGpuCache weaponViewmodelGpuCache{};
     std::size_t loadedWeaponTextures = 0u;
+    PlacedModelScene loadoutPreviewScene{};
+    d3d11::PlacedModelGpuCache loadoutPreviewGpuCache{};
+    std::size_t loadedLoadoutPreviewTextures = 0u;
+    Point loadoutPreviewCenter{};
+    float loadoutPreviewNormScale = 1.0f;
+    int loadoutPreviewBarrelAxis = 2;
+    int loadoutPreviewBarrelSign = 1;
+    std::string loadoutPreviewItemId;
+    int loadoutPreviewTab = -1;
+    std::string loadoutPreviewModelName;
+    std::uint64_t lastLoadoutPreviewDraws = 0u;
     Point weaponBoundsCenter{};
     Point weaponBoundsSize{};
     float weaponNormScale = 1.0f;
@@ -1537,6 +1548,322 @@ struct LiveGameApp {
             const auto stats =
                 weaponViewmodelGpuCache.uploadSceneTextures(device.get(), weaponViewmodelScene);
             loadedWeaponTextures = stats.uploadedDeclaredMips + stats.uploadedBaseOnly;
+        }
+    }
+
+    static std::vector<std::string> candidateLoadoutPreviewFilenames(
+        std::string_view itemId,
+        int tab,
+        const pp::ui::CareerCatalog* catalog) {
+        std::vector<std::string> out;
+        auto pushUnique = [&](const std::string& name) {
+            if (name.empty()) return;
+            const std::string lower = toLowerAscii(name);
+            for (const std::string& existing : out) {
+                if (toLowerAscii(existing) == lower) return;
+            }
+            out.push_back(lower);
+        };
+        auto pushPreferStandalone = [&](const std::string& rawName) {
+            if (rawName.empty()) return;
+            fs::path p(rawName);
+            std::string stem = toLowerAscii(p.stem().string());
+            if (stem.empty()) return;
+            if (stem.rfind("v_", 0u) == 0u) {
+                pushUnique(stem.substr(2u) + ".ssm");
+                pushUnique(stem + ".ssm");
+            } else {
+                pushUnique(stem + ".ssm");
+                pushUnique("v_" + stem + ".ssm");
+            }
+        };
+
+        const std::string idLower = toLowerAscii(std::string(itemId));
+        if (!idLower.empty() && catalog != nullptr) {
+            if (tab == 1) {
+                if (const pp::ui::StoreItem* item = catalog->findEquipment(itemId)) {
+                    pushPreferStandalone(item->ssmName);
+                }
+            } else {
+                if (const pp::ui::StoreItem* item = catalog->findWeapon(itemId)) {
+                    pushPreferStandalone(item->ssmName);
+                }
+            }
+        }
+        // Weapon mappings (standalone world/shop SSMs first).
+        if (idLower == "railproj" || idLower == "railgun" || idLower == "sdwrail") {
+            pushPreferStandalone("railgun");
+        } else if (idLower == "rifleproj" || idLower == "highpowerrifle" || idLower == "sdwrifle") {
+            pushPreferStandalone("rifle");
+        } else if (idLower == "shotgunproj" || idLower == "shotgun" || idLower == "sdwshotg") {
+            pushPreferStandalone("shotgun");
+        } else if (idLower == "shrinkproj" || idLower == "shrinkray" || idLower == "sdwshrink") {
+            pushPreferStandalone("shrink_ray");
+        } else if (idLower == "sonicproj" || idLower == "sonicgun" || idLower == "sdwsonic") {
+            pushPreferStandalone("sonic_gun");
+        } else if (idLower == "stasisproj" || idLower == "stasisgun" || idLower == "sdwstasis") {
+            pushPreferStandalone("stasis_gun");
+        } else if (idLower == "trankproj" || idLower == "trankpistol" || idLower == "sdwtranq") {
+            pushPreferStandalone("tranquilizer_pistol");
+        } else if (idLower == "trankrifleproj" || idLower == "trankrifle" || idLower == "sdwtranqr") {
+            pushPreferStandalone("tranquilizer_rifle");
+        } else if (idLower == "electroproj" || idLower == "electrongun" || idLower == "sdwelectro") {
+            pushPreferStandalone("shock_rod");
+        } else if (idLower == "foamproj" || idLower == "foamgun" || idLower == "sdwfoam") {
+            pushPreferStandalone("foam_gun");
+            pushPreferStandalone("foamgun");
+        }
+        // Equipment mappings (note original asset spelling themal_optics.ssm).
+        if (idLower.find("callbox") != std::string::npos || idLower.find("call_box") != std::string::npos) {
+            pushPreferStandalone("call_box");
+        } else if (idLower.find("binoc") != std::string::npos) {
+            pushPreferStandalone("binoculars");
+        } else if (idLower.find("scope") != std::string::npos) {
+            pushPreferStandalone("scope");
+        } else if (idLower.find("night") != std::string::npos) {
+            pushPreferStandalone("night_vision");
+        } else if (idLower.find("therm") != std::string::npos || idLower.find("themal") != std::string::npos) {
+            pushPreferStandalone("themal_optics");
+            pushPreferStandalone("thermal_optics");
+        } else if (idLower.find("bait") != std::string::npos) {
+            pushPreferStandalone("dino_bait");
+        } else if (idLower.find("mine") != std::string::npos) {
+            pushPreferStandalone("stasis_mine");
+        } else if (idLower.find("scent") != std::string::npos) {
+            pushPreferStandalone("cover_scent");
+        } else if (idLower.find("tsu") != std::string::npos || idLower.find("radar") != std::string::npos ||
+                   idLower.find("map") != std::string::npos) {
+            pushPreferStandalone("tsu");
+        }
+        return out;
+    }
+
+    void buildLoadoutPreviewModel(std::string_view itemId, int tab) {
+        loadoutPreviewScene = PlacedModelScene{};
+        loadoutPreviewCenter = Point{};
+        loadoutPreviewNormScale = 1.0f;
+        loadoutPreviewBarrelAxis = 2;
+        loadoutPreviewBarrelSign = 1;
+        loadoutPreviewModelName.clear();
+        loadoutPreviewItemId = toLowerAscii(std::string(itemId));
+        loadoutPreviewTab = tab;
+        if (loadoutPreviewItemId.empty() || modelCorpus.entries.empty()) {
+            return;
+        }
+        const std::vector<std::string> candidates = candidateLoadoutPreviewFilenames(
+            loadoutPreviewItemId, tab, hasRealCatalog ? &realCatalog : nullptr);
+        if (candidates.empty()) {
+            return;
+        }
+        PlacedModelAssemblyOptions opts{};
+        opts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
+        opts.transform.applyNormalAnchorTransform = false;
+        opts.groupVisibility = ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+        opts.externalSkinPolicy = ExternalSkinOverridePolicy::SingleGroupOnly;
+        opts.explicitGroupSkinPolicy =
+            ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+        opts.missingMaterial = MissingMaterialPolicy::Skip;
+        opts.invalidPlacement = InvalidPlacementPolicy::Skip;
+        opts.useDiagnosticWhiteForUnbound = true;
+        opts.respectStexFogTag = false;
+        opts.expand5551BinaryAlpha = true;
+        opts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
+        if (!externalImageCorpus.entries.empty()) {
+            opts.externalImages = &externalImageCorpus;
+        }
+        PlacedModelScene fallbackScene{};
+        std::string fallbackName;
+        for (const std::string& cand : candidates) {
+            PlacedModelSpec spec{};
+            spec.model = cand;
+            spec.kind = "loadout_preview";
+            spec.x = 0.0f;
+            spec.y = 0.0f;
+            spec.z = 0.0f;
+            spec.yawRadians = 0.0f;
+            spec.scale = 1.0f;
+            std::vector<PlacedModelSpec> one{spec};
+            PlacedModelScene scene = assemblePlacedModels(
+                one, modelCorpus, modelStxCorpus, opts, dinoCatalog.get(), nullptr);
+            if (scene.batches.empty()) {
+                continue;
+            }
+            const bool hasRealTexture =
+                scene.stats.uniqueTextureRequests > scene.stats.diagnosticTextureRequests;
+            if (hasRealTexture) {
+                loadoutPreviewScene = std::move(scene);
+                applyUprezEmbeddedOverrides(loadoutPreviewScene);
+                loadoutPreviewModelName = cand;
+                break;
+            }
+            if (fallbackScene.batches.empty()) {
+                fallbackScene = std::move(scene);
+                fallbackName = cand;
+            }
+        }
+        if (loadoutPreviewScene.batches.empty() && !fallbackScene.batches.empty()) {
+            loadoutPreviewScene = std::move(fallbackScene);
+            applyUprezEmbeddedOverrides(loadoutPreviewScene);
+            loadoutPreviewModelName = std::move(fallbackName);
+        }
+        if (loadoutPreviewScene.batches.empty()) {
+            return;
+        }
+        for (PlacedModelBatch& pmb : loadoutPreviewScene.batches) {
+            for (SceneVertex& v : pmb.batch.vertices) {
+                v.position = transformPoint(v.position, pmb.batch.world);
+            }
+            pmb.batch.world = identityMatrix();
+        }
+        bool anyVert = false;
+        Point minP{};
+        Point maxP{};
+        for (const PlacedModelBatch& pmb : loadoutPreviewScene.batches) {
+            for (const SceneVertex& v : pmb.batch.vertices) {
+                if (!anyVert) {
+                    minP = v.position;
+                    maxP = v.position;
+                    anyVert = true;
+                } else {
+                    minP.x = std::min(minP.x, v.position.x);
+                    minP.y = std::min(minP.y, v.position.y);
+                    minP.z = std::min(minP.z, v.position.z);
+                    maxP.x = std::max(maxP.x, v.position.x);
+                    maxP.y = std::max(maxP.y, v.position.y);
+                    maxP.z = std::max(maxP.z, v.position.z);
+                }
+            }
+        }
+        if (!anyVert) {
+            loadoutPreviewScene = PlacedModelScene{};
+            return;
+        }
+        const float sx = maxP.x - minP.x;
+        const float sy = maxP.y - minP.y;
+        const float sz = maxP.z - minP.z;
+        std::vector<const DrawBatch*> ptrs;
+        ptrs.reserve(loadoutPreviewScene.batches.size());
+        for (const PlacedModelBatch& pmb : loadoutPreviewScene.batches) {
+            ptrs.push_back(&pmb.batch);
+        }
+        const pp::visuals::d3d11_adapter::ViewmodelBarrelOrientation barrel =
+            pp::visuals::d3d11_adapter::inferViewmodelBarrelOrientation(ptrs, 0.58f);
+        if (barrel.valid) {
+            loadoutPreviewCenter = barrel.center;
+            loadoutPreviewNormScale = barrel.normScale;
+            loadoutPreviewBarrelAxis = barrel.axis;
+            loadoutPreviewBarrelSign = barrel.sign;
+        } else {
+            loadoutPreviewCenter = Point{
+                (minP.x + maxP.x) * 0.5f,
+                (minP.y + maxP.y) * 0.5f,
+                (minP.z + maxP.z) * 0.5f,
+            };
+            const float maxDim = std::max({sx, sy, sz});
+            loadoutPreviewNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.58f / maxDim) : 1.0f;
+            loadoutPreviewBarrelAxis = (sx >= sz && sx >= sy) ? 0 : ((sy >= sz && sy >= sx) ? 1 : 2);
+            loadoutPreviewBarrelSign = 1;
+        }
+        // Keep compact/tall equipment models inside the wide renderframe(268, 214, 588, 302) height.
+        const float heightNorm = sy * loadoutPreviewNormScale;
+        if (std::isfinite(heightNorm) && heightNorm > 0.19f) {
+            loadoutPreviewNormScale *= (0.19f / heightNorm);
+        }
+        loadoutPreviewGpuCache.reset();
+        loadedLoadoutPreviewTextures = 0u;
+        if (device && !loadoutPreviewScene.textureRequests.empty()) {
+            const auto stats =
+                loadoutPreviewGpuCache.uploadSceneTextures(device.get(), loadoutPreviewScene);
+            loadedLoadoutPreviewTextures = stats.uploadedDeclaredMips + stats.uploadedBaseOnly;
+        }
+    }
+
+    void renderLoadoutPreviewIfActive() {
+        lastLoadoutPreviewDraws = 0u;
+        if (stepper.phase() != GameLoopPhase::Menu ||
+            !menusSavesHook.isAuthenticUiReady() ||
+            menusSavesHook.menu() == nullptr ||
+            menusSavesHook.menu()->currentScreen() != pp::ui::ScreenId::LoadoutStore ||
+            menusSavesHook.menu()->isSettingsOpen() ||
+            menusSavesHook.isQuickExitDialogOpen()) {
+            return;
+        }
+        const std::string itemId = menusSavesHook.lastLoadoutInfoItemId();
+        const int tab = menusSavesHook.lastLoadoutInfoTab();
+        if (itemId.empty()) {
+            return;
+        }
+        const std::string itemLower = toLowerAscii(itemId);
+        if (itemLower != loadoutPreviewItemId || tab != loadoutPreviewTab) {
+            buildLoadoutPreviewModel(itemId, tab);
+        }
+        if (loadoutPreviewScene.batches.empty() || !context || !swapChain.rtv()) {
+            return;
+        }
+        // Exact screens.scr:chooseequipment renderframe(268, 214, 588, 302)
+        const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
+            static_cast<float>(swapChain.width()), static_cast<float>(swapChain.height()));
+        const float frameX = vt.toPxX(268.0f);
+        const float frameY = vt.toPxY(214.0f);
+        const float frameW = vt.toPxW(320.0f);
+        const float frameH = vt.toPxH(88.0f);
+        if (frameW < 4.0f || frameH < 4.0f) {
+            return;
+        }
+
+        if (swapChain.dsv()) {
+            context->ClearDepthStencilView(swapChain.dsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+        }
+
+        pp::visuals::d3d11_adapter::ViewmodelCameraSpaceParams previewParams{};
+        previewParams.boundsCenter = loadoutPreviewCenter;
+        previewParams.scale = loadoutPreviewNormScale;
+        previewParams.barrelAxis = loadoutPreviewBarrelAxis;
+        previewParams.barrelSign = loadoutPreviewBarrelSign;
+        previewParams.aiming = false;
+        previewParams.hipOffset = {0.0f, 0.0f, 0.44f};
+        previewParams.adsOffset = previewParams.hipOffset;
+        previewParams.hipYawToeInRad = 1.32f; // crisp 3/4 side profile inside renderframe
+        previewParams.animOffsetScale = 0.0f;
+        previewParams.verticalFovRadians = 32.0f * (3.14159265358979323846f / 180.0f);
+        previewParams.aspectRatio = frameW / frameH;
+        previewParams.nearPlane = 0.05f;
+        previewParams.farPlane = 10.0f;
+        const Matrix previewMvp =
+            pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceMvp(previewParams, {});
+
+        d3d11::OffscreenPassTarget previewTarget = swapChain.passTarget();
+        previewTarget.viewport.x = frameX;
+        previewTarget.viewport.y = frameY;
+        previewTarget.viewport.width = frameW;
+        previewTarget.viewport.height = frameH;
+        previewTarget.viewport.minDepth = 0.0f;
+        previewTarget.viewport.maxDepth = 1.0f;
+        previewTarget.boundaryFog = nullptr;
+        for (PlacedModelBatch& pmb : loadoutPreviewScene.batches) {
+            pmb.batch.viewProjection = previewMvp;
+            pmb.batch.fog.enabled = false;
+        }
+        d3d11::PlacedModelSubmitStats opaqueStats{};
+        d3d11::PlacedModelSubmitStats alphaStats{};
+        const HRESULT opaqueHr = d3d11::submitPlacedModelPass(
+            submitter,
+            previewTarget,
+            loadoutPreviewScene,
+            loadoutPreviewGpuCache,
+            ModelPassFilter::OpaqueAndAlphaTest,
+            &opaqueStats,
+            true);
+        const HRESULT alphaHr = d3d11::submitPlacedModelPass(
+            submitter,
+            previewTarget,
+            loadoutPreviewScene,
+            loadoutPreviewGpuCache,
+            ModelPassFilter::AlphaBlendOnly,
+            &alphaStats,
+            true);
+        if (SUCCEEDED(opaqueHr) || SUCCEEDED(alphaHr)) {
+            lastLoadoutPreviewDraws = opaqueStats.batchesSubmitted + alphaStats.batchesSubmitted;
         }
     }
 
@@ -3903,6 +4230,7 @@ struct LiveGameApp {
                     }
                     ++muzzleDiagLogCount;
                 }
+                renderLoadoutPreviewIfActive();
                 (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
             },
             device.get(),
@@ -4133,6 +4461,7 @@ struct LiveGameApp {
         stepper.shutdown();
         actorPlayback = ActorPlaybackScene{};
         weaponViewmodelGpuCache.reset();
+        loadoutPreviewGpuCache.reset();
         bloodDropDecalSrv.reset();
         footprintDecalSrv.reset();
         hunterFootprintDecalSrv.reset();
@@ -5452,6 +5781,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
                     "authentic UI rejected quads on Equipment");
+            std::cerr << "[loadout_preview] tab=0 item=" << app.loadoutPreviewItemId
+                      << " model=" << app.loadoutPreviewModelName
+                      << " batches=" << app.loadoutPreviewScene.batches.size()
+                      << " textures=" << app.loadedLoadoutPreviewTextures
+                      << " draws=" << app.lastLoadoutPreviewDraws << "\n";
+            if (!app.loadoutPreviewScene.batches.empty()) {
+                require(app.lastLoadoutPreviewDraws > 0u,
+                        "LoadoutStore weapons tab 3D preview submitted zero draws");
+            }
             std::vector<std::uint8_t> equipmentBgra;
             if (readbackOffscreenBgra(
                     app.device.get(), app.context.get(), app.swapChain.colorTexture(),
@@ -5482,6 +5820,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
                     "authentic UI rejected quads on Equipment tab 1");
+            std::cerr << "[loadout_preview] tab=1 item=" << app.loadoutPreviewItemId
+                      << " model=" << app.loadoutPreviewModelName
+                      << " batches=" << app.loadoutPreviewScene.batches.size()
+                      << " textures=" << app.loadedLoadoutPreviewTextures
+                      << " draws=" << app.lastLoadoutPreviewDraws << "\n";
+            if (!app.loadoutPreviewScene.batches.empty()) {
+                require(app.lastLoadoutPreviewDraws > 0u,
+                        "LoadoutStore equipment tab 3D preview submitted zero draws");
+            }
             std::vector<std::uint8_t> equipmentTab1Bgra;
             if (readbackOffscreenBgra(
                     app.device.get(), app.context.get(), app.swapChain.colorTexture(),
