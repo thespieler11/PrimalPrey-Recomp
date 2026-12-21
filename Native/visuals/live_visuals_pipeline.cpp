@@ -1070,7 +1070,28 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFromFieldRuntime(
     const FieldRuntime& runtime,
     const FieldTickResult& tick,
     const LiveVisualsFrameInput& input) {
-    return stepFrame(input, &tick, &runtime.actors());
+    const auto& actors = runtime.actors();
+    LiveVisualsFrameOutput out = stepFrame(input, &tick, &actors);
+    if (!dinoAnims_.empty()) {
+        std::vector<ActorId> liveIds;
+        liveIds.reserve(actors.size());
+        for (const FieldActorSyncState& actor : actors) {
+            if (actor.actorId != kInvalidActorId) {
+                liveIds.push_back(actor.actorId);
+            }
+        }
+        std::sort(liveIds.begin(), liveIds.end());
+        for (auto it = dinoAnims_.begin(); it != dinoAnims_.end();) {
+            if (!std::binary_search(liveIds.begin(), liveIds.end(), it->first)) {
+                it = dinoAnims_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        out.activeDinoCount = dinoAnims_.size();
+        lastOutput_.activeDinoCount = out.activeDinoCount;
+    }
+    return out;
 }
 
 void LiveVisualsPipeline::reset() {

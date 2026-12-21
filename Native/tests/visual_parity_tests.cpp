@@ -27052,6 +27052,37 @@ void testLiveVisualsWeaponSwitchSameFrameFireReloadSynthetic() {
     }
 }
 
+void testLiveVisualsPruneRemovedFieldActorsSynthetic() {
+    using namespace pp::visuals;
+    using pp::ActorId;
+    using pp::FieldActorSyncState;
+    using pp::FieldRuntime;
+    using pp::FieldTickResult;
+
+    LiveVisualsPipeline pipe{};
+    LiveVisualsFrameInput in{};
+    in.dtSec = 1.0f / 60.0f;
+    in.cameraPos = {0.0f, 1.7f, 0.0f};
+    in.cameraForward = {0.0f, 0.0f, 1.0f};
+    in.hasCameraForward = true;
+
+    FieldActorSyncState actor{};
+    actor.actorId = static_cast<ActorId>(77u);
+    actor.speciesName = "triceratops";
+    actor.position = {10.0f, 0.0f, 10.0f};
+    const std::vector<FieldActorSyncState> seeded{actor};
+
+    const LiveVisualsFrameOutput seededOut = pipe.stepFrame(in, nullptr, &seeded);
+    check(seededOut.activeDinoCount == 1u && pipe.dinoAnims().size() == 1u,
+          "LiveVisualsPipeline tracks seeded dino actor before pruning");
+
+    FieldRuntime emptyRuntime{};
+    FieldTickResult tick{};
+    const LiveVisualsFrameOutput prunedOut = pipe.stepFromFieldRuntime(emptyRuntime, tick, in);
+    check(prunedOut.activeDinoCount == 0u && pipe.dinoAnims().empty(),
+          "LiveVisualsPipeline::stepFromFieldRuntime prunes removed actors from dinoAnims_");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -27218,6 +27249,7 @@ int main(int argc, char** argv) {
         testLiveVisualsHookAndMotionsSynthetic();
         testLiveVisualsRailTrailAndShrinkBeamFxSynthetic();
         testLiveVisualsWeaponSwitchSameFrameFireReloadSynthetic();
+        testLiveVisualsPruneRemovedFieldActorsSynthetic();
         testUprezTextureResolverSynthetic();
     }
 
