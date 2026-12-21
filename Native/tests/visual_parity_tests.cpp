@@ -8068,6 +8068,153 @@ object WeatherElementRain:WeatherElement
                 check((sumG * inv) <= (sumR * inv) + 20.0,
                       "section 21 Binoculars overlay has no green night-vision tint leak");
             }
+
+            // 21b) WARP pixel checks for +Z (axis 2, sign +1) and +Y (axis 1, sign +1)
+            //      viewmodel barrel orientations through inferViewmodelBarrelOrientation +
+            //      buildViewmodelCameraSpaceMvp + submitLiveVisualsFrame.
+            {
+                auto makeBox21b = [](float x0, float y0, float z0,
+                                     float x1, float y1, float z1,
+                                     std::array<std::uint8_t, 3> rgb,
+                                     const pp::TextureRef& tex) {
+                    pp::DrawBatch b{};
+                    b.source = pp::BatchSourceKind::Custom;
+                    b.texture = tex;
+                    b.texture.bound = true;
+                    b.world = pp::identityMatrix();
+                    b.state.alpha = pp::AlphaMode::Opaque;
+                    b.state.depth = pp::DepthMode::ReadWrite;
+                    b.state.cull = pp::CullMode::None;
+                    b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                    b.vertices = {
+                        pp::SceneVertex{{x0, y0, z0}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z0}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z0}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z0}, 0.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y0, z1}, 0.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y0, z1}, 1.0f, 0.0f, rgb, 255u},
+                        pp::SceneVertex{{x1, y1, z1}, 1.0f, 1.0f, rgb, 255u},
+                        pp::SceneVertex{{x0, y1, z1}, 0.0f, 1.0f, rgb, 255u},
+                    };
+                    b.indices = {
+                        0u, 1u, 2u, 0u, 2u, 3u,
+                        4u, 6u, 5u, 4u, 7u, 6u,
+                        0u, 4u, 5u, 0u, 5u, 1u,
+                        2u, 6u, 7u, 2u, 7u, 3u,
+                        0u, 3u, 7u, 0u, 7u, 4u,
+                        1u, 5u, 6u, 1u, 6u, 2u,
+                    };
+                    return b;
+                };
+
+                pp::DrawBatch backdrop21b =
+                    makeBox21b(-2.0f, -2.0f, 0.20f, 2.0f, 2.0f, 0.21f, {10u, 80u, 20u}, t19);
+                backdrop21b.viewProjection = pp::identityMatrix();
+                LiveSceneBatchEntry bdEntry21b{};
+                bdEntry21b.batch = &backdrop21b;
+                bdEntry21b.textureSrv = whiteSrv.get();
+                bdEntry21b.item.materialStem = "no_fog";
+                std::vector<LiveSceneBatchEntry> bdEntries21b{bdEntry21b};
+
+                auto verifyAxis21b = [&](const char* label,
+                                         pp::DrawBatch stock,
+                                         pp::DrawBatch barrel,
+                                         int expectedAxis,
+                                         int expectedSign) {
+                    const ViewmodelBarrelOrientation orient =
+                        inferViewmodelBarrelOrientation({&stock, &barrel}, 0.58f);
+                    check(orient.valid && orient.axis == expectedAxis &&
+                              orient.sign == expectedSign,
+                          label);
+
+                    ViewmodelCameraSpaceParams params{};
+                    params.boundsCenter = orient.center;
+                    params.scale = orient.normScale;
+                    params.barrelAxis = orient.axis;
+                    params.barrelSign = orient.sign;
+                    params.barrelHalfLength = orient.barrelHalfLength;
+                    params.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                    const pp::Matrix mvp = buildViewmodelCameraSpaceMvp(params, {});
+                    const std::array<float, 3> muzzleTip =
+                        computeViewmodelMuzzleTipCameraSpace(params, {});
+                    check(muzzleTip[2] > params.hipOffset[2],
+                          "section 21b muzzle tip extends forward (+Z) past weapon center");
+                    stock.viewProjection = mvp;
+                    barrel.viewProjection = mvp;
+
+                    LiveVisualsFrameOutput vf{};
+                    vf.celestial.daylightFactor = 1.0f;
+                    vf.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                    vf.fog.fogStart = 20.0f;
+                    vf.fog.fogEnd = 40.0f;
+                    vf.fog.farClip = 45.0f;
+                    std::vector<LiveViewmodelBatchEntry> parts{
+                        {&stock, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                        {&barrel, whiteSrv.get(), false, pp::d3d11::BlendMode::Standard, false},
+                    };
+                    LiveVisualsFramePassInput pass{};
+                    pass.frame = &vf;
+                    pass.materials = &m19;
+                    pass.viewProjection = pp::identityMatrix();
+                    pass.sceneBatches = &bdEntries21b;
+                    pass.viewmodelBatches = &parts;
+                    pass.viewmodelDepthClearContext = context.get();
+
+                    context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                    context->ClearDepthStencilView(
+                        dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                    const LiveVisualsFramePassResult res =
+                        submitLiveVisualsFrame(submitter, cTarget, pass);
+                    check(res.succeeded() && res.viewmodelSubmitted &&
+                              res.viewmodelBatchCount == 2u,
+                          "section 21b viewmodelBatches submit cleanly");
+
+                    const std::vector<std::uint8_t> rgba = readback19();
+                    double rSumX = 0.0, rSumY = 0.0, bSumX = 0.0, bSumY = 0.0;
+                    std::size_t rN = 0u, bN = 0u;
+                    for (UINT y = 0u; y < kCH; ++y) {
+                        for (UINT x = 0u; x < kCW; ++x) {
+                            const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                            const unsigned r = rgba[o + 0u], g = rgba[o + 1u], b = rgba[o + 2u];
+                            if (r > 150u && r > g + 80u && r > b + 80u) {
+                                rSumX += static_cast<double>(x);
+                                rSumY += static_cast<double>(y);
+                                ++rN;
+                            } else if (b > 150u && b > r + 80u && b > g + 60u) {
+                                bSumX += static_cast<double>(x);
+                                bSumY += static_cast<double>(y);
+                                ++bN;
+                            }
+                        }
+                    }
+                    check(rN > 0u && bN > 0u,
+                          "section 21b viewmodel renders both stock and barrel pixels");
+                    if (rN > 0u && bN > 0u) {
+                        const double rMeanX = rSumX / static_cast<double>(rN);
+                        const double rMeanY = rSumY / static_cast<double>(rN);
+                        const double bMeanX = bSumX / static_cast<double>(bN);
+                        const double bMeanY = bSumY / static_cast<double>(bN);
+                        const double cx = static_cast<double>(kCW) * 0.5;
+                        check(rMeanY < bMeanY &&
+                                  std::fabs(rMeanX - cx) < std::fabs(bMeanX - cx),
+                              "section 21b barrel points upward and inward toward crosshair");
+                    }
+                };
+
+                // +Z barrel: wide blue stock at -Z, narrow red barrel at +Z.
+                verifyAxis21b(
+                    "section 21b inferViewmodelBarrelOrientation detects +Z barrel",
+                    makeBox21b(-0.18f, -0.22f, -1.00f, 0.18f, 0.22f, -0.45f, {25u, 65u, 235u}, t19),
+                    makeBox21b(-0.05f, -0.05f, 0.35f, 0.05f, 0.05f, 1.00f, {235u, 35u, 35u}, t19),
+                    2, 1);
+
+                // +Y barrel: wide blue stock at -Y, narrow red barrel at +Y.
+                verifyAxis21b(
+                    "section 21b inferViewmodelBarrelOrientation detects +Y barrel",
+                    makeBox21b(-0.18f, -1.00f, -0.22f, 0.18f, -0.45f, 0.22f, {25u, 65u, 235u}, t19),
+                    makeBox21b(-0.05f, 0.35f, -0.05f, 0.05f, 1.00f, 0.05f, {235u, 35u, 35u}, t19),
+                    1, 1);
+            }
         }
 
         // Section 22: Real corpus first-person v_*.SSM animation rigs & uprez mapping.
