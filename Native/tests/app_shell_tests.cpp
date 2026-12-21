@@ -43712,6 +43712,59 @@ static void testOnResizeRestoreFromMinimizeFocusAndCursor() {
     hooks.onShutdown();
 }
 
+static void testSetPausedCursorSymmetry() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.applyFramePacing = false;
+    cfg.enableCursorClip = true;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.focused = true;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    FieldTickInput in{};
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+    CHECK(hooks.isCursorClipped());
+
+    // 1. External setPaused(true) while Playing unclips and restores cursor.
+    hooks.setPaused(true);
+    CHECK(hooks.paused());
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.isCursorClipped());
+
+    // 2. External setPaused(false) while focused & non-minimized in Playing
+    //    immediately re-hides cursor (no 1-frame flash before onBeforeStep).
+    hooks.setPaused(false);
+    CHECK(!hooks.paused());
+    CHECK(hooks.isCursorHidden());
+    CHECK(!hooks.isCursorClipped());
+
+    // 3. Unfocused resume must NOT hide cursor.
+    hooks.setPaused(true);
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    hooks.setPaused(false);
+    CHECK(!hooks.isCursorHidden());
+
+    // 4. Minimized resume must NOT hide cursor even if window stays focused.
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    hooks.setPaused(true);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    hooks.setPaused(false);
+    CHECK(!hooks.isCursorHidden());
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -44082,6 +44135,7 @@ int main(int argc, char** argv) {
             testPlayingImmediateCursorHideOnRestoreAndRefocus();
             testLiveGameHostImmediateCursorHideAndAnchorReset();
             testOnResizeRestoreFromMinimizeFocusAndCursor();
+            testSetPausedCursorSymmetry();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

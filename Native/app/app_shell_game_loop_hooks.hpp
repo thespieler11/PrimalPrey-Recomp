@@ -236,6 +236,7 @@ public:
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
+                suppressFireUntilRelease_ = false;
                 if (lastSeenPhase_ == GameLoopPhase::Playing && lastMenuInput_.mouseLeftDown) {
                     suppressMenuMouseRelease_ = true;
                 }
@@ -244,6 +245,10 @@ public:
                 suppressMenuMouseRelease_ = false;
                 if (lastMenuInput_.mouseLeftDown) {
                     suppressFireUntilRelease_ = true;
+                }
+                if (lastSeenPhase_ == GameLoopPhase::Playing &&
+                    effectiveFocused_ && !minimized_) {
+                    keepCursorHiddenNoClip();
                 }
             }
         }
