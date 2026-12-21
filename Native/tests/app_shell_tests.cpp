@@ -46123,6 +46123,11 @@ static void testMenuCursorRestoreOnUnfocusedAndRefocusStepWithoutCustomCursor() 
         hooks.onBeforeStep(ctx, tickInput);
         CHECK(GetCursor() == arrowCursor);
 
+        // Steady-state focused step in Menu without custom cursor must also restore IDC_ARROW.
+        SetCursor(nullptr);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(GetCursor() == arrowCursor);
+
         hooks.onShutdown();
         CHECK(GetCursor() == arrowCursor);
     }
@@ -46153,6 +46158,11 @@ static void testMenuCursorRestoreOnUnfocusedAndRefocusStepWithoutCustomCursor() 
 
         // Refocus stepFrame in MainMenu must also restore IDC_ARROW.
         host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        SetCursor(nullptr);
+        host.stepFrame(1.0 / 60.0);
+        CHECK(GetCursor() == arrowCursor);
+
+        // Steady-state focused stepFrame in MainMenu without custom cursor must also restore IDC_ARROW.
         SetCursor(nullptr);
         host.stepFrame(1.0 / 60.0);
         CHECK(GetCursor() == arrowCursor);

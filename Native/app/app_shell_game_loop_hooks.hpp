@@ -860,6 +860,15 @@ private:
             windowPump_.resetCursorAnchor();
         }
 #ifdef _WIN32
+        const auto restoreVisibleCursor = [&]() noexcept {
+            if (wasHidden) {
+                SetCursor(authenticCursor_ != nullptr
+                              ? authenticCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            } else if (authenticCursor_ == nullptr && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        };
         const auto restoreOsArrowIfOwned = [&]() noexcept {
             if (wasHidden ||
                 (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) ||
@@ -871,11 +880,7 @@ private:
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
             } else if (!wantHide && effectiveFocused_ && !minimized_) {
-                if (wasHidden) {
-                    SetCursor(authenticCursor_ != nullptr
-                                  ? authenticCursor_
-                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                }
+                restoreVisibleCursor();
             } else if (!wantHide) {
                 restoreOsArrowIfOwned();
             }
@@ -899,11 +904,7 @@ private:
                 cursorHidden_ = false;
                 ClipCursor(nullptr);
                 if (effectiveFocused_ && !minimized_) {
-                    if (wasHidden) {
-                        SetCursor(authenticCursor_ != nullptr
-                                      ? authenticCursor_
-                                      : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                    }
+                    restoreVisibleCursor();
                 } else {
                     restoreOsArrowIfOwned();
                 }
@@ -913,11 +914,7 @@ private:
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
             } else if (!wantHide && effectiveFocused_ && !minimized_) {
-                if (wasHidden) {
-                    SetCursor(authenticCursor_ != nullptr
-                                  ? authenticCursor_
-                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                }
+                restoreVisibleCursor();
             } else if (!wantHide) {
                 restoreOsArrowIfOwned();
             }
