@@ -591,25 +591,30 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
     if (low == "sdwrifle" || low == "rifleproj") {
         return "rifle";
     }
-    if (low == "shock" || low == "electro" || low == "electroproj") {
+    if (low == "shock" || low == "shockrod" || low == "electro" || low == "electroproj") {
         return "shock_rod";
     }
     if (low == "sdwshotgun" || low == "shotgunproj") {
         return "shotgun";
     }
-    if (low == "shrink" || low == "sdwshrink" || low == "shrinkproj") {
+    if (low == "shrink" || low == "shrinkray" || low == "sdwshrink" || low == "shrinkproj") {
         return "shrink_ray";
     }
-    if (low == "sonic" || low == "sonicproj") {
+    if (low == "sonic" || low == "sonicgun" || low == "sdwsonic" || low == "sonicproj") {
         return "sonic_gun";
     }
-    if (low == "stasis" || low == "sdwstasis" || low == "stasisproj") {
+    if (low == "stasis" || low == "stasisgun" || low == "sdwstasis" || low == "stasisproj") {
         return "stasis_gun";
     }
-    if (low == "tranq" || low == "tranq_pistol" || low == "sdwtranq" || low == "trankproj") {
+    if (low == "tranq" || low == "trank" ||
+        low == "tranq_pistol" || low == "tranqpistol" ||
+        low == "trank_pistol" || low == "trankpistol" ||
+        low == "sdwtranq" || low == "trankproj") {
         return "tranquilizer_pistol";
     }
-    if (low == "tranq_rifle" || low == "sdwtranqr" || low == "trankrifleproj") {
+    if (low == "tranq_rifle" || low == "tranqrifle" ||
+        low == "trank_rifle" || low == "trankrifle" ||
+        low == "sdwtranqr" || low == "trankrifleproj") {
         return "tranquilizer_rifle";
     }
     return {};

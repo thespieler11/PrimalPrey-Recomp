@@ -668,6 +668,17 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         eqLower(weaponOrProjectileName, "trankproj") ||
         eqLower(weaponOrProjectileName, "trankrifleproj") ||
         eqLower(weaponOrProjectileName, "tranq") ||
+        eqLower(weaponOrProjectileName, "trank") ||
+        eqLower(weaponOrProjectileName, "tranqpistol") ||
+        eqLower(weaponOrProjectileName, "trankpistol") ||
+        eqLower(weaponOrProjectileName, "tranq_pistol") ||
+        eqLower(weaponOrProjectileName, "trank_pistol") ||
+        eqLower(weaponOrProjectileName, "tranqrifle") ||
+        eqLower(weaponOrProjectileName, "trankrifle") ||
+        eqLower(weaponOrProjectileName, "tranq_rifle") ||
+        eqLower(weaponOrProjectileName, "trank_rifle") ||
+        eqLower(weaponOrProjectileName, "sdwtranq") ||
+        eqLower(weaponOrProjectileName, "sdwtranqr") ||
         eqLower(weaponOrProjectileName, "tranquilizer")) {
         return &kStockSpecialWeaponFxAssets[6];
     }
@@ -785,6 +796,7 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
     if (eqLower(weaponOrProjectileName, "shotgun") ||
         eqLower(weaponOrProjectileName, "shotgunproj") ||
         eqLower(weaponOrProjectileName, "v_shotgun") ||
+        eqLower(weaponOrProjectileName, "sdwshotgun") ||
         eqLower(weaponOrProjectileName, "flash_shotgun")) {
         return "flash_shotgun";
     }
@@ -802,6 +814,7 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         eqLower(weaponOrProjectileName, "sonic_gun") ||
         eqLower(weaponOrProjectileName, "sonicproj") ||
         eqLower(weaponOrProjectileName, "v_sonic_gun") ||
+        eqLower(weaponOrProjectileName, "sdwsonic") ||
         eqLower(weaponOrProjectileName, "flash_sonic")) {
         return "flash_sonic";
     }
@@ -815,10 +828,17 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         return "flash_stasis";
     }
     if (eqLower(weaponOrProjectileName, "tranq") ||
+        eqLower(weaponOrProjectileName, "trank") ||
         eqLower(weaponOrProjectileName, "tranquilizer") ||
         eqLower(weaponOrProjectileName, "tranqpistol") ||
+        eqLower(weaponOrProjectileName, "trankpistol") ||
+        eqLower(weaponOrProjectileName, "tranq_pistol") ||
+        eqLower(weaponOrProjectileName, "trank_pistol") ||
         eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
         eqLower(weaponOrProjectileName, "tranqrifle") ||
+        eqLower(weaponOrProjectileName, "trankrifle") ||
+        eqLower(weaponOrProjectileName, "tranq_rifle") ||
+        eqLower(weaponOrProjectileName, "trank_rifle") ||
         eqLower(weaponOrProjectileName, "tranquilizer_rifle") ||
         eqLower(weaponOrProjectileName, "trankproj") ||
         eqLower(weaponOrProjectileName, "trankrifleproj") ||

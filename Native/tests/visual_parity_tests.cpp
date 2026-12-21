@@ -22128,6 +22128,28 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                 check(sonicClassOut.viewmodel.modelStem == "v_sonic_gun" &&
                           sawSonicClassFlash && !sawSonicClassBlood,
                       "Class alias 'SDWSonic' routes to v_sonic_gun, flash_sonic, and no fallback Blood");
+
+                check(resolveMuzzleFlashTextureStem("SDWShotgun") == "flash_shotgun" &&
+                          resolveMuzzleFlashTextureStem("SDWSonic") == "flash_sonic" &&
+                          resolveMuzzleFlashTextureStem("trank") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("trankpistol") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer",
+                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/trank aliases");
+
+                const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
+                const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
+                check(trankAsset != nullptr && trankAsset->modelStem == "dart" &&
+                          trankRifleAsset != nullptr && trankRifleAsset->modelStem == "dart",
+                      "resolveSpecialWeaponFxAsset routes SDWTranq/trank_rifle aliases to dart");
+
+                check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
+                          resolveWeaponTextureStem("trank_pistol") == "tranquilizer_pistol" &&
+                          resolveWeaponTextureStem("trankrifle") == "tranquilizer_rifle" &&
+                          resolveWeaponTextureStem("shockrod") == "shock_rod" &&
+                          resolveWeaponTextureStem("shrinkray") == "shrink_ray" &&
+                          resolveWeaponTextureStem("sonicgun") == "sonic_gun" &&
+                          resolveWeaponTextureStem("stasisgun") == "stasis_gun",
+                      "resolveWeaponTextureStem handles SDWSonic/trank/collapsed weapon aliases");
             }
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
