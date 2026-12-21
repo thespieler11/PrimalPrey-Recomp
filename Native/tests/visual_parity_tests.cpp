@@ -21827,6 +21827,30 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             check(bloodDecalCount == 1u && exactRayPointScaled && exactRayParticleScaled,
                   "Same-frame actor shot hit deduplicates Blood decal, uses exact hitPoint, and scales decal/particle by shrinkScale");
 
+            // Blood drops landing on water emit WaterSplash with no floating ground ImpactDecal.
+            payloadPipe.session().transientFx.clear();
+            payloadPipe.setWaterElevation(5.0f);
+            pp::FieldTickResult waterBloodTick{};
+            pp::FieldBloodDropEvent wbDrop{};
+            wbDrop.position = pp::Point{2.0f, 5.02f, 8.0f};
+            wbDrop.scale = 0.75f;
+            waterBloodTick.sim.bloodDrops.push_back(wbDrop);
+            (void)payloadPipe.stepFrame(dmgIn, &waterBloodTick, nullptr);
+            bool sawWaterBloodSplash = false;
+            bool sawWaterBloodDecal = false;
+            for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                if (fx.kind == TransientFxKind::WaterSplash && fx.assetStem == "Blood" &&
+                    std::abs(fx.scale - 0.75f) < 1e-4f) {
+                    sawWaterBloodSplash = true;
+                }
+                if (fx.kind == TransientFxKind::ImpactDecal && fx.assetStem == "Blood") {
+                    sawWaterBloodDecal = true;
+                }
+            }
+            check(sawWaterBloodSplash && !sawWaterBloodDecal,
+                  "Blood drop on water emits scaled WaterSplash without floating ground Blood decal");
+            payloadPipe.setWaterElevation(0.0f);
+
             // Verify Projectiles.sss-backed animal hit FX resolves the weapon's own
             // projectile key (RailProj rather than default RifleProj), scales by actor
             // shrinkScale, and file;-prefixed .SSM railgun key still emits flash_railgun + RailTrail.

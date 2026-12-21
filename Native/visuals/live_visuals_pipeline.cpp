@@ -668,20 +668,25 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         (void)reloadSessionWeapon(sess);
     }
 
-    // Bridge blood drops into transient FX.
+    // Bridge blood drops into transient FX (avoid floating ground decals over water).
     for (const FieldBloodDropEvent& drop : tick.sim.bloodDrops) {
         const std::array<float, 3> pos{
             drop.position.x, drop.position.y, drop.position.z};
         const float camDist = vec3Dist(pos, input.cameraPos);
         const float rawScale =
             (std::isfinite(drop.scale) && drop.scale > 0.0f) ? drop.scale : 1.0f;
+        const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
         ImpactFxSpawnDesc blood{};
-        blood.surface = ImpactSurfaceKind::Animal;
+        blood.surface = inWater ? ImpactSurfaceKind::Water : ImpactSurfaceKind::Animal;
         blood.particleTexture = "Blood";
         blood.trailParticleScale = config_.bloodImpactScale * rawScale;
-        blood.decalClassId = "Blood";
-        blood.decalScale = config_.bloodImpactScale * rawScale;
-        blood.decalLifeSpanSec = kPlaceholderFootprintLifeSec;
+        if (inWater) {
+            blood.hasWaterSplash = true;
+        } else {
+            blood.decalClassId = "Blood";
+            blood.decalScale = config_.bloodImpactScale * rawScale;
+            blood.decalLifeSpanSec = kPlaceholderFootprintLifeSec;
+        }
         spawned += sess.transientFx.spawnImpact(blood, pos, 0.0f, camDist);
     }
 
