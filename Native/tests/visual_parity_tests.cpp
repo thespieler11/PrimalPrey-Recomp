@@ -21513,13 +21513,27 @@ object TRex:Carnivore
               "LiveVisualsPipeline syncs switched weapon key on first frame");
     }
 
-    // Verify dino transition classification helper on defeated actor.
+    // Verify dino transition classification helper on defeated and stunned actors.
     pp::FieldActorSyncState deadRex{};
     deadRex.actorId = 100u;
     deadRex.defeated = true;
     deadRex.vitalStatus = pp::ActorVitalStatus::Defeated;
     check(LiveVisualsPipeline::classifyDinoAnimState(deadRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Death,
           "LiveVisualsPipeline classifies defeated actor as Death anim state");
+    pp::FieldActorSyncState stunnedRex{};
+    stunnedRex.actorId = 101u;
+    stunnedRex.vitalStatus = pp::ActorVitalStatus::Awake;
+    stunnedRex.stunDelaySpeedScale = 0.5f;
+    check(LiveVisualsPipeline::classifyDinoAnimState(stunnedRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Stunned,
+          "LiveVisualsPipeline classifies slow actor with stunDelaySpeedScale < 1 as Stunned");
+    check(LiveVisualsPipeline::classifyDinoAnimState(stunnedRex, 6.0f, 0.1f, 5.5f) == DinoAnimState::Run,
+          "LiveVisualsPipeline keeps fast fleeing actor in Run despite stunDelaySpeedScale < 1");
+    pp::FieldActorSyncState pendingSleepRex{};
+    pendingSleepRex.actorId = 102u;
+    pendingSleepRex.vitalStatus = pp::ActorVitalStatus::Awake;
+    pendingSleepRex.sleepPendingSeconds = 1.5f;
+    check(LiveVisualsPipeline::classifyDinoAnimState(pendingSleepRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Stunned,
+          "LiveVisualsPipeline classifies slow actor with sleepPendingSeconds > 0 as Stunned");
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION in testLiveVisualsPipelineEndToEndSynthetic: " << e.what() << "\n";
         check(false, "testLiveVisualsPipelineEndToEndSynthetic threw unexpected exception");

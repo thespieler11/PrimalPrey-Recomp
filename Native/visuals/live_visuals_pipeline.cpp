@@ -447,6 +447,11 @@ DinoAnimState LiveVisualsPipeline::classifyDinoAnimState(
     if (actor.behavior == WildlifeBehaviorState::Alert) {
         return DinoAnimState::Roar;
     }
+    if (speedMps < walkSpeedThreshold &&
+        ((std::isfinite(actor.stunDelaySpeedScale) && actor.stunDelaySpeedScale < 0.999f) ||
+         (std::isfinite(actor.sleepPendingSeconds) && actor.sleepPendingSeconds > 0.0f))) {
+        return DinoAnimState::Stunned;
+    }
     if (speedMps >= runSpeedThreshold ||
         actor.behavior == WildlifeBehaviorState::Charge ||
         actor.behavior == WildlifeBehaviorState::Flee) {
