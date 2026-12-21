@@ -46416,6 +46416,91 @@ static void testFailedCursorLoadAndRescaleRestoreOsArrowFromNull() {
 #endif
 }
 
+static void testHooksSetDisplaySameScaleEnforcesActiveCursor() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(arrowCursor != nullptr);
+
+    std::error_code ec;
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path(ec) / "pp_hooks_setdisplay_cursor_test";
+    const std::filesystem::path cursorDir = tmpRoot / "Interface" / "cursors";
+    std::filesystem::remove_all(tmpRoot, ec);
+    std::filesystem::create_directories(cursorDir, ec);
+    const std::filesystem::path bmpPath = cursorDir / "c_menu.bmp";
+    {
+        std::uint8_t bmp[70] = {};
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        bmp[2] = 70;
+        bmp[10] = 54;
+        bmp[14] = 40;
+        bmp[18] = 2;
+        bmp[22] = 2;
+        bmp[26] = 1;
+        bmp[28] = 24;
+        bmp[54] = 255; bmp[55] = 0; bmp[56] = 255;
+        bmp[57] = 0;   bmp[58] = 0; bmp[59] = 0;
+        bmp[62] = 255; bmp[63] = 255; bmp[64] = 255;
+        bmp[65] = 255; bmp[66] = 0;   bmp[67] = 255;
+        std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmp), sizeof(bmp));
+    }
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.display.refreshHz = 60;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    CHECK(hooks.onInit(ctx));
+
+    // 1. Without custom cursor: same-scale setDisplay restores IDC_ARROW from nullptr.
+    DisplayConfig next = hooks.display();
+    next.refreshHz = 144;
+    SetCursor(nullptr);
+    hooks.setDisplay(next);
+    CHECK(GetCursor() == arrowCursor);
+
+    // 2. With authentic cursor loaded: same-scale setDisplay restores custom cursor from nullptr.
+    CHECK(hooks.loadAuthenticCursor(tmpRoot));
+    CHECK(hooks.hasAuthenticCursor());
+    const HCURSOR customCursor = GetCursor();
+    CHECK(customCursor != nullptr && customCursor != arrowCursor);
+    next.vsync = false;
+    SetCursor(nullptr);
+    hooks.setDisplay(next);
+    CHECK(GetCursor() == customCursor);
+
+    // 3. In active Playing phase: same-scale setDisplay keeps the cursor hidden.
+    ctx.phase = GameLoopPhase::Playing;
+    FieldTickInput tickInput{};
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+    next.refreshHz = 120;
+    hooks.setDisplay(next);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    hooks.onShutdown();
+    CHECK(GetCursor() == arrowCursor);
+    std::filesystem::remove_all(tmpRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46811,6 +46896,7 @@ int main(int argc, char** argv) {
             testMenuCursorRestoreOnUnfocusedAndRefocusStepWithoutCustomCursor();
             testSteadyStateFocusedMenuRestoresAuthenticCursorFromNull();
             testFailedCursorLoadAndRescaleRestoreOsArrowFromNull();
+            testHooksSetDisplaySameScaleEnforcesActiveCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -319,6 +319,7 @@ public:
         }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         refreshAuthenticCursorScale();
+        enforceActiveCursor();
     }
 
 #ifdef _WIN32
@@ -411,10 +412,14 @@ public:
             DisplayConfig next = display_;
             next.width = static_cast<std::int32_t>(ctx.viewportWidth);
             next.height = static_cast<std::int32_t>(ctx.viewportHeight);
-            setDisplay(next);
-        } else {
-            frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
+            display_ = sanitizeDisplayConfig(next);
+            if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+                savedWindowedWidth_ = display_.width;
+                savedWindowedHeight_ = display_.height;
+            }
+            refreshAuthenticCursorScale();
         }
+        frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
         lastSeenPhase_ = ctx.phase;
         pauseTogglePending_ = false;
