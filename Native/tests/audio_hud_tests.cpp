@@ -12959,6 +12959,33 @@ void testHudD3D11OverlayWarp() {
             check(sChanged > 1000u && bChanged > 1000u,
                   "Authentic scope and binoculars overlays changed pixels over 640x480 background");
 
+            // Authentic in-game dialog panel (screens.scr in_game:dialog_bg + f_info_14.tga text)
+            // submitted through ProductionD3D11Submitter and verified by pixels.
+            if (overlay.hasTexture("dialog_bg")) {
+                pp::hud::HudDialogContent dlgContent{};
+                dlgContent.title = "MISSION BRIEFING";
+                dlgContent.bodyLines = {"Track the target through the valley."};
+                dlgContent.footerHint = "Press ESC to close";
+                const auto panel = pp::hud::buildGameInfoPanel(
+                    static_cast<float>(kW), static_cast<float>(kH),
+                    pp::hud::ScreenLayoutSlot::MissionDialog, dlgContent);
+                pp::hud::HudFrameOutput panelFrame{};
+                panelFrame.mergedSprites = panel.sprites;
+                panelFrame.mergedTexts = panel.texts;
+                const auto panelDraw = pp::hud::buildHudOverlayDrawList(
+                    panelFrame, static_cast<float>(kW), static_cast<float>(kH));
+                context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+                const HRESULT dlgHr = overlay.draw(
+                    prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                    panelDraw);
+                check(SUCCEEDED(dlgHr) && prodSubmitter.lastError().empty() &&
+                          overlay.lastTexturedQuadCount() >= 1u,
+                      "ProductionD3D11Submitter accepted authentic dialog_bg panel overlay");
+                const std::size_t dlgChanged = countChangedPixels(kBgU8);
+                check(dlgChanged > 5000u,
+                      "Authentic dialog_bg panel changed pixels over 640x480 background");
+            }
+
             // Authentic TSU radar disc pixel check on 640x480 target.
             pp::hud::RadarDiscConfig discCfg{};
             discCfg.centerX = 96.0f;
