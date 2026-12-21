@@ -20990,6 +20990,31 @@ static void testCombatBannersAndOpticsToggle() {
                   "Failed transition with stale sim hurt flash does not emit phantom pain/death cue");
             nlTick.sim.hurtFlash.active = false;
             nlTick.sim.hurtFlash.alpha = 0.0f;
+
+            // Regression: dead player (playerHealth == 0) on an Active tick with
+            // stale sim hurtFlash.active must not keep hurtFlashActive true or
+            // emit a HurtFlash overlay quad (matching AudioHudSession death clear).
+            nlTick.mission.status = pp::MissionStatus::Active;
+            nlTick.sim.playerHealth = 0.0f;
+            nlTick.sim.playerDamageTaken = 0.0f;
+            nlTick.sim.hurtFlash.active = true;
+            nlTick.sim.hurtFlash.alpha = 0.7f;
+            const auto deadStaleHurtRes =
+                noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+            check(!deadStaleHurtRes.sessionStep.playerAlive &&
+                      !deadStaleHurtRes.hurtFlashActive,
+                  "Dead player on Active tick suppresses stale sim hurtFlashActive");
+            bool hasDeadHurtQuad = false;
+            for (const auto& q : deadStaleHurtRes.overlay.quads) {
+                if (q.category == pp::hud::HudOverlayCategory::HurtFlash && q.color.a > 0.0f) {
+                    hasDeadHurtQuad = true;
+                }
+            }
+            check(!hasDeadHurtQuad,
+                  "Dead player on Active tick emits no HurtFlash overlay quad for stale sim hurt flash");
+            nlTick.sim.hurtFlash.active = false;
+            nlTick.sim.hurtFlash.alpha = 0.0f;
+            nlTick.sim.playerHealth = 100.0f;
         }
     }
 
