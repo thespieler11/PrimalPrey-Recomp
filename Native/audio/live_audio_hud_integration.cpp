@@ -524,7 +524,8 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     const ListenerState& listener,
     std::size_t& outStoppedCount,
     bool skipPlayerHurtCue,
-    bool skipPlayerDeathCue) {
+    bool skipPlayerDeathCue,
+    const std::vector<pp::FieldActorSyncState>* actors) {
     std::vector<CuePlayResult> results;
     outStoppedCount = 0u;
     if (cues.empty() || !activeBackend_) {
@@ -572,6 +573,20 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                                      tick.walk.cameraPose.eye.z};
         params = sr.buses().applyBusGain(AudioBus::Sfx, params);
 
+        auto resolveActorSpecies = [&](const pp::FieldAudioCueEvent& ev) -> std::string_view {
+            if (actors == nullptr || actors->empty() || ev.actorId == pp::kInvalidActorId) {
+                return {};
+            }
+            for (const pp::FieldActorSyncState& actor : *actors) {
+                if (actor.actorId == ev.actorId) {
+                    return !actor.speciesName.empty()
+                               ? std::string_view(actor.speciesName)
+                               : std::string_view(actor.actorName);
+                }
+            }
+            return {};
+        };
+
         CuePlayResult played{};
         if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
             const char* rawName = pp::resolveCueSoundName(cue);
@@ -583,8 +598,23 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                     *activeBackend_,
                     sr.bank(),
                     sr.cues(),
-                    {},
+                    resolveActorSpecies(cue),
                     isSplash ? DinoCueKind::Splash : DinoCueKind::Foot,
+                    listener,
+                    params,
+                    static_cast<std::size_t>(cue.animalIndex));
+            }
+        }
+        if (played.handle == kInvalidVoice && category == AudioCueCategory::DinoVocal &&
+            cueId.empty()) {
+            const std::string_view species = resolveActorSpecies(cue);
+            if (!species.empty()) {
+                played = playDinoCue(
+                    *activeBackend_,
+                    sr.bank(),
+                    sr.cues(),
+                    species,
+                    DinoCueKind::Vocal,
                     listener,
                     params,
                     static_cast<std::size_t>(cue.animalIndex));
@@ -797,7 +827,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         out.listener,
         out.stoppedLoopCount,
         skipHurtCueThisFrame,
-        skipDeathCueThisFrame);
+        skipDeathCueThisFrame,
+        &actors);
 
     // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();

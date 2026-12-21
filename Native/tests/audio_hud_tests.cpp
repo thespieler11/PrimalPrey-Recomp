@@ -19774,6 +19774,69 @@ static void testCombatBannersAndOpticsToggle() {
                   rFinalKill.snapshot.reticleColor == pp::hud::ReticleColor::Red,
               "Hunt-completing kill after reset keeps HUNT COMPLETE banner and red reticle");
     }
+
+    // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
+    {
+        LiveAudioHudConfig cfg{};
+        cfg.useWasapiIfAvailable = false;
+        cfg.enableAmbientLoop = false;
+        cfg.enableWeatherAudio = false;
+        cfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration speciesBridge(cfg);
+        auto& sBank = speciesBridge.session().sound().bank();
+        auto& sCues = speciesBridge.session().sound().cues();
+        auto addS = [&](const char* stem, AudioCueCategory cat) {
+            AudioClip c = makeConstClip(stem, 22050, 64, 4000);
+            c.category = cat;
+            sBank.addClip(c);
+        };
+        addS("As-Triceratops-roar", AudioCueCategory::DinoVocal);
+        addS("As-Troodon-roar", AudioCueCategory::DinoVocal);
+        addS("As-footstep-big01", AudioCueCategory::FootstepDirt);
+        addS("As-footstep-small01", AudioCueCategory::FootstepDirt);
+        sCues.populateDefaultsFromBank(sBank);
+
+        pp::FieldActorSyncState trike{};
+        trike.actorId = 101u;
+        trike.speciesName = "Triceratops";
+        trike.position = {10.0f, 0.0f, 10.0f};
+        pp::FieldActorSyncState troodon{};
+        troodon.actorId = 202u;
+        troodon.speciesName = "Troodon";
+        troodon.position = {-5.0f, 0.0f, 8.0f};
+
+        pp::FieldTickResult sTick{};
+        sTick.sim.playerHealth = 100.0f;
+        pp::FieldAudioCueEvent trikeCall{};
+        trikeCall.actorId = 101u;
+        trikeCall.animalIndex = 0u;
+        trikeCall.position = trike.position;
+        pp::FieldAudioCueEvent troodonCall{};
+        troodonCall.actorId = 202u;
+        troodonCall.animalIndex = 1u;
+        troodonCall.position = troodon.position;
+        pp::FieldAudioCueEvent troodonFoot{};
+        troodonFoot.actorId = 202u;
+        troodonFoot.animalIndex = 1u;
+        troodonFoot.soundGroup = pp::kDinosaurFootSoundGroup;
+        troodonFoot.position = troodon.position;
+        pp::FieldAudioCueEvent trikeFoot{};
+        trikeFoot.actorId = 101u;
+        trikeFoot.animalIndex = 0u;
+        trikeFoot.soundGroup = pp::kDinosaurFootSoundGroup;
+        trikeFoot.position = trike.position;
+        sTick.sim.audioCues = {trikeCall, troodonCall, troodonFoot, trikeFoot};
+
+        LiveAudioHudFrameInputs sIn{};
+        sIn.dtSec = 1.0 / 60.0;
+        auto sRes = speciesBridge.updateFromFieldTick(sTick, {trike, troodon}, sIn);
+        check(sRes.fieldSoundEvents.size() == 4u &&
+                  sRes.fieldSoundEvents[0].stem == "as-triceratops-roar" &&
+                  sRes.fieldSoundEvents[1].stem == "as-troodon-roar" &&
+                  sRes.fieldSoundEvents[2].stem == "as-footstep-small01" &&
+                  sRes.fieldSoundEvents[3].stem == "as-footstep-big01",
+              "Unnamed wildlife calls and dino footsteps resolve actor species by actorId");
+    }
 }
 
 int main(int argc, char** argv) {
