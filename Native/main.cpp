@@ -1927,6 +1927,7 @@ struct LiveGameApp {
                         TextureUploadPlan extPlan{};
                         ExternalMipGenOptions extOpts{};
                         extOpts.hasAlpha = (alphaPtr != nullptr);
+                        extOpts.preserveCutoutCoverage = (alphaPtr != nullptr);
                         if (tryBuildExternalImageUploadPlanWic(
                                 match.rgbPath, alphaPtr, extOpts, extPlan, nullptr, getSharedWicFactory())) {
                             d3d11::ComRef<ID3D11ShaderResourceView> srv;
@@ -5673,8 +5674,9 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             if (!app.actorPlayback.empty() &&
                 app.fieldRuntime.hasSession() &&
                 !app.fieldRuntime.actors().empty()) {
-                // Prefer a living ground mission-target (required, non-prohibited), then any non-prohibited,
-                // falling back to any living ground dinosaur if none match.
+                // Prefer a living non-prohibited, non-required ground dinosaur so lethal kill checks
+                // don't abort a live-capture mission (e.g. Mission11 Gastonia) before the death-pose
+                // screenshot is captured; fall back to required non-prohibited, then any ground dino.
                 const auto& liveActors = app.fieldRuntime.actors();
                 const auto& pbActors = app.actorPlayback.actors();
                 const auto& missionCfg = app.fieldRuntime.session().missionTracker().config();
@@ -5703,7 +5705,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             isRequired = true;
                         }
                     }
-                    const int rank = (!isProhibited && isRequired) ? 2 : (!isProhibited ? 1 : 0);
+                    const int rank = (!isProhibited && !isRequired) ? 2 : (!isProhibited ? 1 : 0);
                     Point center = fa.position;
                     center.y += 1.5f;
                     for (const auto& pba : pbActors) {

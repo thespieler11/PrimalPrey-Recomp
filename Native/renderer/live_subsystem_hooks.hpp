@@ -1276,8 +1276,8 @@ public:
                 const float invH = (vh > 0.0f) ? (2.0f / vh) : 0.0f;
                 const float scale = std::min(vw / 1280.0f, vh / 720.0f);
                 // Muzzle center aligns with the barrel tip pointing toward the crosshair.
-                const float cx = viewmodelAiming_ ? (vw * 0.50f) : (vw * 0.56f);
-                const float cy = viewmodelAiming_ ? (vh * 0.54f) : (vh * 0.58f);
+                const float cx = viewmodelAiming_ ? (vw * 0.50f) : (vw * 0.67f);
+                const float cy = viewmodelAiming_ ? (vh * 0.54f) : (vh * 0.60f);
                 const float intensity = std::clamp(muzzleFlashIntensity_, 0.0f, 1.0f);
                 const float pulse = 0.70f + 0.30f * intensity;
                 const std::string flashStem = resolveMuzzleFlashStem();
