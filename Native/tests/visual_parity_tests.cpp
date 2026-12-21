@@ -4372,6 +4372,89 @@ object WeatherElementRain:WeatherElement
                               "viewmodelDepthClearContext keeps weapon visible past close foreground wall");
                     }
 
+                    // Verify W1's two-pass split: submitLiveVisualsFrame(submitOpticsOverlay=false)
+                    // followed by separate submitOpticsOverlayWithVisualFrame on the same target.
+                    {
+                        auto measureMeanRgb = [&]() -> std::array<double, 3> {
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE mm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mm)),
+                                  "map two-pass optics readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(mm.pData);
+                            double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                            const double denom = static_cast<double>(kW) * static_cast<double>(kH);
+                            for (UINT y = 0u; y < kH; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * mm.RowPitch;
+                                for (UINT x = 0u; x < kW; ++x) {
+                                    sumR += static_cast<double>(row[x * 4u + 0u]);
+                                    sumG += static_cast<double>(row[x * 4u + 1u]);
+                                    sumB += static_cast<double>(row[x * 4u + 2u]);
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            return {sumR / denom, sumG / denom, sumB / denom};
+                        };
+
+                        auto runSplitOptic = [&](OpticsOverlayKind kind,
+                                                 std::array<std::uint8_t, 3> tint,
+                                                 bool expectNightVision) {
+                            LiveVisualsFrameOutput sf = snowFrame;
+                            sf.submission.celestialDraws.clear();
+                            sf.celestial.daylightFactor = 1.0f;
+                            sf.submission.uniforms.weather.lightningFlash = 0.0f;
+                            sf.weatherParticles.clear();
+                            sf.viewmodel.nightVisionActive = (kind == OpticsOverlayKind::NightVision);
+                            OpticsOverlayDrawDesc od{};
+                            od.active = true;
+                            od.kind = kind;
+                            od.opacity01 = 0.65f;
+                            od.tintRgb = tint;
+                            od.disablesFog = true;
+                            sf.viewmodel.opticsOverlay = od;
+
+                            const D3D11VisualFrameBinding sBind = buildD3D11VisualFrameBinding(sf);
+                            LiveVisualsFramePassInput si{};
+                            si.frame = &sf;
+                            si.materials = &windPipe.session().rig.materials;
+                            si.submitOpticsOverlay = false;
+                            si.opticsOverlaySrv = whiteSrv.get();
+
+                            const float clearGray[4]{0.4f, 0.4f, 0.4f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearGray);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+
+                            const LiveVisualsFramePassResult wr =
+                                submitLiveVisualsFrame(submitter, target, si);
+                            check(wr.succeeded() && !wr.opticsOverlaySubmitted &&
+                                      wr.nightVisionActive == expectNightVision &&
+                                      submitter.nightVisionActive() == expectNightVision,
+                                  "split world pass skips overlay quad and syncs nightVisionActive");
+                            const auto worldRgb = measureMeanRgb();
+
+                            const HRESULT ohr = submitOpticsOverlayWithVisualFrame(
+                                submitter, target, sBind, od, pp::TextureRef{}, whiteSrv.get(),
+                                pp::d3d11::BlendMode::Standard);
+                            check(SUCCEEDED(ohr), "split overlay pass succeeded");
+                            const auto overlayRgb = measureMeanRgb();
+                            if (expectNightVision) {
+                                check(worldRgb[1] <= worldRgb[2] + 5.0 &&
+                                          overlayRgb[1] > overlayRgb[0] + 20.0 &&
+                                          overlayRgb[1] > overlayRgb[2] + 20.0 &&
+                                          (overlayRgb[1] - overlayRgb[2]) >
+                                              (worldRgb[1] - worldRgb[2]) + 20.0,
+                                      "split NightVision overlay tints world frame green only in overlay pass");
+                            } else {
+                                check(overlayRgb[0] > overlayRgb[2] + 20.0 &&
+                                          (overlayRgb[0] - overlayRgb[2]) >
+                                              (worldRgb[0] - worldRgb[2]) + 20.0,
+                                      "split Thermal overlay tints world frame warm in overlay pass");
+                            }
+                        };
+
+                        runSplitOptic(OpticsOverlayKind::NightVision, {40u, 255u, 60u}, true);
+                        runSplitOptic(OpticsOverlayKind::ThermalOptics, {255u, 110u, 20u}, false);
+                    }
+
                     // Verify unfogged SpecialArc bypasses active boundaryFog at z = 90m.
                     {
                         pp::CameraPose arcPose{};
