@@ -977,24 +977,31 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
                             input.weaponIsSleepPayload, shotHitActorId);
     }
 
-    // 2. Consume gameplay tick events (shots, reloads, blood drops, footprints).
+    // 2. Ensure active viewmodel weapon stem matches input before consuming tick events
+    //    or building the draw batch. Skip raising if this same tick fires or starts
+    //    reloading so WeaponAnimMachine::triggerFire/triggerReload are not rejected by Raise.
+    const std::string_view reqWeaponKey =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    const bool sameFrameFireOrReload =
+        tick != nullptr &&
+        (tick->sim.weapon.fired || (tick->reloading && !wasReloading_));
+    if (viewmodel_.weaponKey != reqWeaponKey) {
+        viewmodel_.weaponKey = std::string(reqWeaponKey);
+        viewmodel_.modelStem = resolveViewmodelStem(reqWeaponKey);
+        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        applyUprezToViewmodel(viewmodel_, uprezIndex_);
+        if (!sameFrameFireOrReload) {
+            (void)raiseSessionWeapon(sess);
+        }
+    }
+
+    // 3. Consume gameplay tick events (shots, reloads, blood drops, footprints).
     if (tick != nullptr) {
         out.fxSpawnedThisFrame = consumeFieldEvents(
             *tick, actors, input,
             out.weaponFiredThisFrame,
             out.reloadStartedThisFrame,
             out.reloadCompletedThisFrame);
-    }
-
-    // 3. Ensure active viewmodel weapon stem matches input before building draw batch.
-    const std::string_view reqWeaponKey =
-        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
-    if (viewmodel_.weaponKey != reqWeaponKey) {
-        viewmodel_.weaponKey = std::string(reqWeaponKey);
-        viewmodel_.modelStem = resolveViewmodelStem(reqWeaponKey);
-        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
-        applyUprezToViewmodel(viewmodel_, uprezIndex_);
-        (void)raiseSessionWeapon(sess);
     }
 
     // Build extra material stems including active viewmodel & dino models.

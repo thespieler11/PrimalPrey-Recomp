@@ -27009,6 +27009,49 @@ void testLiveVisualsRailTrailAndShrinkBeamFxSynthetic() {
     }
 }
 
+void testLiveVisualsWeaponSwitchSameFrameFireReloadSynthetic() {
+    using namespace pp::visuals;
+    using pp::FieldTickResult;
+
+    // 1. Switching weaponKey and firing on the same frame must end in Fire, not Raise.
+    {
+        LiveVisualsPipeline pipe{};
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.weaponKey = "shotgun";
+        in.cameraPos = {0.0f, 1.7f, 0.0f};
+        in.cameraForward = {0.0f, 0.0f, 1.0f};
+        in.hasCameraForward = true;
+        FieldTickResult tick{};
+        tick.sim.weapon.fired = true;
+        const LiveVisualsFrameOutput out = pipe.stepFrame(in, &tick, nullptr);
+        check(out.viewmodel.weaponKey == "shotgun" &&
+                  out.viewmodel.modelStem == "v_shotgun",
+              "weapon switch + fire updates viewmodel stem to v_shotgun");
+        check(out.viewmodel.animState == WeaponAnimState::Fire,
+              "weapon switch + fire on same frame preserves Fire animState (not clobbered by Raise)");
+    }
+
+    // 2. Switching weaponKey and starting reload on the same frame must end in Open2Load, not Raise.
+    {
+        LiveVisualsPipeline pipe{};
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.weaponKey = "railgun";
+        in.cameraPos = {0.0f, 1.7f, 0.0f};
+        in.cameraForward = {0.0f, 0.0f, 1.0f};
+        in.hasCameraForward = true;
+        FieldTickResult tick{};
+        tick.reloading = true;
+        const LiveVisualsFrameOutput out = pipe.stepFrame(in, &tick, nullptr);
+        check(out.viewmodel.weaponKey == "railgun" &&
+                  out.viewmodel.modelStem == "v_railgun",
+              "weapon switch + reload updates viewmodel stem to v_railgun");
+        check(out.viewmodel.animState == WeaponAnimState::Open2Load,
+              "weapon switch + reload on same frame preserves Open2Load animState (not clobbered by Raise)");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -27174,6 +27217,7 @@ int main(int argc, char** argv) {
         testLiveVisualsD3D11BindingAndOpticsSynthetic();
         testLiveVisualsHookAndMotionsSynthetic();
         testLiveVisualsRailTrailAndShrinkBeamFxSynthetic();
+        testLiveVisualsWeaponSwitchSameFrameFireReloadSynthetic();
         testUprezTextureResolverSynthetic();
     }
 
