@@ -5596,6 +5596,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.activeWeaponId = "rifleproj";
                 app.equippedWeaponIds = {"rifleproj"};
                 app.activeWeaponSlot = 0u;
+                app.buildWeaponViewmodel("rifleproj");
                 const std::string expectedRifleLabel =
                     decltype(app)::formatWeaponDisplayName(
                         "rifleproj", app.hasRealCatalog ? &app.realCatalog : nullptr);
@@ -5611,6 +5612,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.equippedWeaponIds = {"rifleproj", "shotgunproj"};
             app.activeWeaponSlot = 0u;
             app.activeWeaponId = "rifleproj";
+            app.buildWeaponViewmodel("rifleproj");
             app.muzzleFlashTimer = decltype(app)::kMuzzleFlashDurationSec;
             app.audioHudHook.setMuzzleFlashActive(1.0f);
             require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) failed");

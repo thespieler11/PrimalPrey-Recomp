@@ -2051,7 +2051,24 @@ public:
                 float lineY = 240.0f - 48.0f;
                 if (outcome.has_value()) {
                     if (!outcome->missionObjectName.empty()) {
-                        const std::string missionLine = "Mission: " + outcome->missionObjectName;
+                        std::string missionLabel = outcome->missionObjectName;
+                        if (outcome->trophy.has_value() && !outcome->trophy->missionName.empty()) {
+                            missionLabel = outcome->trophy->missionName;
+                        } else if (catalog) {
+                            for (const auto& ce : catalog->contracts) {
+                                if (ce.objectName == outcome->missionObjectName &&
+                                    !ce.displayName.empty()) {
+                                    missionLabel = ce.displayName;
+                                    break;
+                                }
+                            }
+                        } else if (const auto& sc = menu.flow().selectedContract();
+                                   sc.has_value() &&
+                                   sc->objectName == outcome->missionObjectName &&
+                                   !sc->displayName.empty()) {
+                            missionLabel = sc->displayName;
+                        }
+                        const std::string missionLine = "Mission: " + missionLabel;
                         drawText(fDlg, missionLine.substr(0u, 34u), 320.0f, lineY, true);
                         lineY += 18.0f;
                     }
