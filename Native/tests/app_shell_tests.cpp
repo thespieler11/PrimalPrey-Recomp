@@ -45886,6 +45886,80 @@ static void testLiveGameHostStepFrameRefocusRestoresAuthenticMenuCursor() {
 #endif
 }
 
+static void testWin32WindowAdapterEnforcesOsArrowOnUnfocusedOrMinimizedDisplayChange() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot))) {
+        return;
+    }
+
+    LiveGameHostConfig hostCfg{};
+    hostCfg.headless = true;
+    hostCfg.enableXInput = false;
+    hostCfg.enableRawMouse = false;
+    hostCfg.enableCursorClip = false;
+    hostCfg.attachDefaultFlatField = true;
+    hostCfg.displayModeOverride = DisplayMode::Windowed;
+
+    LiveGameHost host;
+    CHECK(host.startup(hostCfg, nullptr));
+
+    DisplayConfig disp{};
+    disp.mode = DisplayMode::Windowed;
+    disp.width = 1280;
+    disp.height = 720;
+    disp.refreshHz = 60;
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    CHECK(adapter.applyDisplayMode(disp, false));
+    CHECK(adapter.loadAuthenticCursor(playtestRoot));
+    const HCURSOR menuCursor = host.authenticMenuCursor();
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(menuCursor != nullptr);
+    CHECK(arrowCursor != nullptr);
+
+    // Focused menu: adapter enforces the authentic menu cursor.
+    RawFrameInput focused{};
+    focused.focused = true;
+    (void)host.stepFrame(1.0 / 60.0, 0.0, &focused);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(GetCursor() == menuCursor);
+
+    // Unfocused via WM_KILLFOCUS: applyDisplayMode at the same scale must restore IDC_ARROW
+    // if the custom menu cursor or hidden cursor is still active.
+    adapter.routeMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    SetCursor(menuCursor);
+    CHECK(adapter.applyDisplayMode(disp, false));
+    CHECK(GetCursor() == arrowCursor);
+
+    // Same on WM_DISPLAYCHANGE while unfocused with a hidden cursor.
+    SetCursor(nullptr);
+    adapter.routeMessage(win32_window_msg::kDisplayChange, 32,
+                         static_cast<std::intptr_t>((720u << 16) | 1280u));
+    CHECK(GetCursor() == arrowCursor);
+
+    // Refocus restores the authentic menu cursor.
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(adapter.applyDisplayMode(disp, false));
+    CHECK(GetCursor() == menuCursor);
+
+    // Minimized: applyDisplayMode at the same scale must also restore IDC_ARROW.
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    SetCursor(menuCursor);
+    CHECK(adapter.applyDisplayMode(disp, false));
+    CHECK(GetCursor() == arrowCursor);
+
+    adapter.destroy();
+    host.shutdown(false);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46275,6 +46349,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale();
             testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors();
             testLiveGameHostStepFrameRefocusRestoresAuthenticMenuCursor();
+            testWin32WindowAdapterEnforcesOsArrowOnUnfocusedOrMinimizedDisplayChange();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

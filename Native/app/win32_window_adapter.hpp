@@ -160,13 +160,7 @@ public:
             }
             refreshAuthenticCursorScale();
 #ifdef _WIN32
-            const WindowCursorAction action = cursorAction();
-            if (action == WindowCursorAction::HideCursor) {
-                SetCursor(nullptr);
-            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
-                       authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
+            enforceActiveCursor();
 #endif
         }
         if (res.displayChanged && res.width > 0 && res.height > 0 &&
@@ -189,13 +183,7 @@ public:
             applyDisplayMode(next, keepVisible);
         } else if (res.displayChanged) {
 #ifdef _WIN32
-            const WindowCursorAction action = cursorAction();
-            if (action == WindowCursorAction::HideCursor) {
-                SetCursor(nullptr);
-            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
-                       authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
+            enforceActiveCursor();
 #endif
         }
         if (res.dpiChanged) {
@@ -251,13 +239,7 @@ public:
             }
             refreshAuthenticCursorScale();
 #ifdef _WIN32
-            const WindowCursorAction action = cursorAction();
-            if (action == WindowCursorAction::HideCursor) {
-                SetCursor(nullptr);
-            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
-                       authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
+            enforceActiveCursor();
 #endif
         }
         return ok;
@@ -598,6 +580,21 @@ private:
     std::wstring className_;
     bool classRegistered_ = false;
 #endif
+
+    void enforceActiveCursor() const noexcept {
+#ifdef _WIN32
+        const WindowCursorAction action = cursorAction();
+        if (action == WindowCursorAction::HideCursor) {
+            SetCursor(nullptr);
+        } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                   authenticCursor_ != nullptr) {
+            SetCursor(authenticCursor_);
+        } else if ((authenticCursor_ != nullptr && GetCursor() == authenticCursor_) ||
+                   GetCursor() == nullptr) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
+#endif
+    }
 
     void refreshAuthenticCursorScale() noexcept {
 #ifdef _WIN32
