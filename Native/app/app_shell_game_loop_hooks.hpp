@@ -520,6 +520,11 @@ public:
                 } else if (lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     suppressMenuMouseRelease_ = true;
                 } else {
+                    if (lastMenuInput_.mouseLeftDown) {
+                        // The release in a same-frame Paused->Menu up->down re-click belongs
+                        // to the previous Paused press, not the new Menu click.
+                        lastMenuInput_.mouseLeftReleased = false;
+                    }
                     suppressMenuMouseRelease_ = false;
                 }
             } else if (suppressMenuMouseRelease_) {

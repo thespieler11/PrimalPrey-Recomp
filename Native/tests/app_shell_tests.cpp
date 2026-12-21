@@ -52649,6 +52649,7 @@ void testPausedToMenuSameFrameReclickDoesNotSuppressNewRelease() {
     hooks.onBeforeStep(ctx, tickInput);
     CHECK(hooks.lastMenuInput().mouseLeftDown);
     CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
     CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
     hooks.onAfterStep(ctx);
 
