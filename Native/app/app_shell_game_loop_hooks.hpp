@@ -203,6 +203,11 @@ public:
                 keepCursorHiddenNoClip();
             } else {
                 updateCursorClip(false, false);
+#ifdef _WIN32
+                if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
+                    SetCursor(authenticCursor_);
+                }
+#endif
             }
             if (res.width > 0 && res.height > 0 &&
                 display_.mode != DisplayMode::Windowed) {

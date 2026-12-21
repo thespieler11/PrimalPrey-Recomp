@@ -44958,6 +44958,108 @@ static void testLiveGameHostMenuCursorRestoreOnFocusAndMinimize() {
     }
 }
 
+static void testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    const bool haveRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec);
+#endif
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.display.mode = DisplayMode::BorderlessFullscreen;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    pp::GameLoopFrameContext ctx{};
+    ctx.phase = pp::GameLoopPhase::Menu;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.focused = true;
+    CHECK(hooks.onInit(ctx));
+
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // WM_DISPLAYCHANGE in Menu (1280x960 -> 1280x720) keeps menu cursor visible and rescales.
+    const WindowPumpResult dcMenu = hooks.routeWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, packXY(1280, 720));
+    CHECK(dcMenu.displayChanged);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(hooks.display().width == 1280);
+    CHECK(hooks.display().height == 720);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // WM_DISPLAYCHANGE while unfocused must keep DefWindowProcW OS cursor fallback.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, packXY(1280, 960));
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(!hooks.handleSetCursor());
+    }
+#endif
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // Enter Playing -> cursor hidden; WM_DISPLAYCHANGE keeps cursor hidden.
+    ctx.phase = pp::GameLoopPhase::Playing;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    pp::FieldTickInput tickInput{};
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+
+    hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, packXY(1280, 720));
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // Escape pause -> cursor visible again; WM_DISPLAYCHANGE keeps menu cursor restored.
+    hooks.setPaused(true);
+    CHECK(!hooks.isCursorHidden());
+    hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, packXY(1280, 960));
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45338,6 +45440,7 @@ int main(int argc, char** argv) {
             testHooksDisplayChangeReconfiguresLimiterAndPreservesWindowedSize();
             testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720();
             testLiveGameHostMenuCursorRestoreOnFocusAndMinimize();
+            testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
