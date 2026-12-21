@@ -99,11 +99,11 @@ inline std::string resolveWeaponFireFxKey(std::string_view weaponKey) {
         return "shrinkray";
     }
     if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-        key == "sonicproj") {
+        key == "sonicproj" || key == "sonicprojectile") {
         return "sonicgun";
     }
     if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
-        key == "stasisproj") {
+        key == "stasisproj" || key == "stasisprojectile") {
         return "stasisgun";
     }
     if (key == "tranquilizerrifle" || key == "tranqrifle" ||
@@ -146,7 +146,7 @@ inline std::string_view resolveWeaponProjectileKey(
             return "ShotgunProj";
         }
         if (key == "railgun" || key == "rail" || key == "sdwrail" ||
-            key == "railproj") {
+            key == "railproj" || key == "railtrail") {
             return "RailProj";
         }
         if (key == "shockrod" || key == "shock" || key == "electro" ||
@@ -155,15 +155,15 @@ inline std::string_view resolveWeaponProjectileKey(
             return "ElectroProj";
         }
         if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" ||
-            key == "shrinkproj") {
+            key == "shrinkproj" || key == "shrinkarc") {
             return "ShrinkProj";
         }
         if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-            key == "sonicproj") {
+            key == "sonicproj" || key == "sonicprojectile") {
             return "SonicProj";
         }
         if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
-            key == "stasisproj") {
+            key == "stasisproj" || key == "stasisprojectile") {
             return "StasisProj";
         }
         if (key == "foamgun" || key == "foam" || key == "sdwfoam" ||
@@ -205,7 +205,8 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
         return "v_shotgun";
     }
-    if (key == "railgun" || key == "rail" || key == "sdwrail" || key == "railproj") {
+    if (key == "railgun" || key == "rail" || key == "sdwrail" ||
+        key == "railproj" || key == "railtrail") {
         return "v_railgun";
     }
     if (key == "shockrod" || key == "shock" || key == "electro" ||
@@ -213,13 +214,16 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         key == "electroproj" || key == "shockarc") {
         return "v_shock_rod";
     }
-    if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" || key == "shrinkproj") {
+    if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" ||
+        key == "shrinkproj" || key == "shrinkarc") {
         return "v_shrink_ray";
     }
-    if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" || key == "sonicproj") {
+    if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
+        key == "sonicproj" || key == "sonicprojectile") {
         return "v_sonic_gun";
     }
-    if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" || key == "stasisproj") {
+    if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
+        key == "stasisproj" || key == "stasisprojectile") {
         return "v_stasis_gun";
     }
     if (key == "callbox" || key == "sdecallbox") {

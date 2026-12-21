@@ -22256,6 +22256,80 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                 check(railTrailSpawned == 2u && sawRailTrailAliasFlash && sawRailTrailAliasBeam,
                       "emitWeaponFireFx emits flash_railgun and RailTrail for railtrail alias");
 
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput railTrailIn = trankRifleIn;
+                railTrailIn.weaponKey = "railtrail";
+                const LiveVisualsFrameOutput railTrailOut =
+                    payloadPipe.stepFrame(railTrailIn, &trankHitTick, &hitVec);
+                bool sawRtFlash = false;
+                bool sawRtBeam = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                        sawRtFlash = true;
+                    } else if (fx.kind == TransientFxKind::RailTrail) {
+                        sawRtBeam = true;
+                    }
+                }
+                check(railTrailOut.viewmodel.modelStem == "v_railgun" && sawRtFlash && sawRtBeam,
+                      "LiveVisualsPipeline routes 'railtrail' to v_railgun, flash_railgun, and RailTrail");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shrinkArcIn = trankRifleIn;
+                shrinkArcIn.weaponKey = "shrinkarc";
+                const LiveVisualsFrameOutput shrinkArcOut =
+                    payloadPipe.stepFrame(shrinkArcIn, &trankHitTick, &hitVec);
+                bool sawSaFlash = false;
+                bool sawSaArc = false;
+                bool sawSaBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shrink") {
+                        sawSaFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shrink_arc") {
+                        sawSaArc = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawSaBlood = true;
+                    }
+                }
+                check(shrinkArcOut.viewmodel.modelStem == "v_shrink_ray" &&
+                          sawSaFlash && sawSaArc && !sawSaBlood,
+                      "LiveVisualsPipeline routes 'shrinkarc' to v_shrink_ray, flash_shrink, shrink_arc, and no Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput sonicProjIn = trankRifleIn;
+                sonicProjIn.weaponKey = "sonicprojectile";
+                const LiveVisualsFrameOutput sonicProjOut =
+                    payloadPipe.stepFrame(sonicProjIn, &trankHitTick, &hitVec);
+                bool sawSpFlash = false;
+                bool sawSpBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_sonic") {
+                        sawSpFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawSpBlood = true;
+                    }
+                }
+                check(sonicProjOut.viewmodel.modelStem == "v_sonic_gun" &&
+                          sawSpFlash && !sawSpBlood,
+                      "LiveVisualsPipeline routes 'sonicprojectile' to v_sonic_gun, flash_sonic, and no Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput stasisProjIn = trankRifleIn;
+                stasisProjIn.weaponKey = "stasisprojectile";
+                const LiveVisualsFrameOutput stasisProjOut =
+                    payloadPipe.stepFrame(stasisProjIn, &trankHitTick, &hitVec);
+                bool sawStFlash = false;
+                bool sawStBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_stasis") {
+                        sawStFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawStBlood = true;
+                    }
+                }
+                check(stasisProjOut.viewmodel.modelStem == "v_stasis_gun" &&
+                          sawStFlash && !sawStBlood,
+                      "LiveVisualsPipeline routes 'stasisprojectile' to v_stasis_gun, flash_stasis, and no Blood");
+
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
                           resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
                           resolveWeaponTextureStem("SDWShockRod") == "shock_rod" &&
