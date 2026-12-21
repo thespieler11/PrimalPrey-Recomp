@@ -569,6 +569,14 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     }
 #ifdef _WIN32
     if (hwnd_ == nullptr) {
+        if (wantHide && !wasHidden) {
+            SetCursor(nullptr);
+        } else if (!wantHide && wasHidden && focused && !host_.isMinimized() &&
+                   host_.windowPump().accumulator().isFocused()) {
+            SetCursor(authenticMenuCursor_ != nullptr
+                          ? authenticMenuCursor_
+                          : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         return;
     }
     if (wantClip) {

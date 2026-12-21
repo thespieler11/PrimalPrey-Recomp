@@ -45312,6 +45312,71 @@ static void testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow() {
 #endif
 }
 
+static void testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    HCURSOR cur = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+    CHECK(cur != nullptr);
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"--headless", "--width", "1280", "--height", "960"};
+    CHECK(host.startup(cfg));
+
+    host.setAuthenticMenuCursor(cur);
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    SetCursor(cur);
+    CHECK(GetCursor() == cur);
+
+    // Entering LiveHunt via stepFrame with hwnd_ == nullptr hides the OS cursor.
+    ContractSelection sel{};
+    sel.contractId = "w5_hwnd_null_cursor_sym";
+    sel.title = "W5 Cursor Symmetry";
+    sel.zoneFile = "synthetic.zon";
+    CHECK(host.host().driver().controller().shell().router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(host.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    // Pausing via stepFrame while focused restores the authentic menu cursor.
+    CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(!host.isCursorHidden());
+    CHECK(GetCursor() == cur);
+
+    // Resuming hides it again; pausing with no authentic cursor restores IDC_ARROW.
+    CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(host.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(!host.isCursorHidden());
+    CHECK(GetCursor() == osArrow);
+
+    host.shutdown(false);
+    destroyWin32Cursor(cur);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45696,6 +45761,7 @@ int main(int argc, char** argv) {
             testDestroyWin32CursorRestoresOsArrowWhenActive();
             testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor();
             testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow();
+            testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
