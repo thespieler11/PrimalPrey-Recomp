@@ -20352,6 +20352,7 @@ static void testCombatBannersAndOpticsToggle() {
             fbBank.addClip(makeDummyClip("weapon-reload-fb", AudioCueCategory::WeaponReload));
             fbBank.addClip(makeDummyClip("weapon-fire-fb", AudioCueCategory::WeaponFire));
             fbBank.addClip(makeDummyClip("ui-click-fb", AudioCueCategory::UiClick));
+            fbBank.addClip(makeDummyClip("ambient-loop-fb", AudioCueCategory::AmbientLoop));
 
             HudAudioDispatcher disp;
             pp::hud::HudSnapshot prevSnap{};
@@ -20365,15 +20366,19 @@ static void testCombatBannersAndOpticsToggle() {
             switchSnap.weapon.name = "Railgun";
             HudAudioTriggers trig{};
             trig.boneCrunch = true;
+            trig.quicksand = true;
             trig.mineBeep = true;
             trig.mineExplosion = true;
+            trig.vortexClaim = true;
             const auto fbRes = disp.dispatch(fbMixer, fbBank, fbCues, switchSnap, trig);
-            check(fbRes.size() == 4u &&
+            check(fbRes.size() == 6u &&
                       fbRes[0].stem == "weapon-reload-fb" &&
                       fbRes[1].stem == "player-pain-fb" &&
-                      fbRes[2].stem == "ui-click-fb" &&
-                      fbRes[3].stem == "weapon-fire-fb",
-                  "HudAudioDispatcher falls back unbound powerup, boneCrunch, mineBeep, and mineExplosion cues to audible categories");
+                      fbRes[2].stem == "ambient-loop-fb" &&
+                      fbRes[3].stem == "ui-click-fb" &&
+                      fbRes[4].stem == "weapon-fire-fb" &&
+                      fbRes[5].stem == "ambient-loop-fb",
+                  "HudAudioDispatcher falls back unbound powerup, boneCrunch, quicksand, mineBeep, mineExplosion, and vortexClaim cues to audible categories");
         }
     }
 }

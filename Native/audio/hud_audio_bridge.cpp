@@ -328,7 +328,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
     }
     if (triggers.quicksand) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::AmbientLoop,
             std::string(kPlayerCueQuicksand),
             makeNonPositionalParams(pos, 0.7f),
         });
@@ -349,7 +349,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
     }
     if (triggers.vortexClaim) {
         events.push_back(HudAudioEvent{
-            AudioCueCategory::Unknown,
+            AudioCueCategory::AmbientLoop,
             std::string(kWorldCueVortexClaim),
             makeNonPositionalParams(pos, 0.9f),
         });
