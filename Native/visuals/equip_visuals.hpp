@@ -50,6 +50,10 @@ namespace detail {
 // Strips optional "file;" prefix, directory path, file extension, and leading
 // 4-digit archive prefix ("file;0140-thermal.stx" -> "thermal"), lowercase.
 inline std::string normalizeEquipAssetKey(std::string_view input) {
+    const std::size_t slash = input.find_last_of("/\\");
+    if (slash != std::string_view::npos) {
+        input = input.substr(slash + 1u);
+    }
     if (input.size() >= 5u &&
         (input[0] == 'f' || input[0] == 'F') &&
         (input[1] == 'i' || input[1] == 'I') &&
@@ -57,10 +61,6 @@ inline std::string normalizeEquipAssetKey(std::string_view input) {
         (input[3] == 'e' || input[3] == 'E') &&
         input[4] == ';') {
         input.remove_prefix(5u);
-    }
-    const std::size_t slash = input.find_last_of("/\\");
-    if (slash != std::string_view::npos) {
-        input = input.substr(slash + 1u);
     }
     const std::size_t dot = input.rfind('.');
     if (dot != std::string_view::npos) {

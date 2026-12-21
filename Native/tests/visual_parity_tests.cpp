@@ -13162,6 +13162,11 @@ void testSurfaceFloraSynthetic() {
           "strip ext from SSM");
     check(detail::stripAssetStemAndPrefix("Models/Weapons/file;0274-v_shotgun.png") == "v_shotgun",
           "strip dir, embedded file; prefix, archive index, and ext");
+    check(detail::normalizeEquipAssetKey("Models/Equipment/file;0140-thermal.stx") == "thermal",
+          "normalizeEquipAssetKey strips dir, post-dir file; prefix, archive index, and ext");
+    check(detail::stripAssetStemPrefixAndExt("2D Art/Overlays/file;0252-flash_railgun.stx") ==
+              "flash_railgun",
+          "stripAssetStemPrefixAndExt strips dir, post-dir file; prefix, archive index, and ext");
 
     // Flora rules & material tag routing
     const auto* lily = resolveFloraAssetRule("0205-Lilly_pad.stx");
