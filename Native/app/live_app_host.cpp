@@ -212,8 +212,10 @@ bool LiveGameHost::bindWin32Window(HWND hwnd) noexcept {
 }
 
 void LiveGameHost::unbindWin32Window() noexcept {
+    const HCURSOR prevCursor = authenticMenuCursor_;
     authenticMenuCursor_ = nullptr;
-    if (cursorClipped_ || cursorHidden_) {
+    const bool wasActiveMenuCursor = (prevCursor != nullptr && GetCursor() == prevCursor);
+    if (cursorClipped_ || cursorHidden_ || wasActiveMenuCursor) {
         if (cursorClipped_) {
             ClipCursor(nullptr);
         }

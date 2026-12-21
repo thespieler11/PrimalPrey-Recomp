@@ -45214,6 +45214,47 @@ static void testDestroyWin32CursorRestoresOsArrowWhenActive() {
 #endif
 }
 
+static void testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    HCURSOR cur = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+    CHECK(cur != nullptr);
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    CHECK(host.startup(cfg));
+
+    // 1. Active menu cursor (neither clipped nor hidden) must restore IDC_ARROW on unbind.
+    host.setAuthenticMenuCursor(cur);
+    SetCursor(cur);
+    CHECK(GetCursor() == cur);
+    host.unbindWin32Window();
+    CHECK(host.authenticMenuCursor() == nullptr);
+    CHECK(GetCursor() == osArrow);
+
+    // 2. Hidden gameplay cursor (nullptr) must not be overridden when unbinding a non-active menu cursor.
+    host.setAuthenticMenuCursor(cur);
+    SetCursor(nullptr);
+    CHECK(GetCursor() == nullptr);
+    host.unbindWin32Window();
+    CHECK(host.authenticMenuCursor() == nullptr);
+    CHECK(GetCursor() == nullptr);
+
+    host.shutdown(false);
+    destroyWin32Cursor(cur);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -45596,6 +45637,7 @@ int main(int argc, char** argv) {
             testLiveGameHostMenuCursorRestoreOnFocusAndMinimize();
             testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden();
             testDestroyWin32CursorRestoresOsArrowWhenActive();
+            testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
