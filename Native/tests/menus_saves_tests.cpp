@@ -5501,6 +5501,18 @@ void testLastMissionAndPreviewAssetKeys() {
         pp::require(missionPreviewAssetKey(epContract) == "mission_previews:e3_m2",
                     "preview_keys: episode contract");
 
+        ContractEntry epSub6Contract;
+        epSub6Contract.requiredBaseEpisode = 2;
+        epSub6Contract.requiredSubEpisode = 6;
+        pp::require(missionPreviewAssetKey(epSub6Contract) == "mission_previews:e2_m6",
+                    "preview_keys: sub-episode 6 contract matches mission_previews e#_m6.JPG");
+
+        ContractEntry invalidSubContract;
+        invalidSubContract.requiredBaseEpisode = 2;
+        invalidSubContract.requiredSubEpisode = 7;
+        pp::require(missionPreviewAssetKey(invalidSubContract).empty(),
+                    "preview_keys: out-of-range sub-episode returns empty");
+
         ContractEntry invalidContract;
         invalidContract.requiredBaseEpisode = 9;
         invalidContract.requiredSubEpisode = 1;
