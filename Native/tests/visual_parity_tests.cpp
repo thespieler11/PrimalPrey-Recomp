@@ -22382,6 +22382,28 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                           resolveTrophyMountSkinStem("file;Models\\t_rex_m_troph.SSM") == "trex_m_body",
                       "surface_flora resolvers strip file; prefix alongside dir/archive-prefix/ext");
 
+                const EquipAssetBinding* prefixedCallBox =
+                    resolveEquipAssetBinding("file;Models\\Equipment\\v_call_box.SSM");
+                const EquipAssetBinding* prefixedThermal =
+                    resolveEquipAssetBinding("FILE;2D Art\\Overlays\\0140-thermal.stx");
+                const EquipAssetBinding* prefixedBinoc =
+                    resolveEquipAssetBinding("Models/Weapons/Crosshair/crosshair_binoculars.SSM");
+                const EquipAssetBinding* prefixedScope =
+                    resolveEquipAssetBinding("file;Models/Weapons/Crosshair/crosshair_scope.SSM");
+                check(classifyOpticsOverlay("file;Models\\Weapons\\Crosshair\\crosshair_binoculars.SSM") ==
+                              OpticsOverlayKind::Binoculars &&
+                          classifyOpticsOverlay("FILE;2D Art\\Overlays\\0140-thermal.stx") ==
+                              OpticsOverlayKind::ThermalOptics &&
+                          classifyOpticsOverlay("Models/Weapons/Crosshair/crosshair_scope.SSM") ==
+                              OpticsOverlayKind::WeaponScope &&
+                          classifyOpticsOverlay("file;0178-night_vision.stx") ==
+                              OpticsOverlayKind::NightVision &&
+                          prefixedCallBox != nullptr && prefixedCallBox->objectName == "CallBox" &&
+                          prefixedThermal != nullptr && prefixedThermal->objectName == "ThermalOptics" &&
+                          prefixedBinoc != nullptr && prefixedBinoc->objectName == "Binoculars" &&
+                          prefixedScope != nullptr && prefixedScope->objectName == "WeaponScope",
+                      "equip_visuals optics and asset binding resolvers strip file;/dir/archive-prefix/ext");
+
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
                 const SpecialWeaponFxAsset* shockArcAlias = resolveSpecialWeaponFxAsset("shockarc");
