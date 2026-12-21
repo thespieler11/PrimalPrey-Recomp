@@ -45057,6 +45057,54 @@ static void testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden() {
     }
 #endif
 
+    // Alt+Enter / toggleFullscreenBorderless() in Paused keeps menu cursor visible and active.
+    const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
+    hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::Windowed);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // Minimize and restore directly to 1280x720 rescales cursor before restoring it.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(!hooks.handleSetCursor());
+    }
+#endif
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1280, 720));
+    CHECK(!hooks.isMinimized());
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // Alt+Enter during Playing keeps gameplay cursor hidden.
+    hooks.setPaused(false);
+    ctx.phase = pp::GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
     hooks.onShutdown();
 }
 

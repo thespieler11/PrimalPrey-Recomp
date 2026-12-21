@@ -301,6 +301,11 @@ public:
             keepCursorHiddenNoClip();
         } else {
             updateCursorClip(false, false);
+#ifdef _WIN32
+            if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         fullscreenTogglePending_ = true;
     }
@@ -470,6 +475,7 @@ public:
             savedWindowedHeight_ = display_.height;
         }
         windowPump_.resetCursorAnchor();
+        refreshAuthenticCursorScale();
         const bool keepHidden =
             (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
         if (keepHidden) {
@@ -482,7 +488,6 @@ public:
             }
 #endif
         }
-        refreshAuthenticCursorScale();
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
