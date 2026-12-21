@@ -91,6 +91,16 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         return result;
     }
 
+    if (session.cli.prepareSourcePath.empty() &&
+        (!session.cli.dataDirPath.empty() || !session.cli.uprezDirPath.empty() ||
+         session.cli.prepareDryRun)) {
+        result.ok = false;
+        result.exitEarly = true;
+        result.message = "Requested --data-dir, --uprez-dir, or --prepare-dry-run without --prepare-source";
+        session.startup = result;
+        return result;
+    }
+
     if (!session.cli.prepareSourcePath.empty()) {
         result.exitEarly = true;
         if (session.cli.dataDirPath.empty()) {

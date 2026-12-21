@@ -474,12 +474,16 @@ public:
             const std::size_t toRead = static_cast<std::size_t>(
                 std::min<std::uint64_t>(remaining, buf.size()));
             if (!readExact(cursor, buf.data(), toRead)) {
+                out.close();
+                std::filesystem::remove(destFile, ec);
                 setError(errorOut, "Failed reading ISO file chunk.");
                 return false;
             }
             out.write(reinterpret_cast<const char*>(buf.data()),
                       static_cast<std::streamsize>(toRead));
             if (!out.good()) {
+                out.close();
+                std::filesystem::remove(destFile, ec);
                 setError(errorOut, "Failed writing extracted file chunk.");
                 return false;
             }
@@ -488,6 +492,8 @@ public:
         }
         out.flush();
         if (!out.good()) {
+            out.close();
+            std::filesystem::remove(destFile, ec);
             setError(errorOut, "Failed flushing extracted file.");
             return false;
         }

@@ -57093,6 +57093,29 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(res.message.find("--data-dir") != std::string::npos);
     }
 
+    // 4b. Prepare modifier flags without --prepare-source fail early cleanly
+    {
+        ShellHostSession session{};
+        const char* argv1[] = {"pp_test", "--data-dir", "C:\\Data\\PP"};
+        const auto r1 = initializeShellHost(session, 3, argv1);
+        CHECK(!r1.ok);
+        CHECK(r1.exitEarly);
+        CHECK(!r1.preparedGameData);
+        CHECK(r1.message.find("--prepare-source") != std::string::npos);
+
+        const char* argv2[] = {"pp_test", "--uprez-dir", "C:\\Uprez"};
+        const auto r2 = initializeShellHost(session, 3, argv2);
+        CHECK(!r2.ok);
+        CHECK(r2.exitEarly);
+        CHECK(r2.message.find("--prepare-source") != std::string::npos);
+
+        const char* argv3[] = {"pp_test", "--prepare-dry-run"};
+        const auto r3 = initializeShellHost(session, 2, argv3);
+        CHECK(!r3.ok);
+        CHECK(r3.exitEarly);
+        CHECK(r3.message.find("--prepare-source") != std::string::npos);
+    }
+
     // 5. Dry-run succeeds without creating output directory
     {
         ShellHostSession session{};
