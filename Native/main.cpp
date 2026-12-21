@@ -6257,6 +6257,86 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "restart_hunt did not clear huntCompletionRouted");
                 app.stepOneFrame(app.config.fixedDtSeconds);
             }
+            // Abort-to-menu via pause dialog "Yes" (exit_hunt) must set huntAbortedToMenu,
+            // and re-launching the exact same zone/mission with forceReload=false must
+            // reload a clean world rather than resuming the dirty aborted session.
+            {
+                pp::ui::HuntLaunchDescriptor abortRelaunch{};
+                abortRelaunch.hunterName =
+                    menu->flow().activeProfile() ? menu->flow().activeProfile()->name : "Hunter";
+                abortRelaunch.zoneName = app.activeZoneName;
+                abortRelaunch.contractObjectName = app.activeMissionName;
+                abortRelaunch.weaponId = app.activeWeaponId;
+                abortRelaunch.equippedWeaponIds = app.equippedWeaponIds;
+                require(abortRelaunch.isValid(),
+                        "abortRelaunch descriptor is not valid");
+                const std::uint64_t shotsBeforeAbort = app.fieldRuntime.stats().shotsFired;
+                pp::app::RawFrameInput firePad{};
+                firePad.padConnected = true;
+                firePad.setPad(pp::app::AppPadBtn::RT, true);
+                app.appShellHook.setExternalControllerInput(firePad);
+                for (std::uint32_t i = 0u; i < 6u; ++i) {
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    if (app.fieldRuntime.stats().shotsFired > shotsBeforeAbort) {
+                        break;
+                    }
+                }
+                app.appShellHook.clearExternalControllerInput();
+                require(app.fieldRuntime.stats().shotsFired > shotsBeforeAbort,
+                        "failed to fire a shot before exit_hunt abort-to-menu check");
+                app.binocularsActive = true;
+                app.nightVisionActive = true;
+                app.muzzleFlashTimer = 0.25f;
+                app.audioHudHook.setBinocularsActive(true);
+                app.audioHudHook.setNightVisionActive(true);
+                app.audioHudHook.setMuzzleFlashActive(1.0f);
+                app.visualsHook.setBinocularsActive(true);
+                app.visualsHook.setNightVisionActive(true);
+                app.stepper.setPaused(true);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(menu->isPauseMenuOpen(), "pause menu did not reopen for exit_hunt");
+                const float mw = static_cast<float>(app.stepper.width());
+                const float mh = static_cast<float>(app.stepper.height());
+                const float scale = (std::min)(mw / 640.0f, mh / 480.0f);
+                const float originX = 0.5f * (mw - 640.0f * scale);
+                const float originY = 0.5f * (mh - 480.0f * scale);
+                const float yesX = originX + 258.0f * scale;
+                const float yesY = originY + 284.0f * scale;
+                require(dispatchMenuClick(app, yesX, yesY),
+                        "pause menu exit_hunt (Yes) click did not hit-test");
+                require(app.huntAbortedToMenu,
+                        "exit_hunt from pause menu did not set huntAbortedToMenu");
+                require(app.stepper.phase() == GameLoopPhase::Menu && !app.stepper.isPaused(),
+                        "exit_hunt did not return to Menu phase");
+                require(!app.binocularsActive && !app.nightVisionActive &&
+                            app.muzzleFlashTimer <= 0.0f,
+                        "exit_hunt did not clear optics/muzzle state");
+                require(!app.audioHudHook.binocularsActive() &&
+                            !app.audioHudHook.nightVisionActive() &&
+                            !app.audioHudHook.isAudioPaused(),
+                        "exit_hunt did not reset AudioHudHook state");
+                require(!app.visualsHook.binocularsActive() &&
+                            !app.visualsHook.nightVisionActive(),
+                        "exit_hunt did not clear VisualsHook optics state");
+                app.reloadWorldForLaunch(abortRelaunch, false);
+                require(!app.huntAbortedToMenu,
+                        "reloadWorldForLaunch did not clear huntAbortedToMenu");
+                require(app.fieldRuntime.stats().shotsFired == 0u,
+                        "same-mission relaunch after exit_hunt reused stale session");
+                require(menu->openContractSelect(), "relaunch openContractSelect failed");
+                require(menu->selectContract(abortRelaunch.contractObjectName),
+                        "relaunch selectContract failed");
+                require(menu->openHuntBriefing(), "relaunch openHuntBriefing failed");
+                require(menu->beginHuntLoad(), "relaunch beginHuntLoad failed");
+                require(menu->finishHuntLoad(), "relaunch finishHuntLoad failed");
+                app.stepper.setPaused(false);
+                app.stepper.setPhase(GameLoopPhase::Playing);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(!menu->isPauseMenuOpen(),
+                        "pause menu remained open after same-mission relaunch");
+                require(menu->currentScreen() == pp::ui::ScreenId::InHunt,
+                        "menu did not return to InHunt after same-mission relaunch");
+            }
             const std::optional<pp::ui::TrophyRecord> autoTrophy =
                 buildHuntTrophyRecord(app.fieldRuntime, app.activeZoneName);
             require(!autoTrophy.has_value(),
