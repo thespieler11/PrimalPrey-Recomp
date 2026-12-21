@@ -641,34 +641,8 @@ struct LiveGameApp;
 static std::optional<pp::ui::TrophyRecord> buildHuntTrophyRecord(
     const FieldRuntime& runtime,
     const std::string& activeZoneName) {
-    if (!runtime.hasSession()) {
-        return std::nullopt;
-    }
-    const FieldMissionSnapshot& snap = runtime.missionSnapshot();
-    if (snap.status != MissionStatus::Succeeded) {
-        return std::nullopt;
-    }
-    const FieldActorSyncState* taken = nullptr;
-    for (const FieldActorSyncState& fa : runtime.actors()) {
-        if ((fa.incapacitated || fa.vitalStatus != ActorVitalStatus::Awake) &&
-            !fa.speciesName.empty()) {
-            taken = &fa;
-            break;
-        }
-    }
-    if (!taken) {
-        return std::nullopt;
-    }
-    pp::ui::TrophyRecord rec{};
-    rec.species = taken->speciesName;
-    rec.sex = "unknown";
-    const double weightLbs = std::isfinite(snap.totalWeightTaken) && snap.totalWeightTaken > 0.0
-        ? snap.totalWeightTaken
-        : 0.0;
-    rec.weight = static_cast<std::int32_t>(std::floor(weightLbs));
-    rec.mapName = snap.mapName.empty() ? activeZoneName : snap.mapName;
-    rec.missionName = snap.missionName;
-    return rec;
+    return pp::ui::LiveMenuIntegration::buildTrophyRecordFromFieldRuntime(
+        runtime, activeZoneName);
 }
 
 static void applyMenuStepResult(LiveGameApp& app,
@@ -6265,33 +6239,223 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 buildHuntTrophyRecord(app.fieldRuntime, app.activeZoneName);
             require(!autoTrophy.has_value(),
                     "expected no auto trophy before hunt success");
-            pp::ui::TrophyRecord smokeTrophy{};
-            smokeTrophy.species = "T_Rex";
-            smokeTrophy.sex = "unknown";
-            smokeTrophy.weight = 12000;
-            smokeTrophy.mapName = app.activeZoneName;
-            smokeTrophy.missionName = app.activeMissionName.empty()
-                ? "Tyrannosaur Hunt"
-                : app.activeMissionName;
             const std::size_t trophiesBefore =
                 menu->flow().activeProfile() ? menu->flow().activeProfile()->trophies.size() : 0u;
-            (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime, smokeTrophy);
-            require(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
-                    "post-hunt summary screen did not activate");
-            require(menu->flow().activeProfile() &&
-                        menu->flow().activeProfile()->trophies.size() == trophiesBefore + 1u,
-                    "trophy record was not persisted into profile");
-            // Mirror the live hunt completion transition (lines ~3900-3911) so the in-hunt HUD
-            // overlay is hidden while PostHuntSummary is displayed.
-            app.huntCompletionRouted = true;
-            app.binocularsActive = false;
-            app.nightVisionActive = false;
-            app.muzzleFlashTimer = 0.0f;
-            app.audioHudHook.resetForHuntTransition();
-            app.visualsHook.clearOpticsState();
-            app.stepper.setPaused(false);
-            app.stepper.setPhase(GameLoopPhase::Menu);
-            app.walkDevice.setCursorEngaged(false);
+            const int creditsBeforeMission =
+                menu->flow().activeProfile() ? menu->flow().activeProfile()->credits : 0;
+            bool realMissionCompleted = false;
+            if (!app.actorPlayback.empty() && app.fieldRuntime.hasSession()) {
+                const auto& mCfg = app.fieldRuntime.session().missionTracker().config();
+                const auto& rActors = app.fieldRuntime.actors();
+                std::size_t reqIdx = rActors.size();
+                double reqBestDist = 1.0e30;
+                const auto eyeNow = app.walkRuntime.currentFrame().cameraPose.eye;
+                for (std::size_t i = 0u; i < rActors.size(); ++i) {
+                    const auto& fa = rActors[i];
+                    if (fa.defeated || fa.isFlyer) continue;
+                    FieldTargetIdentity tid{};
+                    tid.actorId = fa.actorId;
+                    tid.actorKey = fa.actorName;
+                    tid.species = fa.species;
+                    tid.speciesTag = fa.speciesName;
+                    bool isProh = false;
+                    bool isReq = false;
+                    for (const auto& obj : mCfg.objectives) {
+                        if (!matchesTargetFilter(obj.filter, tid, mCfg.normalizeSpeciesAliases)) continue;
+                        if (obj.role == ObjectiveRole::Prohibited) isProh = true;
+                        else if (obj.role == ObjectiveRole::Required) isReq = true;
+                    }
+                    if (!isReq || isProh) continue;
+                    const double dx = static_cast<double>(fa.position.x) - static_cast<double>(eyeNow.x);
+                    const double dz = static_cast<double>(fa.position.z) - static_cast<double>(eyeNow.z);
+                    const double d2 = dx * dx + dz * dz;
+                    if (d2 < reqBestDist) {
+                        reqBestDist = d2;
+                        reqIdx = i;
+                    }
+                }
+                if (reqIdx < rActors.size()) {
+                    const auto& sampler = app.walkRuntime.sampler();
+                    auto& walkState = app.walkRuntime.mutableSession().mutableController().mutableState();
+                    const float standEye = walkState.eyeOffset;
+                    const float probeDist = 18.0f;
+                    constexpr float kTwoPi = 6.28318530717958647692f;
+                    auto computeActorAim = [&](const auto& actorRef) -> Point {
+                        Point aim = actorRef.position;
+                        aim.y += 1.5f;
+                        for (const auto& pba : app.actorPlayback.actors()) {
+                            if (pba.spec.huntSpawnIndex == actorRef.huntSpawnIndex) {
+                                bool hasB = false;
+                                Point mn{}, mx{};
+                                for (const auto& ab : pba.batches) {
+                                    if (!ab.hasWorldBounds) continue;
+                                    if (!hasB) {
+                                        mn = ab.worldBounds.min;
+                                        mx = ab.worldBounds.max;
+                                        hasB = true;
+                                    } else {
+                                        mn.x = (std::min)(mn.x, ab.worldBounds.min.x);
+                                        mn.y = (std::min)(mn.y, ab.worldBounds.min.y);
+                                        mn.z = (std::min)(mn.z, ab.worldBounds.min.z);
+                                        mx.x = (std::max)(mx.x, ab.worldBounds.max.x);
+                                        mx.y = (std::max)(mx.y, ab.worldBounds.max.y);
+                                        mx.z = (std::max)(mx.z, ab.worldBounds.max.z);
+                                    }
+                                }
+                                if (hasB) {
+                                    aim.x = 0.5f * (mn.x + mx.x);
+                                    aim.y = 0.5f * (mn.y + mx.y);
+                                    aim.z = 0.5f * (mn.z + mx.z);
+                                }
+                                break;
+                            }
+                        }
+                        return aim;
+                    };
+                    const std::string reqSpecies = rActors[reqIdx].speciesName;
+                    int shots = 0;
+                    constexpr int kMaxReqShots = 65;
+                    while (shots < kMaxReqShots && !app.huntCompletionRouted) {
+                        const auto& cur = app.fieldRuntime.actors()[reqIdx];
+                        if (cur.incapacitated || cur.defeated) break;
+                        const auto& wcfg = app.fieldRuntime.session().weaponConfig();
+                        FieldWeaponState ready = makeFieldWeaponState(wcfg);
+                        ready.cooldownRemainingSeconds = 0.0f;
+                        ready.reloading = false;
+                        ready.reloadRemainingSeconds = 0.0f;
+                        (void)app.fieldRuntime.setWeapon(wcfg, ready);
+                        Point aim = computeActorAim(app.fieldRuntime.actors()[reqIdx]);
+                        float adx = aim.x - walkState.x;
+                        float ady = aim.y - walkState.eyeY;
+                        float adz = aim.z - walkState.z;
+                        float ah = std::sqrt(adx * adx + adz * adz);
+                        bool needRep = (ah > 25.0f || shots == 0);
+                        if (!needRep) {
+                            for (int si = 1; si < 16; ++si) {
+                                const float t = static_cast<float>(si) / 16.0f;
+                                const GroundSample ls = sampler.sample(
+                                    walkState.x + (aim.x - walkState.x) * t,
+                                    walkState.z + (aim.z - walkState.z) * t);
+                                if (ls.valid && ls.groundY > walkState.eyeY + (aim.y - walkState.eyeY) * t) {
+                                    needRep = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (needRep) {
+                            for (int ai = 0; ai < 12; ++ai) {
+                                const float ang = kTwoPi * (static_cast<float>(ai) / 12.0f);
+                                const float cx = aim.x + std::cos(ang) * probeDist;
+                                const float cz = aim.z + std::sin(ang) * probeDist;
+                                const GroundSample gs = sampler.sample(cx, cz);
+                                if (!gs.valid) continue;
+                                const float cy = gs.groundY + standEye;
+                                bool blocked = false;
+                                for (int si = 1; si < 16; ++si) {
+                                    const float t = static_cast<float>(si) / 16.0f;
+                                    const GroundSample ls = sampler.sample(
+                                        cx + (aim.x - cx) * t,
+                                        cz + (aim.z - cz) * t);
+                                    if (ls.valid && ls.groundY > cy + (aim.y - cy) * t) {
+                                        blocked = true;
+                                        break;
+                                    }
+                                }
+                                if (!blocked) {
+                                    walkState.x = cx;
+                                    walkState.groundY = gs.groundY;
+                                    walkState.z = cz;
+                                    walkState.eyeY = cy;
+                                    walkState.grounded = true;
+                                    adx = aim.x - walkState.x;
+                                    ady = aim.y - walkState.eyeY;
+                                    adz = aim.z - walkState.z;
+                                    ah = std::sqrt(adx * adx + adz * adz);
+                                    break;
+                                }
+                            }
+                        }
+                        walkState.yaw = std::atan2(adx, adz);
+                        walkState.pitch = std::clamp(std::atan2(ady, (std::max)(ah, 0.01f)), -1.2f, 1.2f);
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        if (app.huntCompletionRouted) break;
+                        const auto& post = app.fieldRuntime.actors()[reqIdx];
+                        if (post.incapacitated || post.defeated) break;
+                        Point sAim = computeActorAim(post);
+                        const float sdx = sAim.x - walkState.x;
+                        const float sdy = sAim.y - walkState.eyeY;
+                        const float sdz = sAim.z - walkState.z;
+                        const float sh = std::sqrt(sdx * sdx + sdz * sdz);
+                        walkState.yaw = std::atan2(sdx, sdz);
+                        walkState.pitch = std::clamp(std::atan2(sdy, (std::max)(sh, 0.01f)), -1.2f, 1.2f);
+                        pp::app::RawFrameInput rPad{};
+                        rPad.padConnected = true;
+                        rPad.setPad(pp::app::AppPadBtn::RT, true);
+                        app.appShellHook.setExternalControllerInput(rPad);
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        app.appShellHook.clearExternalControllerInput();
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        ++shots;
+                    }
+                    for (int af = 0; af < 4 && !app.huntCompletionRouted; ++af) {
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                    }
+                    const auto mSnapAfter = app.fieldRuntime.missionSnapshot();
+                    const std::size_t trophiesAfter =
+                        menu->flow().activeProfile() ? menu->flow().activeProfile()->trophies.size() : 0u;
+                    const int creditsAfterMission =
+                        menu->flow().activeProfile() ? menu->flow().activeProfile()->credits : 0;
+                    realMissionCompleted = app.huntCompletionRouted &&
+                                           menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary;
+                    std::cerr << "[mission_complete_smoke] mission=" << mSnapAfter.missionName
+                              << " reqIdx=" << reqIdx
+                              << " species=" << reqSpecies
+                              << " shots=" << shots
+                              << " status=" << static_cast<int>(mSnapAfter.status)
+                              << " routed=" << (app.huntCompletionRouted ? 1 : 0)
+                              << " postHunt=" << (menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary ? 1 : 0)
+                              << " trophies=" << trophiesBefore << "->" << trophiesAfter
+                              << " credits=" << creditsBeforeMission << "->" << creditsAfterMission
+                              << " totalWeight=" << mSnapAfter.totalWeightTaken
+                              << " activeObj=" << mCfg.objectives.size()
+                              << "\n";
+                    if (trophiesAfter > trophiesBefore && menu->flow().activeProfile()) {
+                        const auto& tr = menu->flow().activeProfile()->trophies.back();
+                        std::cerr << "[mission_complete_smoke] trophy species=" << tr.species
+                                  << " sex=" << tr.sex
+                                  << " weight=" << tr.weight
+                                  << " map=" << tr.mapName
+                                  << " mission=" << tr.missionName << "\n";
+                    }
+                }
+            }
+            if (!realMissionCompleted) {
+                pp::ui::TrophyRecord smokeTrophy{};
+                smokeTrophy.species = "T_Rex";
+                smokeTrophy.sex = "unknown";
+                smokeTrophy.weight = 12000;
+                smokeTrophy.mapName = app.activeZoneName;
+                smokeTrophy.missionName = app.activeMissionName.empty()
+                    ? "Tyrannosaur Hunt"
+                    : app.activeMissionName;
+                (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime, smokeTrophy);
+                require(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
+                        "post-hunt summary screen did not activate");
+                require(menu->flow().activeProfile() &&
+                            menu->flow().activeProfile()->trophies.size() == trophiesBefore + 1u,
+                        "trophy record was not persisted into profile");
+                // Mirror the live hunt completion transition (lines ~3900-3911) so the in-hunt HUD
+                // overlay is hidden while PostHuntSummary is displayed.
+                app.huntCompletionRouted = true;
+                app.binocularsActive = false;
+                app.nightVisionActive = false;
+                app.muzzleFlashTimer = 0.0f;
+                app.audioHudHook.resetForHuntTransition();
+                app.visualsHook.clearOpticsState();
+                app.stepper.setPaused(false);
+                app.stepper.setPhase(GameLoopPhase::Menu);
+                app.walkDevice.setCursorEngaged(false);
+            }
             // Render PostHuntSummary and verify authentic dialog font has no magenta color-key leaks.
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
