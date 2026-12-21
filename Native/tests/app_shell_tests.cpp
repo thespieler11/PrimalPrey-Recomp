@@ -52923,6 +52923,126 @@ void testDuplicateLButtonDownDoesNotBypassFireSuppression() {
     hooks.onShutdown();
 }
 
+void testMenuSameFrameKeyTapsAutoRepeatAndEscapePauseToggle() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput tickInput{};
+
+    // 1. Same-frame rapid WM_KEYDOWN + WM_KEYUP taps for all 6 menu keys must
+    //    each emit a rising edge in Menu phase (at 1280x960 uniform 2x scale).
+    const struct {
+        std::uint32_t vk;
+        bool MenuInputSnapshot::*flag;
+    } kMenuKeys[] = {
+        {0x26u /* VK_UP */,     &MenuInputSnapshot::upPressed},
+        {0x28u /* VK_DOWN */,   &MenuInputSnapshot::downPressed},
+        {0x25u /* VK_LEFT */,   &MenuInputSnapshot::leftPressed},
+        {0x27u /* VK_RIGHT */,  &MenuInputSnapshot::rightPressed},
+        {0x0Du /* VK_RETURN */, &MenuInputSnapshot::confirmPressed},
+        {0x1Bu /* VK_ESCAPE */, &MenuInputSnapshot::cancelPressed},
+    };
+    for (const auto& entry : kMenuKeys) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, entry.vk, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, entry.vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().focused);
+        CHECK(hooks.lastMenuInput().*entry.flag);
+        CHECK(!hooks.isCursorHidden());
+        CHECK(!hooks.consumePauseToggle()); // Escape in Menu must not toggle pause.
+        hooks.onAfterStep(ctx);
+
+        // Next idle frame clears the edge.
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(!(hooks.lastMenuInput().*entry.flag));
+        hooks.onAfterStep(ctx);
+    }
+
+    // 2. Duplicate WM_KEYDOWN (auto-repeat while key stays held) must NOT
+    //    re-fire menu navigation/confirm/cancel edges.
+    for (const auto& entry : kMenuKeys) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, entry.vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().*entry.flag);
+        hooks.onAfterStep(ctx);
+
+        // Auto-repeat WM_KEYDOWN with bit 30 set while still held.
+        hooks.routeWindowMessage(win32_msg::kKeyDown, entry.vk, static_cast<std::intptr_t>(1) << 30);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(!(hooks.lastMenuInput().*entry.flag));
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kKeyUp, entry.vk, 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(!(hooks.lastMenuInput().*entry.flag));
+        hooks.onAfterStep(ctx);
+    }
+
+    // 3. Resize to 1280x720 (pillarboxed 960x720 canvas, offsetX=160, scale=1.5)
+    //    and verify same-frame Down/Enter taps still reach Menu and pillarbox clicks miss.
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    hooks.onResize(1280u, 720u);
+    CHECK(approxEq(hooks.canvasViewport().scale, 1.5, 1e-3));
+    CHECK(approxEq(hooks.canvasViewport().offsetX, 160.0, 1e-3));
+
+    const std::intptr_t pillarboxLp = static_cast<std::intptr_t>((360u << 16) | 80u);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, pillarboxLp);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    // 4. Same-frame Escape tap in Playing opens Paused WITHOUT leaking cancelPressed
+    //    on the toggle frame, and a second same-frame Escape tap resumes Playing.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -53360,6 +53480,7 @@ int main(int argc, char** argv) {
             testStrayLButtonUpBeforeClickDoesNotEmitFalseRelease();
             testSuppressedReleaseSameFrameUpDownReclickSuppressesStaleRelease();
             testDuplicateLButtonDownDoesNotBypassFireSuppression();
+            testMenuSameFrameKeyTapsAutoRepeatAndEscapePauseToggle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
