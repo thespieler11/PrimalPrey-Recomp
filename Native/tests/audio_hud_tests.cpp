@@ -20317,12 +20317,19 @@ static void testCombatBannersAndOpticsToggle() {
             splashCue.soundName = "missing-dino-splash-stem";
             splashTick.sim.audioCues.push_back(splashCue);
 
+            pp::FieldAudioCueEvent playerSplashCue{};
+            playerSplashCue.soundGroup = pp::kPlayerSoundGroup;
+            playerSplashCue.soundSlot = 0u;
+            playerSplashCue.soundName = "missing-player-splash-stem";
+            splashTick.sim.audioCues.push_back(playerSplashCue);
+
             LiveAudioHudFrameInputs splashInputs{};
             splashInputs.dtSec = 1.0 / 60.0;
             const auto res = splashLive.updateFromFieldTick(splashTick, {}, splashInputs);
-            check(res.fieldSoundEvents.size() == 1u &&
-                      res.fieldSoundEvents[0].stem == "foot-water-fb",
-                  "mapFieldCueToCueId routes dino footstep cue with splash in soundName to FootstepWater fallback");
+            check(res.fieldSoundEvents.size() == 2u &&
+                      res.fieldSoundEvents[0].stem == "foot-water-fb" &&
+                      res.fieldSoundEvents[1].stem == "foot-water-fb",
+                  "mapFieldCueToCueId routes dino and player footstep cues with splash in soundName to FootstepWater fallback");
         }
     }
 }
