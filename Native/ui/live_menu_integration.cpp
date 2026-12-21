@@ -2550,13 +2550,6 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                 }
                 barY += 13.0f;
             }
-        } else {
-            const float barFill = focusedRow->selected ? 1.0f : 0.65f;
-            pushAuthImage(dl, t, 268.0f, 392.0f, 132.0f, 10.0f,
-                          "choose_equipment:green_bar_bg", "equip_bar_bg");
-            pushAuthImageCropped(dl, t, 272.0f, 392.0f, 124.0f * barFill, 10.0f,
-                                 barFill, 1.0f,
-                                 "choose_equipment:green_bar", "equip_bar_fill");
         }
     }
 

@@ -523,6 +523,8 @@ void testProgressionTrophySortingAndScreenModels() {
     pp::require(flow.availableContracts(catalog, true).size() == 1u, "only Mission11 unlocked at 1.1");
     pp::require(!flow.selectContract(catalog, "Mission21", true).ok, "gated select rejects Mission21");
     const auto contractsVm = buildContractSelectView(flow, catalog, true);
+    pp::require(contractsVm.title == kChooseMissionTitle,
+                "contract select view uses authentic Choose Mission title");
     pp::require(contractsVm.findRow("Mission11") != nullptr &&
                     !contractsVm.findRow("Mission11")->locked &&
                     contractsVm.findRow("Mission21") != nullptr &&
@@ -540,6 +542,8 @@ void testProgressionTrophySortingAndScreenModels() {
 
     // Loadout store view: TrankProj affordable, PlasmaProj locked by credits
     const auto storeVm = buildLoadoutStoreView(flow, catalog);
+    pp::require(storeVm.title == kChooseWeaponsTitle,
+                "loadout store view uses authentic Choose Weapons title");
     pp::require(storeVm.findRow("TrankProj") != nullptr && !storeVm.findRow("TrankProj")->locked,
                 "TrankProj affordable in store view");
     pp::require(storeVm.findRow("PlasmaProj") != nullptr && storeVm.findRow("PlasmaProj")->locked,

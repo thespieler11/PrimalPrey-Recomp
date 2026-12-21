@@ -574,7 +574,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
     ScreenViewModel vm;
     vm.screenId = ScreenId::ContractSelect;
     vm.screenKey = std::string(screenName(ScreenId::ContractSelect));
-    vm.title = "Select Contract";
+    vm.title = std::string(kChooseMissionTitle);
 
     const auto& profile = flow.activeProfile();
     const auto& selected = flow.selectedContract();
@@ -667,7 +667,7 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
     ScreenViewModel vm;
     vm.screenId = ScreenId::LoadoutStore;
     vm.screenKey = std::string(screenName(ScreenId::LoadoutStore));
-    vm.title = "Loadout & Store";
+    vm.title = std::string(kChooseWeaponsTitle);
 
     const auto& profile = flow.activeProfile();
     std::size_t equippedWeaponCount = 0u;
