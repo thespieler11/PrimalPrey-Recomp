@@ -255,7 +255,13 @@ public:
     void unbindWin32Window() noexcept;
     // Non-owning handle set by Win32WindowAdapter so pause/menu transitions
     // restore the scaled authentic cursor instead of flashing IDC_ARROW.
-    void setAuthenticMenuCursor(HCURSOR cursor) noexcept { authenticMenuCursor_ = cursor; }
+    void setAuthenticMenuCursor(HCURSOR cursor) noexcept {
+        const HCURSOR prevCursor = authenticMenuCursor_;
+        authenticMenuCursor_ = cursor;
+        if (prevCursor != nullptr && prevCursor != cursor && GetCursor() == prevCursor) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
+    }
     HCURSOR authenticMenuCursor() const noexcept { return authenticMenuCursor_; }
 #endif
 

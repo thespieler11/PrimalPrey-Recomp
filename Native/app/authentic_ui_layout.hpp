@@ -648,6 +648,9 @@ inline HCURSOR loadAuthenticMenuCursor(const std::filesystem::path& homeRoot,
 
 inline void destroyWin32Cursor(HCURSOR& cursor) noexcept {
     if (cursor != nullptr) {
+        if (GetCursor() == cursor) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         DestroyCursor(cursor);
         cursor = nullptr;
     }

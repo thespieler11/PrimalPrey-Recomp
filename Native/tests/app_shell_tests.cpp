@@ -43944,6 +43944,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.hasAuthenticCursor());
     CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // WM_SIZE to 1280x720 rescales authentic cursor to 1.5x and updates saved windowed size.
     adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
@@ -43954,6 +43955,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.savedWindowedHeight() == 720);
     CHECK(std::fabs(adapter.authenticCursorScale() - 1.5f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // Alt+Enter toggles to BorderlessFullscreen without leaking Enter.
     const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
@@ -43971,6 +43973,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.savedWindowedHeight() == 720);
     CHECK(std::fabs(adapter.authenticCursorScale() - 2.25f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // Alt+Enter back restores Windowed 1280x720 and cursor scale 1.5x.
     adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
@@ -43979,6 +43982,7 @@ static void testWin32WindowAdapterCursorScaleAndFullscreenRoundTrip() {
     CHECK(adapter.lastAppliedHeight() == 720);
     CHECK(std::fabs(adapter.authenticCursorScale() - 1.5f) < 0.01f);
     CHECK(hostA.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == hostA.authenticMenuCursor());
 
     // Focus loss restores OS default cursor; refocus shows authentic menu cursor.
     adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
@@ -44777,6 +44781,7 @@ static void testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720() {
 #ifdef _WIN32
         if (haveRealCursor) {
             CHECK(!hooks.handleSetCursor());
+            SetCursor(nullptr);
         }
 #endif
         hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
@@ -44785,6 +44790,9 @@ static void testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720() {
         CHECK(!hooks.isMinimized());
 #ifdef _WIN32
         if (haveRealCursor) {
+            // Un-minimizing via WM_SIZE must immediately restore c_menu.bmp without
+            // waiting for a subsequent WM_SETCURSOR.
+            CHECK(GetCursor() != nullptr);
             CHECK(hooks.handleSetCursor());
         }
 #endif
@@ -45113,6 +45121,505 @@ static void testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden() {
 #endif
 
     hooks.onShutdown();
+}
+
+static void testDestroyWin32CursorRestoresOsArrowWhenActive() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    const std::filesystem::path missingRoot = "H:\\PP-does-not-exist-cursor-test";
+    std::error_code ec;
+    const bool haveRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec);
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    if (haveRealCursor) {
+        // 1. Direct destroyWin32Cursor restores IDC_ARROW when destroying the active cursor.
+        HCURSOR cur = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+        CHECK(cur != nullptr);
+        SetCursor(cur);
+        CHECK(GetCursor() == cur);
+        destroyWin32Cursor(cur);
+        CHECK(cur == nullptr);
+        CHECK(GetCursor() == osArrow);
+
+        // 2. destroyWin32Cursor does not disturb hidden gameplay cursor (nullptr).
+        HCURSOR hiddenOther = loadAuthenticMenuCursor(playtestRoot, 1.5f);
+        CHECK(hiddenOther != nullptr);
+        SetCursor(nullptr);
+        destroyWin32Cursor(hiddenOther);
+        CHECK(hiddenOther == nullptr);
+        CHECK(GetCursor() == nullptr);
+
+        // 3. AppShellGameLoopHooks reload failure restores IDC_ARROW immediately.
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.display.width = 1280;
+        cfg.display.height = 960;
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+        AppShellGameLoopHooks hooks(cfg);
+        pp::GameLoopFrameContext ctx{};
+        ctx.phase = pp::GameLoopPhase::Menu;
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 960u;
+        ctx.focused = true;
+        CHECK(hooks.onInit(ctx));
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(hooks.hasAuthenticCursor());
+        CHECK(GetCursor() != osArrow);
+        CHECK(!hooks.loadAuthenticCursor(missingRoot));
+        CHECK(!hooks.hasAuthenticCursor());
+        CHECK(!hooks.handleSetCursor());
+        CHECK(GetCursor() == osArrow);
+
+        // 4. AppShellGameLoopHooks detachWindow() restores IDC_ARROW if active.
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(GetCursor() != osArrow);
+        hooks.detachWindow();
+        CHECK(!hooks.hasAuthenticCursor());
+        CHECK(GetCursor() == osArrow);
+        hooks.onShutdown();
+
+        // 5. Win32WindowAdapter reload failure and destroy() restore IDC_ARROW immediately.
+        LiveGameHost host;
+        LiveGameHostConfig hostCfg{};
+        hostCfg.headless = true;
+        hostCfg.enableCursorClip = false;
+        hostCfg.persistSettingsOnShutdown = false;
+        CHECK(host.startup(hostCfg));
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        DisplayConfig disp{};
+        disp.width = 1280;
+        disp.height = 960;
+        disp.mode = DisplayMode::Windowed;
+        CHECK(adapter.applyDisplayMode(disp, false));
+        CHECK(adapter.loadAuthenticCursor(playtestRoot));
+        CHECK(adapter.hasAuthenticCursor());
+        CHECK(GetCursor() != osArrow);
+        CHECK(!adapter.loadAuthenticCursor(missingRoot));
+        CHECK(!adapter.hasAuthenticCursor());
+        CHECK(!adapter.handleSetCursor());
+        CHECK(GetCursor() == osArrow);
+
+        CHECK(adapter.loadAuthenticCursor(playtestRoot));
+        CHECK(GetCursor() != osArrow);
+        adapter.destroy();
+        CHECK(GetCursor() == osArrow);
+        host.shutdown(false);
+    }
+#endif
+}
+
+static void testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    HCURSOR cur = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+    CHECK(cur != nullptr);
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    CHECK(host.startup(cfg));
+
+    // 1. Active menu cursor (neither clipped nor hidden) must restore IDC_ARROW on unbind.
+    host.setAuthenticMenuCursor(cur);
+    SetCursor(cur);
+    CHECK(GetCursor() == cur);
+    host.unbindWin32Window();
+    CHECK(host.authenticMenuCursor() == nullptr);
+    CHECK(GetCursor() == osArrow);
+
+    // 2. Hidden gameplay cursor (nullptr) must not be overridden when unbinding a non-active menu cursor.
+    host.setAuthenticMenuCursor(cur);
+    SetCursor(nullptr);
+    CHECK(GetCursor() == nullptr);
+    host.unbindWin32Window();
+    CHECK(host.authenticMenuCursor() == nullptr);
+    CHECK(GetCursor() == nullptr);
+
+    host.shutdown(false);
+    destroyWin32Cursor(cur);
+#endif
+}
+
+static void testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    HCURSOR curA = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+    HCURSOR curB = loadAuthenticMenuCursor(playtestRoot, 1.5f);
+    CHECK(curA != nullptr);
+    CHECK(curB != nullptr);
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    CHECK(host.startup(cfg));
+
+    // 1. Clearing an active menu cursor restores IDC_ARROW.
+    host.setAuthenticMenuCursor(curA);
+    SetCursor(curA);
+    CHECK(GetCursor() == curA);
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(host.authenticMenuCursor() == nullptr);
+    CHECK(GetCursor() == osArrow);
+
+    // 2. Replacing an active menu cursor with a different handle restores IDC_ARROW
+    //    (instead of leaving the old handle active or flashing a menu cursor).
+    host.setAuthenticMenuCursor(curA);
+    SetCursor(curA);
+    CHECK(GetCursor() == curA);
+    host.setAuthenticMenuCursor(curB);
+    CHECK(host.authenticMenuCursor() == curB);
+    CHECK(GetCursor() == osArrow);
+
+    // 3. Re-setting the same active cursor handle must not disturb it.
+    SetCursor(curB);
+    CHECK(GetCursor() == curB);
+    host.setAuthenticMenuCursor(curB);
+    CHECK(GetCursor() == curB);
+
+    // 4. Hidden gameplay cursor (nullptr) must not be overridden when clearing.
+    SetCursor(nullptr);
+    CHECK(GetCursor() == nullptr);
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(GetCursor() == nullptr);
+
+    host.shutdown(false);
+    destroyWin32Cursor(curA);
+    destroyWin32Cursor(curB);
+#endif
+}
+
+static void testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    HCURSOR cur = loadAuthenticMenuCursor(playtestRoot, 2.0f);
+    CHECK(cur != nullptr);
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"--headless", "--width", "1280", "--height", "960"};
+    CHECK(host.startup(cfg));
+
+    host.setAuthenticMenuCursor(cur);
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    SetCursor(cur);
+    CHECK(GetCursor() == cur);
+
+    // Entering LiveHunt via stepFrame with hwnd_ == nullptr hides the OS cursor.
+    ContractSelection sel{};
+    sel.contractId = "w5_hwnd_null_cursor_sym";
+    sel.title = "W5 Cursor Symmetry";
+    sel.zoneFile = "synthetic.zon";
+    CHECK(host.host().driver().controller().shell().router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(host.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    // Pausing via stepFrame while focused restores the authentic menu cursor.
+    CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(!host.isCursorHidden());
+    CHECK(GetCursor() == cur);
+
+    // Resuming hides it again; pausing with no authentic cursor restores IDC_ARROW.
+    CHECK(host.host().driver().controller().shell().router().resume() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(host.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    host.setAuthenticMenuCursor(nullptr);
+    CHECK(host.host().driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0);
+    CHECK(!host.isCursorHidden());
+    CHECK(GetCursor() == osArrow);
+
+    host.shutdown(false);
+    destroyWin32Cursor(cur);
+#endif
+}
+
+static void testHooksOnResizeRestoresMenuCursorWithoutMinimize() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(hooks.loadAuthenticCursor(playtestRoot));
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+
+    // Non-minimized WM_SIZE in Menu restores authentic cursor immediately even if OS reset it.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const std::intptr_t lp1280x960 =
+        static_cast<std::intptr_t>((960u << 16) | 1280u);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp1280x960);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(GetCursor() != nullptr);
+    CHECK(GetCursor() != osArrow);
+
+    // Resizing from 1280x960 to 1280x720 rescales to 1.5x (pillarbox offset 160) and keeps cursor active.
+    SetCursor(osArrow);
+    hooks.onResize(1280u, 720u);
+    CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+    CHECK(std::fabs(hooks.canvasViewport().offsetX - 160.0f) < 0.01f);
+    CHECK(GetCursor() != nullptr);
+    CHECK(GetCursor() != osArrow);
+
+    // While in Playing phase, onResize must keep cursor hidden rather than restoring menu cursor.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    FieldTickInput in{};
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+    hooks.onResize(1280u, 720u);
+    CHECK(hooks.isCursorHidden());
+    CHECK(GetCursor() == nullptr);
+
+    // While unfocused in Menu, onResize must not overwrite the OS cursor.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    SetCursor(osArrow);
+    hooks.onResize(1280u, 960u);
+    CHECK(GetCursor() == osArrow);
+#endif
+}
+
+static void testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"--headless", "--width", "1280", "--height", "960", "--mode", "windowed"};
+    CHECK(host.startup(cfg));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.loadAuthenticCursor(playtestRoot));
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(host.authenticMenuCursor() != nullptr);
+    CHECK(GetCursor() == host.authenticMenuCursor());
+
+    // Same-scale Alt+Enter toggle (1280x960 Windowed -> BorderlessFullscreen) restores
+    // c_menu.bmp immediately even when the OS reset the cursor to IDC_ARROW.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
+    const WindowPumpResult altEnterOn =
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(altEnterOn.handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(GetCursor() == host.authenticMenuCursor());
+
+    // Same-scale Alt+Enter back to Windowed also restores c_menu.bmp immediately.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const WindowPumpResult altEnterOff =
+        adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du, altBit);
+    CHECK(altEnterOff.handled);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(GetCursor() == host.authenticMenuCursor());
+
+    // While unfocused, applyDisplayMode / Alt+Enter must not overwrite IDC_ARROW.
+    adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    SetCursor(osArrow);
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(GetCursor() == osArrow);
+
+    // Same-scale attachHost to a second focused menu host immediately restores
+    // c_menu.bmp without waiting for WM_SETCURSOR or a scale change.
+    LiveGameHost host2;
+    CHECK(host2.startup(cfg));
+    host2.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    adapter.attachHost(host2);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(host2.authenticMenuCursor() != nullptr);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(GetCursor() == host2.authenticMenuCursor());
+
+    adapter.destroy();
+    host2.shutdown(false);
+    host.shutdown(false);
+#endif
+}
+
+static void testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors() {
+    using namespace pp::app;
+
+#ifdef _WIN32
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot), ec)) {
+        return;
+    }
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    // 1. AppShellGameLoopHooks in Menu: focus loss and minimize immediately restore IDC_ARROW,
+    // and refocus / restore brings back c_menu.bmp.
+    AppShellGameLoopHooksConfig hooksCfg{};
+    hooksCfg.display.mode = DisplayMode::Windowed;
+    hooksCfg.display.width = 1280;
+    hooksCfg.display.height = 720;
+    hooksCfg.enableRawMouse = false;
+    hooksCfg.enableXInput = false;
+    hooksCfg.enableCursorClip = false;
+    hooksCfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(hooksCfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    CHECK(hooks.loadAuthenticCursor(playtestRoot));
+    const HCURSOR hooksCursor = GetCursor();
+    CHECK(hooksCursor != nullptr && hooksCursor != osArrow);
+
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(GetCursor() == osArrow);
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(GetCursor() == hooksCursor);
+
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+    CHECK(GetCursor() == osArrow);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packXY(1280, 720));
+    CHECK(!hooks.isMinimized());
+    CHECK(GetCursor() == hooksCursor);
+
+    // Focus loss and regain driven purely via ctx.focused in onBeforeStep (no WM_SETFOCUS).
+    FieldTickInput dummyInput{};
+    ctx.focused = false;
+    hooks.onBeforeStep(ctx, dummyInput);
+    CHECK(GetCursor() == osArrow);
+    ctx.focused = true;
+    hooks.onBeforeStep(ctx, dummyInput);
+    CHECK(GetCursor() == hooksCursor);
+
+    // 2. LiveGameHost + Win32WindowAdapter in Menu: focus loss and minimize immediately
+    // restore IDC_ARROW, and refocus / restore brings back c_menu.bmp.
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"--headless", "--width", "1280", "--height", "960", "--mode", "windowed"};
+    CHECK(host.startup(cfg));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.loadAuthenticCursor(playtestRoot));
+    const HCURSOR hostCursor = host.authenticMenuCursor();
+    CHECK(hostCursor != nullptr && hostCursor != osArrow);
+    CHECK(GetCursor() == hostCursor);
+
+    adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(GetCursor() == osArrow);
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(GetCursor() == hostCursor);
+
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.host().isMinimized());
+    CHECK(GetCursor() == osArrow);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                         packXY(1280, 960));
+    CHECK(!host.host().isMinimized());
+    CHECK(GetCursor() == hostCursor);
+
+    adapter.destroy();
+    host.shutdown(false);
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -45496,6 +46003,13 @@ int main(int argc, char** argv) {
             testHooksMenuCursorRestoreOnFocusAndMinimizeAt1280x960And720();
             testLiveGameHostMenuCursorRestoreOnFocusAndMinimize();
             testHooksDisplayChangeRestoresMenuCursorAndKeepsPlayingHidden();
+            testDestroyWin32CursorRestoresOsArrowWhenActive();
+            testLiveGameHostUnbindRestoresOsArrowForActiveMenuCursor();
+            testLiveGameHostSetAuthenticMenuCursorRestoresOsArrow();
+            testLiveGameHostStepFrameCursorHideAndRestoreWithoutHwnd();
+            testHooksOnResizeRestoresMenuCursorWithoutMinimize();
+            testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale();
+            testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

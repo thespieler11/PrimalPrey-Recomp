@@ -79,6 +79,15 @@ public:
         attachedHost_->setAuthenticMenuCursor(authenticCursor_);
 #endif
         refreshAuthenticCursorScale();
+#ifdef _WIN32
+        const WindowCursorAction action = cursorAction();
+        if (action == WindowCursorAction::HideCursor) {
+            SetCursor(nullptr);
+        } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                   authenticCursor_ != nullptr) {
+            SetCursor(authenticCursor_);
+        }
+#endif
     }
 
     // Routes a portable or Win32 window message directly to the attached host,
@@ -222,6 +231,15 @@ public:
                 attachedHost_->host().syncFrameLimiterFromDisplay();
             }
             refreshAuthenticCursorScale();
+#ifdef _WIN32
+            const WindowCursorAction action = cursorAction();
+            if (action == WindowCursorAction::HideCursor) {
+                SetCursor(nullptr);
+            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                       authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         return ok;
     }
@@ -384,7 +402,7 @@ public:
         }
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
-        } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+        } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -574,7 +592,7 @@ private:
                 }
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
-                } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+                } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
                     SetCursor(authenticCursor_);
                 }
             }

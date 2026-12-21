@@ -212,8 +212,10 @@ bool LiveGameHost::bindWin32Window(HWND hwnd) noexcept {
 }
 
 void LiveGameHost::unbindWin32Window() noexcept {
+    const HCURSOR prevCursor = authenticMenuCursor_;
     authenticMenuCursor_ = nullptr;
-    if (cursorClipped_ || cursorHidden_) {
+    const bool wasActiveMenuCursor = (prevCursor != nullptr && GetCursor() == prevCursor);
+    if (cursorClipped_ || cursorHidden_ || wasActiveMenuCursor) {
         if (cursorClipped_) {
             ClipCursor(nullptr);
         }
@@ -448,7 +450,7 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
         if (shouldHideCursor(focused)) {
             keepCursorHiddenNoClip();
         } else {
-            updateCursorClipState(false);
+            updateCursorClipState(focused);
 #ifdef _WIN32
             if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
                 SetCursor(authenticMenuCursor_);
@@ -566,7 +568,25 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         host_.windowPump().resetCursorAnchor();
     }
 #ifdef _WIN32
+    const bool allowCustomCursor =
+        focused && !host_.isMinimized() && host_.windowPump().accumulator().isFocused();
+    const auto restoreOsArrowIfOwned = [&]() noexcept {
+        if (wasHidden || (authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_)) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
+    };
     if (hwnd_ == nullptr) {
+        if (wantHide && !wasHidden) {
+            SetCursor(nullptr);
+        } else if (!wantHide && allowCustomCursor) {
+            if (wasHidden) {
+                SetCursor(authenticMenuCursor_ != nullptr
+                              ? authenticMenuCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        } else if (!wantHide) {
+            restoreOsArrowIfOwned();
+        }
         return;
     }
     if (wantClip) {
@@ -586,22 +606,28 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             cursorClipped_ = false;
             cursorHidden_ = false;
             ClipCursor(nullptr);
-            if (wasHidden && focused && !host_.isMinimized() &&
-                host_.windowPump().accumulator().isFocused()) {
-                SetCursor(authenticMenuCursor_ != nullptr
-                              ? authenticMenuCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            if (allowCustomCursor) {
+                if (wasHidden) {
+                    SetCursor(authenticMenuCursor_ != nullptr
+                                  ? authenticMenuCursor_
+                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+            } else {
+                restoreOsArrowIfOwned();
             }
         }
     } else {
         ClipCursor(nullptr);
         if (wantHide && !wasHidden) {
             SetCursor(nullptr);
-        } else if (!wantHide && wasHidden && focused && !host_.isMinimized() &&
-                   host_.windowPump().accumulator().isFocused()) {
-            SetCursor(authenticMenuCursor_ != nullptr
-                          ? authenticMenuCursor_
-                          : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        } else if (!wantHide && allowCustomCursor) {
+            if (wasHidden) {
+                SetCursor(authenticMenuCursor_ != nullptr
+                              ? authenticMenuCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        } else if (!wantHide) {
+            restoreOsArrowIfOwned();
         }
     }
 #endif
