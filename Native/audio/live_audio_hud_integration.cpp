@@ -1067,7 +1067,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 actor.wokeThisTick ||
                 (actor.behaviorChangedThisTick &&
                  (actor.behavior == pp::WildlifeBehaviorState::Charge ||
-                  actor.behavior == pp::WildlifeBehaviorState::Alert));
+                  actor.behavior == pp::WildlifeBehaviorState::Alert ||
+                  actor.behavior == pp::WildlifeBehaviorState::Flee));
             if (!actor.incapacitatedThisTick && !isHitTarget && !isVocalReaction) {
                 continue;
             }

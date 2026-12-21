@@ -20087,12 +20087,20 @@ static void testCombatBannersAndOpticsToggle() {
                   dinoBridge.session().sound().stats().playedDinoCues == 5u,
               "Dino Charge transition dispatches spatial DinoVocal cue");
 
+        target.behaviorChangedThisTick = true;
+        target.behavior = pp::WildlifeBehaviorState::Flee;
+        auto rFlee = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
+        check(rFlee.fieldSoundEvents.size() == 1u &&
+                  rFlee.fieldSoundEvents[0].stem == "raptor_vocal" &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 6u,
+              "Dino Flee transition dispatches spatial DinoVocal cue");
+
         target.behaviorChangedThisTick = false;
         target.wokeThisTick = true;
         auto rWake = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
         check(rWake.fieldSoundEvents.size() == 1u &&
                   rWake.fieldSoundEvents[0].stem == "raptor_vocal" &&
-                  dinoBridge.session().sound().stats().playedDinoCues == 6u,
+                  dinoBridge.session().sound().stats().playedDinoCues == 7u,
               "Dino wokeThisTick dispatches spatial DinoVocal cue");
 
         target.wokeThisTick = false;
@@ -20101,7 +20109,7 @@ static void testCombatBannersAndOpticsToggle() {
         auto rHitProv = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
         check(rHitProv.fieldSoundEvents.size() == 1u &&
                   rHitProv.fieldSoundEvents[0].stem == "raptor_pain" &&
-                  dinoBridge.session().sound().stats().playedDinoCues == 7u,
+                  dinoBridge.session().sound().stats().playedDinoCues == 8u,
               "Dino hit + provoked in same tick dispatches only DinoPain");
 
         // 12e. Mission status edge transitions display HUNT COMPLETE / MISSION FAILED banners.
