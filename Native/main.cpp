@@ -625,6 +625,8 @@ SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
             batch.state.alpha = AlphaMode::AlphaBlend;
             batch.state.depth = DepthMode::ReadOnly;
             batch.state.vertexColor = VertexColorMode::ModulateRgba;
+            batch.state.cull = CullMode::Back;
+            batch.state.frontCounterClockwise = true;
             for (SceneVertex& v : batch.vertices) {
                 if (v.alpha > 180u) {
                     v.alpha = 180u;
