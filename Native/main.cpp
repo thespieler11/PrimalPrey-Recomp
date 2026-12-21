@@ -864,6 +864,7 @@ struct LiveGameApp {
 
         WalkRuntimeConfig walkCfg{};
         walkCfg.session.sampler.explicitBoundaryPolygon = poly;
+        walkCfg.session.controller.ground.rejectSteepDownhill = false;
         walkRuntime = WalkRuntime::create(*zoneMap, walkCfg);
 
         FieldRuntimeConfig fieldCfg{};
@@ -962,6 +963,8 @@ struct LiveGameApp {
                     AnimatedActorSpec spec{};
                 };
                 std::vector<PendingActor> pendingActors;
+                std::optional<MissionSpec> liveChosenMission;
+                std::optional<DinosaurScript> liveDinos;
 
                 auto findSssPath = [&](const char* lowerName) -> fs::path {
                     // Authentic Primal Prey layout places .sss files at the game root
@@ -1153,27 +1156,14 @@ struct LiveGameApp {
                                     : (as.isFlyer ? std::string("fly") : std::string("stand"));
                                 pendingActors.push_back(PendingActor{pIdx, hi, std::move(as)});
                             }
-                            // Rebuild FieldRuntime with the real spawned hunt dinosaurs and
-                            // mission contract so AI, hitboxes, weapon shots, audio cues, and
-                            // mission completion/post-hunt routing are live.
-                            try {
-                                FieldRuntimeConfig liveFieldCfg{};
-                                liveFieldCfg.session.player.emitFootstepAudioCues = true;
-                                liveFieldCfg.speciesTuning.emitFootstepAudioCues = true;
-                                liveFieldCfg.session.emitWildlifeFootstepAudioCues = true;
-                                fieldRuntime = FieldRuntime::create(
-                                    walkRuntime,
-                                    &huntSpawnResult,
-                                    chosenMission,
-                                    &dinos,
-                                    liveFieldCfg);
-                            } catch (...) {
-                                // Keep the free-roam FieldRuntime initialized above.
-                            }
+                            liveChosenMission = *chosenMission;
+                            liveDinos = std::move(dinos);
                         }
                     } catch (...) {
                         huntSpawnResult = HuntSpawnResult{};
                         pendingActors.clear();
+                        liveChosenMission.reset();
+                        liveDinos.reset();
                     }
                 }
 
@@ -1220,6 +1210,74 @@ struct LiveGameApp {
                             modelCorpus,
                             actorSpecs,
                             actorLighting);
+                    }
+                }
+                if (liveChosenMission.has_value() && liveDinos.has_value() &&
+                    !huntSpawnResult.spawns.empty()) {
+                    // Build FieldLoadedActor entries carrying tight frame-0 world AABBs
+                    // from actorPlayback so live shot raycasts hit the actual dino mesh
+                    // volume instead of the tiny 0.85x1.0 fallback shell box.
+                    std::vector<FieldLoadedActor> loadedActors =
+                        makeFieldLoadedActors(huntSpawnResult, true);
+                    std::size_t boundsApplied = 0u;
+                    if (!actorPlayback.actors().empty()) {
+                        for (FieldLoadedActor& la : loadedActors) {
+                            for (const AnimatedActorState& actor : actorPlayback.actors()) {
+                                if (actor.spec.huntSpawnIndex != la.huntSpawnIndex) {
+                                    continue;
+                                }
+                                Bounds combined{};
+                                bool hasAny = false;
+                                for (const AnimatedActorBatch& ab : actor.batches) {
+                                    if (!ab.hasWorldBounds) {
+                                        continue;
+                                    }
+                                    if (!hasAny) {
+                                        combined = ab.worldBounds;
+                                        hasAny = true;
+                                    } else {
+                                        combined.min.x = (std::min)(combined.min.x, ab.worldBounds.min.x);
+                                        combined.min.y = (std::min)(combined.min.y, ab.worldBounds.min.y);
+                                        combined.min.z = (std::min)(combined.min.z, ab.worldBounds.min.z);
+                                        combined.max.x = (std::max)(combined.max.x, ab.worldBounds.max.x);
+                                        combined.max.y = (std::max)(combined.max.y, ab.worldBounds.max.y);
+                                        combined.max.z = (std::max)(combined.max.z, ab.worldBounds.max.z);
+                                    }
+                                }
+                                if (hasAny) {
+                                    la.initialWorldBounds = combined;
+                                    ++boundsApplied;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    if (!headless) {
+                        std::error_code logEc;
+                        const fs::path logDir = std::filesystem::temp_directory_path(logEc);
+                        if (!logEc && !logDir.empty()) {
+                            std::ofstream out(logDir / "pp_native_uprez_bindings.log",
+                                              std::ios::binary | std::ios::app);
+                            if (out) {
+                                out << "[hitbox_diag] loadedActors=" << loadedActors.size()
+                                    << " boundsApplied=" << boundsApplied << "\n";
+                            }
+                        }
+                    }
+                    try {
+                        FieldRuntimeConfig liveFieldCfg{};
+                        liveFieldCfg.session.player.emitFootstepAudioCues = true;
+                        liveFieldCfg.speciesTuning.emitFootstepAudioCues = true;
+                        liveFieldCfg.session.emitWildlifeFootstepAudioCues = true;
+                        fieldRuntime = FieldRuntime::create(
+                            walkRuntime,
+                            &huntSpawnResult,
+                            &(*liveChosenMission),
+                            &(*liveDinos),
+                            liveFieldCfg,
+                            loadedActors.empty() ? nullptr : &loadedActors);
+                    } catch (...) {
+                        // Keep the free-roam FieldRuntime initialized above.
                     }
                 }
                 // Assemble first-person 3D weapon viewmodel mesh from Home/models/weapons/*.ssm.
@@ -2112,7 +2170,9 @@ struct LiveGameApp {
             std::to_string(wf.cameraPose.eye.y) + "," +
             std::to_string(wf.cameraPose.eye.z) + ")" +
             " yaw=" + std::to_string(wf.flyPose.yaw) +
-            " pitch=" + std::to_string(wf.flyPose.pitch) + "\n";
+            " pitch=" + std::to_string(wf.flyPose.pitch) +
+            " reject=" + walkRejectReasonLabel(wf.rejectReason) +
+            " slopeDeg=" + std::to_string(wf.groundSlopeRadians * 57.2957795f) + "\n";
         std::error_code logEc;
         const fs::path logDir = std::filesystem::temp_directory_path(logEc);
         if (!logEc && !logDir.empty()) {
