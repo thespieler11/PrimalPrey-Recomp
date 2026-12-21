@@ -34423,10 +34423,27 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
             CHECK(!sdHooks.hasAuthenticCursor());
             CHECK(approxEq(sdHooks.authenticCursorScale(), 1.0f, 1e-4));
 
-            // Missing asset load fails cleanly and clears scale/home root.
+            // detachWindow() while focused with active authentic cursor must restore IDC_ARROW
+            // before destroying the HCURSOR handle.
+            const HCURSOR arrowCursor =
+                LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+            sdHooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+            CHECK(sdHooks.loadAuthenticCursor(tmpRoot));
+            const HCURSOR activeBeforeDetach = GetCursor();
+            CHECK(activeBeforeDetach != nullptr && activeBeforeDetach != arrowCursor);
+            sdHooks.detachWindow();
+            CHECK(!sdHooks.hasAuthenticCursor());
+            CHECK(GetCursor() == arrowCursor);
+
+            // Failed reload over an active authentic cursor must restore IDC_ARROW
+            // before destroying the previous HCURSOR handle.
+            CHECK(sdHooks.loadAuthenticCursor(tmpRoot));
+            const HCURSOR activeBeforeFailReload = GetCursor();
+            CHECK(activeBeforeFailReload != nullptr && activeBeforeFailReload != arrowCursor);
             CHECK(!sdHooks.loadAuthenticCursor(tmpRoot / "does_not_exist"));
             CHECK(!sdHooks.hasAuthenticCursor());
             CHECK(approxEq(sdHooks.authenticCursorScale(), 1.0f, 1e-4));
+            CHECK(GetCursor() == arrowCursor);
             sdHooks.onResize(1280u, 960u);
             CHECK(!sdHooks.hasAuthenticCursor());
             CHECK(approxEq(sdHooks.authenticCursorScale(), 1.0f, 1e-4));

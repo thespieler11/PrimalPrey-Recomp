@@ -380,6 +380,9 @@ public:
 
     void detachWindow() noexcept {
         updateCursorClip(false, false);
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursorScale_ = 1.0f;
         authenticCursorHomeRoot_.clear();
@@ -394,6 +397,9 @@ public:
     bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
         authenticCursorHomeRoot_ = homeRoot;
         const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
@@ -945,6 +951,9 @@ private:
         if (!authenticCursorHomeRoot_.empty()) {
             const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
             if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
+                if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
