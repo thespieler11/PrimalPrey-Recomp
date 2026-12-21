@@ -20017,6 +20017,15 @@ static void testCombatBannersAndOpticsToggle() {
         check(fired.size() == 1u && fired[0].stem == "as-raptor-custom-drop",
               "scheduleDinoDeathDrop matches normalized script cue for numbered Velociraptor alias");
     }
+
+    // 12k. Callbox equipment WAV stems must not be misclassified as DinoVocal
+    // via the generic "call" substring match.
+    {
+        check(classifyWavStem("callbox-changecall-switch.wav") == AudioCueCategory::UiClick,
+              "classifyWavStem maps callbox-changecall-switch to UiClick");
+        check(classifyWavStem("callbox-loop.wav") == AudioCueCategory::UiClick,
+              "classifyWavStem maps callbox-loop to UiClick");
+    }
 }
 
 int main(int argc, char** argv) {
