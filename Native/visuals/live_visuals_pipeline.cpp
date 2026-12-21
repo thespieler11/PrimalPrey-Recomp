@@ -1195,10 +1195,16 @@ D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
     out.sunColor = output.lighting.sunColor;
     out.ambientColor = output.lighting.ambientColor;
     out.daylightFactor = output.celestial.daylightFactor;
-    out.nightVisionActive = output.viewmodel.nightVisionActive ||
-                            (output.viewmodel.opticsOverlay.has_value() &&
-                             output.viewmodel.opticsOverlay->active &&
-                             output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision);
+    const bool thermalOverlayActive =
+        output.viewmodel.opticsOverlay.has_value() &&
+        output.viewmodel.opticsOverlay->active &&
+        output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics;
+    out.nightVisionActive =
+        !thermalOverlayActive &&
+        (output.viewmodel.nightVisionActive ||
+         (output.viewmodel.opticsOverlay.has_value() &&
+          output.viewmodel.opticsOverlay->active &&
+          output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision));
     out.cloudUvOffset = {
         output.submission.uniforms.clouds.uvOffsetU,
         output.submission.uniforms.clouds.uvOffsetV,

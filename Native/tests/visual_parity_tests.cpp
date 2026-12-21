@@ -24547,6 +24547,41 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                   sessNvOut.viewmodel.nightVisionActive &&
                   sessNvBind.nightVisionActive,
               "LiveVisualsPipeline propagates session-driven NightVision to viewmodel and D3D11 binding");
+
+        opticSess.equip.handleCommand("usethermal");
+        const LiveVisualsFrameOutput sessThermalOut = opticPipe.stepFrame(sessBinocIn);
+        const D3D11VisualFrameBinding sessThermalBind = buildD3D11VisualFrameBinding(sessThermalOut);
+        check(sessThermalOut.viewmodel.visible &&
+                  sessThermalOut.viewmodel.opticsOverlay.has_value() &&
+                  sessThermalOut.viewmodel.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics &&
+                  !sessThermalOut.viewmodel.nightVisionActive &&
+                  !sessThermalBind.nightVisionActive,
+              "LiveVisualsPipeline clears session-driven NightVision under ThermalOptics");
+
+        LiveVisualsFrameOutput staleThermalOut = sessThermalOut;
+        staleThermalOut.viewmodel.nightVisionActive = true;
+        const D3D11VisualFrameBinding staleThermalBind =
+            buildD3D11VisualFrameBinding(staleThermalOut);
+        check(!staleThermalBind.nightVisionActive,
+              "buildD3D11VisualFrameBinding suppresses stale nightVisionActive under ThermalOptics");
+
+        opticSess.equip.handleCommand("loadscope");
+        opticSess.equip.handleCommand("usescope");
+        const LiveVisualsFrameOutput sessScopeOut = opticPipe.stepFrame(sessBinocIn);
+        const D3D11VisualFrameBinding sessScopeBind = buildD3D11VisualFrameBinding(sessScopeOut);
+        check(!sessScopeOut.viewmodel.visible &&
+                  sessScopeOut.viewmodel.opticsOverlay.has_value() &&
+                  sessScopeOut.viewmodel.opticsOverlay->kind == OpticsOverlayKind::WeaponScope &&
+                  !sessScopeOut.viewmodel.nightVisionActive &&
+                  !sessScopeBind.nightVisionActive,
+              "LiveVisualsPipeline hides weapon viewmodel when ZoneVisualSession activates WeaponScope");
+
+        opticSess.equip.handleCommand("unusescope");
+        const LiveVisualsFrameOutput sessUnscopeOut = opticPipe.stepFrame(sessBinocIn);
+        check(sessUnscopeOut.viewmodel.visible &&
+                  !sessUnscopeOut.viewmodel.opticsOverlay.has_value() &&
+                  !sessUnscopeOut.viewmodel.nightVisionActive,
+              "LiveVisualsPipeline restores weapon viewmodel when ZoneVisualSession clears WeaponScope");
     }
 
     // Verify snake_case, kebab-case, and spaced weapon/dino names route cleanly.
