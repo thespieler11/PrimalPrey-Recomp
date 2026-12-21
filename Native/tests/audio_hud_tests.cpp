@@ -12411,6 +12411,15 @@ void testLiveAudioHudIntegration() {
     check(near(r1.listener.forward.z, 1.0f) && near(r1.listener.right.x, 1.0f),
           "live bridge computes North/East listener basis at yaw=0");
     check(r1.snapshot.blips.size() == 3u, "live bridge forwards all FieldActorSyncState radar blips");
+    check(!r1.snapshot.showHudTime, "live bridge hides hud_time when mission has no time limit");
+    {
+        pp::FieldTickResult tickTimed = tick1;
+        tickTimed.mission.hasTimeLimit = true;
+        tickTimed.mission.remainingTimeSeconds = 95.0;
+        const auto timedSnap = pp::audio::buildHudSnapshotFromFieldTick(tickTimed, actors, in1);
+        check(timedSnap.showHudTime && near(timedSnap.missionTimeSeconds, 95.0f),
+              "live bridge shows hud_time countdown when mission has a time limit");
+    }
     check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
     check(r1.overlay.radarVisible, "live bridge emits radar/TSU overlay quads");
     check(r1.overlay.ammoQuadCount > 0u, "live bridge emits ammo counter overlay quads");

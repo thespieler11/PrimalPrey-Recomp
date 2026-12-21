@@ -172,7 +172,7 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
 
     snap.callboxActive = inputs.callboxActive;
     snap.callboxText = inputs.callboxText;
-    snap.showHudTime = true;
+    snap.showHudTime = tick.mission.hasTimeLimit;
     snap.missionTimeSeconds = static_cast<float>(
         tick.mission.hasTimeLimit ? tick.mission.remainingTimeSeconds : tick.mission.elapsedSeconds);
 
