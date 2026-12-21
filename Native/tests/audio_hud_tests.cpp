@@ -20336,17 +20336,50 @@ static void testCombatBannersAndOpticsToggle() {
               "Transitioning back to Active after fatal death clears dead/hurt-flash state for retry");
 
         // Regression: direct Playing Failed -> Active retry (without Summary transition)
-        // must also clear pending scheduled sounds such as delayed dino death drops.
+        // must clear pending scheduled sounds and stop stale callbox / weapon loops.
+        AudioClip zCbClip{};
+        zCbClip.stem = pp::hud::kCallBoxLoopSoundStem;
+        zCbClip.channels = 1u;
+        zCbClip.sampleRate = 44100u;
+        zCbClip.pcm.assign(4410u, 4000);
+        zCbClip.decodedFrames = zCbClip.pcm.size();
+        zSound.bank().addClip(std::move(zCbClip));
+        AudioClip zRailLoopClip{};
+        zRailLoopClip.stem = "ws-railgun-loop";
+        zRailLoopClip.channels = 1u;
+        zRailLoopClip.sampleRate = 44100u;
+        zRailLoopClip.pcm.assign(4410u, 5000);
+        zRailLoopClip.decodedFrames = zRailLoopClip.pcm.size();
+        zSound.bank().addClip(std::move(zRailLoopClip));
+        zSound.populateDefaultCues();
+
         zTick.mission.status = pp::MissionStatus::Failed;
         zCtx.phase = pp::GameLoopPhase::Playing;
         zeroStepOutcomeHook.onAfterStep(zCtx);
+        std::vector<pp::hud::CallBoxAudioEvent> zCbStart = {
+            {pp::hud::CallBoxAudioEventKind::LoopStart,
+             pp::hud::kCallBoxLoopSoundStem,
+             "TRex",
+             true,
+             150.0f},
+        };
+        zSound.dispatchCallBoxEvents(zCbStart);
+        pp::hud::HudSnapshot zLoopSnap{};
+        zLoopSnap.weapon.name = "Railgun";
+        zSound.update(zLoopSnap, 0.016);
         zSound.scheduleDinoDeathDrop("TRex", zDropParams, 0u);
         check(zSound.scheduler().pendingCount() > 0u,
               "pending scheduled dino death-drop exists before direct Active retry");
+        check(zSound.activeCallBoxLoop() != kInvalidVoice,
+              "active callbox loop exists before direct Active retry");
+        check(zSound.activeWeaponLoop() != kInvalidVoice,
+              "active weapon loop exists before direct Active retry");
         zTick.mission.status = pp::MissionStatus::Active;
         zeroStepOutcomeHook.onAfterStep(zCtx);
-        check(zSound.scheduler().pendingCount() == 0u,
-              "Direct Playing Failed -> Active retry clears pending scheduled sounds");
+        check(zSound.scheduler().pendingCount() == 0u &&
+                  zSound.activeCallBoxLoop() == kInvalidVoice &&
+                  zSound.activeWeaponLoop() == kInvalidVoice,
+              "Direct Playing Failed -> Active retry clears scheduled sounds and stops callbox/weapon loops");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

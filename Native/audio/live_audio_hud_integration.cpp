@@ -857,6 +857,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             if (session_) {
                 session_->resetPlayerLifeState();
                 session_->sound().scheduler().clear();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
             }
         }
         prevMissionStatus_ = tick.mission.status;
