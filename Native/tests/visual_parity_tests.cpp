@@ -27228,6 +27228,8 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     writeFakePng(chTopaz / "hud_bars_empty.png", 512u, 128u);
     writeFakePng(chTopaz / "bars_unavailable.png", 512u, 128u);
     writeFakePng(chTopaz / "bars_solid_unavailable.png", 512u, 128u);
+    writeFakePng(chTopaz / "bak_crosshair" / "crosshair_red.png", 1024u, 1024u);
+    writeFakePng(chTopaz / "crosshair_red.png", 512u, 512u);
     writeFakePng(chTopaz / "bar_solid_empty.png", 512u, 128u);
     writeFakePng(chTopaz / "icon_back_a.png", 128u, 128u);
     touch(chHome / "icon_bullet_a.stx");
@@ -27370,6 +27372,14 @@ static void testAuthenticIsoHudRoutingAndUprez() {
               hudIconBackA->dimensions.height == 128u &&
               hudIconBackA->normalizedBaseStem == "icon_back_a",
           "resolveHudOverlay aliases hud_icon_back_a to uprez icon_back_a.png");
+
+    // Verify legacy bak_crosshair/ backups never shadow active crosshair assets.
+    const UprezTextureEntry* activeCrosshairRed = idx.resolveHudOverlay("crosshair_red");
+    check(activeCrosshairRed != nullptr && activeCrosshairRed->isUprez() &&
+              activeCrosshairRed->normalizedRelStem.find("bak_crosshair") == std::string::npos &&
+              activeCrosshairRed->dimensions.width == 512u &&
+              activeCrosshairRed->dimensions.height == 512u,
+          "resolveHudOverlay prefers active crosshair_red over bak_crosshair backup");
 
     // Verify LiveVisualsHook forwards resolveHudOverlay cleanly.
     LiveVisualsHook hook;

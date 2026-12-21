@@ -417,6 +417,11 @@ inline bool isMenuOrInterfaceRelPath(std::string_view normRelStem) noexcept {
            normRelStem.find("/2d art/interface/") != std::string_view::npos;
 }
 
+inline bool isBackupAssetRelPath(std::string_view normRelStem) noexcept {
+    return normRelStem.find("/bak_crosshair/") != std::string_view::npos ||
+           normRelStem.rfind("bak_crosshair/", 0u) == 0u;
+}
+
 inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
                                    const UprezTextureEntry& current,
                                    TextureVisualCategory preferredCategory) noexcept {
@@ -426,6 +431,11 @@ inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
         if (candCat != curCat) {
             return candCat;
         }
+    }
+    const bool candBackup = isBackupAssetRelPath(cand.normalizedRelStem);
+    const bool curBackup = isBackupAssetRelPath(current.normalizedRelStem);
+    if (candBackup != curBackup) {
+        return !candBackup;
     }
     const bool candUprez = cand.isUprez();
     const bool curUprez = current.isUprez();
