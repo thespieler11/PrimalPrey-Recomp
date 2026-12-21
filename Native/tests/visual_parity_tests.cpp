@@ -1970,6 +1970,141 @@ object WeatherElementRain:WeatherElement
                             check(ok,
                                   (std::string("corpus weapon barrel points upward/forward toward crosshair for ") +
                                       filename).c_str());
+
+                            // Helper to project a camera-space point through the viewmodel perspective matrix.
+                            auto projectVmTip = [&](const ViewmodelCameraSpaceParams& p,
+                                                    const LiveViewmodelTransform& vmT) -> std::pair<double, double> {
+                                const std::array<float, 3> tip = computeViewmodelMuzzleTipCameraSpace(p, vmT);
+                                const float z = (std::fabs(tip[2]) > 1e-5f) ? tip[2] : 1e-5f;
+                                const float tanHalfY = std::tan(p.verticalFovRadians * 0.5f);
+                                const float ndcX = tip[0] / (z * tanHalfY * p.aspectRatio);
+                                const float ndcY = tip[1] / (z * tanHalfY);
+                                return {
+                                    (static_cast<double>(ndcX) * 0.5 + 0.5) * static_cast<double>(kCW),
+                                    (0.5 - static_cast<double>(ndcY) * 0.5) * static_cast<double>(kCH),
+                                };
+                            };
+
+                            // Check projected hip muzzle tip lands close to the rendered red muzzle centroid.
+                            const auto [hipTipX, hipTipY] = projectVmTip(wp, LiveViewmodelTransform{});
+                            const double hipTipDist = std::hypot(hipTipX - mX, hipTipY - mY);
+                            check(hipTipDist <= 18.0,
+                                  (std::string("corpus weapon hip muzzle tip aligns with rendered muzzle for ") +
+                                      filename).c_str());
+
+                            // Verify ADS (aiming=true) orientation centers the barrel toward the crosshair.
+                            ViewmodelCameraSpaceParams adsWp = wp;
+                            adsWp.aiming = true;
+                            wBatch.viewProjection = buildViewmodelCameraSpaceMvp(adsWp);
+                            context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                            context->ClearDepthStencilView(cDsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const HRESULT adsHr = submitViewmodelBatchWithVisualFrame(
+                                submitter, cTarget, D3D11VisualFrameBinding{}, wBatch, whiteSrv.get(),
+                                /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                            check(SUCCEEDED(adsHr),
+                                  (std::string("corpus weapon ADS offscreen render succeeded for ") + filename).c_str());
+                            context->CopyResource(cStageTex.get(), cColorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE am{};
+                            if (SUCCEEDED(context->Map(cStageTex.get(), 0u, D3D11_MAP_READ, 0u, &am)) &&
+                                am.pData != nullptr) {
+                                double aBlueX = 0.0, aBlueY = 0.0, aRedX = 0.0, aRedY = 0.0;
+                                std::size_t aBlueN = 0u, aRedN = 0u;
+                                const auto* aBytes = static_cast<const std::uint8_t*>(am.pData);
+                                for (UINT y = 0u; y < kCH; ++y) {
+                                    const auto* row = aBytes + static_cast<std::size_t>(y) * am.RowPitch;
+                                    for (UINT x = 0u; x < kCW; ++x) {
+                                        const std::uint8_t r = row[x * 4u + 0u];
+                                        const std::uint8_t g = row[x * 4u + 1u];
+                                        const std::uint8_t b = row[x * 4u + 2u];
+                                        if (b > 120u && r < 80u && g < 120u) {
+                                            aBlueX += static_cast<double>(x);
+                                            aBlueY += static_cast<double>(y);
+                                            ++aBlueN;
+                                        } else if (r > 120u && b < 80u && g < 120u) {
+                                            aRedX += static_cast<double>(x);
+                                            aRedY += static_cast<double>(y);
+                                            ++aRedN;
+                                        }
+                                    }
+                                }
+                                context->Unmap(cStageTex.get(), 0u);
+                                const double asX = (aBlueN > 0u) ? (aBlueX / static_cast<double>(aBlueN)) : 0.0;
+                                const double asY = (aBlueN > 0u) ? (aBlueY / static_cast<double>(aBlueN)) : 0.0;
+                                const double amX = (aRedN > 0u) ? (aRedX / static_cast<double>(aRedN)) : 0.0;
+                                const double amY = (aRedN > 0u) ? (aRedY / static_cast<double>(aRedN)) : 0.0;
+                                const bool adsOk = aBlueN > 0u &&
+                                                   std::fabs(asX - centerX) <= 8.0 &&
+                                                   (aRedN == 0u ||
+                                                    (amY < asY && std::fabs(amX - centerX) <= 8.0));
+                                const auto [adsTipX, adsTipY] = projectVmTip(adsWp, LiveViewmodelTransform{});
+                                const double adsTipDist = (aRedN > 0u)
+                                                              ? std::hypot(adsTipX - amX, adsTipY - amY)
+                                                              : std::fabs(adsTipX - centerX);
+                                std::fprintf(stderr,
+                                             "  [corpus-weapon-ads] %s stock=(n=%zu %.1f,%.1f) muzzle=(n=%zu %.1f,%.1f) tipDist=(hip=%.1f ads=%.1f) ok=%d\n",
+                                             filename, aBlueN, asX, asY, aRedN, amX, amY,
+                                             hipTipDist, adsTipDist, (adsOk && adsTipDist <= 18.0) ? 1 : 0);
+                                check(adsOk,
+                                      (std::string("corpus weapon ADS barrel centered upward toward crosshair for ") +
+                                          filename).c_str());
+                                check(adsTipDist <= 18.0,
+                                      (std::string("corpus weapon ADS muzzle tip aligns with rendered muzzle for ") +
+                                          filename).c_str());
+                            }
+
+                            // Verify reload dip motion (via computeViewmodelTransform) lowers the
+                            // rendered weapon cleanly in screen space while remaining visible.
+                            LiveViewmodelState reloadState{};
+                            reloadState.reloading = true;
+                            reloadState.reloadProgress01 = 0.11f; // sin(0.11*pi) ~= 0.34 dip (on-screen).
+                            const LiveViewmodelTransform reloadVm = computeViewmodelTransform(reloadState);
+                            wBatch.viewProjection = buildViewmodelCameraSpaceMvp(wp, reloadVm);
+                            context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                            context->ClearDepthStencilView(cDsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const HRESULT relHr = submitViewmodelBatchWithVisualFrame(
+                                submitter, cTarget, D3D11VisualFrameBinding{}, wBatch, whiteSrv.get(),
+                                /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                            check(SUCCEEDED(relHr),
+                                  (std::string("corpus weapon reload offscreen render succeeded for ") + filename).c_str());
+                            context->CopyResource(cStageTex.get(), cColorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE rm{};
+                            if (SUCCEEDED(context->Map(cStageTex.get(), 0u, D3D11_MAP_READ, 0u, &rm)) &&
+                                rm.pData != nullptr) {
+                                double rSumY = 0.0, rRedY = 0.0;
+                                std::size_t rAllN = 0u, rRedN = 0u;
+                                const auto* rBytes = static_cast<const std::uint8_t*>(rm.pData);
+                                for (UINT y = 0u; y < kCH; ++y) {
+                                    const auto* row = rBytes + static_cast<std::size_t>(y) * rm.RowPitch;
+                                    for (UINT x = 0u; x < kCW; ++x) {
+                                        const std::uint8_t r = row[x * 4u + 0u];
+                                        const std::uint8_t g = row[x * 4u + 1u];
+                                        const std::uint8_t b = row[x * 4u + 2u];
+                                        if (r > 40u || g > 40u || b > 40u) {
+                                            rSumY += static_cast<double>(y);
+                                            ++rAllN;
+                                        }
+                                        if (r > 120u && b < 80u && g < 120u) {
+                                            rRedY += static_cast<double>(y);
+                                            ++rRedN;
+                                        }
+                                    }
+                                }
+                                context->Unmap(cStageTex.get(), 0u);
+                                const double reloadMeanY = (rAllN > 0u) ? (rSumY / static_cast<double>(rAllN)) : 0.0;
+                                const double reloadMuzzleY = (rRedN > 0u) ? (rRedY / static_cast<double>(rRedN)) : 0.0;
+                                const auto [relTipX, relTipY] = projectVmTip(wp, reloadVm);
+                                (void)relTipX;
+                                const bool reloadOk = (rAllN > 0u &&
+                                                       reloadMeanY > (sY + mY) * 0.5 &&
+                                                       (rRedN == 0u || reloadMuzzleY > mY) &&
+                                                       relTipY > hipTipY);
+                                std::fprintf(stderr,
+                                             "  [corpus-weapon-reload] %s meanY=%.1f muzzleY=%.1f(hip=%.1f) tipY=%.1f(hip=%.1f) ok=%d\n",
+                                             filename, reloadMeanY, reloadMuzzleY, mY, relTipY, hipTipY, reloadOk ? 1 : 0);
+                                check(reloadOk,
+                                      (std::string("corpus weapon reload dip lowers barrel cleanly for ") +
+                                          filename).c_str());
+                            }
                         }
                     }
                     check(loadedCorpusWeapons >= 14u,
