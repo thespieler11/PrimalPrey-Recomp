@@ -703,13 +703,19 @@ struct LiveGameApp {
     std::size_t loadedFootprintSpeciesSrvs = 0u;
     DrawBatch bloodDropBatchScratch_{};
     DrawBatch footprintBatchScratch_{};
+    std::uint64_t lastCombatShotsFired = 0u;
     std::uint64_t lastCombatHits = 0u;
     std::uint64_t lastCombatWorldHits = 0u;
     std::uint64_t lastCombatBloodDrops = 0u;
     std::uint64_t lastCombatFootprints = 0u;
     std::uint64_t lastCombatIncapacitated = 0u;
+    std::uint64_t lastCombatDefeated = 0u;
+    std::uint64_t lastCombatSedated = 0u;
+    std::uint64_t lastCombatReloads = 0u;
     std::uint64_t lastCombatCharges = 0u;
+    double lastCombatPlayerDamage = 0.0;
     std::uint64_t lastCombatDiagLines = 0u;
+    std::uint64_t lastFootprintDiagLines = 0u;
     MissionStatus lastCombatMissionStatus = MissionStatus::Active;
     std::vector<std::uint16_t> lastActorAnimState;
     bool huntCompletionRouted = false;
@@ -2909,28 +2915,50 @@ struct LiveGameApp {
     }
 
     void appendCombatDiagIfChanged() {
-        if (headless || !fieldRuntime.hasSession() || lastCombatDiagLines >= 200u) {
+        if (headless || !fieldRuntime.hasSession()) {
             return;
         }
         const FieldRuntimeStats& st = fieldRuntime.stats();
-        const MissionStatus ms = fieldRuntime.missionSnapshot().status;
-        if (st.shotsHitActor == lastCombatHits &&
-            st.shotsHitWorld == lastCombatWorldHits &&
-            st.bloodDropsEmitted == lastCombatBloodDrops &&
-            st.footprintsEmitted == lastCombatFootprints &&
-            st.actorsIncapacitated == lastCombatIncapacitated &&
-            st.chargeContacts == lastCombatCharges &&
-            ms == lastCombatMissionStatus) {
+        const FieldMissionSnapshot& snap = fieldRuntime.missionSnapshot();
+        const MissionStatus ms = snap.status;
+        const bool combatEventChanged =
+            st.shotsFired != lastCombatShotsFired ||
+            st.shotsHitActor != lastCombatHits ||
+            st.shotsHitWorld != lastCombatWorldHits ||
+            st.bloodDropsEmitted != lastCombatBloodDrops ||
+            st.actorsIncapacitated != lastCombatIncapacitated ||
+            st.actorsDefeated != lastCombatDefeated ||
+            st.actorsSedated != lastCombatSedated ||
+            st.reloadsCompleted != lastCombatReloads ||
+            st.chargeContacts != lastCombatCharges ||
+            st.totalPlayerDamageTaken > lastCombatPlayerDamage + 1e-6 ||
+            ms != lastCombatMissionStatus;
+        const bool footprintMilestone =
+            st.footprintsEmitted >= lastCombatFootprints + 25u &&
+            lastFootprintDiagLines < 20u;
+        if (!combatEventChanged && !footprintMilestone) {
             return;
         }
+        if (combatEventChanged && lastCombatDiagLines >= 5000u) {
+            return;
+        }
+        lastCombatShotsFired = st.shotsFired;
         lastCombatHits = st.shotsHitActor;
         lastCombatWorldHits = st.shotsHitWorld;
         lastCombatBloodDrops = st.bloodDropsEmitted;
         lastCombatFootprints = st.footprintsEmitted;
         lastCombatIncapacitated = st.actorsIncapacitated;
+        lastCombatDefeated = st.actorsDefeated;
+        lastCombatSedated = st.actorsSedated;
+        lastCombatReloads = st.reloadsCompleted;
         lastCombatCharges = st.chargeContacts;
+        lastCombatPlayerDamage = st.totalPlayerDamageTaken;
         lastCombatMissionStatus = ms;
-        ++lastCombatDiagLines;
+        if (combatEventChanged) {
+            ++lastCombatDiagLines;
+        } else {
+            ++lastFootprintDiagLines;
+        }
 
         std::error_code ec;
         const fs::path logDir = std::filesystem::temp_directory_path(ec);
@@ -2945,12 +2973,42 @@ struct LiveGameApp {
         out << "[combat_diag] shotsFired=" << st.shotsFired
             << " actorHits=" << st.shotsHitActor
             << " worldHits=" << st.shotsHitWorld
+            << " reloads=" << st.reloadsCompleted
             << " bloodDrops=" << st.bloodDropsEmitted
             << " footprints=" << st.footprintsEmitted
             << " incapacitated=" << st.actorsIncapacitated
+            << " defeated=" << st.actorsDefeated
+            << " sedated=" << st.actorsSedated
             << " chargeContacts=" << st.chargeContacts
             << " playerDmg=" << st.totalPlayerDamageTaken
+            << " weightTaken=" << snap.totalWeightTaken
             << " mission=" << fieldMissionStatusLabel(ms) << "\n";
+    }
+
+    void appendTrophyDiag(MissionStatus missionStatus,
+                          const std::optional<pp::ui::TrophyRecord>& trophy) const {
+        if (headless) {
+            return;
+        }
+        std::error_code ec;
+        const fs::path logDir = std::filesystem::temp_directory_path(ec);
+        if (ec || logDir.empty()) {
+            return;
+        }
+        std::ofstream out(logDir / "pp_native_uprez_bindings.log",
+                          std::ios::binary | std::ios::app);
+        if (!out) {
+            return;
+        }
+        out << "[trophy_diag] mission=" << fieldMissionStatusLabel(missionStatus)
+            << " hasTrophy=" << (trophy.has_value() ? 1 : 0);
+        if (trophy.has_value()) {
+            out << " species=" << trophy->species
+                << " weight=" << trophy->weight
+                << " map=" << trophy->mapName
+                << " missionName=" << trophy->missionName;
+        }
+        out << "\n";
     }
 
     void appendUprezBindingLog(const char* stage, bool truncate) const {
@@ -3623,10 +3681,13 @@ struct LiveGameApp {
                 muzzleFlashTimer = 0.0f;
                 audioHudHook.resetForHuntTransition();
                 visualsHook.clearOpticsState();
+                const std::optional<pp::ui::TrophyRecord> trophy =
+                    buildHuntTrophyRecord(fieldRuntime, activeZoneName);
+                appendTrophyDiag(missionStatus, trophy);
                 if (auto* menu = menusSavesHook.menu()) {
                     (void)menu->completeHuntFromFieldRuntime(
                         fieldRuntime,
-                        buildHuntTrophyRecord(fieldRuntime, activeZoneName));
+                        trophy);
                 }
                 stepper.setPaused(false);
                 stepper.setPhase(GameLoopPhase::Menu);
@@ -3735,13 +3796,19 @@ struct LiveGameApp {
         huntInputEventTick = 0u;
         hasLastDiagAmmo = false;
         lastDiagAmmo = 0u;
+        lastCombatShotsFired = 0u;
         lastCombatHits = 0u;
         lastCombatWorldHits = 0u;
         lastCombatBloodDrops = 0u;
         lastCombatFootprints = 0u;
         lastCombatIncapacitated = 0u;
+        lastCombatDefeated = 0u;
+        lastCombatSedated = 0u;
+        lastCombatReloads = 0u;
         lastCombatCharges = 0u;
+        lastCombatPlayerDamage = 0.0;
         lastCombatDiagLines = 0u;
+        lastFootprintDiagLines = 0u;
         lastCombatMissionStatus = MissionStatus::Active;
         lastActorAnimState.clear();
         pendingActorDiagLog = true;
