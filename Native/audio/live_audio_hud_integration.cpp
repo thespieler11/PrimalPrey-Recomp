@@ -550,6 +550,17 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     if (ownedWasapi_->isInitialized()) {
         if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
+            if (ambientLoopVoice_ != kInvalidVoice) {
+                activeBackend_->stop(ambientLoopVoice_);
+            }
+            ambientLoopVoice_ = kInvalidVoice;
+            ambientLoopGain_ = -1.0f;
+            stats_.ambientLoopActive = false;
+            if (session_) {
+                session_->sound().stopWeather();
+                session_->sound().stopAllEmitters();
+            }
+            stats_.weatherLoopActive = false;
             copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
         }
         activeBackend_ = ownedWasapi_.get();
@@ -562,6 +573,17 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     if (ownedWasapi_->initialize()) {
         if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
+            if (ambientLoopVoice_ != kInvalidVoice) {
+                activeBackend_->stop(ambientLoopVoice_);
+            }
+            ambientLoopVoice_ = kInvalidVoice;
+            ambientLoopGain_ = -1.0f;
+            stats_.ambientLoopActive = false;
+            if (session_) {
+                session_->sound().stopWeather();
+                session_->sound().stopAllEmitters();
+            }
+            stats_.weatherLoopActive = false;
             copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
         }
         activeBackend_ = ownedWasapi_.get();
