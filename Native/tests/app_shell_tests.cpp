@@ -51553,6 +51553,57 @@ static void testMenuFullFlowKeyboardMouseCaptureLostAndAltTabCursorRestore() {
 #endif
 }
 
+static void testConfirmDeleteHunterBoundsAndPillarboxHitTesting() {
+    using namespace pp::app;
+
+    // Verify screens.scr:confirmdeletehunter IDs and exact rects (xc=320, yc=240).
+    const ScreenButtonSpan span = buttonsForScreen(AuthenticScreen::ConfirmDeleteHunter);
+    CHECK(span.count == 2u);
+    const ScreenButtonRect* yesBtn = findButtonById(AuthenticScreen::ConfirmDeleteHunter, 700);
+    const ScreenButtonRect* noBtn = findButtonById(AuthenticScreen::ConfirmDeleteHunter, 701);
+    CHECK(yesBtn != nullptr && yesBtn->name == "yes");
+    CHECK(noBtn != nullptr && noBtn->name == "no");
+    CHECK(findButtonByName(AuthenticScreen::ConfirmDeleteHunter, "yes") == yesBtn);
+    CHECK(findButtonByName(AuthenticScreen::ConfirmDeleteHunter, "no") == noBtn);
+    CHECK(yesBtn->rect.x == 220.0f && yesBtn->rect.y == 272.0f &&
+          yesBtn->rect.w == 76.0f && yesBtn->rect.h == 20.0f);
+    CHECK(noBtn->rect.x == 345.0f && noBtn->rect.y == 272.0f &&
+          noBtn->rect.w == 76.0f && noBtn->rect.h == 20.0f);
+
+    // Hit-test exact center & miss gap/pillarbox at both 1280x960 (2.0x) and 1280x720 (1.5x, offsetX=160).
+    const std::int32_t resolutions[2][2] = {{1280, 960}, {1280, 720}};
+    for (const auto& res : resolutions) {
+        const CanvasViewport640x480 vp = computeCanvasViewport640x480(res[0], res[1]);
+        const CanvasPoint yesPt = vp.virtualToClient(258.0f, 282.0f);
+        const CanvasPoint noPt = vp.virtualToClient(383.0f, 282.0f);
+        const CanvasPoint gapPt = vp.virtualToClient(320.0f, 282.0f);
+        const ScreenButtonRect* hitYes = hitTestScreenButtons(
+            AuthenticScreen::ConfirmDeleteHunter,
+            static_cast<std::int32_t>(std::lround(yesPt.x)),
+            static_cast<std::int32_t>(std::lround(yesPt.y)),
+            res[0], res[1]);
+        const ScreenButtonRect* hitNo = hitTestScreenButtons(
+            AuthenticScreen::ConfirmDeleteHunter,
+            static_cast<std::int32_t>(std::lround(noPt.x)),
+            static_cast<std::int32_t>(std::lround(noPt.y)),
+            res[0], res[1]);
+        const ScreenButtonRect* hitGap = hitTestScreenButtons(
+            AuthenticScreen::ConfirmDeleteHunter,
+            static_cast<std::int32_t>(std::lround(gapPt.x)),
+            static_cast<std::int32_t>(std::lround(gapPt.y)),
+            res[0], res[1]);
+        CHECK(hitYes == yesBtn);
+        CHECK(hitNo == noBtn);
+        CHECK(hitGap == nullptr);
+        if (vp.isPillarboxed()) {
+            CHECK(hitTestScreenButtons(AuthenticScreen::ConfirmDeleteHunter,
+                                       80, 423, res[0], res[1]) == nullptr);
+            CHECK(hitTestScreenButtons(AuthenticScreen::ConfirmDeleteHunter,
+                                       res[0] - 80, 423, res[0], res[1]) == nullptr);
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -51978,6 +52029,7 @@ int main(int argc, char** argv) {
             testMenuLivePlaytestCursorScaleAndScopedHuntPauseFlow();
             testMenuPillarboxEdgePrecisionKeyboardGamepadAndCursorLifecycle();
             testMenuFullFlowKeyboardMouseCaptureLostAndAltTabCursorRestore();
+            testConfirmDeleteHunterBoundsAndPillarboxHitTesting();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

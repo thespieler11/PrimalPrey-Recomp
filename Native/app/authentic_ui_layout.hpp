@@ -124,6 +124,7 @@ enum class AuthenticScreen : std::uint8_t {
     Options = 4,
     QuickQuitDialog = 5,
     QuickExitDialog = 6,
+    ConfirmDeleteHunter = 7,
 };
 
 struct ScreenButtonRect {
@@ -225,6 +226,12 @@ inline constexpr ScreenButtonRect kQuickExitDialogButtons[] = {
     {601, "no",  {345.0f, 272.0f, 76.0f, 20.0f}},
 };
 
+// screens.scr:confirmdeletehunter — centered on (xc=320, yc=240), in_game:button_up (76x20)
+inline constexpr ScreenButtonRect kConfirmDeleteHunterButtons[] = {
+    {700, "yes", {220.0f, 272.0f, 76.0f, 20.0f}},
+    {701, "no",  {345.0f, 272.0f, 76.0f, 20.0f}},
+};
+
 } // namespace authentic_layout_detail
 
 inline ScreenButtonSpan buttonsForScreen(AuthenticScreen screen) noexcept {
@@ -250,6 +257,9 @@ inline ScreenButtonSpan buttonsForScreen(AuthenticScreen screen) noexcept {
         case AuthenticScreen::QuickExitDialog:
             return {authentic_layout_detail::kQuickExitDialogButtons,
                     sizeof(authentic_layout_detail::kQuickExitDialogButtons) / sizeof(ScreenButtonRect)};
+        case AuthenticScreen::ConfirmDeleteHunter:
+            return {authentic_layout_detail::kConfirmDeleteHunterButtons,
+                    sizeof(authentic_layout_detail::kConfirmDeleteHunterButtons) / sizeof(ScreenButtonRect)};
     }
     return {};
 }
