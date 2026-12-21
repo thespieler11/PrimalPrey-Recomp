@@ -56412,6 +56412,87 @@ void testLiveGameHostAuthenticMenuCursorReplacement() {
 #endif
 }
 
+void testAppShellGameLoopHooksModalExitImplicitCursorRestore() {
+#ifdef _WIN32
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+                          "pp_modal_implicit_cursor_restore_test";
+    const auto cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(cursorDir, ec);
+    CHECK(!ec);
+
+    // Build a valid 24-bit uncompressed 2x2 BMP: (0,0)=magenta(keyed), others=opaque white/black.
+    std::vector<std::uint8_t> bmpBytes(54u + 16u, 0u);
+    bmpBytes[0] = 'B';
+    bmpBytes[1] = 'M';
+    bmpBytes[2] = static_cast<std::uint8_t>(bmpBytes.size());
+    bmpBytes[10] = 54u;
+    bmpBytes[14] = 40u;
+    bmpBytes[18] = 2u;  // width
+    bmpBytes[22] = 2u;  // height (bottom-up)
+    bmpBytes[26] = 1u;  // planes
+    bmpBytes[28] = 24u; // bpp
+    // Row 0 (bottom): (0,0)=black, (1,0)=white
+    bmpBytes[54 + 0] = 0u;   bmpBytes[54 + 1] = 0u;   bmpBytes[54 + 2] = 0u;
+    bmpBytes[54 + 3] = 255u; bmpBytes[54 + 4] = 255u; bmpBytes[54 + 5] = 255u;
+    // Row 1 (top): (0,1)=magenta(255,0,255), (1,1)=white
+    bmpBytes[62 + 0] = 255u; bmpBytes[62 + 1] = 0u;   bmpBytes[62 + 2] = 255u;
+    bmpBytes[62 + 3] = 255u; bmpBytes[62 + 4] = 255u; bmpBytes[62 + 5] = 255u;
+
+    {
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bmpBytes.data()),
+                  static_cast<std::streamsize>(bmpBytes.size()));
+    }
+
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    CHECK(hooks.loadAuthenticCursor(tempRoot));
+    CHECK(hooks.hasAuthenticCursor());
+    CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+
+    FieldTickInput in{};
+    hooks.onBeforeStep(ctx, in);
+    const HCURSOR menuCur = GetCursor();
+    CHECK(menuCur != nullptr);
+    CHECK(menuCur != osArrow);
+
+    // Enter modal size/move loop -> OS arrow must be restored immediately.
+    hooks.routeWindowMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(GetCursor() == osArrow);
+
+    // Resume stepping WITHOUT sending WM_EXITSIZEMOVE -> authentic cursor MUST
+    // be restored immediately instead of remaining stuck on IDC_ARROW.
+    hooks.onBeforeStep(ctx, in);
+    CHECK(GetCursor() == menuCur);
+    CHECK(GetCursor() != osArrow);
+
+    hooks.onShutdown();
+    CHECK(GetCursor() == osArrow);
+    std::filesystem::remove_all(tempRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56875,6 +56956,7 @@ int main(int argc, char** argv) {
             testAppShellGameLoopHooksModalLoopCursorLifecycle();
             testLiveGameHostCallbackOrderingAndVisualLifetime();
             testLiveGameHostAuthenticMenuCursorReplacement();
+            testAppShellGameLoopHooksModalExitImplicitCursorRestore();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

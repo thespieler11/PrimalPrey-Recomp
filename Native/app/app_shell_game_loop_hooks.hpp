@@ -493,6 +493,7 @@ public:
         hasFrameStart_ = true;
         // Once the main loop resumes stepping, any Win32 modal loop has exited
         // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
+        const bool wasModalLoopCursorReleased = modalLoopCursorReleased_;
         modalLoopCursorReleased_ = false;
 
         RawFrameInput raw = hasRawInputOverride_
@@ -740,7 +741,7 @@ public:
             lastSeenPhase_ = ctx.phase;
             updateCursorClip(false, false);
 #ifdef _WIN32
-            if (effectiveFocused && !wasEffectiveFocused && !minimized_) {
+            if (effectiveFocused && (!wasEffectiveFocused || wasModalLoopCursorReleased) && !minimized_) {
                 if (authenticCursor_ != nullptr) {
                     SetCursor(authenticCursor_);
                 } else if (GetCursor() == nullptr) {
