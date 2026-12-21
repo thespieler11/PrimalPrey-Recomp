@@ -711,6 +711,10 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
                                 ? workElapsedSeconds
                                 : 0.0;
 
+    // Once the main loop resumes stepping, any Win32 modal loop has exited
+    // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
+    modalLoopCursorReleased_ = false;
+
     out.stateBefore = host_.driver().controller().shell().router().state();
 
     RawFrameInput combinedInput{};

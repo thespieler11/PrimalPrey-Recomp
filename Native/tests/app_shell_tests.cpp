@@ -56493,6 +56493,66 @@ void testAppShellGameLoopHooksModalExitImplicitCursorRestore() {
 #endif
 }
 
+void testLiveGameHostModalExitImplicitCursorRestore() {
+#ifdef _WIN32
+    RgbaBitmap bmp{};
+    bmp.width = 2;
+    bmp.height = 2;
+    bmp.rgba = {
+        255, 255, 255, 255,  0, 0, 0, 0,
+        0, 0, 0, 255,        255, 255, 255, 255
+    };
+    HCURSOR menuCur = createWin32CursorFromRgba(bmp, 0u, 0u);
+    CHECK(menuCur != nullptr);
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(menuCur != osArrow);
+
+    LiveGameHost host{};
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.targetRefreshHz = 60;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    constexpr double dt = 1.0 / 60.0;
+    RawFrameInput focused{};
+    focused.focused = true;
+
+    host.setAuthenticMenuCursor(menuCur);
+    const auto menuStep1 = host.stepFrame(dt, 0.001, &focused);
+    CHECK(menuStep1.stateAfter == AppState::MainMenu);
+    CHECK(!host.isCursorHidden());
+    CHECK(GetCursor() == menuCur);
+
+    // Enter modal size/move loop -> OS arrow must be restored immediately.
+    host.dispatchWindowMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(GetCursor() == osArrow);
+
+    // Resume stepping WITHOUT sending WM_EXITSIZEMOVE -> authentic cursor MUST
+    // be restored immediately instead of remaining stuck on IDC_ARROW.
+    const auto menuStep2 = host.stepFrame(dt, 0.001, &focused);
+    CHECK(menuStep2.stateAfter == AppState::MainMenu);
+    CHECK(GetCursor() == menuCur);
+    CHECK(GetCursor() != osArrow);
+
+    // Repeat with WM_ENTERMENULOOP -> stepFrame without WM_EXITMENULOOP.
+    host.dispatchWindowMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(GetCursor() == osArrow);
+    const auto menuStep3 = host.stepFrame(dt, 0.001, &focused);
+    CHECK(menuStep3.stateAfter == AppState::MainMenu);
+    CHECK(GetCursor() == menuCur);
+    CHECK(GetCursor() != osArrow);
+
+    (void)host.shutdown(false);
+    CHECK(GetCursor() == osArrow);
+    destroyWin32Cursor(menuCur);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -56957,6 +57017,7 @@ int main(int argc, char** argv) {
             testLiveGameHostCallbackOrderingAndVisualLifetime();
             testLiveGameHostAuthenticMenuCursorReplacement();
             testAppShellGameLoopHooksModalExitImplicitCursorRestore();
+            testLiveGameHostModalExitImplicitCursorRestore();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
