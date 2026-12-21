@@ -847,6 +847,10 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
             playMissionFailedCue = true;
+        } else if (tick.mission.status == pp::MissionStatus::Active) {
+            combatBannerText_.clear();
+            combatBannerRemainingSec_ = 0.0;
+            reticleHitConfirmRemainingSec_ = 0.0;
         }
         prevMissionStatus_ = tick.mission.status;
     }

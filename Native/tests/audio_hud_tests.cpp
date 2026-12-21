@@ -20294,6 +20294,18 @@ static void testCombatBannersAndOpticsToggle() {
                   zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Succeeded &&
                   zSound.scheduler().pendingCount() == 0u,
               "Summary transition with zero sim steps dispatches claimvortex and clears scheduled sounds");
+
+        // Returning to Playing with MissionStatus::Active (retry/new hunt) must
+        // clear the stale outcome banner immediately instead of leaving it up for 4s.
+        zTick.mission.status = pp::MissionStatus::Active;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zCtx.simStepsThisFrame = 1u;
+        zCtx.simDtSeconds = 1.0 / 60.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(!zeroStepOutcomeHook.lastFrameResult().snapshot.callboxActive &&
+                  zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText.empty() &&
+                  zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Active,
+              "Transitioning back to Active clears stale Summary outcome banner immediately");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
