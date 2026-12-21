@@ -715,6 +715,7 @@ struct LiveGameApp {
     MissionStatus lastCombatMissionStatus = MissionStatus::Active;
     std::vector<std::uint16_t> lastActorAnimState;
     bool huntCompletionRouted = false;
+    bool huntAbortedToMenu = false;
     bool pendingActorDiagLog = false;
     std::uint32_t actorDiagTurnFollowupCount = 0u;
     std::uint32_t actorDiagMoveFollowupCount = 0u;
@@ -3981,6 +3982,7 @@ struct LiveGameApp {
             !targetWeaponLower.empty() && targetWeaponLower != activeWeaponId;
         const bool huntFinished =
             huntCompletionRouted ||
+            huntAbortedToMenu ||
             (fieldRuntime.hasSession() &&
              fieldRuntime.missionSnapshot().status != MissionStatus::Active);
         const bool needsSpawnRefresh =
@@ -4012,6 +4014,7 @@ struct LiveGameApp {
             return;
         }
         huntCompletionRouted = false;
+        huntAbortedToMenu = false;
         huntInputLogCount = 0u;
         huntInputEventTick = 0u;
         hasLastDiagAmmo = false;
@@ -4110,6 +4113,9 @@ static void applyMenuStepResult(LiveGameApp& app,
         app.walkDevice.setFocus(app.focused);
         app.walkDevice.setCursorEngaged(true);
     } else if (res.returnedToMenu) {
+        if (app.stepper.phase() == GameLoopPhase::Playing || app.stepper.isPaused()) {
+            app.huntAbortedToMenu = true;
+        }
         app.binocularsActive = false;
         app.nightVisionActive = false;
         app.muzzleFlashTimer = 0.0f;
