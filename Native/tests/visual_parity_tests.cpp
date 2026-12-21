@@ -3970,6 +3970,192 @@ object WeatherElementRain:WeatherElement
                         }
                     }
 
+                    // Active ThermalOptics overlay pixel check via submitLiveVisualsFrame.
+                    {
+                        LiveVisualsFrameOutput tf = snowFrame;
+                        tf.submission.celestialDraws.clear();
+                        tf.celestial.daylightFactor = 0.0f;
+                        tf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        tf.weatherParticles.clear();
+                        OpticsOverlayDrawDesc thermal{};
+                        thermal.active = true;
+                        thermal.kind = OpticsOverlayKind::ThermalOptics;
+                        thermal.opacity01 = 0.55f;
+                        thermal.tintRgb = {240u, 110u, 30u};
+                        thermal.disablesFog = true;
+                        tf.viewmodel.opticsOverlay = thermal;
+
+                        LiveVisualsFramePassInput ti{};
+                        ti.frame = &tf;
+                        ti.materials = &windPipe.session().rig.materials;
+                        ti.submitOpticsOverlay = true;
+                        ti.opticsOverlaySrv = whiteSrv.get();
+
+                        const float clearDark[4]{0.05f, 0.05f, 0.05f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearDark);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult tr =
+                            submitLiveVisualsFrame(submitter, target, ti);
+                        check(tr.succeeded() && tr.opticsOverlaySubmitted && !tr.nightVisionActive,
+                              "submitLiveVisualsFrame ThermalOptics submission state matched");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE tm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &tm)),
+                              "map ThermalOptics readback succeeded");
+                        const auto* tbytes = static_cast<const std::uint8_t*>(tm.pData);
+                        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                        std::size_t n = 0u;
+                        for (UINT y = kH / 4u; y < (kH * 3u) / 4u; ++y) {
+                            const auto* row = tbytes + static_cast<std::size_t>(y) * tm.RowPitch;
+                            for (UINT x = kW / 4u; x < (kW * 3u) / 4u; ++x) {
+                                sumR += row[x * 4u + 0u];
+                                sumG += row[x * 4u + 1u];
+                                sumB += row[x * 4u + 2u];
+                                ++n;
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        const double tR = sumR / static_cast<double>(n);
+                        const double tG = sumG / static_cast<double>(n);
+                        const double tB = sumB / static_cast<double>(n);
+                        check(tR > tG + 30.0 && tG > tB + 15.0,
+                              "submitLiveVisualsFrame renders ThermalOptics warm tint pixels");
+                    }
+
+                    // Multi-material viewmodelBatches (Standard + Additive) via submitLiveVisualsFrame.
+                    {
+                        pp::CameraPose mvPose{};
+                        mvPose.eye = {0.0f, 0.0f, 0.0f};
+                        mvPose.lookDirection = {0.0f, 0.0f, 1.0f};
+                        mvPose.up = {0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams mvPersp{};
+                        mvPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        mvPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        mvPersp.nearPlane = 0.05f;
+                        mvPersp.farPlane = 100.0f;
+                        const pp::CameraMatrices mvCam = pp::buildCameraMatrices(mvPose, mvPersp);
+
+                        // Left half: Standard gray weapon body.
+                        pp::DrawBatch bodyBatch{};
+                        bodyBatch.source = pp::BatchSourceKind::Custom;
+                        bodyBatch.texture.bound = true;
+                        bodyBatch.world = pp::identityMatrix();
+                        bodyBatch.viewProjection = mvCam.viewProjection;
+                        bodyBatch.state.alpha = pp::AlphaMode::Opaque;
+                        bodyBatch.state.depth = pp::DepthMode::ReadWrite;
+                        bodyBatch.state.cull = pp::CullMode::None;
+                        bodyBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                        bodyBatch.vertices = {
+                            pp::SceneVertex{{-0.40f, -0.20f, 0.80f}, 0.0f, 1.0f, {220u, 220u, 220u}, 255u},
+                            pp::SceneVertex{{-0.05f, -0.20f, 0.80f}, 1.0f, 1.0f, {220u, 220u, 220u}, 255u},
+                            pp::SceneVertex{{-0.05f,  0.20f, 0.80f}, 1.0f, 0.0f, {220u, 220u, 220u}, 255u},
+                            pp::SceneVertex{{-0.40f,  0.20f, 0.80f}, 0.0f, 0.0f, {220u, 220u, 220u}, 255u},
+                        };
+                        bodyBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                        // Right half: Additive bright optic/emitter.
+                        pp::DrawBatch glowBatch{};
+                        glowBatch.source = pp::BatchSourceKind::Custom;
+                        glowBatch.texture.bound = true;
+                        glowBatch.world = pp::identityMatrix();
+                        glowBatch.viewProjection = mvCam.viewProjection;
+                        glowBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+                        glowBatch.state.depth = pp::DepthMode::ReadOnly;
+                        glowBatch.state.cull = pp::CullMode::None;
+                        glowBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                        glowBatch.vertices = {
+                            pp::SceneVertex{{ 0.05f, -0.20f, 0.80f}, 0.0f, 1.0f, {240u, 240u, 240u}, 255u},
+                            pp::SceneVertex{{ 0.40f, -0.20f, 0.80f}, 1.0f, 1.0f, {240u, 240u, 240u}, 255u},
+                            pp::SceneVertex{{ 0.40f,  0.20f, 0.80f}, 1.0f, 0.0f, {240u, 240u, 240u}, 255u},
+                            pp::SceneVertex{{ 0.05f,  0.20f, 0.80f}, 0.0f, 0.0f, {240u, 240u, 240u}, 255u},
+                        };
+                        glowBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                        std::vector<LiveViewmodelBatchEntry> vmEntries(2u);
+                        vmEntries[0].batch = &bodyBatch;
+                        vmEntries[0].textureSrv = whiteSrv.get();
+                        vmEntries[0].applyFog = false;
+                        vmEntries[0].blendMode = pp::d3d11::BlendMode::Standard;
+                        vmEntries[0].applyTransform = false;
+                        vmEntries[1].batch = &glowBatch;
+                        vmEntries[1].textureSrv = whiteSrv.get();
+                        vmEntries[1].applyFog = false;
+                        vmEntries[1].blendMode = pp::d3d11::BlendMode::Additive;
+                        vmEntries[1].applyTransform = false;
+
+                        LiveVisualsFrameOutput mf = snowFrame;
+                        mf.submission.celestialDraws.clear();
+                        mf.celestial.daylightFactor = 0.0f;
+                        mf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        mf.weatherParticles.clear();
+                        mf.viewmodel.opticsOverlay.reset();
+
+                        LiveVisualsFramePassInput mi{};
+                        mi.frame = &mf;
+                        mi.materials = &windPipe.session().rig.materials;
+                        mi.viewmodelBatches = &vmEntries;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult mr =
+                            submitLiveVisualsFrame(submitter, target, mi);
+                        check(mr.succeeded() && mr.viewmodelSubmitted && mr.viewmodelBatchCount == 2u,
+                              "submitLiveVisualsFrame multi-material viewmodelBatches submitted 2 parts");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE mm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mm)),
+                              "map multi-material viewmodelBatches readback succeeded");
+                        const auto* mbytes = static_cast<const std::uint8_t*>(mm.pData);
+                        auto sampleBox = [&](UINT x0, UINT x1) -> double {
+                            double sum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = mbytes + static_cast<std::size_t>(y) * mm.RowPitch;
+                                for (UINT x = x0; x < x1; ++x) {
+                                    sum += (row[x * 4u + 0u] + row[x * 4u + 1u] + row[x * 4u + 2u]) / 3.0;
+                                    ++n;
+                                }
+                            }
+                            return sum / static_cast<double>(n);
+                        };
+                        const double bodyNight = sampleBox(kW / 2u - 16u, kW / 2u - 6u);
+                        const double glowNight = sampleBox(kW / 2u + 6u, kW / 2u + 16u);
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(bodyNight > 40.0 && bodyNight < 130.0 && glowNight > 200.0,
+                              "multi-material viewmodelBatches darken Standard part at night while keeping Additive bright");
+                    }
+
+                    // Verify applyDinoAnimTransformToBatch applies shrink scale and world-Y slump on rolled death pose.
+                    {
+                        pp::DrawBatch shrinkBatch{};
+                        shrinkBatch.world = pp::identityMatrix();
+                        LiveDinoAnimInstance shrinkInst{};
+                        shrinkInst.machine.current = DinoAnimState::Idle;
+                        shrinkInst.lastShrinkScale = 0.5f;
+                        applyDinoAnimTransformToBatch(shrinkBatch, shrinkInst);
+                        check(std::fabs(shrinkBatch.world[0][0] - 0.5f) < 0.01f &&
+                                  std::fabs(shrinkBatch.world[2][2] - 0.5f) < 0.01f,
+                              "applyDinoAnimTransformToBatch applies shrink scale factor");
+
+                        pp::DrawBatch deathBatch{};
+                        deathBatch.world = pp::identityMatrix();
+                        deathBatch.world[0][1] = 1.0f;
+                        deathBatch.world[1][0] = -1.0f;
+                        deathBatch.world[0][0] = 0.0f;
+                        deathBatch.world[1][1] = 0.0f;
+                        LiveDinoAnimInstance deathInst{};
+                        deathInst.machine.current = DinoAnimState::Death;
+                        deathInst.machine.clipTimeSec = 1.5f;
+                        deathInst.lastRollRad = 1.57f;
+                        deathInst.lastShrinkScale = 1.0f;
+                        applyDinoAnimTransformToBatch(deathBatch, deathInst);
+                        check(deathBatch.world[3][1] < -0.05f && std::fabs(deathBatch.world[3][0]) < 0.01f,
+                              "applyDinoAnimTransformToBatch applies death slump along world Y when rolled");
+                    }
+
                     // Verify viewmodelDepthClearContext prevents a close foreground wall from
                     // occluding the first-person weapon viewmodel on the live frame.
                     {
