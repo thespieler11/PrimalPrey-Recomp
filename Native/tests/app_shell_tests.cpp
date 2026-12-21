@@ -44609,6 +44609,64 @@ static void testHooksFullMenuToPlayAndEscapePauseAt1280x960And720() {
     }
 }
 
+static void testHooksDisplayChangeReconfiguresLimiterAndPreservesWindowedSize() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.display.refreshHz = 120;
+    cfg.display.vsync = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    // Toggle Windowed (1280x960) -> BorderlessFullscreen.
+    hooks.toggleFullscreenBorderless();
+    CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hooks.consumeFullscreenToggle());
+
+    // Simulate WM_DISPLAYCHANGE to 1920x1080 while in BorderlessFullscreen.
+    const WindowPumpResult dc =
+        hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, packXY(1920, 1080));
+    CHECK(dc.displayChanged);
+    CHECK(hooks.display().width == 1920);
+    CHECK(hooks.display().height == 1080);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(std::fabs(hooks.canvasViewport().scale - 2.25f) < 0.001f);
+    CHECK(std::fabs(hooks.canvasViewport().offsetX - 240.0f) < 0.001f);
+    CHECK(hooks.frameLimiter().config().targetFps == 120);
+    CHECK(hooks.frameLimiter().isActive());
+
+    // Toggle back to Windowed: saved 1280x960 dimensions must be restored intact.
+    hooks.toggleFullscreenBorderless();
+    CHECK(hooks.display().mode == DisplayMode::Windowed);
+    CHECK(hooks.display().width == 1280);
+    CHECK(hooks.display().height == 960);
+    CHECK(hooks.consumeFullscreenToggle());
+    CHECK(std::fabs(hooks.canvasViewport().scale - 2.0f) < 0.001f);
+    CHECK(std::fabs(hooks.canvasViewport().offsetX) < 0.001f);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -44986,6 +45044,7 @@ int main(int argc, char** argv) {
             testHooksAttachNullClearsCursorAndMenuEscapeDoesNotPause();
             testHooksMenuArrowKeysAnd1280x960To720PillarboxBounds();
             testHooksFullMenuToPlayAndEscapePauseAt1280x960And720();
+            testHooksDisplayChangeReconfiguresLimiterAndPreservesWindowedSize();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

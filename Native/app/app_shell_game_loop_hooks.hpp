@@ -201,9 +201,8 @@ public:
                 DisplayConfig next = display_;
                 next.width = res.width;
                 next.height = res.height;
-                display_ = sanitizeDisplayConfig(next);
+                setDisplay(next);
                 windowPump_.resetCursorAnchor();
-                refreshAuthenticCursorScale();
                 fullscreenTogglePending_ = true;
             }
         }
