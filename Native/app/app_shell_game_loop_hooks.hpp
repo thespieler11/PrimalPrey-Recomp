@@ -641,7 +641,8 @@ public:
         FrameInputSnapshot snap = controls_.update(
             raw, lookDtSeconds, allowGameplay, externalZoomScale);
         if (allowGameplay && suppressFireUntilRelease_) {
-            if (!controls_.actionHeld(raw, AppAction::PrimaryFire)) {
+            if (!controls_.actionHeld(raw, AppAction::PrimaryFire) ||
+                sameFrameLeftRelease) {
                 suppressFireUntilRelease_ = false;
             } else {
                 snap.primaryFire = false;

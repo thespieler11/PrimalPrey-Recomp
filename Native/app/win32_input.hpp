@@ -146,8 +146,10 @@ public:
 
         case win32_msg::kLButtonDown:
             updateCursorPosFromButtonLParam(lParam);
-            state_.setMouse(AppMouseBtn::Left, true);
-            pendingLeftPress_ = true;
+            if (!state_.hasMouse(AppMouseBtn::Left)) {
+                state_.setMouse(AppMouseBtn::Left, true);
+                pendingLeftPress_ = true;
+            }
             return true;
         case win32_msg::kLButtonUp:
             updateCursorPosFromButtonLParam(lParam);
