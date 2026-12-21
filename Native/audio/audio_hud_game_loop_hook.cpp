@@ -371,6 +371,10 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         return;
     }
 
+    if (missionRetryTransition) {
+        clearOpticsState();
+    }
+
     LiveAudioHudFrameInputs inputs = frameInputs_;
     if (ctx.simDtSeconds > 0.0 && std::isfinite(ctx.simDtSeconds)) {
         inputs.dtSec = ctx.simDtSeconds;

@@ -20523,6 +20523,27 @@ static void testCombatBannersAndOpticsToggle() {
                   zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText.empty() &&
                   !zeroStepOutcomeHook.lastFrameResult().snapshot.callboxActive,
               "Zero-substep Playing Active retry clears stale MISSION FAILED banner immediately");
+
+        // Regression: hook-level optics toggles (setBinocularsActive /
+        // setNightVisionActive / setScopeActive) must be cleared on Active
+        // mission retry so they do not immediately re-enable optics inside
+        // updateFromFieldTick() on the retry frame.
+        zeroStepOutcomeHook.setBinocularsActive(true);
+        zeroStepOutcomeHook.setNightVisionActive(true);
+        zeroStepOutcomeHook.setScopeActive(true);
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        zTick.mission.status = pp::MissionStatus::Active;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(!zeroStepOutcomeHook.binocularsActive() &&
+                  !zeroStepOutcomeHook.nightVisionActive() &&
+                  !zeroStepOutcomeHook.scopeActive() &&
+                  !zeroStepOutcomeHook.lastFrameResult().nightVisionActive &&
+                  zeroStepOutcomeHook.integration().session().hud().optics().mode() ==
+                      pp::hud::OpticsMode::None,
+              "Active mission retry clears hook-level optics toggles before updateFromFieldTick");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
