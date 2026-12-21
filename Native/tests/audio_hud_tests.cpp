@@ -20065,6 +20065,59 @@ static void testCombatBannersAndOpticsToggle() {
             if (ev.stem == "transition-out") sawFailCueRepeat = true;
         }
         check(!sawFailCueRepeat, "Mission Failed steady state does not re-trigger transition-out");
+
+        // Verify AudioHudGameLoopHook still dispatches the outcome cue and banner
+        // when GameLoopStepper switches ctx.phase to Summary on the same frame
+        // mission.status leaves Active, and suppresses repeats on later Summary frames.
+        AudioHudHookConfig hCfg{};
+        hCfg.autoLoadCorpus = false;
+        hCfg.autoStartOutput = false;
+        hCfg.enableHudOverlayD3D11 = false;
+        hCfg.live.useWasapiIfAvailable = false;
+        hCfg.live.enableAmbientLoop = false;
+        hCfg.live.enableWeatherAudio = false;
+        hCfg.live.emitOverlayDrawList = false;
+        AudioHudGameLoopHook outcomeHook(hCfg);
+        auto& hBank = outcomeHook.integration().session().sound().bank();
+        auto& hCues = outcomeHook.integration().session().sound().cues();
+        AudioClip hClaim = makeConstClip("claimvortex", 22050, 64, 4000);
+        hClaim.category = AudioCueCategory::UiClick;
+        hBank.addClip(hClaim);
+        AudioClip hFail = makeConstClip("transition-out", 22050, 64, 4000);
+        hFail.category = AudioCueCategory::UiClick;
+        hBank.addClip(hFail);
+        hCues.bind(kWorldCueVortexClaim, "claimvortex");
+        hCues.bind(kUiCueTransitionOut, "transition-out");
+
+        pp::FieldTickResult hTick{};
+        hTick.sim.playerHealth = 100.0f;
+        hTick.walk.cameraPose.eye = {0.0f, 1.7f, 0.0f};
+        hTick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+        hTick.mission.status = pp::MissionStatus::Active;
+
+        pp::GameLoopFrameContext hCtx{};
+        hCtx.phase = pp::GameLoopPhase::Playing;
+        hCtx.simStepsThisFrame = 1u;
+        hCtx.simDtSeconds = 1.0 / 60.0;
+        hCtx.lastTick = &hTick;
+        outcomeHook.onAfterStep(hCtx);
+
+        hTick.mission.status = pp::MissionStatus::Succeeded;
+        hCtx.phase = pp::GameLoopPhase::Summary;
+        outcomeHook.onAfterStep(hCtx);
+        bool hookSawClaim = false;
+        for (const auto& ev : outcomeHook.lastFrameResult().sessionStep.soundEvents) {
+            if (ev.stem == "claimvortex") hookSawClaim = true;
+        }
+        check(hookSawClaim &&
+                  outcomeHook.lastFrameResult().snapshot.callboxText == "HUNT COMPLETE" &&
+                  outcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Succeeded,
+              "AudioHudGameLoopHook dispatches HUNT COMPLETE and claimvortex on Summary transition");
+
+        const auto framesAfterTransition = outcomeHook.integration().stats().framesProcessed;
+        outcomeHook.onAfterStep(hCtx);
+        check(outcomeHook.integration().stats().framesProcessed == framesAfterTransition,
+              "AudioHudGameLoopHook does not replay outcome frame on subsequent Summary ticks");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

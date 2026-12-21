@@ -321,16 +321,29 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     // Pause active audio voices while the game loop is paused or outside
     // active play (Menu, Summary, Loading, Exiting), and resume them cleanly
     // when returning to Playing so ambient/weather/SFX loops do not keep
-    // playing behind menus or post-hunt summary screens.
+    // playing behind menus or post-hunt summary screens. Allow the single
+    // transition frame into Summary when mission status changes so the
+    // authentic hunt-complete / mission-failed outcome cue and banner still fire.
+    const bool missionOutcomeTransition =
+        hasLastFrame_ &&
+        !ctx.paused &&
+        ctx.phase == pp::GameLoopPhase::Summary &&
+        ctx.lastTick->mission.status != pp::MissionStatus::Active &&
+        ctx.lastTick->mission.status != integration_.previousMissionStatus();
     const bool nonPlayingPhase =
         ctx.paused || (ctx.phase != pp::GameLoopPhase::Playing);
-    if (nonPlayingPhase) {
+    if (nonPlayingPhase && !missionOutcomeTransition) {
         if (!voicesPaused_) {
             integration_.backend().setAllVoicesPaused(true);
             voicesPaused_ = true;
         }
         if (hasLastFrame_) {
             return;
+        }
+    } else if (missionOutcomeTransition) {
+        if (!voicesPaused_) {
+            integration_.backend().setAllVoicesPaused(true);
+            voicesPaused_ = true;
         }
     } else if (voicesPaused_) {
         integration_.backend().setAllVoicesPaused(false);
@@ -368,7 +381,9 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
 
     // If the very first frame ran while paused or outside active play to seed
     // the HUD snapshot, pause any ambient/weather/field voices just started.
-    if (nonPlayingPhase) {
+    // On a Summary mission-outcome transition, leave the newly triggered
+    // one-shot outcome cue unpaused so the player hears it.
+    if (nonPlayingPhase && !missionOutcomeTransition) {
         integration_.backend().setAllVoicesPaused(true);
         voicesPaused_ = true;
     }

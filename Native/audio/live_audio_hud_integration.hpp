@@ -150,6 +150,7 @@ public:
     const std::string& backendStatus() const noexcept { return backendStatus_; }
     bool combatBannerActive() const noexcept { return combatBannerRemainingSec_ > 0.0; }
     const std::string& combatBannerText() const noexcept { return combatBannerText_; }
+    pp::MissionStatus previousMissionStatus() const noexcept { return prevMissionStatus_; }
 
 private:
     class BackendProxy;
