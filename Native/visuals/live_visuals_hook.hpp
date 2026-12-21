@@ -201,6 +201,9 @@ public:
         if (!activeWeaponKey_.empty()) {
             input.weaponKey = activeWeaponKey_;
         }
+        if (thermalActive_) {
+            input.nightVisionActive = false;
+        }
         if (binocularsActive_) {
             input.activeOptic = OpticsOverlayKind::Binoculars;
             input.showWeaponViewmodel = false;

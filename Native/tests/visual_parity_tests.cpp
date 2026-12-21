@@ -27099,6 +27099,42 @@ void testLiveVisualsPruneRemovedFieldActorsSynthetic() {
           "same-tick hit on removed actor falls back to cached dinoAnims_ shrinkScale before pruning");
 }
 
+void testLiveVisualsHookThermalSuppressesNvWithBinocularsSynthetic() {
+    using namespace pp::visuals;
+    using pp::FieldTickResult;
+    using pp::GameLoopFrameContext;
+
+    LiveVisualsHook hook{};
+    FieldTickResult tick{};
+    tick.sim.nightVisionActive = true;
+    GameLoopFrameContext ctx{};
+    ctx.lastTick = &tick;
+    ctx.simDtSeconds = 1.0 / 60.0;
+    check(hook.onInit(ctx), "LiveVisualsHook initializes for thermal+binoculars NV test");
+
+    hook.setBinocularsActive(true);
+    hook.setThermalActive(true);
+    hook.setNightVisionActive(true);
+    hook.onAfterStep(ctx);
+    check(hook.hasBinding() &&
+              hook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+              hook.lastFrame().viewmodel.opticsOverlay->kind == OpticsOverlayKind::Binoculars &&
+              !hook.lastFrame().viewmodel.visible &&
+              !hook.lastFrame().viewmodel.nightVisionActive &&
+              !hook.lastBinding().nightVisionActive,
+          "thermalActive suppresses nightVisionActive even when binoculars override activeOptic");
+
+    hook.setBinocularsActive(false);
+    hook.setScopeActive(true);
+    hook.onAfterStep(ctx);
+    check(hook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+              hook.lastFrame().viewmodel.opticsOverlay->kind == OpticsOverlayKind::WeaponScope &&
+              !hook.lastFrame().viewmodel.visible &&
+              !hook.lastFrame().viewmodel.nightVisionActive &&
+              !hook.lastBinding().nightVisionActive,
+          "thermalActive suppresses nightVisionActive even when scope overrides activeOptic");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -27266,6 +27302,7 @@ int main(int argc, char** argv) {
         testLiveVisualsRailTrailAndShrinkBeamFxSynthetic();
         testLiveVisualsWeaponSwitchSameFrameFireReloadSynthetic();
         testLiveVisualsPruneRemovedFieldActorsSynthetic();
+        testLiveVisualsHookThermalSuppressesNvWithBinocularsSynthetic();
         testUprezTextureResolverSynthetic();
     }
 
