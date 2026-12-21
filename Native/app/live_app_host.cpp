@@ -450,7 +450,7 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
         if (shouldHideCursor(focused)) {
             keepCursorHiddenNoClip();
         } else {
-            updateCursorClipState(false);
+            updateCursorClipState(focused);
 #ifdef _WIN32
             if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
                 SetCursor(authenticMenuCursor_);

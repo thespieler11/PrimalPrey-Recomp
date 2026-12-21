@@ -504,6 +504,7 @@ public:
         }
 #endif
 
+        const bool wasEffectiveFocused = effectiveFocused_;
         const bool effectiveFocused = ctx.focused && raw.focused && !minimized_;
         effectiveFocused_ = effectiveFocused;
         raw.focused = effectiveFocused;
@@ -706,6 +707,12 @@ public:
             input.focused = effectiveFocused;
             lastSeenPhase_ = ctx.phase;
             updateCursorClip(false, false);
+#ifdef _WIN32
+            if (effectiveFocused && !wasEffectiveFocused && !minimized_ &&
+                authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
             return;
         }
 

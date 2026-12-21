@@ -45560,6 +45560,15 @@ static void testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors() {
     CHECK(!hooks.isMinimized());
     CHECK(GetCursor() == hooksCursor);
 
+    // Focus loss and regain driven purely via ctx.focused in onBeforeStep (no WM_SETFOCUS).
+    FieldTickInput dummyInput{};
+    ctx.focused = false;
+    hooks.onBeforeStep(ctx, dummyInput);
+    CHECK(GetCursor() == osArrow);
+    ctx.focused = true;
+    hooks.onBeforeStep(ctx, dummyInput);
+    CHECK(GetCursor() == hooksCursor);
+
     // 2. LiveGameHost + Win32WindowAdapter in Menu: focus loss and minimize immediately
     // restore IDC_ARROW, and refocus / restore brings back c_menu.bmp.
     LiveGameHost host;
