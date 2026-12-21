@@ -45503,7 +45503,21 @@ static void testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale() {
     CHECK(adapter.toggleFullscreenBorderless(false));
     CHECK(GetCursor() == osArrow);
 
+    // Same-scale attachHost to a second focused menu host immediately restores
+    // c_menu.bmp without waiting for WM_SETCURSOR or a scale change.
+    LiveGameHost host2;
+    CHECK(host2.startup(cfg));
+    host2.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    adapter.attachHost(host2);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(host2.authenticMenuCursor() != nullptr);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+    CHECK(GetCursor() == host2.authenticMenuCursor());
+
     adapter.destroy();
+    host2.shutdown(false);
     host.shutdown(false);
 #endif
 }

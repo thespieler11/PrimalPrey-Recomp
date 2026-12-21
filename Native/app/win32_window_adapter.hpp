@@ -79,6 +79,15 @@ public:
         attachedHost_->setAuthenticMenuCursor(authenticCursor_);
 #endif
         refreshAuthenticCursorScale();
+#ifdef _WIN32
+        const WindowCursorAction action = cursorAction();
+        if (action == WindowCursorAction::HideCursor) {
+            SetCursor(nullptr);
+        } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                   authenticCursor_ != nullptr) {
+            SetCursor(authenticCursor_);
+        }
+#endif
     }
 
     // Routes a portable or Win32 window message directly to the attached host,
