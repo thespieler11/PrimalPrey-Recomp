@@ -1765,6 +1765,15 @@ object WeatherElementRain:WeatherElement
                         "railgun.ssm",
                         "tranquilizer_rifle.SSM",
                         "tranquilizer_pistol.SSM",
+                        "v_rifle.SSM",
+                        "v_shotgun.SSM",
+                        "v_railgun.SSM",
+                        "v_tranquilizer_rifle.SSM",
+                        "v_tranquilizer_pistol.ssm",
+                        "v_shock_rod.SSM",
+                        "v_shrink_ray.SSM",
+                        "v_sonic_gun.SSM",
+                        "v_stasis_gun.SSM",
                     };
                     std::size_t loadedCorpusWeapons = 0u;
                     for (const char* filename : corpusWeapons) {
@@ -1790,6 +1799,48 @@ object WeatherElementRain:WeatherElement
                             continue;
                         }
                         ++loadedCorpusWeapons;
+                        // Note: v_*.SSM viewmodels include rigged first-person arms/hands and are
+                        // authored differently from world weapon meshes (rifle.SSM, shotgun.SSM).
+                        // Print full clip/group diagnostics for v_* while enforcing the barrel
+                        // orientation pixel check on the 5 world weapon meshes first.
+                        const bool isViewmodelMesh = (filename[0] == 'v' && filename[1] == '_');
+                        if (isViewmodelMesh) {
+                            std::string readyName = "(frame0)";
+                            std::size_t readyIdx = 0u;
+                            for (const pp::Clip& c : mdl.clips) {
+                                if (pp::visuals::detail::toLowerAscii(c.name) == "ready" && !c.keys.empty() &&
+                                    c.keys[0] < mdl.frames.size()) {
+                                    readyName = c.name;
+                                    readyIdx = c.keys[0];
+                                    break;
+                                }
+                            }
+                            const auto& rf = mdl.frames[readyIdx];
+                            float rmin[3]{0.0f, 0.0f, 0.0f}, rmax[3]{0.0f, 0.0f, 0.0f};
+                            for (std::size_t vi = 0u; vi < rf.size(); ++vi) {
+                                const float p[3]{rf[vi].x, rf[vi].y, rf[vi].z};
+                                for (int a = 0; a < 3; ++a) {
+                                    rmin[a] = (vi == 0u) ? p[a] : std::min(rmin[a], p[a]);
+                                    rmax[a] = (vi == 0u) ? p[a] : std::max(rmax[a], p[a]);
+                                }
+                            }
+                            const float eX = rmax[0] - rmin[0];
+                            const float eY = rmax[1] - rmin[1];
+                            const float eZ = rmax[2] - rmin[2];
+                            const bool readyFound = (readyName != "(frame0)");
+                            const bool readyLongestIsY = (eY > eX && eY > eZ);
+                            std::fprintf(stderr,
+                                         "  [corpus-vm] %s clip=%s key=%zu verts=%zu groups=%zu ext=(%.2f,%.2f,%.2f) ok=%d\n",
+                                         filename, readyName.c_str(), readyIdx,
+                                         rf.size(), mdl.groupNames.size(),
+                                         eX, eY, eZ, (readyFound && readyLongestIsY) ? 1 : 0);
+                            check(readyFound,
+                                  (std::string("corpus viewmodel has ready clip for ") + filename).c_str());
+                            check(readyLongestIsY,
+                                  (std::string("corpus viewmodel ready pose aligns longest axis to Y (not horizontal) for ") +
+                                      filename).c_str());
+                            continue;
+                        }
                         const auto& frame0 = mdl.frames[0];
 
                         pp::DrawBatch wBatch{};
@@ -1904,16 +1955,25 @@ object WeatherElementRain:WeatherElement
                                             mY < sY &&
                                             std::fabs(mX - centerX) < std::fabs(sX - centerX) &&
                                             std::fabs(dy) > 0.25 * std::fabs(dx);
+                            float bmin[3]{0.0f, 0.0f, 0.0f}, bmax[3]{0.0f, 0.0f, 0.0f};
+                            for (std::size_t vi = 0u; vi < frame0.size(); ++vi) {
+                                const float p[3]{frame0[vi].x, frame0[vi].y, frame0[vi].z};
+                                for (int a = 0; a < 3; ++a) {
+                                    bmin[a] = (vi == 0u) ? p[a] : std::min(bmin[a], p[a]);
+                                    bmax[a] = (vi == 0u) ? p[a] : std::max(bmax[a], p[a]);
+                                }
+                            }
                             std::fprintf(stderr,
-                                         "  [corpus-weapon] %s axis=%d sign=%+d stock=(n=%zu %.1f,%.1f) muzzle=(n=%zu %.1f,%.1f) ok=%d\n",
-                                         filename, orient.axis, orient.sign, blueN, sX, sY, redN, mX, mY, ok ? 1 : 0);
+                                         "  [corpus-weapon] %s ext=(%.2f,%.2f,%.2f) axis=%d sign=%+d stock=(n=%zu %.1f,%.1f) muzzle=(n=%zu %.1f,%.1f) ok=%d\n",
+                                         filename, bmax[0] - bmin[0], bmax[1] - bmin[1], bmax[2] - bmin[2],
+                                         orient.axis, orient.sign, blueN, sX, sY, redN, mX, mY, ok ? 1 : 0);
                             check(ok,
                                   (std::string("corpus weapon barrel points upward/forward toward crosshair for ") +
                                       filename).c_str());
                         }
                     }
-                    check(loadedCorpusWeapons >= 5u,
-                          "corpus weapon orientation test loaded all 5 primary weapon SSM meshes");
+                    check(loadedCorpusWeapons >= 14u,
+                          "corpus weapon orientation test loaded all 5 world + 9 v_* viewmodel SSM meshes");
                 }
 
                 // Live submitLiveVisualsFrame animated 3D dinosaur visibility & pose motion
