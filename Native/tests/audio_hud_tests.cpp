@@ -20522,6 +20522,8 @@ static void testCombatBannersAndOpticsToggle() {
         zeroStepOutcomeHook.setScopeActive(true);
         zeroStepOutcomeHook.setBinocularsActive(true);
         zeroStepOutcomeHook.setNightVisionActive(true);
+        zeroStepOutcomeHook.mutableFrameInputs().callboxActive = true;
+        zeroStepOutcomeHook.mutableFrameInputs().callboxText = "STALE CALLBOX";
         zTick.mission.status = pp::MissionStatus::Succeeded;
         zCtx.phase = pp::GameLoopPhase::Summary;
         zeroStepOutcomeHook.onAfterStep(zCtx);
@@ -20532,6 +20534,10 @@ static void testCombatBannersAndOpticsToggle() {
                   !zeroStepOutcomeHook.binocularsActive() &&
                   !zeroStepOutcomeHook.nightVisionActive(),
               "Summary mission-outcome transition clears hook optics input flags");
+        check(!zeroStepOutcomeHook.frameInputs().callboxActive &&
+                  zeroStepOutcomeHook.frameInputs().callboxText.empty() &&
+                  zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText == "HUNT COMPLETE",
+              "Summary mission-outcome transition clears stale hook callbox inputs so outcome banner shows");
         zTick.mission.status = pp::MissionStatus::Active;
         zCtx.phase = pp::GameLoopPhase::Playing;
         zeroStepOutcomeHook.onAfterStep(zCtx);

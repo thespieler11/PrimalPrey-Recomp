@@ -374,6 +374,8 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     if (missionOutcomeTransition || missionRetryTransition ||
         !(ctx.lastTick->sim.playerHealth > 0.0f)) {
         clearOpticsState();
+        frameInputs_.callboxActive = false;
+        frameInputs_.callboxText.clear();
     }
 
     LiveAudioHudFrameInputs inputs = frameInputs_;
