@@ -353,7 +353,9 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     // Do not replay a stale FieldTickResult's one-shot audio cues, damage hits,
     // dry-fire clicks, or thunder triggers on sub-step frames where
     // GameLoopStepper did not advance simulation (e.g. >60 FPS displays).
-    if (hasLastFrame_ &&
+    // Still process a Summary mission-outcome transition frame even if no sim
+    // step ran on that frame so the outcome cue is not silently dropped.
+    if (hasLastFrame_ && !missionOutcomeTransition &&
         (ctx.simStepsThisFrame == 0u && !(ctx.simDtSeconds > 0.0))) {
         return;
     }

@@ -20216,6 +20216,38 @@ static void testCombatBannersAndOpticsToggle() {
                   campEmitter->activeVoice != kInvalidVoice &&
                   emitHook.integration().backend().isVoicePaused(campEmitter->activeVoice),
               "Summary transition pauses map emitter loop started on transition frame");
+
+        // Regression: a Summary mission-outcome transition frame with zero sim
+        // steps (simStepsThisFrame == 0 && simDtSeconds == 0) must still dispatch
+        // the outcome cue instead of being dropped by the sub-step guard.
+        AudioHudGameLoopHook zeroStepOutcomeHook(hCfg);
+        auto& zBank = zeroStepOutcomeHook.integration().session().sound().bank();
+        auto& zCues = zeroStepOutcomeHook.integration().session().sound().cues();
+        zBank.addClip(hClaim);
+        zBank.addClip(hFail);
+        zCues.bind(kWorldCueVortexClaim, "claimvortex");
+        zCues.bind(kUiCueTransitionOut, "transition-out");
+        pp::FieldTickResult zTick = hTick;
+        zTick.mission.status = pp::MissionStatus::Active;
+        pp::GameLoopFrameContext zCtx = hCtx;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zCtx.simStepsThisFrame = 1u;
+        zCtx.simDtSeconds = 1.0 / 60.0;
+        zCtx.lastTick = &zTick;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        zTick.mission.status = pp::MissionStatus::Succeeded;
+        zCtx.phase = pp::GameLoopPhase::Summary;
+        zCtx.simStepsThisFrame = 0u;
+        zCtx.simDtSeconds = 0.0;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        bool zeroStepSawClaim = false;
+        for (const auto& ev : zeroStepOutcomeHook.lastFrameResult().sessionStep.soundEvents) {
+            if (ev.stem == "claimvortex") zeroStepSawClaim = true;
+        }
+        check(zeroStepSawClaim &&
+                  zeroStepOutcomeHook.lastFrameResult().snapshot.callboxText == "HUNT COMPLETE" &&
+                  zeroStepOutcomeHook.integration().previousMissionStatus() == pp::MissionStatus::Succeeded,
+              "Summary transition with zero sim steps still dispatches claimvortex outcome cue");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
