@@ -779,6 +779,10 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
             const std::string stemLow = detail::toLowerAscii(fx.assetStem);
             if (stemLow.find("blood") != std::string::npos) {
                 rgb = {196u, 28u, 28u};
+            } else if (stemLow.find("wound") != std::string::npos) {
+                rgb = {168u, 24u, 24u};
+            } else if (stemLow.find("hole") != std::string::npos) {
+                rgb = {42u, 38u, 34u};
             } else if (fx.kind == TransientFxKind::WaterSplash ||
                        fx.kind == TransientFxKind::WaterRipple) {
                 rgb = {190u, 225u, 245u};

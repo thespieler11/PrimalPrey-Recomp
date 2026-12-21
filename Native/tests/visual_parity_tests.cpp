@@ -836,6 +836,30 @@ object WeatherElementRain:WeatherElement
                       bloodBatch.vertices[0].color[0] > bloodBatch.vertices[0].color[1] * 3u,
                   "buildTransientFxBatch tints untextured Blood FX crimson");
 
+            // Untextured wound and bullet-hole decal fallback tint checks.
+            TransientVisualFx woundFx = bloodFx;
+            woundFx.kind = TransientFxKind::ImpactDecal;
+            woundFx.surface = ImpactSurfaceKind::Animal;
+            woundFx.assetStem = "bullet_entry_wound";
+            DrawBatch woundBatch{};
+            check(buildTransientFxBatch(woundFx, identityMatrix(), camRight, camUp, fxTex,
+                                        woundBatch, /*hasTextureSrv=*/false) &&
+                      woundBatch.vertices[0].color[0] > woundBatch.vertices[0].color[1] * 3u &&
+                      woundBatch.vertices[0].color[0] < 200u,
+                  "buildTransientFxBatch tints untextured bullet wound decals dark crimson");
+
+            TransientVisualFx holeFx = bloodFx;
+            holeFx.kind = TransientFxKind::ImpactDecal;
+            holeFx.surface = ImpactSurfaceKind::Dirt;
+            holeFx.assetStem = "bullet hole ground";
+            DrawBatch holeBatch{};
+            check(buildTransientFxBatch(holeFx, identityMatrix(), camRight, camUp, fxTex,
+                                        holeBatch, /*hasTextureSrv=*/false) &&
+                      holeBatch.vertices[0].color[0] < 64u &&
+                      holeBatch.vertices[0].color[1] < 64u &&
+                      holeBatch.vertices[0].color[2] < 64u,
+                  "buildTransientFxBatch tints untextured bullet hole decals dark charcoal");
+
             // Optics overlay pass check (inactive vs active Binoculars/Thermal).
             DrawBatch opticBatch{};
             const OpticsOverlayDrawDesc inactiveOptic =
