@@ -2182,8 +2182,16 @@ public:
                 drawText(fTitle, "Trophy Room", 320.0f, 114.0f, true, 0.85f);
                 const auto& prof = menu.flow().activeProfile();
                 if (prof.has_value() && !prof->trophies.empty()) {
-                    float ty = 178.0f;
                     const std::size_t maxRows = std::min<std::size_t>(prof->trophies.size(), 10u);
+                    // Dark green-black backing panel matching the authentic UI chrome so rows
+                    // remain legible against the bright sky at the top of trophy_bg.bmp.
+                    const float panelH = static_cast<float>(maxRows) * 22.0f + 12.0f;
+                    drawQuadNdc(whiteSrv_.get(),
+                                vt.toPxX(40.0f), vt.toPxY(170.0f),
+                                vt.toPxW(560.0f), vt.toPxH(panelH),
+                                0.0f, 0.0f, 1.0f, 1.0f,
+                                0.008f, 0.067f, 0.008f, 0.80f);
+                    float ty = 178.0f;
                     for (std::size_t ti = 0u; ti < maxRows; ++ti) {
                         const auto& tr = prof->trophies[ti];
                         std::string line = tr.species;
