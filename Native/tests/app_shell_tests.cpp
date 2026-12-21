@@ -47324,6 +47324,205 @@ static void testHooksMenuSysKeyIsolationAndQuickQuitOverlap() {
     hooks.onShutdown();
 }
 
+static void testMenuInputRoutingGamepadCursorPixelsAndPillarboxEdges() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    // 1. Verify authentic Interface/cursors/c_menu.bmp magenta colorkey & nearest scaling.
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    const std::filesystem::path cursorPath = resolveAuthenticMenuCursorPath(playtestRoot);
+    const bool haveRealCursor = std::filesystem::is_regular_file(cursorPath);
+    if (haveRealCursor) {
+        RgbaBitmap rawBmp{};
+        CHECK(loadUncompressedBmpFileToRgba(cursorPath, rawBmp, BmpColorKey::Magenta));
+        CHECK(rawBmp.valid());
+        CHECK(rawBmp.width == kAuthenticCursorWidth);
+        CHECK(rawBmp.height == kAuthenticCursorHeight);
+
+        bool sawTransparent = false;
+        bool sawOpaque = false;
+        bool sawOpaqueMagenta = false;
+        for (std::size_t i = 0; i + 3 < rawBmp.rgba.size(); i += 4) {
+            const std::uint8_t r = rawBmp.rgba[i + 0];
+            const std::uint8_t g = rawBmp.rgba[i + 1];
+            const std::uint8_t b = rawBmp.rgba[i + 2];
+            const std::uint8_t a = rawBmp.rgba[i + 3];
+            if (a == 0u) {
+                sawTransparent = true;
+            } else {
+                sawOpaque = true;
+                if (r == 255u && g == 0u && b == 255u) {
+                    sawOpaqueMagenta = true;
+                }
+            }
+        }
+        CHECK(sawTransparent);
+        CHECK(sawOpaque);
+        CHECK(!sawOpaqueMagenta);
+
+        const RgbaBitmap scaled15 = scaleRgbaBitmapNearest(rawBmp, 1.5f);
+        CHECK(scaled15.width == 17 && scaled15.height == 29);
+        const RgbaBitmap scaled20 = scaleRgbaBitmapNearest(rawBmp, 2.0f);
+        CHECK(scaled20.width == 22 && scaled20.height == 38);
+    }
+
+    // 2. Gamepad D-Pad, Left Stick, Confirm/Cancel rising-edge gating in Menu phase.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    FieldTickInput in{};
+
+    // D-Pad Left/Right/Up/Down rising edge + held suppression.
+    RawFrameInput pad{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.setPad(AppPadBtn::DPadRight, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().rightPressed);
+    CHECK(!hooks.lastMenuInput().leftPressed);
+    hooks.onAfterStep(ctx);
+
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().rightPressed);
+    hooks.onAfterStep(ctx);
+
+    // Left stick Up + Confirm + Start (Start must NOT pause Menu phase).
+    pad = RawFrameInput{};
+    pad.focused = true;
+    pad.padConnected = true;
+    pad.moveStickY = 0.9f;
+    pad.setPad(AppPadBtn::Start, true);
+    hooks.setRawInputOverride(pad);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().upPressed);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Menu);
+    hooks.onAfterStep(ctx);
+
+    // Release override and verify exact pillarbox boundary pixels at 1280x720.
+    hooks.clearRawInputOverride();
+    hooks.onResize(1280u, 720u);
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    CHECK(vp720.isPillarboxed());
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.001f);
+    CHECK(std::fabs(vp720.scaledWidth - 960.0f) < 0.001f);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(std::fabs(hooks.authenticCursorScale() - 1.5f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+    }
+#endif
+
+    // x=159 (outside left), x=160 (inside left edge), x=1119 (inside right edge), x=1120 (outside right).
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(159, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(160, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(std::fabs(hooks.lastMenuInput().virtualCursorX - 0.0f) < 0.01f);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(1119, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.lastMenuInput().virtualCursorX < 640.0f);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(1120, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    hooks.onAfterStep(ctx);
+
+    // Verify WM_ACTIVATE(WA_INACTIVE) and WM_SIZE(SIZE_MINIMIZED) both restore OS arrow.
+    hooks.routeWindowMessage(win32_window_msg::kActivate, 0u /* WA_INACTIVE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().focused);
+    hooks.onAfterStep(ctx);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(!hooks.handleSetCursor());
+        CHECK(GetCursor() == LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+    }
+#endif
+    hooks.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().focused);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(!hooks.handleSetCursor());
+        CHECK(GetCursor() == LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+    }
+#endif
+
+    // Restore from minimize, enter Playing -> cursor hidden; Escape -> Paused + authentic cursor.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1280, 720));
+    CHECK(!hooks.isMinimized());
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr);
+        CHECK(GetCursor() != LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -47727,6 +47926,7 @@ int main(int argc, char** argv) {
             testHooksMenuSameFrameKeyTapsAndUnfocusedDrop();
             testHooksMenuDirectClickAndCursorScaleCycle();
             testHooksMenuSysKeyIsolationAndQuickQuitOverlap();
+            testMenuInputRoutingGamepadCursorPixelsAndPillarboxEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
