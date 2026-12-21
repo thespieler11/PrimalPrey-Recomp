@@ -45699,7 +45699,14 @@ static void testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale() {
     (void)adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, lpDisp1080);
     CHECK(GetCursor() == osArrow);
 
+    // Reloading or destroying Win32WindowAdapter while its authentic cursor is active
+    // must restore IDC_ARROW before destroying the HCURSOR handle.
+    adapter.routeMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(adapter.loadAuthenticCursor(playtestRoot));
+    CHECK(GetCursor() == host2.authenticMenuCursor());
     adapter.destroy();
+    CHECK(GetCursor() == osArrow);
+
     host2.shutdown(false);
     host.shutdown(false);
 #endif

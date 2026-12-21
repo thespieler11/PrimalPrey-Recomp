@@ -413,6 +413,9 @@ public:
         if (attachedHost_ != nullptr) {
             attachedHost_->setAuthenticMenuCursor(nullptr);
         }
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
@@ -469,6 +472,9 @@ public:
 #ifdef _WIN32
         if (attachedHost_ != nullptr) {
             attachedHost_->setAuthenticMenuCursor(nullptr);
+        }
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
         destroyWin32Cursor(authenticCursor_);
         authenticCursorScale_ = 1.0f;
@@ -602,6 +608,9 @@ private:
             if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
                 if (attachedHost_ != nullptr) {
                     attachedHost_->setAuthenticMenuCursor(nullptr);
+                }
+                if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
                 }
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
