@@ -20380,6 +20380,38 @@ static void testCombatBannersAndOpticsToggle() {
                   zSound.activeCallBoxLoop() == kInvalidVoice &&
                   zSound.activeWeaponLoop() == kInvalidVoice,
               "Direct Playing Failed -> Active retry clears scheduled sounds and stops callbox/weapon loops");
+
+        // Regression: retrying after a mission end (e.g. Succeeded while reloading
+        // at full ammo/health) must reset HudAudioDispatcher so the first Active
+        // frame does not fire phantom reload-cock, weapon-fire, or player-pain cues.
+        AudioClip zCockClip{};
+        zCockClip.stem = "ws-rifle-cock";
+        zCockClip.channels = 1u;
+        zCockClip.sampleRate = 44100u;
+        zCockClip.pcm.assign(2205u, 3000);
+        zCockClip.decodedFrames = zCockClip.pcm.size();
+        zSound.bank().addClip(std::move(zCockClip));
+        zSound.populateDefaultCues();
+
+        zTick.mission.status = pp::MissionStatus::Succeeded;
+        zTick.ammoInMagazine = 5u;
+        zTick.reloading = true;
+        zTick.sim.playerHealth = 100.0f;
+        zTick.sim.playerDamageTaken = 0.0f;
+        zTick.sim.hurtFlash.active = false;
+        zTick.sim.audioCues.clear();
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+
+        zTick.mission.status = pp::MissionStatus::Active;
+        zTick.ammoInMagazine = 4u;
+        zTick.reloading = false;
+        zTick.sim.playerHealth = 80.0f;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        const auto& retrySoundEvents =
+            zeroStepOutcomeHook.lastFrameResult().sessionStep.soundEvents;
+        check(retrySoundEvents.empty(),
+              "Active mission retry resets HudAudioDispatcher and suppresses phantom weapon/health cues");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.
