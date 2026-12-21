@@ -535,11 +535,11 @@ public:
                     bestUprez = cand;
                 }
             } else {
-                const bool curCatOk =
-                    (stxFallback != nullptr) &&
-                    (catHint == TextureVisualCategory::Unknown ||
-                     stxFallback->category == catHint);
-                if (stxFallback == nullptr || (!curCatOk && categoryCompatible)) {
+                if (!categoryCompatible) {
+                    return;
+                }
+                if (stxFallback == nullptr ||
+                    detail::isBetterUprezCandidate(*cand, *stxFallback, catHint)) {
                     stxFallback = cand;
                 }
             }

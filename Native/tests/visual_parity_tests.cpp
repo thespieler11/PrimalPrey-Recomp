@@ -23153,6 +23153,17 @@ static void testUprezTextureResolverSynthetic() {
                   waterParticlePick->dimensions.height == 2048u,
               "uprez flat Topaz preserves 0054-Water as Particle");
 
+        // Embedded .stx fallback must also respect category compatibility so
+        // duplicate stems cannot cross-match when the requested category is absent.
+        const fs::path stxCompatHome = tempRoot / "stx_compat_home";
+        touch(stxCompatHome / "2D Art/Particles/0047-Blood.stx");
+        UprezTextureIndex stxCompatIdx;
+        stxCompatIdx.buildFromDirectories(stxCompatHome, {});
+        check(stxCompatIdx.resolveWorldTexture("Blood", TextureVisualCategory::ImpactDecal) == nullptr &&
+                  stxCompatIdx.resolveDinoSkin("Blood") == nullptr &&
+                  stxCompatIdx.resolveWorldTexture("Blood", TextureVisualCategory::Particle) != nullptr,
+              "uprez embedded .stx fallback respects category compatibility");
+
         // When a flat Topaz directory contains ONLY a Particle PNG (no matching
         // decal/terrain/water counterpart), flat relStem matching must NOT
         // cross-match it to a different category.
