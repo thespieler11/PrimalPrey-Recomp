@@ -5673,16 +5673,37 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             if (!app.actorPlayback.empty() &&
                 app.fieldRuntime.hasSession() &&
                 !app.fieldRuntime.actors().empty()) {
-                // Find the nearest living ground dinosaur (preferring actors with valid world bounds).
+                // Prefer a living ground mission-target (required, non-prohibited), then any non-prohibited,
+                // falling back to any living ground dinosaur if none match.
                 const auto& liveActors = app.fieldRuntime.actors();
                 const auto& pbActors = app.actorPlayback.actors();
+                const auto& missionCfg = app.fieldRuntime.session().missionTracker().config();
                 std::size_t bestIdx = liveActors.size();
+                int bestRank = -1;
                 double bestDistSq = 1.0e30;
                 Point bestCenter{};
                 const auto curEye = app.walkRuntime.currentFrame().cameraPose.eye;
                 for (std::size_t i = 0u; i < liveActors.size(); ++i) {
                     const auto& fa = liveActors[i];
                     if (fa.defeated || fa.isFlyer) continue;
+                    FieldTargetIdentity targetId{};
+                    targetId.actorId = fa.actorId;
+                    targetId.actorKey = fa.actorName;
+                    targetId.species = fa.species;
+                    targetId.speciesTag = fa.speciesName;
+                    bool isProhibited = false;
+                    bool isRequired = false;
+                    for (const auto& obj : missionCfg.objectives) {
+                        if (!matchesTargetFilter(obj.filter, targetId, missionCfg.normalizeSpeciesAliases)) {
+                            continue;
+                        }
+                        if (obj.role == ObjectiveRole::Prohibited) {
+                            isProhibited = true;
+                        } else if (obj.role == ObjectiveRole::Required) {
+                            isRequired = true;
+                        }
+                    }
+                    const int rank = (!isProhibited && isRequired) ? 2 : (!isProhibited ? 1 : 0);
                     Point center = fa.position;
                     center.y += 1.5f;
                     for (const auto& pba : pbActors) {
@@ -5715,7 +5736,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     const double dx = static_cast<double>(center.x) - static_cast<double>(curEye.x);
                     const double dz = static_cast<double>(center.z) - static_cast<double>(curEye.z);
                     const double d2 = dx * dx + dz * dz;
-                    if (d2 < bestDistSq) {
+                    if (rank > bestRank || (rank == bestRank && d2 < bestDistSq)) {
+                        bestRank = rank;
                         bestDistSq = d2;
                         bestIdx = i;
                         bestCenter = center;
@@ -5816,6 +5838,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         const FieldRuntimeStats statsAfter = app.fieldRuntime.stats();
                         const float hpAfter = app.fieldRuntime.actors()[bestIdx].health;
                         std::cerr << "[dino_los_smoke] idx=" << bestIdx
+                                  << " species=" << targetActor.speciesName
+                                  << " rank=" << bestRank
                                   << " spawn=" << targetActor.huntSpawnIndex
                                   << " cam=(" << spotX << "," << walkState.eyeY << "," << spotZ << ")"
                                   << " target=(" << aimCenter.x << "," << aimCenter.y << "," << aimCenter.z << ")"
