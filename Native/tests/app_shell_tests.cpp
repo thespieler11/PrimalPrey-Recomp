@@ -51934,6 +51934,111 @@ static void testSameFrameDownUpDownEmitsBothMenuClickEdges() {
     stepper.shutdown();
 }
 
+static void testMenuSuppressesTrailingReleaseFromPlayingAndPausedBeforeNewClick() {
+    using namespace pp::app;
+
+    auto packPos = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16u));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 960u;
+    loopCfg.startInPlaying = true;
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &hooks;
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(stepper.phase() == pp::GameLoopPhase::Playing);
+
+    auto step = [&]() {
+        pp::FieldTickInput in{};
+        stepper.runFrame(1.0 / 60.0, in, true,
+                         [](const pp::GameLoopFrameContext&) {},
+                         [](const pp::GameLoopFrameContext&) {});
+    };
+
+    // 1. Playing with LMB held -> Escape opens Paused -> trailing LMB release is suppressed.
+    const CanvasPoint centerPt = hooks.canvasViewport().virtualToClient(320.0f, 240.0f);
+    const std::intptr_t centerPos = packPos(
+        static_cast<std::int32_t>(std::lround(centerPt.x)),
+        static_cast<std::int32_t>(std::lround(centerPt.y)));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, centerPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, centerPos);
+    step();
+    CHECK(hooks.isCursorHidden());
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    step();
+    CHECK(hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    stepper.setPaused(true);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+
+    // Releasing the gameplay LMB while on Paused must not emit a menu click release.
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, centerPos);
+    step();
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+    // 2. Resize to 1280x720 (1.5x, offsetX=160). Fresh click on QuickQuitDialog "yes" works.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packPos(1280, 720));
+    CHECK(hooks.canvasViewport().isPillarboxed());
+    CHECK(std::fabs(hooks.canvasViewport().offsetX - 160.0f) < 0.01f);
+    const CanvasPoint qqYes = hooks.canvasViewport().virtualToClient(258.0f, 282.0f);
+    const std::intptr_t qqYesPos = packPos(
+        static_cast<std::int32_t>(std::lround(qqYes.x)),
+        static_cast<std::int32_t>(std::lround(qqYes.y)));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, qqYesPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, qqYesPos);
+    step();
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    const ScreenButtonRect* hitQq = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+    CHECK(hitQq != nullptr && hitQq->name == "yes");
+
+    // Return Paused -> Menu while LMB is still held and release on the transition frame:
+    // trailing release must NOT leak into MainMenu "trophy_room" (overlaps QuickQuitDialog "yes").
+    stepper.setPaused(false);
+    stepper.setPhase(pp::GameLoopPhase::Menu);
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, qqYesPos);
+    step();
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().mouseLeftDown);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+
+    // Subsequent fresh same-frame click on MainMenu "hunt" emits both press and release edges.
+    const CanvasPoint huntPt = hooks.canvasViewport().virtualToClient(320.0f, 206.0f);
+    const std::intptr_t huntPos = packPos(
+        static_cast<std::int32_t>(std::lround(huntPt.x)),
+        static_cast<std::int32_t>(std::lround(huntPt.y)));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, huntPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, huntPos);
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, huntPos);
+    step();
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    const ScreenButtonRect* hitHunt = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hitHunt != nullptr && hitHunt->name == "hunt");
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -52362,6 +52467,7 @@ int main(int argc, char** argv) {
             testConfirmDeleteHunterBoundsAndPillarboxHitTesting();
             testChooseEquipmentTabOverlapAndMenuToPauseCursorFlow();
             testSameFrameDownUpDownEmitsBothMenuClickEdges();
+            testMenuSuppressesTrailingReleaseFromPlayingAndPausedBeforeNewClick();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
