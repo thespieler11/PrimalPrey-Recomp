@@ -434,7 +434,11 @@ public:
         if (width == 0u || height == 0u) {
             return;
         }
+        const bool wasMinimized = minimized_;
         minimized_ = false;
+        if (wasMinimized) {
+            effectiveFocused_ = windowPump_.accumulator().isFocused();
+        }
         DisplayConfig next = display_;
         next.width = static_cast<std::int32_t>(width);
         next.height = static_cast<std::int32_t>(height);

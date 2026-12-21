@@ -43660,6 +43660,58 @@ static void testLiveGameHostImmediateCursorHideAndAnchorReset() {
     host.shutdown(false);
 }
 
+static void testOnResizeRestoreFromMinimizeFocusAndCursor() {
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.applyFramePacing = false;
+    cfg.enableCursorClip = true;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.focused = true;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    FieldTickInput in{};
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+    CHECK(hooks.isCursorClipped());
+
+    // 1. Minimize clears focus/hide/clip; direct onResize(1280, 960) while window
+    //    remains focused restores effectiveFocused_ and immediately re-hides cursor.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.isCursorClipped());
+    hooks.onResize(1280u, 960u);
+    CHECK(!hooks.isMinimized());
+    CHECK(hooks.isCursorHidden());
+    CHECK(!hooks.isCursorClipped());
+    CHECK(hooks.display().width == 1280);
+    CHECK(hooks.display().height == 960);
+
+    // 2. Minimize + WM_KILLFOCUS; direct onResize(1280, 720) must NOT hide cursor
+    //    while unfocused.
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    hooks.onResize(1280u, 720u);
+    CHECK(!hooks.isMinimized());
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.isCursorClipped());
+
+    // 3. Refocus in Playing immediately re-hides cursor.
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(hooks.isCursorHidden());
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -44029,6 +44081,7 @@ int main(int argc, char** argv) {
             testAuthenticMenuStateFlowPillarboxEdgesAndSettingsCursor();
             testPlayingImmediateCursorHideOnRestoreAndRefocus();
             testLiveGameHostImmediateCursorHideAndAnchorReset();
+            testOnResizeRestoreFromMinimizeFocusAndCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
