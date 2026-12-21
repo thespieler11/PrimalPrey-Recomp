@@ -2197,6 +2197,8 @@ struct LiveGameApp {
         std::array<std::uint8_t, 4> beforeRgba{};
         std::array<std::uint8_t, 4> afterRgba{};
         int changedPixels3x3 = 0;
+        int changedPixelsBox = -1;
+        int changedPixelsFull = -1;
         std::array<std::uint8_t, 4> beforePatch[9]{};
         bool hasBounds = false;
         float boundsMinY = 0.0f;
@@ -2368,7 +2370,7 @@ struct LiveGameApp {
         if (FAILED(context->Map(staging.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) || !mapped.pData) {
             return false;
         }
-        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+        const auto& base = static_cast<const std::uint8_t*>(mapped.pData);
         const bool isBgra = (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
                              desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
         for (int dy = 0; dy < 3; ++dy) {
@@ -2384,6 +2386,81 @@ struct LiveGameApp {
         }
         context->Unmap(staging.get(), 0u);
         return true;
+    }
+
+    d3d11::ComRef<ID3D11Texture2D> captureBackBufferStaging() const {
+        ID3D11Texture2D* backBuf = swapChain.colorTexture();
+        if (!device || !context || !backBuf) {
+            return {};
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        backBuf->GetDesc(&desc);
+        if (desc.Width == 0u || desc.Height == 0u || desc.SampleDesc.Count > 1u) {
+            return {};
+        }
+        desc.MipLevels = 1u;
+        desc.ArraySize = 1u;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0u;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        desc.MiscFlags = 0u;
+        d3d11::ComRef<ID3D11Texture2D> staging;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, staging.put())) || !staging) {
+            return {};
+        }
+        context->CopyResource(staging.get(), backBuf);
+        return staging;
+    }
+
+    void compareBackBufferSnapshots(ID3D11Texture2D* beforeSnap,
+                                    ID3D11Texture2D* afterSnap,
+                                    ActorPixelProbe& probe) const {
+        if (!context || !beforeSnap || !afterSnap) {
+            return;
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        beforeSnap->GetDesc(&desc);
+        if (desc.Width == 0u || desc.Height == 0u) {
+            return;
+        }
+        D3D11_MAPPED_SUBRESOURCE mb{};
+        D3D11_MAPPED_SUBRESOURCE ma{};
+        if (FAILED(context->Map(beforeSnap, 0u, D3D11_MAP_READ, 0u, &mb)) || !mb.pData) {
+            return;
+        }
+        if (FAILED(context->Map(afterSnap, 0u, D3D11_MAP_READ, 0u, &ma)) || !ma.pData) {
+            context->Unmap(beforeSnap, 0u);
+            return;
+        }
+        const auto* baseB = static_cast<const std::uint8_t*>(mb.pData);
+        const auto* baseA = static_cast<const std::uint8_t*>(ma.pData);
+        const bool hasBox = (probe.noDepthMinX >= 0 && probe.noDepthMaxX >= probe.noDepthMinX &&
+                             probe.noDepthMinY >= 0 && probe.noDepthMaxY >= probe.noDepthMinY);
+        int changedFull = 0;
+        int changedBox = 0;
+        for (UINT y = 0u; y < desc.Height; ++y) {
+            const auto* rowB = baseB + static_cast<std::size_t>(y) * mb.RowPitch;
+            const auto* rowA = baseA + static_cast<std::size_t>(y) * ma.RowPitch;
+            const bool inY = hasBox &&
+                static_cast<int>(y) >= probe.noDepthMinY &&
+                static_cast<int>(y) <= probe.noDepthMaxY;
+            for (UINT x = 0u; x < desc.Width; ++x) {
+                const auto* pb = rowB + static_cast<std::size_t>(x) * 4u;
+                const auto* pa = rowA + static_cast<std::size_t>(x) * 4u;
+                if (pb[0] != pa[0] || pb[1] != pa[1] || pb[2] != pa[2] || pb[3] != pa[3]) {
+                    ++changedFull;
+                    if (inY &&
+                        static_cast<int>(x) >= probe.noDepthMinX &&
+                        static_cast<int>(x) <= probe.noDepthMaxX) {
+                        ++changedBox;
+                    }
+                }
+            }
+        }
+        context->Unmap(afterSnap, 0u);
+        context->Unmap(beforeSnap, 0u);
+        probe.changedPixelsFull = changedFull;
+        probe.changedPixelsBox = hasBox ? changedBox : -1;
     }
 
     ActorPixelProbe findNearestOnScreenActorProbe(const ZoneWalkFrame& wf,
@@ -2611,10 +2688,34 @@ struct LiveGameApp {
                     " far=" + std::to_string(probe->farPlane) +
                     " targetW=" + std::to_string(probe->targetClipW) +
                     " targetNdcZ=" + std::to_string(probe->targetNdcZ) +
+                    " changedFull=" + std::to_string(probe->changedPixelsFull) +
+                    " changedBox=" + std::to_string(probe->changedPixelsBox) +
                     " losBlocked=" + std::to_string(losBlocked) +
                     " losMaxExcess=" + std::to_string(maxExcess > -1.0e8f ? maxExcess : 0.0f) +
                     " losBlockT=" + std::to_string(blockT) +
                     " losBlockY=" + std::to_string(blockY);
+                if (probe->hasBounds) {
+                    int losBlockedTop = 0;
+                    float maxExcessTop = -1.0e9f;
+                    for (int si = 1; si < kLosSteps; ++si) {
+                        const float t = static_cast<float>(si) / static_cast<float>(kLosSteps);
+                        const float sx = wf.cameraPose.eye.x + (probe->targetWorld.x - wf.cameraPose.eye.x) * t;
+                        const float sy = wf.cameraPose.eye.y + (probe->boundsMaxY - wf.cameraPose.eye.y) * t;
+                        const float sz = wf.cameraPose.eye.z + (probe->targetWorld.z - wf.cameraPose.eye.z) * t;
+                        const GroundSample gs = sampler.sample(sx, sz);
+                        if (gs.valid) {
+                            const float excess = gs.groundY - sy;
+                            if (excess > maxExcessTop) {
+                                maxExcessTop = excess;
+                            }
+                            if (excess > 0.0f) {
+                                losBlockedTop = 1;
+                            }
+                        }
+                    }
+                    outText += " losBlockedTop=" + std::to_string(losBlockedTop) +
+                        " losMaxExcessTop=" + std::to_string(maxExcessTop > -1.0e8f ? maxExcessTop : 0.0f);
+                }
             }
             outText.push_back('\n');
         }
@@ -3529,6 +3630,7 @@ struct LiveGameApp {
                         }
                     }
                     ActorPixelProbe pixelProbe{};
+                    d3d11::ComRef<ID3D11Texture2D> actorDiagBeforeSnap;
                     if (wantActorDiagThisFrame && !headless) {
                         pixelProbe = findNearestOnScreenActorProbe(wf, view.matrices.viewProjection);
                         if (pixelProbe.valid) {
@@ -3539,6 +3641,7 @@ struct LiveGameApp {
                             if (pixelProbe.hasBefore) {
                                 pixelProbe.beforeRgba = pixelProbe.beforePatch[4];
                             }
+                            actorDiagBeforeSnap = captureBackBufferStaging();
                         }
                     }
                     d3d11::PlacedModelSubmitStats actorOpaqueStats{};
@@ -3576,6 +3679,15 @@ struct LiveGameApp {
                             }
                             if (pixelProbe.changedPixels3x3 == 0) {
                                 runActorNoDepthProbe(pixelProbe, passTarget, view.matrices.viewProjection);
+                            }
+                            if (actorDiagBeforeSnap) {
+                                d3d11::ComRef<ID3D11Texture2D> actorDiagAfterSnap = captureBackBufferStaging();
+                                if (actorDiagAfterSnap) {
+                                    compareBackBufferSnapshots(
+                                        actorDiagBeforeSnap.get(),
+                                        actorDiagAfterSnap.get(),
+                                        pixelProbe);
+                                }
                             }
                         }
                         if (pendingActorDiagLog) {
