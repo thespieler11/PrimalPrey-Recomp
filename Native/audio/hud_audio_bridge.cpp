@@ -260,7 +260,8 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                     makeNonPositionalParams(pos, 0.9f),
                 });
             }
-            if (sameSlot && previous_.weapon.reloading && !current.weapon.reloading) {
+            if (sameSlot && previous_.weapon.reloading && !current.weapon.reloading &&
+                current.weapon.ammoInMag > previous_.weapon.ammoInMag) {
                 const std::string_view cockCue = weaponCockCueForName(current.weapon.name);
                 if (!cockCue.empty()) {
                     events.push_back(HudAudioEvent{

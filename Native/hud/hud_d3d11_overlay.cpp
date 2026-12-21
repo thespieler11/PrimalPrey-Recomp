@@ -256,6 +256,9 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             q.uvMinX = sp.uvOffsetU;
             q.uvMaxX = sp.uvOffsetU + sp.uvWidth;
         }
+        if (sp.flipX) {
+            std::swap(q.uvMinX, q.uvMaxX);
+        }
         q.rotationRad = std::isfinite(sp.rotationRad) ? sp.rotationRad : 0.0f;
         q.stem = sp.textureStem;
         fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
