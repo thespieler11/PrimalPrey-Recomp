@@ -369,7 +369,9 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         normBaseStem.find("bar_right_") == 0u ||
         normBaseStem.find("v_bar_right_") == 0u ||
         normBaseStem.find("bar_left_") == 0u ||
-        normBaseStem.find("v_bar_left_") == 0u) {
+        normBaseStem.find("v_bar_left_") == 0u ||
+        normBaseStem.find("icon_") == 0u ||
+        normBaseStem.find("v_icon_") == 0u) {
         return TextureVisualCategory::HudOverlay;
     }
     if (normRelStem.find("models/weapons/") != std::string_view::npos) {
@@ -710,7 +712,9 @@ public:
                     baseStem.rfind("bar_right_", 0u) == 0u ||
                     (hasViewmodelPrefix && unprefixed.rfind("bar_right_", 0u) == 0u) ||
                     baseStem.rfind("bar_left_", 0u) == 0u ||
-                    (hasViewmodelPrefix && unprefixed.rfind("bar_left_", 0u) == 0u))) {
+                    (hasViewmodelPrefix && unprefixed.rfind("bar_left_", 0u) == 0u) ||
+                    baseStem.rfind("icon_", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("icon_", 0u) == 0u))) {
             cat = TextureVisualCategory::HudOverlay;
         } else if (hasViewmodelPrefix &&
                    resolveTextureVisualRoute(unprefixed).category ==

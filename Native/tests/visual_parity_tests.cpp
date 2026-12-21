@@ -23444,6 +23444,7 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Weapons/Crosshair/reticle_red.png", 512u, 512u);
         writeFakePng(pipeTopaz / "bar_right_10.png", 512u, 512u);
         writeFakePng(pipeTopaz / "bar_left_10.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "icon_ammo.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/tsu_map.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/tsu_beam.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Weapons/0252-flash_railgun.png", 512u, 512u);
@@ -23914,6 +23915,22 @@ static void testUprezTextureResolverSynthetic() {
                   barLeftFlatWeapon->dimensions.width == 512u &&
                   barLeftFlatWeapon->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves flat bar_left_* to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* iconAmmoFlatWorld =
+            pipeline.resolveWorldTexture("icon_ammo.stx");
+        check(iconAmmoFlatWorld != nullptr &&
+                  iconAmmoFlatWorld->category == TextureVisualCategory::HudOverlay &&
+                  iconAmmoFlatWorld->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  iconAmmoFlatWorld->dimensions.width == 512u &&
+                  iconAmmoFlatWorld->dimensions.height == 512u,
+              "resolveWorldTexture resolves flat icon_* to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* vIconAmmoFlatWeapon =
+            pipeline.resolveWeaponOrViewmodel("v_icon_ammo.stx");
+        check(vIconAmmoFlatWeapon != nullptr &&
+                  vIconAmmoFlatWeapon->category == TextureVisualCategory::HudOverlay &&
+                  vIconAmmoFlatWeapon->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vIconAmmoFlatWeapon->dimensions.width == 512u &&
+                  vIconAmmoFlatWeapon->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves flat v_icon_* to 512x512 HudOverlay Topaz PNG");
         const UprezTextureEntry* tsuMapKey =
             pipeline.resolveWeaponOrViewmodel("tsu_map");
         check(tsuMapKey != nullptr &&
