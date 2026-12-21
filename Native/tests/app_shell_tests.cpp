@@ -46173,6 +46173,120 @@ static void testMenuCursorRestoreOnUnfocusedAndRefocusStepWithoutCustomCursor() 
 #endif
 }
 
+static void testSteadyStateFocusedMenuRestoresAuthenticCursorFromNull() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const HCURSOR arrowCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(arrowCursor != nullptr);
+
+    // Create a minimal 2x2 24-bit uncompressed BMP (magenta colorkey + black pixel)
+    // under <tmp>/Interface/cursors/c_menu.bmp so the test is self-contained.
+    std::error_code ec;
+    const std::filesystem::path tmpRoot =
+        std::filesystem::temp_directory_path(ec) / "pp_cursor_steady_state_test";
+    const std::filesystem::path cursorDir = tmpRoot / "Interface" / "cursors";
+    std::filesystem::create_directories(cursorDir, ec);
+    const std::filesystem::path bmpPath = cursorDir / "c_menu.bmp";
+    {
+        // 14-byte BITMAPFILEHEADER + 40-byte BITMAPINFOHEADER + 2 rows * 8-byte padded BGR
+        std::uint8_t bmp[70] = {};
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        bmp[2] = 70;
+        bmp[10] = 54;
+        bmp[14] = 40;
+        bmp[18] = 2; // width
+        bmp[22] = 2; // height (bottom-up)
+        bmp[26] = 1; // planes
+        bmp[28] = 24; // bpp
+        // Row 0 (bottom): (255,0,255) magenta, (0,0,0) black, 2 bytes pad
+        bmp[54] = 255; bmp[55] = 0; bmp[56] = 255;
+        bmp[57] = 0;   bmp[58] = 0; bmp[59] = 0;
+        // Row 1 (top): (255,255,255) white, (255,0,255) magenta, 2 bytes pad
+        bmp[62] = 255; bmp[63] = 255; bmp[64] = 255;
+        bmp[65] = 255; bmp[66] = 0;   bmp[67] = 255;
+        std::ofstream out(bmpPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmp), sizeof(bmp));
+    }
+
+    // 1. AppShellGameLoopHooks: steady-state focused Menu with loaded c_menu.bmp
+    //    must restore authenticCursor_ if GetCursor() becomes nullptr.
+    {
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.display.width = 1280;
+        cfg.display.height = 720;
+
+        AppShellGameLoopHooks hooks(cfg);
+        GameLoopFrameContext ctx{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.focused = true;
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        CHECK(hooks.onInit(ctx));
+        CHECK(hooks.loadAuthenticCursor(tmpRoot));
+        const HCURSOR loaded = GetCursor();
+        CHECK(loaded != nullptr && loaded != arrowCursor);
+
+        FieldTickInput tickInput{};
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(GetCursor() == loaded);
+
+        // Simulate external null cursor while already focused & non-hidden in Menu.
+        SetCursor(nullptr);
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(GetCursor() == loaded);
+
+        hooks.onShutdown();
+        CHECK(GetCursor() == arrowCursor);
+    }
+
+    // 2. LiveGameHost: steady-state focused MainMenu with loaded c_menu.bmp
+    //    must restore authenticMenuCursor_ if GetCursor() becomes nullptr.
+    {
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.loadAudioHudCorpus = false;
+        cfg.loadVisualAssetPack = false;
+        cfg.enableZoneVisuals = false;
+        cfg.persistSettingsOnShutdown = false;
+        cfg.cliArgs = {"PreyNative", "--headless", "--width", "1280", "--height", "960"};
+
+        LiveGameHost host;
+        std::string err;
+        CHECK(host.startup(cfg, &err));
+
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        CHECK(adapter.loadAuthenticCursor(tmpRoot));
+        const HCURSOR loaded = host.authenticMenuCursor();
+        CHECK(loaded != nullptr && loaded != arrowCursor);
+
+        host.stepFrame(1.0 / 60.0);
+        CHECK(GetCursor() == loaded);
+
+        // Simulate external null cursor while already focused & non-hidden in MainMenu.
+        SetCursor(nullptr);
+        host.stepFrame(1.0 / 60.0);
+        CHECK(GetCursor() == loaded);
+
+        adapter.destroy();
+        host.shutdown(false);
+        CHECK(GetCursor() == arrowCursor);
+    }
+
+    std::filesystem::remove_all(tmpRoot, ec);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46566,6 +46680,7 @@ int main(int argc, char** argv) {
             testHooksEnforceActiveCursorRestoresOsArrowWithoutCustomCursor();
             testLiveGameHostEnforceActiveCursorRestoresOsArrowWithoutCustomCursor();
             testMenuCursorRestoreOnUnfocusedAndRefocusStepWithoutCustomCursor();
+            testSteadyStateFocusedMenuRestoresAuthenticCursorFromNull();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

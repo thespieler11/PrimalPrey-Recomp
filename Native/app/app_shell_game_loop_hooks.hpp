@@ -861,12 +861,10 @@ private:
         }
 #ifdef _WIN32
         const auto restoreVisibleCursor = [&]() noexcept {
-            if (wasHidden) {
+            if (wasHidden || GetCursor() == nullptr) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-            } else if (authenticCursor_ == nullptr && GetCursor() == nullptr) {
-                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
         };
         const auto restoreOsArrowIfOwned = [&]() noexcept {

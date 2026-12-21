@@ -573,18 +573,10 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     const bool wasAllowCustomCursor = prevAllowCustomCursor_;
     prevAllowCustomCursor_ = allowCustomCursor;
     const auto restoreVisibleCursor = [&]() noexcept {
-        if (wasHidden) {
+        if (wasHidden || !wasAllowCustomCursor || GetCursor() == nullptr) {
             SetCursor(authenticMenuCursor_ != nullptr
                           ? authenticMenuCursor_
                           : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-        } else if (!wasAllowCustomCursor) {
-            if (authenticMenuCursor_ != nullptr) {
-                SetCursor(authenticMenuCursor_);
-            } else if (GetCursor() == nullptr) {
-                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-            }
-        } else if (authenticMenuCursor_ == nullptr && GetCursor() == nullptr) {
-            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
     };
     const auto restoreOsArrowIfOwned = [&]() noexcept {
