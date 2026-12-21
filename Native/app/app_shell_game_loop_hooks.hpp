@@ -196,7 +196,7 @@ public:
             }
         }
         if (res.displayChanged) {
-            if (res.width > 0 && res.height > 0 &&
+            if (!quitRequested_ && res.width > 0 && res.height > 0 &&
                 display_.mode != DisplayMode::Windowed) {
                 DisplayConfig next = display_;
                 next.width = res.width;
@@ -267,6 +267,9 @@ public:
         return toggled;
     }
     void toggleFullscreenBorderless() noexcept {
+        if (quitRequested_) {
+            return;
+        }
         DisplayConfig next = display_;
         if (next.mode == DisplayMode::Windowed) {
             if (!maximized_ && next.width > 0 && next.height > 0) {

@@ -55937,12 +55937,18 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
     CHECK(!host.isCursorHidden());
 
-    // Subsequent focus/resize/display/modal-exit events after WM_CLOSE must not
-    // re-hide or re-engage the custom cursor while shutting down.
+    // Subsequent focus/resize/display/modal-exit/Alt+Enter events after WM_CLOSE must not
+    // re-hide, re-engage the custom cursor, or flip fullscreen while shutting down.
+    const DisplayMode modeBeforePostCloseAltEnter = adapter.lastDisplayMode();
+    const std::size_t appliesBeforePostCloseAltEnter = adapter.displayApplyCount();
     adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
     adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
     adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, wh960);
     adapter.routeMessage(win32_window_msg::kExitMenuLoop, 0, 0);
+    adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */,
+                         static_cast<std::intptr_t>(1) << 29);
+    CHECK(adapter.lastDisplayMode() == modeBeforePostCloseAltEnter);
+    CHECK(adapter.displayApplyCount() == appliesBeforePostCloseAltEnter);
     CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
     CHECK(!host.shouldHideCursor(true));
     CHECK(!host.isCursorHidden());
@@ -56060,6 +56066,11 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     CHECK(!hooks.lastMenuInput().downPressed);
     hooks.setPaused(false);
     hooks.onAfterStep(ctx);
+    const DisplayMode modeBeforePostCloseAltEnter = hooks.display().mode;
+    hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */,
+                             static_cast<std::intptr_t>(1) << 29);
+    CHECK(hooks.display().mode == modeBeforePostCloseAltEnter);
+    CHECK(!hooks.consumeFullscreenToggle());
     CHECK(!hooks.isCursorHidden());
     CHECK(!hooks.isCursorClipped());
 #ifdef _WIN32

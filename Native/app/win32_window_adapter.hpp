@@ -162,7 +162,9 @@ public:
             enforceActiveCursor();
 #endif
         }
-        if (res.displayChanged && res.width > 0 && res.height > 0 &&
+        if (res.displayChanged && !destroyed_ &&
+            !(attachedHost_ != nullptr && attachedHost_->host().shouldQuit()) &&
+            res.width > 0 && res.height > 0 &&
             lastDisplayMode_ != DisplayMode::Windowed) {
             bool keepVisible = false;
 #ifdef _WIN32
@@ -270,6 +272,9 @@ public:
     // Toggles cleanly between Windowed and BorderlessFullscreen, remembering
     // the previous windowed client dimensions so returning to Windowed restores them.
     bool toggleFullscreenBorderless(bool showWindow = false) noexcept {
+        if (destroyed_ || (attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
+            return false;
+        }
         DisplayConfig next{};
         if (attachedHost_ != nullptr) {
             next = sanitizeDisplayConfig(
