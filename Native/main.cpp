@@ -3908,6 +3908,7 @@ struct LiveGameApp {
                 binocularsActive = false;
                 nightVisionActive = false;
                 muzzleFlashTimer = 0.0f;
+                lastCombatAudioCues = 0u;
                 audioHudHook.resetForHuntTransition();
                 visualsHook.clearOpticsState();
                 const std::optional<pp::ui::TrophyRecord> trophy =
@@ -4128,6 +4129,7 @@ static void applyMenuStepResult(LiveGameApp& app,
         app.binocularsActive = false;
         app.nightVisionActive = false;
         app.muzzleFlashTimer = 0.0f;
+        app.lastCombatAudioCues = 0u;
         app.audioHudHook.resetForHuntTransition();
         app.visualsHook.clearOpticsState();
         app.stepper.setPaused(false);
