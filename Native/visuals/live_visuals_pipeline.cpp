@@ -681,6 +681,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             if (trace.hitKind == ShotHitKind::Actor) {
                 float hitShrinkScale = 1.0f;
                 if (trace.hitActorId != kInvalidActorId) {
+                    bool foundInActors = false;
                     if (actors != nullptr) {
                         for (const FieldActorSyncState& a : *actors) {
                             if (a.actorId == trace.hitActorId) {
@@ -688,12 +689,16 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                                     (std::isfinite(a.shrinkScale) && a.shrinkScale > 0.0f)
                                         ? std::clamp(a.shrinkScale, 0.1f, 1.0f)
                                         : 1.0f;
+                                foundInActors = true;
                                 break;
                             }
                         }
-                    } else if (const auto it = dinoAnims_.find(trace.hitActorId);
-                               it != dinoAnims_.end()) {
-                        hitShrinkScale = it->second.lastShrinkScale;
+                    }
+                    if (!foundInActors) {
+                        if (const auto it = dinoAnims_.find(trace.hitActorId);
+                            it != dinoAnims_.end()) {
+                            hitShrinkScale = it->second.lastShrinkScale;
+                        }
                     }
                 }
                 const std::size_t impactCount = emitProjectileImpactFx(

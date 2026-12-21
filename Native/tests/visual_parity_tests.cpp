@@ -27070,6 +27070,7 @@ void testLiveVisualsPruneRemovedFieldActorsSynthetic() {
     actor.actorId = static_cast<ActorId>(77u);
     actor.speciesName = "triceratops";
     actor.position = {10.0f, 0.0f, 10.0f};
+    actor.shrinkScale = 0.25f;
     const std::vector<FieldActorSyncState> seeded{actor};
 
     const LiveVisualsFrameOutput seededOut = pipe.stepFrame(in, nullptr, &seeded);
@@ -27078,9 +27079,24 @@ void testLiveVisualsPruneRemovedFieldActorsSynthetic() {
 
     FieldRuntime emptyRuntime{};
     FieldTickResult tick{};
+    tick.sim.weapon.fired = true;
+    tick.sim.weapon.shotResolved = true;
+    tick.sim.weapon.shot.trace.hitKind = pp::ShotHitKind::Actor;
+    tick.sim.weapon.shot.trace.hitActorId = actor.actorId;
+    tick.sim.weapon.shot.trace.hitPoint = {10.0f, 1.0f, 10.0f};
     const LiveVisualsFrameOutput prunedOut = pipe.stepFromFieldRuntime(emptyRuntime, tick, in);
     check(prunedOut.activeDinoCount == 0u && pipe.dinoAnims().empty(),
           "LiveVisualsPipeline::stepFromFieldRuntime prunes removed actors from dinoAnims_");
+    bool foundScaledBlood = false;
+    for (const TransientVisualFx& fx : pipe.session().transientFx.active()) {
+        if (fx.surface == ImpactSurfaceKind::Animal &&
+            std::fabs(fx.scale - (pipe.config().bloodImpactScale * 0.25f)) < 1e-4f) {
+            foundScaledBlood = true;
+            break;
+        }
+    }
+    check(foundScaledBlood,
+          "same-tick hit on removed actor falls back to cached dinoAnims_ shrinkScale before pruning");
 }
 
 int main(int argc, char** argv) {
