@@ -55528,13 +55528,17 @@ void testAppShellWin32HostMinimizedReleasesInputAndRestores() {
     CHECK(minRep.session.controller.frame.inputReleased);
     CHECK(approxEq(minRep.session.controller.frame.input.moveForward, 0.0));
 
-    // 3. Restore to 1280x720 and verify movement resumes cleanly.
+    // 3. Restore to 1280x720: minimize cleared transient held keys so stale W
+    //    does not stay stuck on restore; a fresh W press resumes movement cleanly.
     const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
     host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
     CHECK(!host.isMinimized());
     const auto resRep = host.stepFrame(1.0 / 60.0, 0.001, noop);
     CHECK(!resRep.session.controller.frame.inputReleased);
-    CHECK(resRep.session.controller.frame.input.moveForward > 0.5);
+    CHECK(approxEq(resRep.session.controller.frame.input.moveForward, 0.0));
+    host.dispatchWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    const auto freshMoveRep = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(freshMoveRep.session.controller.frame.input.moveForward > 0.5);
 
     host.shutdown(false);
 }
@@ -55614,6 +55618,55 @@ void testAppShellHooksMinimizeClearsHeldKeysNoSpuriousEdges() {
     CHECK(hooks.paused());
     CHECK(hooks.consumePauseToggle());
     CHECK(!hooks.isCursorHidden());
+}
+
+void testAppShellWin32HostMinimizeClearsHeldKeysNoSpuriousEdges() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"test", "--headless"};
+    const auto start = host.startup(2, argv);
+    CHECK(start.ok && !start.exitEarly);
+
+    ContractSelection contract{};
+    contract.contractId = "m_win32_min_keys";
+    contract.title = "Win32 Host Minimize Keys Test";
+    contract.zoneFile = "test.zon";
+    contract.missionIndex = 0;
+    CHECK(host.driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    (void)host.stepFrame(1.0 / 60.0, 0.002, noop);
+
+    // Hold W + Escape, then minimize without WM_KILLFOCUS or WM_KEYUP.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.isMinimized());
+
+    // Restore: held W and Escape must have been cleared on minimize so LiveHunt
+    // neither moves forward nor immediately opens PauseMenu on restore.
+    const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    CHECK(!host.isMinimized());
+    const auto restoredRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    CHECK(restoredRep.session.controller.stateAfter == AppState::LiveHunt);
+    CHECK(approxEq(restoredRep.session.controller.frame.input.moveForward, 0.0));
+    CHECK(!restoredRep.session.controller.frame.input.pausePressed);
+
+    // Fresh Escape press after restore pauses cleanly.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    const auto pauseRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    CHECK(pauseRep.session.controller.stateAfter == AppState::PauseMenu);
+    host.shutdown(false);
 }
 
 int main(int argc, char** argv) {
@@ -56072,6 +56125,7 @@ int main(int argc, char** argv) {
             testLiveGameHostMinimizedReleasesInputAndCarriedZoom();
             testAppShellWin32HostMinimizedReleasesInputAndRestores();
             testAppShellHooksMinimizeClearsHeldKeysNoSpuriousEdges();
+            testAppShellWin32HostMinimizeClearsHeldKeysNoSpuriousEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

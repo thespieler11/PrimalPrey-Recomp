@@ -550,6 +550,7 @@ public:
         if (res.sizeChanged) {
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
+                windowPump_.clearTransientState();
             } else {
                 minimized_ = false;
                 DisplayConfig cfg = driver_.controller().shell().display();
