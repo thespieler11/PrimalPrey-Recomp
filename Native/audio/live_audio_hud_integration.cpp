@@ -58,6 +58,8 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         const std::string lowerName = toLowerAsciiLocal(name);
         outCategory = AudioCueCategory::WeaponFire;
         if (lowerName.find("noammo") != std::string::npos ||
+            lowerName.find("no-ammo") != std::string::npos ||
+            lowerName.find("no_ammo") != std::string::npos ||
             lowerName.find("dry") != std::string::npos ||
             lowerName.find("empty") != std::string::npos) {
             outCategory = AudioCueCategory::WeaponNoAmmo;
@@ -76,6 +78,7 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         const std::string lowerGroup = toLowerAsciiLocal(group);
         const std::string lowerName = toLowerAsciiLocal(name);
         const bool isSplash = (lowerGroup.find("splash") != std::string::npos) ||
+                              (lowerGroup.find("water") != std::string::npos) ||
                               (lowerName.find("splash") != std::string::npos) ||
                               (lowerName.find("water") != std::string::npos);
         outCategory = isSplash

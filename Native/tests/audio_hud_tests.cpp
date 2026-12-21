@@ -20309,6 +20309,8 @@ static void testCombatBannersAndOpticsToggle() {
             };
             sr.bank().addClip(makeDummyClip("foot-water-fb", AudioCueCategory::FootstepWater));
             sr.bank().addClip(makeDummyClip("foot-dirt-fb", AudioCueCategory::FootstepDirt));
+            sr.bank().addClip(makeDummyClip("weapon-noammo-fb", AudioCueCategory::WeaponNoAmmo));
+            sr.bank().addClip(makeDummyClip("weapon-fire-fb", AudioCueCategory::WeaponFire));
 
             pp::FieldTickResult splashTick{};
             splashTick.sim.playerHealth = 1000.0f;
@@ -20323,13 +20325,25 @@ static void testCombatBannersAndOpticsToggle() {
             playerSplashCue.soundName = "missing-player-splash-stem";
             splashTick.sim.audioCues.push_back(playerSplashCue);
 
+            pp::FieldAudioCueEvent noAmmoHyphenCue{};
+            noAmmoHyphenCue.soundGroup = pp::kWeaponSoundGroup;
+            noAmmoHyphenCue.soundName = "missing-rifle-no-ammo";
+            splashTick.sim.audioCues.push_back(noAmmoHyphenCue);
+
+            pp::FieldAudioCueEvent noAmmoUnderCue{};
+            noAmmoUnderCue.soundGroup = pp::kWeaponSoundGroup;
+            noAmmoUnderCue.soundName = "missing-rifle_no_ammo";
+            splashTick.sim.audioCues.push_back(noAmmoUnderCue);
+
             LiveAudioHudFrameInputs splashInputs{};
             splashInputs.dtSec = 1.0 / 60.0;
             const auto res = splashLive.updateFromFieldTick(splashTick, {}, splashInputs);
-            check(res.fieldSoundEvents.size() == 2u &&
+            check(res.fieldSoundEvents.size() == 4u &&
                       res.fieldSoundEvents[0].stem == "foot-water-fb" &&
-                      res.fieldSoundEvents[1].stem == "foot-water-fb",
-                  "mapFieldCueToCueId routes dino and player footstep cues with splash in soundName to FootstepWater fallback");
+                      res.fieldSoundEvents[1].stem == "foot-water-fb" &&
+                      res.fieldSoundEvents[2].stem == "weapon-noammo-fb" &&
+                      res.fieldSoundEvents[3].stem == "weapon-noammo-fb",
+                  "mapFieldCueToCueId routes splash footsteps to FootstepWater and hyphenated/underscored no-ammo weapon cues to WeaponNoAmmo");
         }
     }
 }
