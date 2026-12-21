@@ -1928,7 +1928,8 @@ object WeatherElementRain:WeatherElement
                         if (SUCCEEDED(context->Map(cStageTex.get(), 0u, D3D11_MAP_READ, 0u, &wm)) &&
                             wm.pData != nullptr) {
                             double blueX = 0.0, blueY = 0.0, redX = 0.0, redY = 0.0;
-                            std::size_t blueN = 0u, redN = 0u;
+                            double allY = 0.0;
+                            std::size_t blueN = 0u, redN = 0u, allN = 0u;
                             const auto* baseBytes = static_cast<const std::uint8_t*>(wm.pData);
                             for (UINT y = 0u; y < kCH; ++y) {
                                 const auto* row = baseBytes + static_cast<std::size_t>(y) * wm.RowPitch;
@@ -1936,6 +1937,10 @@ object WeatherElementRain:WeatherElement
                                     const std::uint8_t r = row[x * 4u + 0u];
                                     const std::uint8_t g = row[x * 4u + 1u];
                                     const std::uint8_t b = row[x * 4u + 2u];
+                                    if (r > 40u || g > 40u || b > 40u) {
+                                        allY += static_cast<double>(y);
+                                        ++allN;
+                                    }
                                     if (b > 120u && r < 80u && g < 120u) {
                                         blueX += static_cast<double>(x);
                                         blueY += static_cast<double>(y);
@@ -1948,6 +1953,7 @@ object WeatherElementRain:WeatherElement
                                 }
                             }
                             context->Unmap(cStageTex.get(), 0u);
+                            const double hipMeanY = (allN > 0u) ? (allY / static_cast<double>(allN)) : 0.0;
                             const double sX = (blueN > 0u) ? (blueX / static_cast<double>(blueN)) : 0.0;
                             const double sY = (blueN > 0u) ? (blueY / static_cast<double>(blueN)) : 0.0;
                             const double mX = (redN > 0u) ? (redX / static_cast<double>(redN)) : 0.0;
@@ -2107,6 +2113,65 @@ object WeatherElementRain:WeatherElement
                                              filename, reloadMeanY, reloadMuzzleY, mY, relTipY, hipTipY, reloadOk ? 1 : 0);
                                 check(reloadOk,
                                       (std::string("corpus weapon reload dip lowers barrel cleanly for ") +
+                                          filename).c_str());
+                            }
+
+                            // Verify recoil kick motion (via computeViewmodelTransform) pitches the
+                            // muzzle upward while shifting the weapon slightly back and keeping it visible.
+                            LiveViewmodelState recoilState{};
+                            recoilState.recoilOffsetZ = -0.06f;
+                            recoilState.recoilPitchRad = 0.14f;
+                            recoilState.recoilRollRad = 0.04f;
+                            const LiveViewmodelTransform recoilVm = computeViewmodelTransform(recoilState);
+                            wBatch.viewProjection = buildViewmodelCameraSpaceMvp(wp, recoilVm);
+                            context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                            context->ClearDepthStencilView(cDsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const HRESULT recHr = submitViewmodelBatchWithVisualFrame(
+                                submitter, cTarget, D3D11VisualFrameBinding{}, wBatch, whiteSrv.get(),
+                                /*applyFog=*/false, d3d11::BlendMode::Standard, /*applyTransform=*/false);
+                            check(SUCCEEDED(recHr),
+                                  (std::string("corpus weapon recoil offscreen render succeeded for ") + filename).c_str());
+                            context->CopyResource(cStageTex.get(), cColorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE recm{};
+                            if (SUCCEEDED(context->Map(cStageTex.get(), 0u, D3D11_MAP_READ, 0u, &recm)) &&
+                                recm.pData != nullptr) {
+                                double recSumY = 0.0, recRedX = 0.0, recRedY = 0.0;
+                                std::size_t recAllN = 0u, recRedN = 0u;
+                                const auto* recBytes = static_cast<const std::uint8_t*>(recm.pData);
+                                for (UINT y = 0u; y < kCH; ++y) {
+                                    const auto* row = recBytes + static_cast<std::size_t>(y) * recm.RowPitch;
+                                    for (UINT x = 0u; x < kCW; ++x) {
+                                        const std::uint8_t r = row[x * 4u + 0u];
+                                        const std::uint8_t g = row[x * 4u + 1u];
+                                        const std::uint8_t b = row[x * 4u + 2u];
+                                        if (r > 40u || g > 40u || b > 40u) {
+                                            recSumY += static_cast<double>(y);
+                                            ++recAllN;
+                                        }
+                                        if (r > 120u && b < 80u && g < 120u) {
+                                            recRedX += static_cast<double>(x);
+                                            recRedY += static_cast<double>(y);
+                                            ++recRedN;
+                                        }
+                                    }
+                                }
+                                context->Unmap(cStageTex.get(), 0u);
+                                const double recMeanY = (recAllN > 0u) ? (recSumY / static_cast<double>(recAllN)) : 0.0;
+                                const double recMuzzleX = (recRedN > 0u) ? (recRedX / static_cast<double>(recRedN)) : 0.0;
+                                const double recMuzzleY = (recRedN > 0u) ? (recRedY / static_cast<double>(recRedN)) : 0.0;
+                                const auto [recTipX, recTipY] = projectVmTip(wp, recoilVm);
+                                const double recTipDist = (recRedN > 0u)
+                                                              ? std::hypot(recTipX - recMuzzleX, recTipY - recMuzzleY)
+                                                              : 0.0;
+                                const bool recoilOk = (recAllN > 0u &&
+                                                       recMeanY < hipMeanY &&
+                                                       recTipY < hipTipY &&
+                                                       (recRedN == 0u || (recMuzzleY < mY && recTipDist <= 18.0)));
+                                std::fprintf(stderr,
+                                             "  [corpus-weapon-recoil] %s meanY=%.1f(hip=%.1f) muzzleY=%.1f(hip=%.1f) tipY=%.1f(hip=%.1f) tipDist=%.1f ok=%d\n",
+                                             filename, recMeanY, hipMeanY, recMuzzleY, mY, recTipY, hipTipY, recTipDist, recoilOk ? 1 : 0);
+                                check(recoilOk,
+                                      (std::string("corpus weapon recoil kick lifts barrel cleanly for ") +
                                           filename).c_str());
                             }
                         }
