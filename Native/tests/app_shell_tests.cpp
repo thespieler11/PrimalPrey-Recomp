@@ -55938,11 +55938,16 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     CHECK(!host.isCursorHidden());
 
     // Subsequent focus/resize/display/modal-exit/Alt+Enter events after WM_CLOSE must not
-    // re-hide, re-engage the custom cursor, or flip fullscreen while shutting down.
+    // re-hide, re-engage the custom cursor, alter saved size, or flip fullscreen while shutting down.
     const DisplayMode modeBeforePostCloseAltEnter = adapter.lastDisplayMode();
     const std::size_t appliesBeforePostCloseAltEnter = adapter.displayApplyCount();
+    const std::int32_t widthBeforePostCloseResize = adapter.lastAppliedWidth();
+    const std::int32_t heightBeforePostCloseResize = adapter.lastAppliedHeight();
+    const std::intptr_t wh1080 = static_cast<std::intptr_t>((1080u << 16) | 1920u);
     adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
-    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh1080);
+    CHECK(adapter.lastAppliedWidth() == widthBeforePostCloseResize);
+    CHECK(adapter.lastAppliedHeight() == heightBeforePostCloseResize);
     adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, wh960);
     adapter.routeMessage(win32_window_msg::kExitMenuLoop, 0, 0);
     adapter.routeMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */,
@@ -56061,10 +56066,15 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     CHECK(closeRes.closeRequested);
     CHECK(hooks.quitRequested());
     CHECK(!hooks.windowPump().isFocused());
+    const std::int32_t widthBeforePostCloseResize = hooks.display().width;
+    const std::int32_t heightBeforePostCloseResize = hooks.display().height;
+    const std::intptr_t wh1080 = static_cast<std::intptr_t>((1080u << 16) | 1920u);
     hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
     hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
-    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
-    hooks.onResize(1280u, 960u);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh1080);
+    hooks.onResize(1920u, 1080u);
+    CHECK(hooks.display().width == widthBeforePostCloseResize);
+    CHECK(hooks.display().height == heightBeforePostCloseResize);
     hooks.routeWindowMessage(win32_window_msg::kExitMenuLoop, 0, 0);
     ctx.phase = pp::GameLoopPhase::Playing;
     ctx.paused = false;

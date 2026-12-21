@@ -127,7 +127,9 @@ public:
         if (attachedHost_ != nullptr) {
             res = attachedHost_->dispatchWindowMessage(msg, wParam, lParam);
         }
-        if (res.sizeChanged && !res.minimized && res.width > 0 && res.height > 0) {
+        if (res.sizeChanged && !res.minimized && !destroyed_ &&
+            !(attachedHost_ != nullptr && attachedHost_->host().shouldQuit()) &&
+            res.width > 0 && res.height > 0) {
             const bool isMaximized =
                 (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
             const bool isRestored =

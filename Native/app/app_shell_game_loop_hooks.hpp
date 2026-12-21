@@ -170,7 +170,7 @@ public:
                 resetMenuInputState();
                 clearCarriedInput();
                 updateCursorClip(false, false);
-            } else {
+            } else if (!quitRequested_) {
                 const bool wasMinimized = minimized_;
                 minimized_ = false;
                 if (wasMinimized) {
@@ -458,7 +458,7 @@ public:
     }
 
     void onResize(std::uint32_t width, std::uint32_t height) override {
-        if (width == 0u || height == 0u) {
+        if (quitRequested_ || width == 0u || height == 0u) {
             return;
         }
         const bool wasMinimized = minimized_;
