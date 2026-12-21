@@ -49443,6 +49443,124 @@ static void testBmp32BitPremulMaskAndMenuPillarboxClickLifecycle() {
     hooks.onShutdown();
 }
 
+static void testDirectPlayingToMenuSuppressionAndRapidClickSysKeys() {
+    using namespace pp::app;
+
+    // 1. Scale synthetic 11x19 magenta-keyed cursor at 1.5x (1280x720) and 2.0x (1280x960).
+    {
+        RgbaBitmap src{};
+        src.width = kAuthenticCursorWidth;
+        src.height = kAuthenticCursorHeight;
+        src.rgba.resize(static_cast<std::size_t>(src.width * src.height * 4), 0u);
+        for (std::int32_t y = 0; y < src.height; ++y) {
+            for (std::int32_t x = 0; x < src.width; ++x) {
+                const std::size_t i = static_cast<std::size_t>((y * src.width + x) * 4);
+                if (x == 0 && y == 0) {
+                    // Opaque black outline tip
+                    src.rgba[i + 0u] = 0u;
+                    src.rgba[i + 1u] = 0u;
+                    src.rgba[i + 2u] = 0u;
+                    src.rgba[i + 3u] = 255u;
+                } else {
+                    // Transparent magenta-keyed background
+                    src.rgba[i + 0u] = 255u;
+                    src.rgba[i + 1u] = 0u;
+                    src.rgba[i + 2u] = 255u;
+                    src.rgba[i + 3u] = 0u;
+                }
+            }
+        }
+        const RgbaBitmap s15 = scaleRgbaBitmapNearest(src, 1.5f);
+        CHECK(s15.valid() && s15.width == 17 && s15.height == 29);
+        CHECK(s15.rgba[3u] == 255u && s15.rgba[0u] == 0u && s15.rgba[1u] == 0u && s15.rgba[2u] == 0u);
+        CHECK(s15.rgba[(static_cast<std::size_t>(s15.width * s15.height) - 1u) * 4u + 3u] == 0u);
+
+        const RgbaBitmap s20 = scaleRgbaBitmapNearest(src, 2.0f);
+        CHECK(s20.valid() && s20.width == 22 && s20.height == 38);
+        CHECK(s20.rgba[3u] == 255u && s20.rgba[0u] == 0u && s20.rgba[1u] == 0u && s20.rgba[2u] == 0u);
+        CHECK(s20.rgba[(static_cast<std::size_t>(s20.width * s20.height) - 1u) * 4u + 3u] == 0u);
+    }
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint16_t>(x));
+    };
+
+    // 2. Playing -> direct Menu while holding Escape and LMB must suppress edges
+    //    and trailing LMB release into MainMenu.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    FieldTickInput in{};
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(640, 412));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // Direct jump to Menu while LMB and Escape are both held.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    ctx.phase = GameLoopPhase::Menu;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // Next frame in Menu: Escape still held (no repeat), LMB released (no leaked release).
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(640, 412));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    hooks.onAfterStep(ctx);
+
+    // 3. Same-frame rapid click on MainMenu "hunt" at 1280x960 (scale=2.0, virtual 320,206 -> 640,412).
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u, packXY(640, 412));
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(640, 412));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.lastMenuInput().mouseLeftReleased);
+    const ScreenButtonRect* hit960 = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hit960 != nullptr && hit960->name == "hunt");
+    hooks.onAfterStep(ctx);
+
+    // 4. Alt+Tab / Alt+Space / Alt+Esc chords must pass through (handled == false)
+    //    without leaking into menu cancel/confirm edges.
+    const std::intptr_t altBit = static_cast<std::intptr_t>(static_cast<std::uintptr_t>(1) << 29);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altBit).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x09u /* VK_TAB */, altBit).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altBit).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x20u /* VK_SPACE */, altBit).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+    CHECK(!hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -49857,6 +49975,7 @@ int main(int argc, char** argv) {
             testMenuLetterboxUltrawideRealCursorPixelsAndScaleCycle();
             testBmpParserHardeningAndMenuNavEdges();
             testBmp32BitPremulMaskAndMenuPillarboxClickLifecycle();
+            testDirectPlayingToMenuSuppressionAndRapidClickSysKeys();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
