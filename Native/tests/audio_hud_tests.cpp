@@ -20171,7 +20171,7 @@ static void testCombatBannersAndOpticsToggle() {
         check(outcomeHook.integration().stats().framesProcessed == framesAfterTransition,
               "AudioHudGameLoopHook does not replay outcome frame on subsequent Summary ticks");
 
-        // Regression: persistent ambient loop started on a Summary mission-outcome
+        // Regression: persistent ambient loop playing before a Summary mission-outcome
         // transition frame must be paused while the one-shot outcome cue stays unpaused.
         AudioHudHookConfig ambCfg{};
         ambCfg.live.useWasapiIfAvailable = false;
@@ -20204,11 +20204,11 @@ static void testCombatBannersAndOpticsToggle() {
         aCtx.simStepsThisFrame = 1u;
         aCtx.simDtSeconds = 1.0 / 60.0;
         aCtx.lastTick = &aTick;
-        ambHook.integration().session().sound().setSoundEnabled(false);
         ambHook.onAfterStep(aCtx);
-        // Re-enable sound right before the Summary transition so the ambient bed
-        // would newly start on the transition frame if not paused.
-        ambHook.integration().session().sound().setSoundEnabled(true);
+        const VoiceHandle ambVoiceActive = ambHook.integration().ambientLoopVoice();
+        check(ambVoiceActive != kInvalidVoice &&
+                  !ambHook.integration().backend().isVoicePaused(ambVoiceActive),
+              "Ambient loop plays unpaused during Active hunt");
         aTick.mission.status = pp::MissionStatus::Succeeded;
         aCtx.phase = pp::GameLoopPhase::Summary;
         ambHook.onAfterStep(aCtx);
@@ -20222,7 +20222,7 @@ static void testCombatBannersAndOpticsToggle() {
               "Summary transition leaves claimvortex outcome cue unpaused");
         check(ambVoice != kInvalidVoice &&
                   ambHook.integration().backend().isVoicePaused(ambVoice),
-              "Summary transition pauses ambient loop started on transition frame");
+              "Summary transition pauses active ambient loop on outcome transition");
 
         // Also verify a looping map sound emitter started on a Summary
         // mission-outcome transition is paused while claimvortex stays unpaused.
@@ -20673,6 +20673,58 @@ static void testCombatBannersAndOpticsToggle() {
         (void)ddBridge.updateFromFieldTick(ddTick, {ddActor}, ddInputs);
         check(ddSr.scheduler().pendingCount() == 1u,
               "Active play schedules delayed dino death-drop thud on defeat");
+
+        // Regression: mission-outcome transition frames (Active -> Succeeded/Failed)
+        // must not start brand-new ambient wildlife or weather loops right as the hunt ends.
+        LiveAudioHudConfig noLoopCfg{};
+        noLoopCfg.useWasapiIfAvailable = false;
+        noLoopCfg.enableAmbientLoop = true;
+        noLoopCfg.enableWeatherAudio = true;
+        noLoopCfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration noLoopBridge(noLoopCfg);
+        auto& nlSr = noLoopBridge.session().sound();
+        AudioClip nlAmb{};
+        nlAmb.stem = "amb-wildlife-loop";
+        nlAmb.category = AudioCueCategory::AmbientLoop;
+        nlAmb.sampleRate = 22050u;
+        nlAmb.channels = 1u;
+        nlAmb.pcm.assign(1024u, 2000);
+        nlAmb.decodedFrames = nlAmb.pcm.size();
+        nlSr.bank().addClip(nlAmb);
+        AudioClip nlRain{};
+        nlRain.stem = "rain";
+        nlRain.category = AudioCueCategory::AmbientLoop;
+        nlRain.sampleRate = 22050u;
+        nlRain.channels = 1u;
+        nlRain.pcm.assign(1024u, 2000);
+        nlRain.decodedFrames = nlRain.pcm.size();
+        nlSr.bank().addClip(nlRain);
+        nlSr.cues().bind(kAmbientCueWildlifeLoop, "amb-wildlife-loop");
+        nlSr.weather().setConfig(wCfg);
+        nlSr.setSoundEnabled(false);
+
+        pp::FieldTickResult nlTick{};
+        nlTick.sim.playerHealth = 100.0f;
+        nlTick.mission.status = pp::MissionStatus::Active;
+        LiveAudioHudFrameInputs nlInputs{};
+        nlInputs.dtSec = 1.0 / 60.0;
+        nlInputs.weatherElement = "WeatherElementRain";
+        nlInputs.weatherIntensity = 0.7f;
+        (void)noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+
+        nlSr.setSoundEnabled(true);
+        nlTick.mission.status = pp::MissionStatus::Succeeded;
+        const auto nlOutcomeRes = noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+        check(!nlOutcomeRes.ambientLoopActive &&
+                  noLoopBridge.ambientLoopVoice() == kInvalidVoice &&
+                  !nlOutcomeRes.weatherLoopActive &&
+                  nlSr.weather().loopVoice() == kInvalidVoice,
+              "Mission-outcome transition does not start new ambient or weather loops");
+
+        nlTick.mission.status = pp::MissionStatus::Active;
+        const auto nlActiveRes = noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
+        check(nlActiveRes.ambientLoopActive && nlActiveRes.weatherLoopActive,
+              "Active play resumes starting ambient and weather loops after retry");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

@@ -1073,6 +1073,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 ambientLoopVoice_ = kInvalidVoice;
                 ambientLoopGain_ = -1.0f;
             }
+        } else if (missionOutcomeTriggered) {
+            // Do not start a new ambient wildlife bed on a mission-outcome transition frame.
         } else if (ambientLoopVoice_ == kInvalidVoice ||
                    !activeBackend_->isPlaying(ambientLoopVoice_)) {
             SpatialSoundParams ambParams{};
@@ -1119,14 +1121,14 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                  intensity > 0.0f && intensity <= 1.0f)
                     ? intensity * static_cast<float>(weatherElem->maxElements)
                     : intensity;
-            if (!inputs.weatherElement.empty()) {
+            if (!inputs.weatherElement.empty() && !missionOutcomeTriggered) {
                 if (weather.activeElementName() != inputs.weatherElement ||
                     weather.loopVoice() == kInvalidVoice) {
                     sr.setWeather(inputs.weatherElement, elementCount);
                 } else {
                     sr.updateWeatherIntensity(elementCount, activeBackend_);
                 }
-            } else if (weather.loopVoice() != kInvalidVoice) {
+            } else if (inputs.weatherElement.empty() && weather.loopVoice() != kInvalidVoice) {
                 sr.stopWeather();
             }
 
