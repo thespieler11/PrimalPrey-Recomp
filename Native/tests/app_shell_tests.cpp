@@ -49074,6 +49074,203 @@ void testMenuLetterboxUltrawideRealCursorPixelsAndScaleCycle() {
 #endif
 }
 
+static void testBmpParserHardeningAndMenuNavEdges() {
+    using namespace pp::app;
+
+    auto putU16 = [](std::vector<std::uint8_t>& buf, std::size_t off, std::uint16_t v) {
+        buf[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        buf[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto putU32 = [](std::vector<std::uint8_t>& buf, std::size_t off, std::uint32_t v) {
+        buf[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+        buf[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        buf[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        buf[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    auto putI32 = [&](std::vector<std::uint8_t>& buf, std::size_t off, std::int32_t v) {
+        putU32(buf, off, static_cast<std::uint32_t>(v));
+    };
+
+    // 1. Malformed BMP inputs must fail cleanly without crashing or leaving stale data.
+    RgbaBitmap out{};
+    CHECK(!parseUncompressedBmpToRgba(nullptr, 0u, out, BmpColorKey::Magenta));
+    std::vector<std::uint8_t> shortBuf(53u, 0u);
+    CHECK(!parseUncompressedBmpToRgba(shortBuf.data(), shortBuf.size(), out, BmpColorKey::Magenta));
+
+    auto makeHeader = [&](std::int32_t w, std::int32_t h, std::uint16_t bpp,
+                          std::uint32_t compression, std::uint32_t pixelOffset,
+                          std::size_t totalSize) {
+        std::vector<std::uint8_t> b(totalSize, 0u);
+        b[0] = 'B';
+        b[1] = 'M';
+        putU32(b, 2u, static_cast<std::uint32_t>(totalSize));
+        putU32(b, 10u, pixelOffset);
+        putU32(b, 14u, 40u);
+        putI32(b, 18u, w);
+        putI32(b, 22u, h);
+        putU16(b, 26u, 1u);
+        putU16(b, 28u, bpp);
+        putU32(b, 30u, compression);
+        return b;
+    };
+
+    {
+        auto badMagic = makeHeader(2, 2, 24u, 0u, 54u, 54u + 16u);
+        badMagic[0] = 'X';
+        CHECK(!parseUncompressedBmpToRgba(badMagic.data(), badMagic.size(), out, BmpColorKey::Magenta));
+    }
+    {
+        auto compressed = makeHeader(2, 2, 8u, 1u /* BI_RLE8 */, 54u + 8u, 54u + 8u + 8u);
+        putU32(compressed, 46u, 2u);
+        CHECK(!parseUncompressedBmpToRgba(compressed.data(), compressed.size(), out, BmpColorKey::Magenta));
+    }
+    {
+        auto zeroH = makeHeader(2, 0, 24u, 0u, 54u, 54u);
+        CHECK(!parseUncompressedBmpToRgba(zeroH.data(), zeroH.size(), out, BmpColorKey::Magenta));
+    }
+    {
+        auto minH = makeHeader(2, (std::numeric_limits<std::int32_t>::min)(), 24u, 0u, 54u, 54u + 16u);
+        CHECK(!parseUncompressedBmpToRgba(minH.data(), minH.size(), out, BmpColorKey::Magenta));
+    }
+    {
+        auto tooWide = makeHeader(1025, 1, 24u, 0u, 54u, 54u + 4096u);
+        CHECK(!parseUncompressedBmpToRgba(tooWide.data(), tooWide.size(), out, BmpColorKey::Magenta));
+    }
+
+    // 2. Valid 8-bit paletted 2x2 BMP (bottom-up) with magenta colorkey + opaque black outline.
+    {
+        // 3 palette entries (12 bytes): 0=magenta, 1=black, 2=white
+        constexpr std::uint32_t kPalBytes = 3u * 4u;
+        constexpr std::uint32_t kPixOff = 54u + kPalBytes;
+        constexpr std::size_t kStride = 4u; // 2 bytes padded to 4
+        auto bmp = makeHeader(2, 2, 8u, 0u, kPixOff, kPixOff + kStride * 2u);
+        putU32(bmp, 46u, 3u);
+        // BGR0 palette
+        bmp[54u + 0u] = 255u; bmp[54u + 1u] = 0u;   bmp[54u + 2u] = 255u; // index 0: magenta
+        bmp[54u + 4u] = 0u;   bmp[54u + 5u] = 0u;   bmp[54u + 6u] = 0u;   // index 1: black
+        bmp[54u + 8u] = 255u; bmp[54u + 9u] = 255u; bmp[54u + 10u] = 255u; // index 2: white
+        // Bottom row (srcY=0 -> dstY=1): [0, 1]
+        bmp[kPixOff + 0u] = 0u;
+        bmp[kPixOff + 1u] = 1u;
+        // Top row (srcY=1 -> dstY=0): [2, 0]
+        bmp[kPixOff + kStride + 0u] = 2u;
+        bmp[kPixOff + kStride + 1u] = 0u;
+
+        CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), out, BmpColorKey::Magenta));
+        CHECK(out.width == 2 && out.height == 2);
+        // dst (0,0) = white opaque
+        CHECK(out.rgba[0u] == 255u && out.rgba[1u] == 255u && out.rgba[2u] == 255u && out.rgba[3u] == 255u);
+        // dst (1,0) = magenta keyed transparent
+        CHECK(out.rgba[7u] == 0u);
+        // dst (0,1) = magenta keyed transparent
+        CHECK(out.rgba[11u] == 0u);
+        // dst (1,1) = black opaque
+        CHECK(out.rgba[12u] == 0u && out.rgba[13u] == 0u && out.rgba[14u] == 0u && out.rgba[15u] == 255u);
+    }
+
+    // 3. Valid negative-height (top-down) 24-bit 2x2 BMP preserves row order.
+    {
+        constexpr std::size_t kStride = 8u; // 2*3=6 padded to 8
+        auto bmp = makeHeader(2, -2, 24u, 0u, 54u, 54u + kStride * 2u);
+        // Top row (srcY=0 -> dstY=0): red (BGR 0,0,255), magenta (255,0,255)
+        bmp[54u + 0u] = 0u;   bmp[54u + 1u] = 0u;   bmp[54u + 2u] = 255u;
+        bmp[54u + 3u] = 255u; bmp[54u + 4u] = 0u;   bmp[54u + 5u] = 255u;
+        // Bottom row (srcY=1 -> dstY=1): green (0,255,0), blue (255,0,0)
+        bmp[54u + kStride + 0u] = 0u;   bmp[54u + kStride + 1u] = 255u; bmp[54u + kStride + 2u] = 0u;
+        bmp[54u + kStride + 3u] = 255u; bmp[54u + kStride + 4u] = 0u;   bmp[54u + kStride + 5u] = 0u;
+
+        CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), out, BmpColorKey::Magenta));
+        CHECK(out.rgba[0u] == 255u && out.rgba[1u] == 0u && out.rgba[2u] == 0u && out.rgba[3u] == 255u);
+        CHECK(out.rgba[7u] == 0u);
+        CHECK(out.rgba[8u] == 0u && out.rgba[9u] == 255u && out.rgba[10u] == 0u && out.rgba[11u] == 255u);
+        CHECK(out.rgba[12u] == 0u && out.rgba[13u] == 0u && out.rgba[14u] == 255u && out.rgba[15u] == 255u);
+    }
+
+    // 4. Menu directional/confirm/cancel key rising-edge gating + exact button rect bounds.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    FieldTickInput in{};
+    const struct { std::uint32_t vk; int idx; } kMenuKeys[] = {
+        {0x26u /* VK_UP */,     0},
+        {0x28u /* VK_DOWN */,   1},
+        {0x25u /* VK_LEFT */,   2},
+        {0x27u /* VK_RIGHT */,  3},
+        {0x0Du /* VK_RETURN */, 4},
+        {0x1Bu /* VK_ESCAPE */, 5},
+    };
+    for (const auto& k : kMenuKeys) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, k.vk, 0);
+        hooks.onBeforeStep(ctx, in);
+        const MenuInputSnapshot& m1 = hooks.lastMenuInput();
+        CHECK(m1.upPressed == (k.idx == 0));
+        CHECK(m1.downPressed == (k.idx == 1));
+        CHECK(m1.leftPressed == (k.idx == 2));
+        CHECK(m1.rightPressed == (k.idx == 3));
+        CHECK(m1.confirmPressed == (k.idx == 4));
+        CHECK(m1.cancelPressed == (k.idx == 5));
+        hooks.onAfterStep(ctx);
+
+        // Held key must not re-fire next frame.
+        hooks.onBeforeStep(ctx, in);
+        const MenuInputSnapshot& m2 = hooks.lastMenuInput();
+        CHECK(!m2.upPressed && !m2.downPressed && !m2.leftPressed &&
+              !m2.rightPressed && !m2.confirmPressed && !m2.cancelPressed);
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kKeyUp, k.vk, 0);
+    }
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint16_t>(x));
+    };
+
+    // MainMenu "hunt" rect is {189, 190, 263, 32} -> [189, 452) x [190, 222).
+    // At 1280x960 (2.0x, offsetX=0): [378, 904) x [380, 444).
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(378, 380));
+    hooks.onBeforeStep(ctx, in);
+    const ScreenButtonRect* hitIn = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hitIn != nullptr && hitIn->name == "hunt" && hitIn->id == 500);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(904, 444));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    // At 1280x720 (1.5x, offsetX=160): [443.5, 838) x [285, 333).
+    hooks.onResize(1280u, 720u);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(444, 285));
+    hooks.onBeforeStep(ctx, in);
+    hitIn = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hitIn != nullptr && hitIn->name == "hunt" && hitIn->id == 500);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(838, 333));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -49486,6 +49683,7 @@ int main(int argc, char** argv) {
             testMenuAnalogStickAllSlotsAndDisplayDpiCursorCycle();
             testMenuEpisodeTabsBuyDeleteAndPadNeutralEdges();
             testMenuLetterboxUltrawideRealCursorPixelsAndScaleCycle();
+            testBmpParserHardeningAndMenuNavEdges();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
