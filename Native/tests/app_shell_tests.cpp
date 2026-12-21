@@ -53142,6 +53142,157 @@ void testMenuSameFrameKeyReTapAndEscapeRePressPause() {
     hooks.onShutdown();
 }
 
+void testMenuReboundPauseKeyHeldOnPlayAndAuthenticMenuClickFlow() {
+    using namespace pp::app;
+
+    auto packClientLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        const std::uint32_t lx = static_cast<std::uint16_t>(x);
+        const std::uint32_t ly = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(lx | (ly << 16));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    // Rebind Pause to Q so we prove rebound Pause keys obey the same
+    // Menu-to-Playing held-key latch and same-frame re-press rules as Escape.
+    hooks.controls().bindings().bindKey(AppAction::Pause, AppKey::Q, false);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput tickInput{};
+
+    // 1. At 1280x960 (scale 2.0, no pillarbox), click MainMenu "hunt" using authentic screens.scr coords.
+    const CanvasViewport640x480 vp960 = hooks.canvasViewport();
+    CHECK(approxEq(vp960.scale, 2.0));
+    CHECK(!vp960.isPillarboxed());
+    const ScreenButtonRect* mainHunt = findButtonByName(AuthenticScreen::MainMenu, "hunt");
+    CHECK(mainHunt != nullptr);
+    if (mainHunt != nullptr) {
+        const CanvasPoint c = vp960.virtualToClient(
+            mainHunt->rect.x + mainHunt->rect.w * 0.5f,
+            mainHunt->rect.y + mainHunt->rect.h * 0.5f);
+        const std::int32_t cx = static_cast<std::int32_t>(std::lround(c.x));
+        const std::int32_t cy = static_cast<std::int32_t>(std::lround(c.y));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientLParam(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientLParam(cx, cy));
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit != nullptr && hit->id == 500 && hit->name == "hunt");
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientLParam(cx, cy));
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        hooks.onAfterStep(ctx);
+    }
+
+    // 2. Resize to 1280x720 (scale 1.5, pillarbox offsetX=160). Verify pillarbox rejects hits,
+    //    then click CreateHunter -> ChooseMission -> ChooseEquipment buttons in authentic coordinates.
+    hooks.onResize(1280u, 720u);
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    CHECK(approxEq(vp720.scale, 1.5));
+    CHECK(approxEq(vp720.offsetX, 160.0));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientLParam(80, 360));
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::CreateHunter) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    const struct FlowStep {
+        AuthenticScreen screen;
+        const char* name;
+    } kFlow[] = {
+        {AuthenticScreen::CreateHunter, "ok"},
+        {AuthenticScreen::ChooseMission, "next"},
+        {AuthenticScreen::ChooseEquipment, "hunt"},
+    };
+    for (const auto& step : kFlow) {
+        const ScreenButtonRect* btn = findButtonByName(step.screen, step.name);
+        CHECK(btn != nullptr);
+        if (btn == nullptr) {
+            continue;
+        }
+        const CanvasPoint c = vp720.virtualToClient(
+            btn->rect.x + btn->rect.w * 0.5f,
+            btn->rect.y + btn->rect.h * 0.5f);
+        const std::int32_t cx = static_cast<std::int32_t>(std::lround(c.x));
+        const std::int32_t cy = static_cast<std::int32_t>(std::lround(c.y));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientLParam(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientLParam(cx, cy));
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(step.screen);
+        CHECK(hit != nullptr && hit->name == step.name);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientLParam(cx, cy));
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        hooks.onAfterStep(ctx);
+    }
+
+    // 3. Enter Playing on the exact frame the rebound Pause key (Q) is pressed:
+    //    must latch Q without pausing frame 1, and hide the OS cursor.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 'Q', 0);
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // 4. Same-frame Q release + re-press pauses Playing without leaking cancelPressed,
+    //    and restores cursor visibility.
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 'Q', 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 'Q', 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+
+    // 5. Same-frame Q re-press resumes Playing and hides the cursor again.
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 'Q', 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 'Q', 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // 6. Focus loss releases Q and restores cursor visibility.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    ctx.focused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(hooks.lastSnapshot().released);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -53581,6 +53732,7 @@ int main(int argc, char** argv) {
             testDuplicateLButtonDownDoesNotBypassFireSuppression();
             testMenuSameFrameKeyTapsAutoRepeatAndEscapePauseToggle();
             testMenuSameFrameKeyReTapAndEscapeRePressPause();
+            testMenuReboundPauseKeyHeldOnPlayAndAuthenticMenuClickFlow();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
