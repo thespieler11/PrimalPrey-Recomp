@@ -47913,6 +47913,190 @@ void testMenuFlowHeldEdgesPlayingToPausedAndCursorColorkey() {
 #endif
 }
 
+void testMenuSpaceConfirmSameFrameEscapeLmbAndCursorOwnership() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    const std::filesystem::path playtestRoot(R"(H:\PP-playtest-unified)");
+    const bool haveRealCursor =
+        std::filesystem::is_regular_file(resolveAuthenticMenuCursorPath(playtestRoot));
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.display.mode = DisplayMode::Windowed;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+#ifdef _WIN32
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    if (haveRealCursor) {
+        CHECK(hooks.loadAuthenticCursor(playtestRoot));
+        CHECK(std::fabs(hooks.authenticCursorScale() - 2.0f) < 0.01f);
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr);
+        CHECK(GetCursor() != osArrow);
+    }
+#endif
+
+    FieldTickInput in{};
+
+    // 1. Secondary Confirm binding (Space) same-frame tap and held edge gating in Menu.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x20u /* VK_SPACE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x20u /* VK_SPACE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.consumePauseToggle());
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x20u /* VK_SPACE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x20u /* VK_SPACE */, 0);
+
+    // 2. Escape in Menu reports cancelPressed without triggering pause toggle.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(ctx.phase == GameLoopPhase::Menu);
+    hooks.onAfterStep(ctx);
+
+    // 3. Alt+Space in Menu must not leak as confirmPressed.
+    const std::intptr_t altDownLParam = static_cast<std::intptr_t>(1u << 29);
+    hooks.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altDownLParam);
+    hooks.routeWindowMessage(win32_msg::kSysKeyUp, 0x20u /* VK_SPACE */, altDownLParam);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+
+    // 4. All four arrow keys reach lastMenuInput() in Menu phase.
+    const std::pair<std::uintptr_t, bool MenuInputSnapshot::*> arrows[] = {
+        {0x26u /* VK_UP */, &MenuInputSnapshot::upPressed},
+        {0x28u /* VK_DOWN */, &MenuInputSnapshot::downPressed},
+        {0x25u /* VK_LEFT */, &MenuInputSnapshot::leftPressed},
+        {0x27u /* VK_RIGHT */, &MenuInputSnapshot::rightPressed},
+    };
+    for (const auto& [vk, field] : arrows) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().*field);
+        hooks.onAfterStep(ctx);
+    }
+
+    // 5. Same-frame Escape tap during Playing with LMB held pauses cleanly,
+    //    restores authentic menu cursor, and suppresses trailing LMB release.
+    ctx.phase = GameLoopPhase::Playing;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, packXY(640, 480));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(in.weapon.fireHeld);
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr);
+        CHECK(GetCursor() != osArrow);
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    // Releasing held LMB on the next frame in Paused must be suppressed.
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(640, 480));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // 6. Holding LMB on QuickQuitDialog "yes" across Paused -> Menu suppresses
+    //    trailing mouseLeftReleased into overlapping MainMenu "trophy_room".
+    const CanvasViewport640x480 vp = hooks.canvasViewport();
+    const ScreenButtonRect* yesBtn = findButtonByName(AuthenticScreen::QuickQuitDialog, "yes");
+    CHECK(yesBtn != nullptr);
+    const CanvasPoint yesPt = vp.virtualToClient(
+        yesBtn->rect.x + yesBtn->rect.w * 0.5f,
+        yesBtn->rect.y + yesBtn->rect.h * 0.5f);
+    const std::int16_t yx = static_cast<std::int16_t>(std::lround(yesPt.x));
+    const std::int16_t yy = static_cast<std::int16_t>(std::lround(yesPt.y));
+
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(yx, yy));
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1u, packXY(yx, yy));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    const ScreenButtonRect* hitYes = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+    CHECK(hitYes != nullptr && hitYes->name == "yes");
+    hooks.onAfterStep(ctx);
+
+    ctx.phase = GameLoopPhase::Menu;
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u, packXY(yx, yy));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+    hooks.onAfterStep(ctx);
+
+    // 7. Focus loss in Menu restores OS arrow cursor; refocus restores authentic cursor.
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().focused);
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+    CHECK(GetCursor() == osArrow);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().focused);
+#ifdef _WIN32
+    if (haveRealCursor) {
+        CHECK(hooks.handleSetCursor());
+        CHECK(GetCursor() != nullptr);
+        CHECK(GetCursor() != osArrow);
+    }
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+#ifdef _WIN32
+    CHECK(GetCursor() == osArrow);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -48319,6 +48503,7 @@ int main(int argc, char** argv) {
             testMenuInputRoutingGamepadCursorPixelsAndPillarboxEdges();
             testMenuFullFlowPillarboxAnchorAndAltEnterRoundTrip();
             testMenuFlowHeldEdgesPlayingToPausedAndCursorColorkey();
+            testMenuSpaceConfirmSameFrameEscapeLmbAndCursorOwnership();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
