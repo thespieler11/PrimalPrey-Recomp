@@ -917,9 +917,15 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     // Sync live input optics toggles (RMB scope / binoculars / night vision) into
     // HudRuntime's OpticsState on edge transitions so applyToSnapshot() preserves
     // the active reticle/overlay mode without clobbering console-driven optics commands.
-    if (inputs.scopeActive != prevInputScopeActive_ ||
-        inputs.binocularsActive != prevInputBinocActive_ ||
-        inputs.nightVisionActive != prevInputNightVisionActive_) {
+    // While dead (playerHealth <= 0), clear tracked input edges instead of
+    // re-enabling optics that HudRuntime cancels on death.
+    if (!(tick.sim.playerHealth > 0.0f)) {
+        prevInputScopeActive_ = false;
+        prevInputBinocActive_ = false;
+        prevInputNightVisionActive_ = false;
+    } else if (inputs.scopeActive != prevInputScopeActive_ ||
+               inputs.binocularsActive != prevInputBinocActive_ ||
+               inputs.nightVisionActive != prevInputNightVisionActive_) {
         auto& optics = session_->hud().optics();
         if (inputs.binocularsActive) {
             optics.setBinoc(true, inputs.nightVisionActive);
@@ -1138,7 +1144,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         stats_.weatherLoopActive = out.weatherLoopActive;
     }
 
-    out.nightVisionActive = inputs.nightVisionActive || tick.sim.nightVisionActive;
+    out.nightVisionActive = out.sessionStep.playerAlive &&
+                            (inputs.nightVisionActive || tick.sim.nightVisionActive);
     out.hurtFlashActive = out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active;
     if (out.nightVisionActive) {
         ++stats_.nightVisionFrames;

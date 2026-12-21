@@ -20544,6 +20544,35 @@ static void testCombatBannersAndOpticsToggle() {
                   zeroStepOutcomeHook.integration().session().hud().optics().mode() ==
                       pp::hud::OpticsMode::None,
               "Active mission retry clears hook-level optics toggles before updateFromFieldTick");
+
+        // Regression: dying while binoculars/night-vision/scope are active must
+        // clear hook-level optics toggles, HudRuntime::optics(), and the
+        // night-vision screen tint immediately on the dead Playing frame.
+        zTick.mission.status = pp::MissionStatus::Active;
+        zTick.sim.playerHealth = 100.0f;
+        zTick.sim.nightVisionActive = false;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zCtx.simStepsThisFrame = 1u;
+        zCtx.simDtSeconds = 1.0 / 60.0;
+        zeroStepOutcomeHook.setBinocularsActive(true);
+        zeroStepOutcomeHook.setNightVisionActive(true);
+        zeroStepOutcomeHook.setScopeActive(true);
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zeroStepOutcomeHook.lastFrameResult().nightVisionActive &&
+                  zeroStepOutcomeHook.integration().session().hud().optics().mode() !=
+                      pp::hud::OpticsMode::None,
+              "Optics and night vision are active before player death");
+
+        zTick.sim.playerHealth = 0.0f;
+        zTick.sim.nightVisionActive = true;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(!zeroStepOutcomeHook.binocularsActive() &&
+                  !zeroStepOutcomeHook.nightVisionActive() &&
+                  !zeroStepOutcomeHook.scopeActive() &&
+                  !zeroStepOutcomeHook.lastFrameResult().nightVisionActive &&
+                  zeroStepOutcomeHook.integration().session().hud().optics().mode() ==
+                      pp::hud::OpticsMode::None,
+              "Player death clears hook optics toggles, OpticsState, and night vision tint on Playing frame");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

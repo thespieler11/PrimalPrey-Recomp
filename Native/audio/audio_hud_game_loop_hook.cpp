@@ -371,7 +371,7 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         return;
     }
 
-    if (missionRetryTransition) {
+    if (missionRetryTransition || !(ctx.lastTick->sim.playerHealth > 0.0f)) {
         clearOpticsState();
     }
 
