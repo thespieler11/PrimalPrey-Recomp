@@ -73,7 +73,10 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
     }
     if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
         const std::string lowerGroup = toLowerAsciiLocal(group);
-        const bool isSplash = (lowerGroup.find("splash") != std::string::npos);
+        const std::string lowerName = toLowerAsciiLocal(name);
+        const bool isSplash = (lowerGroup.find("splash") != std::string::npos) ||
+                              (lowerName.find("splash") != std::string::npos) ||
+                              (lowerName.find("water") != std::string::npos);
         outCategory = isSplash
                           ? AudioCueCategory::FootstepWater
                           : AudioCueCategory::FootstepDirt;

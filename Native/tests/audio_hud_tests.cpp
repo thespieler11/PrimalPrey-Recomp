@@ -20276,6 +20276,54 @@ static void testCombatBannersAndOpticsToggle() {
                       res.fieldSoundEvents[2].stem == "dino-vocal-fb",
                   "mapFieldCueToCueId classifies unbound named cues before DinoVocal fallback");
         }
+
+        // Regression: classifyWavStem handles splash footsteps, hyphenated/underscored
+        // no-ammo/dry-fire stems, and player_pain / player-hurt / player_death stems.
+        check(classifyWavStem("dyno-footstep-splash.wav") == AudioCueCategory::FootstepWater &&
+                  classifyWavStem("player-footstep-splash.wav") == AudioCueCategory::FootstepWater,
+              "classifyWavStem classifies splash footsteps as FootstepWater");
+        check(classifyWavStem("ws-rifle-dry-fire.wav") == AudioCueCategory::WeaponNoAmmo &&
+                  classifyWavStem("weapon-no-ammo.wav") == AudioCueCategory::WeaponNoAmmo &&
+                  classifyWavStem("weapon_dry_fire.wav") == AudioCueCategory::WeaponNoAmmo,
+              "classifyWavStem classifies hyphenated/underscored dry-fire and no-ammo stems as WeaponNoAmmo");
+        check(classifyWavStem("player_pain.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-hurt.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player_death.wav") == AudioCueCategory::PlayerDeath,
+              "classifyWavStem classifies player_pain/player-hurt/player_death separately from dino fallbacks");
+
+        // Regression: dino footstep cue with water/splash in soundName routes to
+        // FootstepWater fallback even when soundGroup omits "splash".
+        {
+            LiveAudioHudConfig splashCfg{};
+            splashCfg.useWasapiIfAvailable = false;
+            LiveAudioHudIntegration splashLive(splashCfg);
+            auto& sr = splashLive.session().sound();
+            auto makeDummyClip = [](std::string stem, AudioCueCategory cat) {
+                AudioClip c{};
+                c.stem = std::move(stem);
+                c.category = cat;
+                c.sampleRate = 22050u;
+                c.channels = 1u;
+                c.pcm.assign(128u, 0.2f);
+                return c;
+            };
+            sr.bank().addClip(makeDummyClip("foot-water-fb", AudioCueCategory::FootstepWater));
+            sr.bank().addClip(makeDummyClip("foot-dirt-fb", AudioCueCategory::FootstepDirt));
+
+            pp::FieldTickResult splashTick{};
+            splashTick.sim.playerHealth = 1000.0f;
+            pp::FieldAudioCueEvent splashCue{};
+            splashCue.soundGroup = pp::kDinosaurFootSoundGroup;
+            splashCue.soundName = "missing-dino-splash-stem";
+            splashTick.sim.audioCues.push_back(splashCue);
+
+            LiveAudioHudFrameInputs splashInputs{};
+            splashInputs.dtSec = 1.0 / 60.0;
+            const auto res = splashLive.updateFromFieldTick(splashTick, {}, splashInputs);
+            check(res.fieldSoundEvents.size() == 1u &&
+                      res.fieldSoundEvents[0].stem == "foot-water-fb",
+                  "mapFieldCueToCueId routes dino footstep cue with splash in soundName to FootstepWater fallback");
+        }
     }
 }
 

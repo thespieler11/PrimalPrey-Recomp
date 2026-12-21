@@ -141,13 +141,16 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
     if (s.empty()) return AudioCueCategory::Unknown;
 
     if (contains(s, "footstep")) {
-        return contains(s, "water") ? AudioCueCategory::FootstepWater
-                                    : AudioCueCategory::FootstepDirt;
+        return (contains(s, "water") || contains(s, "splash"))
+                   ? AudioCueCategory::FootstepWater
+                   : AudioCueCategory::FootstepDirt;
     }
     if (contains(s, "thunder")) {
         return AudioCueCategory::WeatherThunder;
     }
-    if (contains(s, "noammo") || contains(s, "empty") || contains(s, "dryfire")) {
+    if (contains(s, "noammo") || contains(s, "no-ammo") || contains(s, "no_ammo") ||
+        contains(s, "empty") || contains(s, "dryfire") ||
+        contains(s, "dry-fire") || contains(s, "dry_fire")) {
         return AudioCueCategory::WeaponNoAmmo;
     }
     if (contains(s, "reload") || contains(s, "cock") || contains(s, "pump") ||
@@ -159,10 +162,11 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         contains(s, "rifle") || contains(s, "laser") || contains(s, "rail")) {
         return AudioCueCategory::WeaponFire;
     }
-    if (contains(s, "player-pain")) {
+    if (contains(s, "player-pain") || contains(s, "player_pain") ||
+        contains(s, "player-hurt") || contains(s, "player_hurt")) {
         return AudioCueCategory::PlayerPain;
     }
-    if (contains(s, "player-death")) {
+    if (contains(s, "player-death") || contains(s, "player_death")) {
         return AudioCueCategory::PlayerDeath;
     }
     if (contains(s, "death") || contains(s, "die") || contains(s, "fall")) {
@@ -186,7 +190,7 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
     }
     if (contains(s, "rain") || contains(s, "wind") || contains(s, "ambient") ||
         contains(s, "an-") || contains(s, "am-") || contains(s, "anphibian") ||
-        contains(s, "cricket") || contains(s, "bird") || contains(s, "insect") ||
+        contains(s, "cricket") || contains(s, "insect") ||
         contains(s, "water") || contains(s, "loop") || contains(s, "frogs") ||
         contains(s, "jungle-animal") || contains(s, "lava") ||
         contains(s, "swamp") || contains(s, "vortex") ||
