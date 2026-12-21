@@ -4038,8 +4038,7 @@ struct LiveGameApp {
         binocularsActive = false;
         nightVisionActive = false;
         muzzleFlashTimer = 0.0f;
-        audioHudHook.setMuzzleFlashActive(0.0f);
-        audioHudHook.clearOpticsState();
+        audioHudHook.resetForHuntTransition();
         visualsHook.clearOpticsState();
         const std::wstring zoneW(targetZoneAscii.begin(), targetZoneAscii.end());
         const std::wstring missionW(targetMissionAscii.begin(), targetMissionAscii.end());
@@ -4111,6 +4110,11 @@ static void applyMenuStepResult(LiveGameApp& app,
         app.walkDevice.setFocus(app.focused);
         app.walkDevice.setCursorEngaged(true);
     } else if (res.returnedToMenu) {
+        app.binocularsActive = false;
+        app.nightVisionActive = false;
+        app.muzzleFlashTimer = 0.0f;
+        app.audioHudHook.resetForHuntTransition();
+        app.visualsHook.clearOpticsState();
         app.stepper.setPaused(false);
         app.stepper.setPhase(GameLoopPhase::Menu);
         app.walkDevice.setCursorEngaged(false);
