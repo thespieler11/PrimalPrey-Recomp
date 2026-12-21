@@ -3023,6 +3023,9 @@ struct LiveGameApp {
         }
         if (bloodDropDecalSrv && !fieldRuntime.bloodDropDecals().empty()) {
             BloodDropDecalBatchOptions opts{};
+            // Dinosaurs.sss BloodSize uses 100 = full size (e.g. 40..80), matching FootPrintScale.
+            // Normalize here so a 0.5-unit base half-extent renders natural droplets instead of a 40-80m sheet.
+            opts.baseHalfExtent = 0.005f;
             opts.viewProjection = viewProjection;
             opts.fog = fog;
             opts.enableDepthTest = (passTarget.depthTarget != nullptr);
@@ -5666,6 +5669,170 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             !menu->isPauseMenuOpen(),
                         "controller South (A) did not resume from pause menu");
                 processPadMenuOrPause(app, pp::input::Pad{true});
+            }
+
+            // Clear-LOS live dinosaur capture + combat shot check (uses exact live D3D11 pipeline).
+            if (!app.actorPlayback.empty() &&
+                app.fieldRuntime.hasSession() &&
+                !app.fieldRuntime.actors().empty()) {
+                // Find the nearest living ground dinosaur (preferring actors with valid world bounds).
+                const auto& liveActors = app.fieldRuntime.actors();
+                const auto& pbActors = app.actorPlayback.actors();
+                std::size_t bestIdx = liveActors.size();
+                double bestDistSq = 1.0e30;
+                Point bestCenter{};
+                const auto curEye = app.walkRuntime.currentFrame().cameraPose.eye;
+                for (std::size_t i = 0u; i < liveActors.size(); ++i) {
+                    const auto& fa = liveActors[i];
+                    if (fa.defeated || fa.isFlyer) continue;
+                    Point center = fa.position;
+                    center.y += 1.5f;
+                    for (const auto& pba : pbActors) {
+                        if (pba.spec.huntSpawnIndex == fa.huntSpawnIndex) {
+                            bool hasB = false;
+                            Point mn{}, mx{};
+                            for (const auto& ab : pba.batches) {
+                                if (!ab.hasWorldBounds) continue;
+                                if (!hasB) {
+                                    mn = ab.worldBounds.min;
+                                    mx = ab.worldBounds.max;
+                                    hasB = true;
+                                } else {
+                                    mn.x = (std::min)(mn.x, ab.worldBounds.min.x);
+                                    mn.y = (std::min)(mn.y, ab.worldBounds.min.y);
+                                    mn.z = (std::min)(mn.z, ab.worldBounds.min.z);
+                                    mx.x = (std::max)(mx.x, ab.worldBounds.max.x);
+                                    mx.y = (std::max)(mx.y, ab.worldBounds.max.y);
+                                    mx.z = (std::max)(mx.z, ab.worldBounds.max.z);
+                                }
+                            }
+                            if (hasB) {
+                                center.x = 0.5f * (mn.x + mx.x);
+                                center.y = 0.5f * (mn.y + mx.y);
+                                center.z = 0.5f * (mn.z + mx.z);
+                            }
+                            break;
+                        }
+                    }
+                    const double dx = static_cast<double>(center.x) - static_cast<double>(curEye.x);
+                    const double dz = static_cast<double>(center.z) - static_cast<double>(curEye.z);
+                    const double d2 = dx * dx + dz * dz;
+                    if (d2 < bestDistSq) {
+                        bestDistSq = d2;
+                        bestIdx = i;
+                        bestCenter = center;
+                    }
+                }
+                if (bestIdx < liveActors.size()) {
+                    const auto& targetActor = liveActors[bestIdx];
+                    const auto& sampler = app.walkRuntime.sampler();
+                    auto& walkState = app.walkRuntime.mutableSession().mutableController().mutableState();
+                    const float standEye = walkState.eyeOffset;
+                    const float probeDist = 18.0f;
+                    bool foundSpot = false;
+                    float spotX = 0.0f, spotY = 0.0f, spotZ = 0.0f;
+                    int bestLosBlocked = 1;
+                    constexpr float kTwoPi = 6.28318530717958647692f;
+                    for (int ai = 0; ai < 12; ++ai) {
+                        const float ang = kTwoPi * (static_cast<float>(ai) / 12.0f);
+                        const float cx = bestCenter.x + std::cos(ang) * probeDist;
+                        const float cz = bestCenter.z + std::sin(ang) * probeDist;
+                        const GroundSample gs = sampler.sample(cx, cz);
+                        if (!gs.valid) continue;
+                        const float cy = gs.groundY + standEye;
+                        int blocked = 0;
+                        for (int si = 1; si < 16; ++si) {
+                            const float t = static_cast<float>(si) / 16.0f;
+                            const GroundSample ls = sampler.sample(
+                                cx + (bestCenter.x - cx) * t,
+                                cz + (bestCenter.z - cz) * t);
+                            if (ls.valid && ls.groundY > cy + (bestCenter.y - cy) * t) {
+                                blocked = 1;
+                                break;
+                            }
+                        }
+                        if (!foundSpot || (bestLosBlocked != 0 && blocked == 0)) {
+                            foundSpot = true;
+                            spotX = cx;
+                            spotY = gs.groundY;
+                            spotZ = cz;
+                            bestLosBlocked = blocked;
+                            if (blocked == 0) break;
+                        }
+                    }
+                    if (foundSpot) {
+                        walkState.x = spotX;
+                        walkState.groundY = spotY;
+                        walkState.z = spotZ;
+                        walkState.eyeY = spotY + standEye;
+                        walkState.grounded = true;
+                        const float eyeY = walkState.eyeY;
+                        const float dx = bestCenter.x - spotX;
+                        const float dy = bestCenter.y - eyeY;
+                        const float dz = bestCenter.z - spotZ;
+                        const float hDist = std::sqrt(dx * dx + dz * dz);
+                        walkState.yaw = std::atan2(dx, dz);
+                        walkState.pitch = std::clamp(std::atan2(dy, (std::max)(hDist, 0.01f)), -1.2f, 1.2f);
+                        // Ensure weapon is loaded and not mid-reload before taking the clear-LOS shot.
+                        const auto& curWcfg = app.fieldRuntime.session().weaponConfig();
+                        auto readyState = makeFieldWeaponState(curWcfg);
+                        (void)app.fieldRuntime.setWeapon(curWcfg, readyState);
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        if (!smokeCapDir.empty()) {
+                            std::vector<std::uint8_t> dinoLosBgra;
+                            if (readbackOffscreenBgra(
+                                    app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                    dinoLosBgra, fbW, fbH)) {
+                                (void)saveBgraBmp(smokeCapDir / "04b_hunt_dino_los.bmp", dinoLosBgra, fbW, fbH);
+                            }
+                        }
+                        const FieldRuntimeStats statsBefore = app.fieldRuntime.stats();
+                        const float hpBefore = targetActor.health;
+                        // Re-aim tightly at the live actor's current center (it may have stepped one frame).
+                        const auto& liveAfterStep = app.fieldRuntime.actors()[bestIdx];
+                        Point aimCenter = liveAfterStep.position;
+                        aimCenter.y += (bestCenter.y - targetActor.position.y);
+                        {
+                            const float adx = aimCenter.x - walkState.x;
+                            const float ady = aimCenter.y - walkState.eyeY;
+                            const float adz = aimCenter.z - walkState.z;
+                            const float ah = std::sqrt(adx * adx + adz * adz);
+                            walkState.yaw = std::atan2(adx, adz);
+                            walkState.pitch = std::clamp(std::atan2(ady, (std::max)(ah, 0.01f)), -1.2f, 1.2f);
+                        }
+                        pp::app::RawFrameInput firePad{};
+                        firePad.padConnected = true;
+                        firePad.setPad(pp::app::AppPadBtn::RT, true);
+                        app.appShellHook.setExternalControllerInput(firePad);
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        app.appShellHook.clearExternalControllerInput();
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        if (!smokeCapDir.empty()) {
+                            std::vector<std::uint8_t> dinoShotBgra;
+                            if (readbackOffscreenBgra(
+                                    app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                    dinoShotBgra, fbW, fbH)) {
+                                (void)saveBgraBmp(smokeCapDir / "04c_hunt_dino_shot.bmp", dinoShotBgra, fbW, fbH);
+                            }
+                        }
+                        const FieldRuntimeStats statsAfter = app.fieldRuntime.stats();
+                        const float hpAfter = app.fieldRuntime.actors()[bestIdx].health;
+                        std::cerr << "[dino_los_smoke] idx=" << bestIdx
+                                  << " spawn=" << targetActor.huntSpawnIndex
+                                  << " cam=(" << spotX << "," << walkState.eyeY << "," << spotZ << ")"
+                                  << " target=(" << aimCenter.x << "," << aimCenter.y << "," << aimCenter.z << ")"
+                                  << " dist=" << probeDist
+                                  << " losBlocked=" << bestLosBlocked
+                                  << " shots=" << statsBefore.shotsFired << "->" << statsAfter.shotsFired
+                                  << " actorHits=" << statsBefore.shotsHitActor << "->" << statsAfter.shotsHitActor
+                                  << " worldHits=" << statsBefore.shotsHitWorld << "->" << statsAfter.shotsHitWorld
+                                  << " bloodDrops=" << statsBefore.bloodDropsEmitted << "->" << statsAfter.bloodDropsEmitted
+                                  << " hp=" << hpBefore << "->" << hpAfter
+                                  << " incap=" << (app.fieldRuntime.actors()[bestIdx].incapacitated ? 1 : 0)
+                                  << " defeated=" << (app.fieldRuntime.actors()[bestIdx].defeated ? 1 : 0)
+                                  << "\n";
+                    }
+                }
             }
 
             // Pause -> Resume (via menu "resume" preserving active weapon slot) -> Restart Hunt -> Post-Hunt Summary -> Trophy Room
