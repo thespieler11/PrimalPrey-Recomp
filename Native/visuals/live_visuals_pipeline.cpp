@@ -156,7 +156,8 @@ inline std::string_view resolveWeaponProjectileKey(
             key == "shrinkproj") {
             return "ShrinkProj";
         }
-        if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
+        if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
+            key == "sonicproj") {
             return "SonicProj";
         }
         if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
@@ -211,7 +212,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" || key == "shrinkproj") {
         return "v_shrink_ray";
     }
-    if (key == "sonicgun" || key == "sonic" || key == "sonicproj") {
+    if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" || key == "sonicproj") {
         return "v_sonic_gun";
     }
     if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" || key == "stasisproj") {

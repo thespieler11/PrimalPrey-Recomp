@@ -22110,6 +22110,24 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                 check(trankPistolOut.viewmodel.modelStem == "v_tranquilizer_pistol" &&
                           sawTrankPistolFlash && !sawTrankPistolBlood,
                       "Stock 'Trank Pistol' spelling routes to v_tranquilizer_pistol, flash_tranquilizer, and no fallback Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput sonicClassIn = trankRifleIn;
+                sonicClassIn.weaponKey = "SDWSonic";
+                const LiveVisualsFrameOutput sonicClassOut =
+                    payloadPipe.stepFrame(sonicClassIn, &trankHitTick, &hitVec);
+                bool sawSonicClassFlash = false;
+                bool sawSonicClassBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_sonic") {
+                        sawSonicClassFlash = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawSonicClassBlood = true;
+                    }
+                }
+                check(sonicClassOut.viewmodel.modelStem == "v_sonic_gun" &&
+                          sawSonicClassFlash && !sawSonicClassBlood,
+                      "Class alias 'SDWSonic' routes to v_sonic_gun, flash_sonic, and no fallback Blood");
             }
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
