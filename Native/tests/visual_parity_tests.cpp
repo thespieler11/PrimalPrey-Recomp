@@ -1,6 +1,7 @@
 #ifdef PP_VISUALS_D3D11_SMOKE_ONLY
 
 #include "visuals/d3d11_visuals_adapter.hpp"
+#include "visuals/live_visuals_hook.hpp"
 #include "assets.hpp"
 #include "core/boundary_fog.hpp"
 #include "renderer/d3d11.hpp"
@@ -4453,6 +4454,93 @@ object WeatherElementRain:WeatherElement
 
                         runSplitOptic(OpticsOverlayKind::NightVision, {40u, 255u, 60u}, true);
                         runSplitOptic(OpticsOverlayKind::ThermalOptics, {255u, 110u, 20u}, false);
+
+                        // Verify LiveVisualsHook registered on GameLoopStepper drives the
+                        // exact W1 world/overlay callback split on WARP pixels.
+                        LiveVisualsHook hook{};
+                        hook.setWeaponKey("shotgun");
+                        std::array<double, 3> hookWorldRgb{0.0, 0.0, 0.0};
+                        std::array<double, 3> hookOverlayRgb{0.0, 0.0, 0.0};
+                        LiveVisualsFramePassResult hookWorldRes{};
+                        bool hookOverlayDrew = false;
+                        hook.setRenderWorldCallback([&](const pp::GameLoopFrameContext&,
+                                                        const LiveVisualsFrameOutput& out,
+                                                        const D3D11VisualFrameBinding&) {
+                            LiveVisualsFramePassInput wi{};
+                            wi.frame = &out;
+                            wi.materials = &hook.pipeline().session().rig.materials;
+                            wi.submitOpticsOverlay = false;
+                            wi.opticsOverlaySrv = whiteSrv.get();
+                            const float clearGray[4]{0.4f, 0.4f, 0.4f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearGray);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            hookWorldRes = submitLiveVisualsFrame(submitter, target, wi);
+                            hookWorldRgb = measureMeanRgb();
+                        });
+                        hook.setRenderOverlayCallback([&](const pp::GameLoopFrameContext&,
+                                                          const LiveVisualsFrameOutput& out,
+                                                          const D3D11VisualFrameBinding& bind) {
+                            hookOverlayDrew = false;
+                            if (out.viewmodel.opticsOverlay.has_value() &&
+                                out.viewmodel.opticsOverlay->active &&
+                                out.viewmodel.opticsOverlay->kind != OpticsOverlayKind::None &&
+                                out.viewmodel.opticsOverlay->opacity01 > 0.0f) {
+                                const HRESULT ohr = submitOpticsOverlayWithVisualFrame(
+                                    submitter, target, bind, *out.viewmodel.opticsOverlay,
+                                    pp::TextureRef{}, whiteSrv.get(),
+                                    pp::d3d11::BlendMode::Standard);
+                                check(SUCCEEDED(ohr), "hook overlay pass succeeded");
+                                hookOverlayDrew = true;
+                            }
+                            hookOverlayRgb = measureMeanRgb();
+                        });
+
+                        pp::GameLoopStepper stepper{};
+                        pp::GameLoopConfig gcfg{};
+                        gcfg.width = kW;
+                        gcfg.height = kH;
+                        gcfg.startInPlaying = true;
+                        stepper.hooks().visuals = &hook;
+                        check(stepper.initialize(gcfg), "hook WARP GameLoopStepper initialized");
+                        pp::FieldTickInput gti{};
+
+                        // Clear optics: no overlay draw, shotgun stem active.
+                        hook.clearOpticsState();
+                        stepper.runFrame(1.0 / 60.0, gti, true,
+                                         [](const pp::GameLoopFrameContext&) {},
+                                         [](const pp::GameLoopFrameContext&) {});
+                        check(hookWorldRes.succeeded() && !hookWorldRes.opticsOverlaySubmitted &&
+                                  !hookOverlayDrew &&
+                                  hook.lastFrame().viewmodel.modelStem == "v_shotgun" &&
+                                  !submitter.nightVisionActive(),
+                              "LiveVisualsHook clearOpticsState skips overlay and selects v_shotgun");
+
+                        // NightVision: green dominance appears only after onRenderOverlay.
+                        hook.setNightVisionActive(true);
+                        stepper.runFrame(1.0 / 60.0, gti, true,
+                                         [](const pp::GameLoopFrameContext&) {},
+                                         [](const pp::GameLoopFrameContext&) {});
+                        check(hookWorldRes.succeeded() && !hookWorldRes.opticsOverlaySubmitted &&
+                                  hookOverlayDrew && submitter.nightVisionActive() &&
+                                  hookWorldRgb[1] <= hookWorldRgb[2] + 5.0 &&
+                                  hookOverlayRgb[1] > hookOverlayRgb[0] + 20.0 &&
+                                  hookOverlayRgb[1] > hookOverlayRgb[2] + 20.0 &&
+                                  (hookOverlayRgb[1] - hookOverlayRgb[2]) >
+                                      (hookWorldRgb[1] - hookWorldRgb[2]) + 20.0,
+                              "LiveVisualsHook NightVision tints green only in onRenderOverlay");
+
+                        // Thermal overrides NightVision with warm tint in onRenderOverlay.
+                        hook.setThermalActive(true);
+                        stepper.runFrame(1.0 / 60.0, gti, true,
+                                         [](const pp::GameLoopFrameContext&) {},
+                                         [](const pp::GameLoopFrameContext&) {});
+                        check(hookWorldRes.succeeded() && !hookWorldRes.opticsOverlaySubmitted &&
+                                  hookOverlayDrew && !submitter.nightVisionActive() &&
+                                  hookOverlayRgb[0] > hookOverlayRgb[2] + 20.0 &&
+                                  (hookOverlayRgb[0] - hookOverlayRgb[2]) >
+                                      (hookWorldRgb[0] - hookWorldRgb[2]) + 20.0,
+                              "LiveVisualsHook Thermal overrides NightVision with warm overlay");
+                        stepper.shutdown();
                     }
 
                     // Verify unfogged SpecialArc bypasses active boundaryFog at z = 90m.
