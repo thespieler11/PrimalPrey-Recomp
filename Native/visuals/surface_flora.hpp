@@ -591,7 +591,8 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
     if (low == "sdwrifle" || low == "rifleproj") {
         return "rifle";
     }
-    if (low == "shock" || low == "shockrod" || low == "electro" || low == "electroproj") {
+    if (low == "shock" || low == "shockrod" || low == "electro" ||
+        low == "sdwshock" || low == "sdwshockrod" || low == "electroproj") {
         return "shock_rod";
     }
     if (low == "sdwshotgun" || low == "shotgunproj") {

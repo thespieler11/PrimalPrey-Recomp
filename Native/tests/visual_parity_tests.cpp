@@ -22225,13 +22225,57 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                       "resolveSpecialWeaponFxAsset routes SDWTranq/trank_rifle aliases to dart");
 
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
+                          resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
+                          resolveWeaponTextureStem("SDWShockRod") == "shock_rod" &&
                           resolveWeaponTextureStem("trank_pistol") == "tranquilizer_pistol" &&
                           resolveWeaponTextureStem("trankrifle") == "tranquilizer_rifle" &&
                           resolveWeaponTextureStem("shockrod") == "shock_rod" &&
                           resolveWeaponTextureStem("shrinkray") == "shrink_ray" &&
                           resolveWeaponTextureStem("sonicgun") == "sonic_gun" &&
                           resolveWeaponTextureStem("stasisgun") == "stasis_gun",
-                      "resolveWeaponTextureStem handles SDWSonic/trank/collapsed weapon aliases");
+                      "resolveWeaponTextureStem handles SDWSonic/SDWShock/trank/collapsed weapon aliases");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shockClassIn = trankRifleIn;
+                shockClassIn.weaponKey = "SDWShock";
+                const LiveVisualsFrameOutput shockClassOut =
+                    payloadPipe.stepFrame(shockClassIn, &trankHitTick, &hitVec);
+                bool sawShockClassFlash = false;
+                bool sawShockClassArc = false;
+                bool sawShockClassBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shock") {
+                        sawShockClassFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shock_arc") {
+                        sawShockClassArc = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawShockClassBlood = true;
+                    }
+                }
+                check(shockClassOut.viewmodel.modelStem == "v_shock_rod" &&
+                          sawShockClassFlash && sawShockClassArc && !sawShockClassBlood,
+                      "Class alias 'SDWShock' routes to v_shock_rod, flash_shock, shock_arc, and no fallback Blood");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shockRodClassIn = trankRifleIn;
+                shockRodClassIn.weaponKey = "SDWShockRod";
+                const LiveVisualsFrameOutput shockRodClassOut =
+                    payloadPipe.stepFrame(shockRodClassIn, &trankHitTick, &hitVec);
+                bool sawShockRodFlash = false;
+                bool sawShockRodArc = false;
+                bool sawShockRodBlood = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shock") {
+                        sawShockRodFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shock_arc") {
+                        sawShockRodArc = true;
+                    } else if (fx.assetStem == "Blood") {
+                        sawShockRodBlood = true;
+                    }
+                }
+                check(shockRodClassOut.viewmodel.modelStem == "v_shock_rod" &&
+                          sawShockRodFlash && sawShockRodArc && !sawShockRodBlood,
+                      "Class alias 'SDWShockRod' routes to v_shock_rod, flash_shock, shock_arc, and no fallback Blood");
             }
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);

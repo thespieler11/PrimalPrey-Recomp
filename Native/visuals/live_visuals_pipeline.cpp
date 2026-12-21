@@ -90,6 +90,7 @@ inline std::string resolveWeaponFireFxKey(std::string_view weaponKey) {
         return "shotgun";
     }
     if (key == "shockrod" || key == "shock" || key == "electro" ||
+        key == "sdwshock" || key == "sdwshockrod" ||
         key == "electroproj" || key == "shockarc") {
         return "shockrod";
     }
@@ -149,7 +150,8 @@ inline std::string_view resolveWeaponProjectileKey(
             return "RailProj";
         }
         if (key == "shockrod" || key == "shock" || key == "electro" ||
-            key == "electroproj") {
+            key == "sdwshock" || key == "sdwshockrod" ||
+            key == "electroproj" || key == "shockarc") {
             return "ElectroProj";
         }
         if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" ||
@@ -206,7 +208,9 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
     if (key == "railgun" || key == "rail" || key == "sdwrail" || key == "railproj") {
         return "v_railgun";
     }
-    if (key == "shockrod" || key == "shock" || key == "electro" || key == "electroproj") {
+    if (key == "shockrod" || key == "shock" || key == "electro" ||
+        key == "sdwshock" || key == "sdwshockrod" ||
+        key == "electroproj" || key == "shockarc") {
         return "v_shock_rod";
     }
     if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" || key == "shrinkproj") {
