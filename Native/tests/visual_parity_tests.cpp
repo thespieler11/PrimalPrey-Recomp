@@ -5239,6 +5239,35 @@ object WeatherElementRain:WeatherElement
                                                       thermalPx[1] > thermalPx[2],
                                                   "ThermalOptics clears stale nightVisionActive and renders warm thermal tint without NV bleed");
 
+                                            // Standalone submitOpticsOverlayWithVisualFrame (W1 onRenderOverlay path)
+                                            // must also clear stale submitter.nightVisionActive() when ThermalOptics renders.
+                                            {
+                                                submitter.setNightVisionActive(true);
+                                                context->ClearRenderTargetView(rtv.get(), clearZero);
+                                                context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                                const HRESULT standaloneHr = submitOpticsOverlayWithVisualFrame(
+                                                    submitter, target, thermalNvBind,
+                                                    *thermalNvFrame.viewmodel.opticsOverlay,
+                                                    thermalPassIn.opticsOverlayTexture, whiteSrv.get(),
+                                                    pp::d3d11::BlendMode::Standard);
+                                                context->CopyResource(stagingTex.get(), colorTex.get());
+                                                D3D11_MAPPED_SUBRESOURCE standaloneMap{};
+                                                std::array<std::uint8_t, 4> standalonePx{0u, 0u, 0u, 0u};
+                                                if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &standaloneMap))) {
+                                                    const auto* row = static_cast<const std::uint8_t*>(standaloneMap.pData) +
+                                                                      static_cast<std::size_t>(kH / 2u) * standaloneMap.RowPitch;
+                                                    const std::size_t off = static_cast<std::size_t>(kW / 2u) * 4u;
+                                                    standalonePx = {row[off + 0u], row[off + 1u], row[off + 2u], row[off + 3u]};
+                                                    context->Unmap(stagingTex.get(), 0u);
+                                                }
+                                                check(SUCCEEDED(standaloneHr) &&
+                                                          !submitter.nightVisionActive() &&
+                                                          standalonePx[0] > 200u &&
+                                                          standalonePx[0] > standalonePx[1] &&
+                                                          standalonePx[1] > standalonePx[2],
+                                                      "standalone submitOpticsOverlayWithVisualFrame clears stale submitter NightVision for ThermalOptics");
+                                            }
+
                                             // LiveVisualsHook setter contract: explicit optics setters
                                             // hide the weapon under binoculars/scope, and thermal clears
                                             // night vision even if setNightVisionActive was enabled.
