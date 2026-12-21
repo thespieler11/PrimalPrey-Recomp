@@ -22213,16 +22213,48 @@ void testLiveVisualsHookAndMotionsSynthetic() {
 
                 check(resolveMuzzleFlashTextureStem("SDWShotgun") == "flash_shotgun" &&
                           resolveMuzzleFlashTextureStem("SDWSonic") == "flash_sonic" &&
+                          resolveMuzzleFlashTextureStem("railtrail") == "flash_railgun" &&
+                          resolveMuzzleFlashTextureStem("shockarc") == "flash_shock" &&
+                          resolveMuzzleFlashTextureStem("shrinkarc") == "flash_shrink" &&
+                          resolveMuzzleFlashTextureStem("tranquilizerpistol") == "flash_tranquilizer" &&
+                          resolveMuzzleFlashTextureStem("tranquilizerrifle") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trank") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trankpistol") == "flash_tranquilizer" &&
                           resolveMuzzleFlashTextureStem("trankrifle") == "flash_tranquilizer",
-                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/trank aliases");
+                      "resolveMuzzleFlashTextureStem handles SDWShotgun/SDWSonic/arc/trail/trank aliases");
 
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
+                const SpecialWeaponFxAsset* shockArcAlias = resolveSpecialWeaponFxAsset("shockarc");
+                const SpecialWeaponFxAsset* shrinkArcAlias = resolveSpecialWeaponFxAsset("shrinkarc");
+                const SpecialWeaponFxAsset* stasisProjAlias = resolveSpecialWeaponFxAsset("stasisprojectile");
+                const SpecialWeaponFxAsset* sonicProjAlias = resolveSpecialWeaponFxAsset("sonicprojectile");
+                const SpecialWeaponFxAsset* trankPistolFull = resolveSpecialWeaponFxAsset("tranquilizerpistol");
+                const SpecialWeaponFxAsset* trankRifleFull = resolveSpecialWeaponFxAsset("tranquilizerrifle");
                 check(trankAsset != nullptr && trankAsset->modelStem == "dart" &&
-                          trankRifleAsset != nullptr && trankRifleAsset->modelStem == "dart",
-                      "resolveSpecialWeaponFxAsset routes SDWTranq/trank_rifle aliases to dart");
+                          trankRifleAsset != nullptr && trankRifleAsset->modelStem == "dart" &&
+                          shockArcAlias != nullptr && shockArcAlias->modelStem == "shock_arc" &&
+                          shrinkArcAlias != nullptr && shrinkArcAlias->modelStem == "shrink_arc" &&
+                          stasisProjAlias != nullptr && stasisProjAlias->modelStem == "stasis_projectile" &&
+                          sonicProjAlias != nullptr && sonicProjAlias->modelStem == "sonic_projectile" &&
+                          trankPistolFull != nullptr && trankPistolFull->modelStem == "dart" &&
+                          trankRifleFull != nullptr && trankRifleFull->modelStem == "dart",
+                      "resolveSpecialWeaponFxAsset routes SDWTranq/arc/projectile/full tranquilizer aliases");
+
+                payloadPipe.session().transientFx.clear();
+                const std::size_t railTrailSpawned = emitWeaponFireFx(
+                    payloadPipe.session(), "railtrail", {0.0f, 1.0f, 2.0f}, 0.0f, 1.0f, true, 1.0f);
+                bool sawRailTrailAliasFlash = false;
+                bool sawRailTrailAliasBeam = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                        sawRailTrailAliasFlash = true;
+                    } else if (fx.kind == TransientFxKind::RailTrail) {
+                        sawRailTrailAliasBeam = true;
+                    }
+                }
+                check(railTrailSpawned == 2u && sawRailTrailAliasFlash && sawRailTrailAliasBeam,
+                      "emitWeaponFireFx emits flash_railgun and RailTrail for railtrail alias");
 
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
                           resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
