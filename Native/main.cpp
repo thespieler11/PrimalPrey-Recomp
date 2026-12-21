@@ -4023,6 +4023,22 @@ struct LiveGameApp {
             toLowerAscii(targetMissionAscii) != toLowerAscii(activeMissionName);
         const bool weaponChanged =
             !targetWeaponLower.empty() && targetWeaponLower != activeWeaponId;
+        bool weaponSpecMismatch = false;
+        if (fieldRuntime.hasSession() && !targetWeaponLower.empty()) {
+            if (const OriginalWeaponSpec* spec = findOriginalWeaponSpecFlexible(targetWeaponLower)) {
+                const auto& curCfg = fieldRuntime.session().weaponConfig();
+                if (spec->projectileName && spec->projectileName[0] != '\0') {
+                    weaponSpecMismatch =
+                        (curCfg.gunKind != fieldGunKindFromProjectileId(spec->projectileName));
+                }
+                if (!weaponSpecMismatch &&
+                    spec->fireMode174 == kEquipmentModeDiscrete &&
+                    spec->magSize170 > 0 &&
+                    curCfg.magazineCapacity != static_cast<std::uint32_t>(spec->magSize170)) {
+                    weaponSpecMismatch = true;
+                }
+            }
+        }
         const bool huntFinished =
             huntCompletionRouted ||
             huntAbortedToMenu ||
@@ -4031,7 +4047,7 @@ struct LiveGameApp {
         const bool needsSpawnRefresh =
             huntSpawnResult.spawns.empty() && !homePath.empty() && fs::is_directory(homePath);
         if (!forceReload && !zoneChanged && !missionChanged && !huntFinished && !needsSpawnRefresh) {
-            if (weaponChanged) {
+            if (weaponChanged || weaponSpecMismatch) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
                 applyActiveWeaponToFieldRuntime(targetWeaponLower);
@@ -4046,7 +4062,7 @@ struct LiveGameApp {
             return;
         }
         if (homePath.empty() && !forceReload) {
-            if (weaponChanged) {
+            if (weaponChanged || weaponSpecMismatch) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
                 applyActiveWeaponToFieldRuntime(targetWeaponLower);
@@ -5681,6 +5697,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.reloadWorldForLaunch(loadoutLaunch);
                 require(app.audioHudHook.activeWeaponLabel() == "[1/2] " + expectedRifleLabel,
                         "reloadWorldForLaunch did not refresh multi-slot HUD label");
+                require(app.fieldRuntime.session().weaponConfig().magazineCapacity == 5u &&
+                            app.fieldRuntime.session().weaponState().ammoInMagazine == 5u &&
+                            app.fieldRuntime.session().weaponConfig().gunKind ==
+                                pp::fieldGunKindFromProjectileId("RifleProj"),
+                        "reloadWorldForLaunch left stale weapon spec/ammo in FieldRuntime");
             }
 
             // In-hunt weapon slot switching between equipped loadout weapons.
