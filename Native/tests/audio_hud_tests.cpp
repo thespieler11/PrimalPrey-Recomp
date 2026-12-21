@@ -12849,6 +12849,9 @@ void testHudD3D11OverlayWarp() {
             check(overlay.loadedTextureWidth("hud_bar_full") == 1024u &&
                       overlay.loadedTextureHeight("hud_bar_full") == 256u,
                   "HudD3D11Overlay keeps Clint's Topaz hud_bar_full.png at full 1024x256 resolution");
+            check(overlay.loadedTextureWidth("hud_stamina_bar_ryg") == 1024u &&
+                      overlay.loadedTextureHeight("hud_stamina_bar_ryg") == 256u,
+                  "HudD3D11Overlay derives hud_stamina_bar_ryg at full 1024x256 resolution");
             check(overlay.loadedTextureWidth("crosshair_green") == 512u &&
                       overlay.loadedTextureHeight("crosshair_green") == 512u,
                   "HudD3D11Overlay keeps Clint's Topaz crosshair_green.png at full 512x512 resolution");
@@ -13292,6 +13295,49 @@ void testHudD3D11OverlayWarp() {
                 "tsu_map", 460.0f, 20.0f, 160.0f, 160.0f, pp::hud::HudOverlayCategory::Radar, 100u);
             const std::size_t barFullChanged = verifySpritePixels(
                 "hud_bar_full", 0.0f, 340.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::AmmoCounter, 100u);
+            // Verify authentic right-side stamina bar renders red (left), yellow (middle), green (right) when flipped.
+            {
+                pp::hud::HudFrameOutput rygFrame{};
+                pp::hud::HudSpriteCommand sp{};
+                sp.id = "hud_stamina_bar_fill";
+                sp.textureStem = "hud_bar_full";
+                sp.rect = {200.0f, 400.0f, 200.0f, 40.0f};
+                sp.flipX = true;
+                sp.uvOffsetU = 0.0f;
+                sp.uvWidth = 1.0f;
+                sp.fillFraction = 1.0f;
+                sp.tint = {255, 255, 255, 255};
+                sp.layer = 3;
+                rygFrame.mergedSprites.push_back(sp);
+                const auto rygDl = pp::hud::buildHudOverlayDrawList(rygFrame, static_cast<float>(kW), static_cast<float>(kH));
+                check(rygDl.quads.size() == 1u &&
+                          rygDl.quads[0].stem == "hud_stamina_bar_ryg" &&
+                          rygDl.quads[0].uvMinX > rygDl.quads[0].uvMaxX,
+                      "buildHudOverlayDrawList maps flipped hud_stamina_bar_fill to hud_stamina_bar_ryg");
+                context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+                const HRESULT hrRyg = overlay.draw(prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), rygDl);
+                check(SUCCEEDED(hrRyg) && overlay.lastTexturedQuadCount() == 1u,
+                      "ProductionD3D11Submitter accepted authentic hud_stamina_bar_ryg quad");
+                context->CopyResource(stage640.get(), rt640.get());
+                D3D11_MAPPED_SUBRESOURCE rygMap{};
+                std::size_t redLeft = 0u, yellowMid = 0u, greenRight = 0u;
+                if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &rygMap))) {
+                    const auto* base = static_cast<const std::uint8_t*>(rygMap.pData);
+                    for (UINT y = 408u; y < 432u; ++y) {
+                        const auto* row = base + static_cast<std::size_t>(y) * rygMap.RowPitch;
+                        for (UINT x = 200u; x < 400u; ++x) {
+                            const int r = row[x * 4u + 0u];
+                            const int g = row[x * 4u + 1u];
+                            if (x < 260u && r > 130 && r > g + 60) ++redLeft;
+                            if (x >= 260u && x < 340u && r > 130 && g > 110 && std::abs(r - g) < 80) ++yellowMid;
+                            if (x >= 340u && g > 130 && g > r + 60) ++greenRight;
+                        }
+                    }
+                    context->Unmap(stage640.get(), 0u);
+                }
+                check(redLeft > 20u && yellowMid > 20u && greenRight > 20u,
+                      "hud_stamina_bar_ryg renders red-left, yellow-mid, green-right segments over WARP framebuffer");
+            }
             const std::size_t barEmptyStxChanged = verifySpritePixels(
                 "hud_bar_empty", 0.0f, 370.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::AmmoCounter, 100u);
             const std::size_t barUnavailChanged = verifySpritePixels(

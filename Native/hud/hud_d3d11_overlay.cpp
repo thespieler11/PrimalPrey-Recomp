@@ -260,7 +260,11 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             std::swap(q.uvMinX, q.uvMaxX);
         }
         q.rotationRad = std::isfinite(sp.rotationRad) ? sp.rotationRad : 0.0f;
-        q.stem = sp.textureStem;
+        // Right-side stamina strip uses a red/yellow/green segmented bar derived
+        // directly from the authentic full-resolution bars_full + bars_a artwork.
+        q.stem = (sp.id == "hud_stamina_bar_fill" && sp.textureStem == "hud_bar_full")
+                     ? "hud_stamina_bar_ryg"
+                     : sp.textureStem;
         fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, q.category);
         out.quads.push_back(std::move(q));
@@ -720,6 +724,47 @@ std::string lookupAlphaMaskFilename(std::string_view stem) {
     return {};
 }
 
+DecodedRgbaImage buildRightStaminaBarRygImage(const DecodedRgbaImage& src) {
+    DecodedRgbaImage out = src;
+    if (out.width == 0u || out.height == 0u || out.pixels.empty()) {
+        return out;
+    }
+    const float invW = (out.width > 1u) ? (1.0f / static_cast<float>(out.width - 1u)) : 0.0f;
+    for (std::uint32_t y = 0u; y < out.height; ++y) {
+        const std::size_t rowOff = static_cast<std::size_t>(y) * out.width;
+        for (std::uint32_t x = 0u; x < out.width; ++x) {
+            const std::uint32_t px = out.pixels[rowOff + x];
+            const std::uint8_t r = static_cast<std::uint8_t>(px & 0xFFu);
+            const std::uint8_t g = static_cast<std::uint8_t>((px >> 8u) & 0xFFu);
+            const std::uint8_t b = static_cast<std::uint8_t>((px >> 16u) & 0xFFu);
+            const std::uint8_t a = static_cast<std::uint8_t>((px >> 24u) & 0xFFu);
+            // Recolor only the bright green bar segments of bars_full, keeping
+            // the dark green translucent backing band and exact bars_a alpha.
+            if (g <= 155u || r > 100u || b > 100u ||
+                static_cast<std::uint32_t>(g) < static_cast<std::uint32_t>(r) + 55u) {
+                continue;
+            }
+            const float u = static_cast<float>(x) * invW;
+            // Right-side stamina bar renders with flipX=true (10 segments):
+            //   u >= 0.70 -> left 3 segments on screen (hugging compass) -> RED
+            //   0.30..0.70 -> middle 4 segments on screen -> YELLOW
+            //   u < 0.30 -> right 3 segments on screen (near bullet) -> GREEN
+            if (u >= 0.70f) {
+                const std::uint8_t nr = g;
+                const std::uint8_t ng = static_cast<std::uint8_t>(g / 6u);
+                const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
+                out.pixels[rowOff + x] = packRgbaU32(nr, ng, nb, a);
+            } else if (u >= 0.30f) {
+                const std::uint8_t nr = g;
+                const std::uint8_t ng = static_cast<std::uint8_t>((static_cast<std::uint32_t>(g) * 215u) / 255u);
+                const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
+                out.pixels[rowOff + x] = packRgbaU32(nr, ng, nb, a);
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 HRESULT HudD3D11Overlay::createRgbaTextureSrv(ID3D11Device* device,
@@ -946,7 +991,17 @@ HRESULT HudD3D11Overlay::registerImageFile(std::string_view stemOrFilename,
     if (FAILED(hr)) {
         return hr;
     }
-    return storeTextureEntry(stemOrFilename, img.width, img.height, std::move(srv), preserveHigherRes);
+    const HRESULT storeHr =
+        storeTextureEntry(stemOrFilename, img.width, img.height, std::move(srv), preserveHigherRes);
+    if (SUCCEEDED(storeHr) &&
+        HudSpriteCatalog::normalizeStxStem(stemOrFilename) == "hud_bar_full") {
+        const DecodedRgbaImage ryg = buildRightStaminaBarRygImage(img);
+        d3d11::ComRef<ID3D11ShaderResourceView> rygSrv;
+        if (SUCCEEDED(createRgbaTextureSrv(device_, ryg.width, ryg.height, ryg.pixels, rygSrv))) {
+            storeTextureEntry("hud_stamina_bar_ryg", ryg.width, ryg.height, std::move(rygSrv), preserveHigherRes);
+        }
+    }
+    return storeHr;
 }
 
 std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path& homeDir,
@@ -1164,7 +1219,26 @@ HRESULT HudD3D11Overlay::registerTexturePlan(std::string_view stemOrFilename,
     if (FAILED(hr)) {
         return hr;
     }
-    return storeTextureEntry(key, plan.width, plan.height, std::move(srv), true);
+    const HRESULT storeHr = storeTextureEntry(key, plan.width, plan.height, std::move(srv), true);
+    if (SUCCEEDED(storeHr) && key == "hud_bar_full" && !plan.levels.empty() &&
+        plan.width > 0u && plan.height > 0u &&
+        plan.levels[0].rgba.size() >= static_cast<std::size_t>(plan.width) * plan.height * 4u) {
+        DecodedRgbaImage img{};
+        img.width = plan.width;
+        img.height = plan.height;
+        img.pixels.resize(static_cast<std::size_t>(plan.width) * plan.height);
+        const auto& rgba = plan.levels[0].rgba;
+        for (std::size_t i = 0u; i < img.pixels.size(); ++i) {
+            img.pixels[i] = packRgbaU32(rgba[i * 4u + 0u], rgba[i * 4u + 1u],
+                                        rgba[i * 4u + 2u], rgba[i * 4u + 3u]);
+        }
+        const DecodedRgbaImage ryg = buildRightStaminaBarRygImage(img);
+        d3d11::ComRef<ID3D11ShaderResourceView> rygSrv;
+        if (SUCCEEDED(createRgbaTextureSrv(device_, ryg.width, ryg.height, ryg.pixels, rygSrv))) {
+            storeTextureEntry("hud_stamina_bar_ryg", ryg.width, ryg.height, std::move(rygSrv), true);
+        }
+    }
+    return storeHr;
 }
 
 HRESULT HudD3D11Overlay::registerStexTexture(std::string_view stemOrFilename,
@@ -1273,6 +1347,13 @@ ID3D11ShaderResourceView* HudD3D11Overlay::resolveSrv(std::string_view stem,
         if (it != textureCache_.end() && it->second.srv) {
             outTextured = true;
             return it->second.srv.get();
+        }
+        if (key == "hud_stamina_bar_ryg") {
+            const auto fb = textureCache_.find("hud_bar_full");
+            if (fb != textureCache_.end() && fb->second.srv) {
+                outTextured = true;
+                return fb->second.srv.get();
+            }
         }
     }
     return whiteSrv_;
