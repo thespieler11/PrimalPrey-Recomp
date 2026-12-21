@@ -55485,6 +55485,60 @@ void testLiveGameHostMinimizedReleasesInputAndCarriedZoom() {
     host.shutdown(false);
 }
 
+void testAppShellWin32HostMinimizedReleasesInputAndRestores() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"test_app", "--headless"};
+    const auto startRes = host.startup(2, argv);
+    CHECK(startRes.ok && !startRes.exitEarly);
+
+    ContractSelection contract{};
+    contract.contractId = "win32_min_test";
+    contract.title = "Win32 Host Minimize Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Focus window and consume the one-shot input-release flag on LiveHunt entry.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    (void)host.stepFrame(1.0 / 60.0, 0.001, noop);
+
+    // 1. Focused LiveHunt frame with W held moves forward.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+    const auto liveRep = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(!liveRep.session.controller.frame.inputReleased);
+    CHECK(liveRep.session.controller.frame.input.moveForward > 0.5);
+
+    // 2. Minimize via WM_SIZE: Win32WindowPump keeps accumulator_.isFocused() == true,
+    //    but AppShellWin32Host::stepFrame must gate focus on !minimized_ and release input.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.isMinimized());
+    CHECK(host.windowPump().accumulator().isFocused());
+    const auto minRep = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(minRep.session.controller.frame.inputReleased);
+    CHECK(approxEq(minRep.session.controller.frame.input.moveForward, 0.0));
+
+    // 3. Restore to 1280x720 and verify movement resumes cleanly.
+    const std::intptr_t wh720 = static_cast<std::intptr_t>((720u << 16) | 1280u);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh720);
+    CHECK(!host.isMinimized());
+    const auto resRep = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(!resRep.session.controller.frame.inputReleased);
+    CHECK(resRep.session.controller.frame.input.moveForward > 0.5);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -55939,6 +55993,7 @@ int main(int argc, char** argv) {
             testMenuGamepadAndStickNavigationWithFocusAndPause();
             testClearCarriedInputDropsPendingZoomOnFocusMinimizeModalAndSetPaused();
             testLiveGameHostMinimizedReleasesInputAndCarriedZoom();
+            testAppShellWin32HostMinimizedReleasesInputAndRestores();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
