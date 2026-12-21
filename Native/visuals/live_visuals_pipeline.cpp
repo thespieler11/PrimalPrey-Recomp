@@ -70,6 +70,57 @@ inline std::string normalizeWeaponFxKey(std::string_view weaponKey) {
     return low;
 }
 
+inline std::string resolveWeaponFireFxKey(std::string_view weaponKey) {
+    if (weaponKey.empty()) {
+        return {};
+    }
+    std::string low = normalizeWeaponFxKey(weaponKey);
+    if (low.rfind("v_", 0) == 0) {
+        low.erase(0, 2u);
+    }
+    const std::string key = stripSeparatorsLower(low);
+    if (key == "railgun" || key == "rail" || key == "sdwrail" ||
+        key == "railproj" || key == "railtrail") {
+        return "railgun";
+    }
+    if (key == "rifle" || key == "sdwrifle" || key == "rifleproj") {
+        return "rifle";
+    }
+    if (key == "shotgun" || key == "sdwshotgun" || key == "shotgunproj") {
+        return "shotgun";
+    }
+    if (key == "shockrod" || key == "shock" || key == "electro" ||
+        key == "electroproj" || key == "shockarc") {
+        return "shockrod";
+    }
+    if (key == "shrinkray" || key == "shrink" || key == "sdwshrink" ||
+        key == "shrinkproj" || key == "shrinkarc") {
+        return "shrinkray";
+    }
+    if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
+        key == "sonicproj") {
+        return "sonicgun";
+    }
+    if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
+        key == "stasisproj") {
+        return "stasisgun";
+    }
+    if (key == "tranquilizerrifle" || key == "tranqrifle" ||
+        key == "sdwtranqr" || key == "trankrifleproj") {
+        return "tranqrifle";
+    }
+    if (key == "tranquilizerpistol" || key == "tranqpistol" ||
+        key == "tranq" || key == "tranquilizer" ||
+        key == "sdwtranq" || key == "trankproj") {
+        return "tranqpistol";
+    }
+    if (key == "foamgun" || key == "foam" || key == "sdwfoam" ||
+        key == "foamproj") {
+        return "foamgun";
+    }
+    return normalizeWeaponFxKey(weaponKey);
+}
+
 inline std::string_view resolveWeaponProjectileKey(
     std::string_view weaponKey,
     bool isSleepPayload,
@@ -590,7 +641,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
                 right[2] * muzzleRightOffsetMeters - camUp[2] * muzzleDownOffsetMeters,
         };
-        const std::string weaponFxKey = normalizeWeaponFxKey(weaponKey);
+        const std::string weaponFxKey = resolveWeaponFireFxKey(weaponKey);
         spawned += emitWeaponFireFx(
             sess, weaponFxKey, muzzlePos, input.cameraYawRad, 1.0f, true,
             kMuzzleForwardOffsetMeters);

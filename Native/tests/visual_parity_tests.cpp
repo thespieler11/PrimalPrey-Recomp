@@ -21940,6 +21940,74 @@ void testLiveVisualsHookAndMotionsSynthetic() {
             }
             check(!sawNonLethalBlood,
                   "Non-lethal weapons suppress synthetic fallback Blood decals even when weaponIsSleepPayload is false");
+
+            // Spaced/hyphenated/prefixed weapon keys emit muzzle flashes, RailTrail,
+            // and special weapon arcs (Foam Gun emits no flash).
+            {
+                pp::FieldTickResult fireOnlyTick{};
+                fireOnlyTick.sim.weapon.fired = true;
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput spacedRailIn = dmgIn;
+                spacedRailIn.weaponKey = "Rail Gun";
+                (void)payloadPipe.stepFrame(spacedRailIn, &fireOnlyTick, nullptr);
+                bool sawSpacedRailFlash = false;
+                bool sawSpacedRailTrail = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_railgun") {
+                        sawSpacedRailFlash = true;
+                    } else if (fx.kind == TransientFxKind::RailTrail) {
+                        sawSpacedRailTrail = true;
+                    }
+                }
+                check(sawSpacedRailFlash && sawSpacedRailTrail,
+                      "Spaced weapon key 'Rail Gun' emits flash_railgun and RailTrail");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shockIn = dmgIn;
+                shockIn.weaponKey = "Shock Rod";
+                (void)payloadPipe.stepFrame(shockIn, &fireOnlyTick, nullptr);
+                bool sawShockFlash = false;
+                bool sawShockArc = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shock") {
+                        sawShockFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shock_arc") {
+                        sawShockArc = true;
+                    }
+                }
+                check(sawShockFlash && sawShockArc,
+                      "Spaced weapon key 'Shock Rod' emits flash_shock and shock_arc");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput shrinkVmFireIn = dmgIn;
+                shrinkVmFireIn.weaponKey = "v_shrink_ray";
+                (void)payloadPipe.stepFrame(shrinkVmFireIn, &fireOnlyTick, nullptr);
+                bool sawShrinkFlash = false;
+                bool sawShrinkArc = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash && fx.assetStem == "flash_shrink") {
+                        sawShrinkFlash = true;
+                    } else if (fx.kind == TransientFxKind::SpecialArc && fx.assetStem == "shrink_arc") {
+                        sawShrinkArc = true;
+                    }
+                }
+                check(sawShrinkFlash && sawShrinkArc,
+                      "Viewmodel weapon key 'v_shrink_ray' emits flash_shrink and shrink_arc");
+
+                payloadPipe.session().transientFx.clear();
+                LiveVisualsFrameInput foamIn = dmgIn;
+                foamIn.weaponKey = "Foam Gun";
+                (void)payloadPipe.stepFrame(foamIn, &fireOnlyTick, nullptr);
+                bool sawFoamFlash = false;
+                for (const TransientVisualFx& fx : payloadPipe.session().transientFx.active()) {
+                    if (fx.kind == TransientFxKind::MuzzleFlash) {
+                        sawFoamFlash = true;
+                    }
+                }
+                check(!sawFoamFlash,
+                      "Spaced weapon key 'Foam Gun' emits no MuzzleFlash");
+            }
         }
         const auto normIt = fxPipe.dinoAnims().find(701u);
         const auto slowIt = fxPipe.dinoAnims().find(702u);
