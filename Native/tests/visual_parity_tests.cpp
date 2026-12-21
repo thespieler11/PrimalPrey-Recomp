@@ -22478,6 +22478,19 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                               !matCache.isFogEnabled("file;Materials/NO_FOG.sss") &&
                               VisualMaterialCache::normalizeStem("file;Materials\\Alpha.SSS") == "alpha",
                           "VisualMaterialCache::normalizeStem strips file;/dir/.sss prefixes case-insensitively");
+
+                    pp::StockTodSlotSpec slotSpec{};
+                    slotSpec.skyboxStem = "file;2D Art\\Skyboxes\\Day.STX";
+                    slotSpec.startMinute = 360;
+                    pp::StockSkyboxFogData fogData{};
+                    fogData.hasFog = true;
+                    fogData.rangeFarScaled = 750.0f;
+                    const auto matchedTodEntries = buildStockTodFogEntriesFromSlots(
+                        {slotSpec}, {{"file;Skyboxes/0074-day.png", fogData}});
+                    check(matchedTodEntries.size() == 1u &&
+                              matchedTodEntries[0].fog.hasFog &&
+                              matchedTodEntries[0].fog.rangeFarScaled == 750.0f,
+                          "buildStockTodFogEntriesFromSlots normalizes file;/dir/ext on skybox stems");
                 }
 
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
