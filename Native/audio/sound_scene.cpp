@@ -288,11 +288,9 @@ void ScheduledSoundQueue::scheduleDinoDeathDrop(const ScriptAudioConfig& cfg,
                                                 std::size_t fallbackVariantIndex) {
     double delay = 0.0;
     const DinoAudioEntry* dino = cfg.findDino(dinoName);
-    if (dino == nullptr) {
-        const std::string normalized = normalizeSpeciesToken(dinoName);
-        if (!normalized.empty()) {
-            dino = cfg.findDino(normalized);
-        }
+    const std::string normalized = normalizeSpeciesToken(dinoName);
+    if (dino == nullptr && !normalized.empty()) {
+        dino = cfg.findDino(normalized);
     }
     if (dino != nullptr) {
         delay = (std::isfinite(dino->deathDropSoundDelaySec) &&
@@ -302,7 +300,7 @@ void ScheduledSoundQueue::scheduleDinoDeathDrop(const ScriptAudioConfig& cfg,
     }
     const std::string resolvedKey = (dino != nullptr && !dino->name.empty())
                                         ? toLowerAscii(dino->name)
-                                        : toLowerAscii(dinoName);
+                                        : (!normalized.empty() ? normalized : toLowerAscii(dinoName));
     const std::string cueId = "dino:" + resolvedKey + ":deathdrop";
     schedule(cueId, delay, params, AudioCueCategory::DinoDeath, fallbackVariantIndex);
 }

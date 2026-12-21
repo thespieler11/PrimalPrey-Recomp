@@ -56,10 +56,15 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
     if (pp::isWeaponSoundGroup(cue.soundGroup)) {
         const std::string lowerName = toLowerAsciiLocal(name);
         outCategory = AudioCueCategory::WeaponFire;
-        if (lowerName.find("load") != std::string::npos || lowerName.find("reload") != std::string::npos) {
-            outCategory = AudioCueCategory::WeaponReload;
-        } else if (lowerName.find("noammo") != std::string::npos || lowerName.find("dry") != std::string::npos) {
+        if (lowerName.find("noammo") != std::string::npos ||
+            lowerName.find("dry") != std::string::npos ||
+            lowerName.find("empty") != std::string::npos) {
             outCategory = AudioCueCategory::WeaponNoAmmo;
+        } else if (lowerName.find("load") != std::string::npos ||
+                   lowerName.find("reload") != std::string::npos ||
+                   lowerName.find("cock") != std::string::npos ||
+                   lowerName.find("pump") != std::string::npos) {
+            outCategory = AudioCueCategory::WeaponReload;
         }
         if (!name.empty()) {
             return std::string(name);

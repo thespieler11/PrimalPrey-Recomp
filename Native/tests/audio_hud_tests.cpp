@@ -20026,6 +20026,70 @@ static void testCombatBannersAndOpticsToggle() {
         check(classifyWavStem("callbox-loop.wav") == AudioCueCategory::UiClick,
               "classifyWavStem maps callbox-loop to UiClick");
     }
+
+    // 12l. scheduleDinoDeathDrop normalizes species key even when dinos.scr
+    // has no entry, and weapon cue fallback maps pump/cock -> WeaponReload
+    // and empty -> WeaponNoAmmo (matching classifyWavStem).
+    {
+        auto makeClip = [](std::string_view stem, AudioCueCategory cat) {
+            AudioClip clip;
+            clip.stem = stem;
+            clip.basename = std::string(stem) + ".wav";
+            clip.sampleRate = 22050u;
+            clip.category = cat;
+            clip.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            clip.decodedFrames = 160u;
+            return clip;
+        };
+
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        bank.addClip(makeClip("as-raptor-custom-drop", AudioCueCategory::DinoDeath));
+        bank.addClip(makeClip("as-generic-death", AudioCueCategory::DinoDeath));
+        AudioCueTable cues;
+        cues.bind("dino:raptor:deathdrop", "as-raptor-custom-drop");
+
+        ScriptAudioConfig emptyCfg;
+        ListenerState listener{};
+        SpatialSoundParams params{};
+        params.position = {1.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        ScheduledSoundQueue queue;
+        queue.scheduleDinoDeathDrop(emptyCfg, "Velociraptor 1", params, 0u);
+        const auto fired = queue.tick(0.01, mixer, bank, cues, listener);
+        check(fired.size() == 1u && fired[0].stem == "as-raptor-custom-drop",
+              "scheduleDinoDeathDrop normalizes species key without dinos.scr entry");
+
+        LiveAudioHudConfig cfg{};
+        cfg.useWasapiIfAvailable = false;
+        cfg.emitOverlayDrawList = false;
+        cfg.enableAmbientLoop = false;
+        cfg.enableWeatherAudio = false;
+        LiveAudioHudIntegration live(cfg);
+        auto& liveBank = live.session().sound().bank();
+        liveBank.addClip(makeClip("ws-test-fire", AudioCueCategory::WeaponFire));
+        liveBank.addClip(makeClip("ws-test-reload", AudioCueCategory::WeaponReload));
+        liveBank.addClip(makeClip("ws-test-empty", AudioCueCategory::WeaponNoAmmo));
+
+        pp::FieldTickResult tick{};
+        pp::FieldAudioCueEvent pumpCue{};
+        pumpCue.soundGroup = pp::kWeaponSoundGroup;
+        pumpCue.soundName = "ws-shotgun-pump";
+        pp::FieldAudioCueEvent emptyCue{};
+        emptyCue.soundGroup = pp::kWeaponSoundGroup;
+        emptyCue.soundName = "ws-rifle-empty";
+        tick.sim.audioCues.push_back(pumpCue);
+        tick.sim.audioCues.push_back(emptyCue);
+
+        LiveAudioHudFrameInputs inputs{};
+        inputs.dtSec = 1.0 / 60.0;
+        const auto res = live.updateFromFieldTick(tick, {}, inputs);
+        check(res.fieldSoundEvents.size() == 2u &&
+                  res.fieldSoundEvents[0].stem == "ws-test-reload" &&
+                  res.fieldSoundEvents[1].stem == "ws-test-empty",
+              "mapFieldCueToCueId classifies weapon pump/empty fallbacks to reload/noammo");
+    }
 }
 
 int main(int argc, char** argv) {
