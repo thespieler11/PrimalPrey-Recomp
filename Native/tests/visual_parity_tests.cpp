@@ -22427,7 +22427,8 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                     std::vector<DinoAnimProfile> dinoProfs;
                     DinoAnimProfile triProf{};
                     triProf.speciesName = "Triceratops";
-                    triProf.skins.skinGroups[0] = "tri_m_body_override";
+                    triProf.skins.skinGroups[0] = "file;Models\\Animals\\0142-tri_m_body_override.STX";
+                    triProf.skins.femaleSkins[0] = "file;";
                     dinoProfs.push_back(triProf);
                     DinoAnimProfile trexProf{};
                     trexProf.speciesName = "TRex";
@@ -22443,7 +22444,10 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                               findDinoAnimProfile(dinoProfs, "Models/Animals/iguanadon.SSM") != nullptr &&
                               resolveSessionDinoSkinStem(profSess, "file;Models\\Animals\\triceratops.SSM",
                                                          DinoSkinVariant::Male, DinoSkinPart::Primary) ==
-                                  "tri_m_body_override",
+                                  "tri_m_body_override" &&
+                              resolveSessionDinoSkinStem(profSess, "Triceratops",
+                                                         DinoSkinVariant::Female, DinoSkinPart::Primary) ==
+                                  resolveDinoSkinTextureStem("Triceratops", DinoSkinVariant::Female, DinoSkinPart::Primary),
                           "findDinoAnimProfile and resolveSessionDinoSkinStem strip file;/dir/ext prefixes");
 
                     LiveVisualsPipeline dinoNormPipe;

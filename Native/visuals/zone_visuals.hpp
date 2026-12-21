@@ -637,7 +637,11 @@ inline void emitSessionLensFlare(ZoneVisualSession& session,
                 case DinoSkinVariant::Male:   overrideStem = &profile->skins.skinGroups[idx]; break;
                 }
                 if (overrideStem && !overrideStem->empty()) {
-                    return *overrideStem;
+                    const std::string_view cleaned =
+                        detail::stripAssetStemAndPrefix(*overrideStem);
+                    if (!cleaned.empty()) {
+                        return std::string(cleaned);
+                    }
                 }
             }
         }
