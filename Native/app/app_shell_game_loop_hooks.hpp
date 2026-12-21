@@ -207,7 +207,7 @@ public:
             }
             enforceActiveCursor();
         }
-        if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
+        if (res.dpiChanged && !quitRequested_ && (res.dpiX > 0 || res.dpiY > 0)) {
             dpi_ = (res.dpiX > 0) ? res.dpiX : res.dpiY;
         }
         return res;

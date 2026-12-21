@@ -189,7 +189,8 @@ public:
             enforceActiveCursor();
 #endif
         }
-        if (res.dpiChanged) {
+        if (res.dpiChanged && !destroyed_ &&
+            !(attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
             const std::int32_t nextDpi = res.dpiX > 0 ? res.dpiX : res.dpiY;
             if (nextDpi > 0) {
                 lastDpi_ = nextDpi;
@@ -593,6 +594,8 @@ private:
                 return 0;
             }
             if (msg == WM_DPICHANGED && lParam != 0 &&
+                !self->isDestroyed() &&
+                !(self->attachedHost_ != nullptr && self->attachedHost_->host().shouldQuit()) &&
                 self->lastDisplayMode() == DisplayMode::Windowed) {
                 const auto* suggested = reinterpret_cast<const RECT*>(lParam);
                 const int w = suggested->right - suggested->left;

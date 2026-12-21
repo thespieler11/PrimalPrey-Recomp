@@ -551,7 +551,7 @@ public:
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
                 windowPump_.clearTransientState();
-            } else {
+            } else if (!closeRequested_) {
                 minimized_ = false;
                 DisplayConfig cfg = driver_.controller().shell().display();
                 if (!pendingResize_) {
@@ -568,7 +568,7 @@ public:
             }
         }
 
-        if (res.displayChanged) {
+        if (res.displayChanged && !closeRequested_) {
             pendingDisplayChange_ = true;
             if (res.width > 0 && res.height > 0) {
                 pendingDisplayChangeWidth_ = res.width;
@@ -576,7 +576,7 @@ public:
             }
         }
 
-        if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
+        if (res.dpiChanged && !closeRequested_ && (res.dpiX > 0 || res.dpiY > 0)) {
             const std::int32_t effDpiX = (res.dpiX > 0) ? res.dpiX : res.dpiY;
             const std::int32_t effDpiY = (res.dpiY > 0) ? res.dpiY : res.dpiX;
             if (!pendingDpiChange_) {
