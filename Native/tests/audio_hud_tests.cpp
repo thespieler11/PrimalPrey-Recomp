@@ -20207,6 +20207,75 @@ static void testCombatBannersAndOpticsToggle() {
             });
         check(hasDeathFallback,
               "HudAudioDispatcher::diff maps lethal health drop to PlayerDeath fallback");
+
+        // HudAudioDispatcher::diff emits WeaponReload fallback category on weapon cock edge.
+        {
+            HudAudioDispatcher cockDisp;
+            pp::hud::HudSnapshot cockSnap{};
+            cockSnap.vitals.health = 100.0f;
+            cockSnap.vitals.maxHealth = 100.0f;
+            cockSnap.weapon.name = "Shotgun";
+            cockSnap.weapon.reloading = true;
+            (void)cockDisp.diff(cockSnap, {});
+            cockSnap.weapon.reloading = false;
+            const auto cockEvents = cockDisp.diff(cockSnap, {});
+            const bool hasCockFallback =
+                std::any_of(cockEvents.begin(), cockEvents.end(), [](const HudAudioEvent& ev) {
+                    return ev.cueId == kWeaponCueShotgunCock &&
+                           ev.category == AudioCueCategory::WeaponReload;
+                });
+            check(hasCockFallback,
+                  "HudAudioDispatcher::diff maps weapon cock edge to WeaponReload fallback");
+        }
+
+        // updateFromFieldTick / mapFieldCueToCueId classifies unbound named field cues
+        // via classifyWavStem instead of unconditionally falling back to DinoVocal.
+        {
+            LiveAudioHudConfig fbCfg{};
+            fbCfg.useWasapiIfAvailable = false;
+            fbCfg.emitOverlayDrawList = false;
+            fbCfg.enableAmbientLoop = false;
+            fbCfg.enableWeatherAudio = false;
+            LiveAudioHudIntegration fbLive(fbCfg);
+
+            auto makeTone = [](std::string_view stem, AudioCueCategory cat) {
+                AudioClip c;
+                c.stem = stem;
+                c.basename = std::string(stem) + ".wav";
+                c.sampleRate = 22050u;
+                c.category = cat;
+                c.pcm.assign(160u, static_cast<std::int16_t>(4000));
+                c.decodedFrames = 160u;
+                return c;
+            };
+            auto& fbBank = fbLive.session().sound().bank();
+            fbBank.addClip(makeTone("ui-click-fb", AudioCueCategory::UiClick));
+            fbBank.addClip(makeTone("ambient-bird-fb", AudioCueCategory::AmbientLoop));
+            fbBank.addClip(makeTone("dino-vocal-fb", AudioCueCategory::DinoVocal));
+
+            pp::FieldTickResult fbTick{};
+            pp::FieldAudioCueEvent callboxEv{};
+            callboxEv.soundGroup = "other";
+            callboxEv.soundName = "missing-callbox-stem";
+            pp::FieldAudioCueEvent birdEv{};
+            birdEv.soundGroup = "other";
+            birdEv.soundName = "missing-bird-stem";
+            pp::FieldAudioCueEvent unknownEv{};
+            unknownEv.soundGroup = "other";
+            unknownEv.soundName = "mystery-unclassified-stem";
+            fbTick.sim.audioCues.push_back(callboxEv);
+            fbTick.sim.audioCues.push_back(birdEv);
+            fbTick.sim.audioCues.push_back(unknownEv);
+
+            LiveAudioHudFrameInputs fbInputs{};
+            fbInputs.dtSec = 1.0 / 60.0;
+            const auto res = fbLive.updateFromFieldTick(fbTick, {}, fbInputs);
+            check(res.fieldSoundEvents.size() == 3u &&
+                      res.fieldSoundEvents[0].stem == "ui-click-fb" &&
+                      res.fieldSoundEvents[1].stem == "ambient-bird-fb" &&
+                      res.fieldSoundEvents[2].stem == "dino-vocal-fb",
+                  "mapFieldCueToCueId classifies unbound named cues before DinoVocal fallback");
+        }
     }
 }
 

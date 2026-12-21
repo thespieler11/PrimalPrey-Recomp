@@ -261,7 +261,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 const std::string_view cockCue = weaponCockCueForName(current.weapon.name);
                 if (!cockCue.empty()) {
                     events.push_back(HudAudioEvent{
-                        AudioCueCategory::Unknown,
+                        AudioCueCategory::WeaponReload,
                         std::string(cockCue),
                         makeNonPositionalParams(pos, 0.85f),
                     });

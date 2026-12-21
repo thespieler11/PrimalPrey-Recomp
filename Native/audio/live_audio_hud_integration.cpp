@@ -82,7 +82,10 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
                    : std::string(name);
     }
     if (!name.empty()) {
-        outCategory = AudioCueCategory::DinoVocal;
+        const AudioCueCategory classified = classifyWavStem(name);
+        outCategory = (classified != AudioCueCategory::Unknown)
+                          ? classified
+                          : AudioCueCategory::DinoVocal;
         return std::string(name);
     }
     if (group.empty() && name.empty()) {
