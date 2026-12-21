@@ -27411,6 +27411,10 @@ void testMenuArtUprezResolutionSynthetic() {
     writeFakePng(topazDir / "ui" / "options_bg.png", 1920u, 1080u);
     writeFakePng(topazDir / "2d art" / "Particles" / "options_bg.png", 4096u, 4096u);
 
+    // Flat Topaz embedded upscale (no 2d/ subdirectory) must still beat lower-res Home/2d/.
+    writeFakePng(homeDir / "2d" / "e2_m3.png", 320u, 240u);
+    writeFakePng(topazDir / "e2_m3.png", 1280u, 960u);
+
     UprezTextureIndex idx;
     idx.buildFromDirectories(homeDir, topazDir);
 
@@ -27465,6 +27469,13 @@ void testMenuArtUprezResolutionSynthetic() {
               optionsBg->dimensions.width == 1920u &&
               optionsBg->dimensions.height == 1080u,
           "resolveMenuArt selects 1920x1080 Topaz ui/options_bg over 640x480 and Particle");
+
+    const UprezTextureEntry* flatMissionPreview = idx.resolveMenuArt("e2_m3.jpg");
+    check(flatMissionPreview != nullptr && flatMissionPreview->isUprez() &&
+              flatMissionPreview->tier == UprezTextureTier::TopazEmbeddedPng &&
+              flatMissionPreview->dimensions.width == 1280u &&
+              flatMissionPreview->dimensions.height == 960u,
+          "resolveMenuArt selects 1280x960 flat Topaz e2_m3 over 320x240 Home/2d");
 
     LiveVisualsHook hook;
     hook.attachUprezIndex(&idx);

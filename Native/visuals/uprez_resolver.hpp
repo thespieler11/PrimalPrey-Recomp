@@ -892,7 +892,40 @@ public:
                                         const UprezTextureEntry& current) noexcept {
             const bool candMenuDir = detail::isMenuOrInterfaceRelPath(cand.normalizedRelStem);
             const bool curMenuDir = detail::isMenuOrInterfaceRelPath(current.normalizedRelStem);
+            const bool candModelAsset =
+                !candMenuDir && (cand.category == TextureVisualCategory::Weapon ||
+                                 cand.category == TextureVisualCategory::Equipment);
+            const bool curModelAsset =
+                !curMenuDir && (current.category == TextureVisualCategory::Weapon ||
+                                current.category == TextureVisualCategory::Equipment);
+            if (candModelAsset != curModelAsset) {
+                return !candModelAsset;
+            }
             if (candMenuDir != curMenuDir) {
+                const bool candUprez = cand.isUprez();
+                const bool curUprez = current.isUprez();
+                if (candUprez != curUprez) {
+                    return candUprez;
+                }
+                if (candUprez && curUprez) {
+                    const std::uint64_t candArea =
+                        cand.dimensions.valid
+                            ? static_cast<std::uint64_t>(cand.dimensions.width) *
+                                  static_cast<std::uint64_t>(cand.dimensions.height)
+                            : 0u;
+                    const std::uint64_t curArea =
+                        current.dimensions.valid
+                            ? static_cast<std::uint64_t>(current.dimensions.width) *
+                                  static_cast<std::uint64_t>(current.dimensions.height)
+                            : 0u;
+                    if (candArea != curArea) {
+                        return candArea > curArea;
+                    }
+                    if (cand.tier != current.tier) {
+                        return static_cast<std::uint8_t>(cand.tier) >
+                               static_cast<std::uint8_t>(current.tier);
+                    }
+                }
                 return candMenuDir;
             }
             return detail::isBetterUprezCandidate(cand, current, TextureVisualCategory::Unknown);
