@@ -19160,6 +19160,8 @@ void testLiveMenuEndToEndPlayableLoop() {
         }
         pp::require(sawMissionPreview,
                     "ContractSelect must emit authentic mission_preview ImageQuad");
+        pp::require(dl.title == kChooseMissionTitle,
+                    "ContractSelect draw list must use authentic Choose Mission title");
     }
     pp::require(live.activateItem("E1M1_TestHunt").handled,
                 "activating contract card via activateItem must select E1M1_TestHunt");
@@ -19181,6 +19183,8 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::LoadoutStore, "expected LoadoutStore screen");
+        pp::require(dl.title == kChooseWeaponsTitle,
+                    "LoadoutStore draw list must use authentic Choose Weapons title");
         bool sawEquipArt = false;
         for (const auto& p : dl.primitives) {
             if (p.kind == UiPrimitiveKind::ImageQuad &&

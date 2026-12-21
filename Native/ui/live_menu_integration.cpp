@@ -3041,11 +3041,11 @@ UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) 
             emitProfileSelectPrimitives(dl);
             break;
         case ScreenId::ContractSelect:
-            dl.title = "Choose Mission";
+            dl.title = std::string(kChooseMissionTitle);
             emitContractSelectPrimitives(dl);
             break;
         case ScreenId::LoadoutStore:
-            dl.title = "Loadout & Shop";
+            dl.title = std::string(kChooseWeaponsTitle);
             emitLoadoutStorePrimitives(dl);
             break;
         case ScreenId::HuntBriefing:
