@@ -56875,9 +56875,10 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     const fs::path overlayDir = baseTmp / "uprez";
     fs::create_directories(srcDir / "Home", ec);
     fs::create_directories(overlayDir / "sub", ec);
+    fs::create_directories(overlayDir / "Home", ec);
     {
         std::ofstream(srcDir / "Dino.cat", std::ios::binary) << "CAT";
-        std::ofstream(overlayDir / "Home" / "hud.tga", std::ios::binary);
+        std::ofstream(overlayDir / "Home" / "hud.tga", std::ios::binary) << "UPREZ";
     }
 
     SetupPrepareOptions sameOpts{};
@@ -56901,6 +56902,45 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     const auto okRes = prepareGameData(okOpts);
     CHECK(okRes.ok);
 
+    // Non-existent uprezOverlayDir must fail loudly instead of silently skipping.
+    SetupPrepareOptions missingOverlayOpts = okOpts;
+    missingOverlayOpts.uprezOverlayDir = baseTmp / "does_not_exist_uprez";
+    const auto missingOverlayRes = prepareGameData(missingOverlayOpts);
+    CHECK(!missingOverlayRes.ok);
+    CHECK(missingOverlayRes.error.find("does not exist") != std::string::npos);
+
+    // Read-only source files copied from an extracted ISO/folder must be writable in destRoot
+    // so re-prepare and uprez overlay overwrites succeed without permission_denied.
+    const fs::path roSrc = baseTmp / "ro_installed";
+    const fs::path roOut = baseTmp / "ro_out";
+    fs::create_directories(roSrc / "Home", ec);
+    {
+        std::ofstream(roSrc / "Dino.cat", std::ios::binary) << "CAT_V1";
+        std::ofstream(roSrc / "Home" / "hud.tga", std::ios::binary) << "STOCK";
+    }
+    fs::permissions(roSrc / "Home" / "hud.tga",
+                    fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read,
+                    fs::perm_options::replace, ec);
+
+    SetupPrepareOptions roOpts{};
+    roOpts.sourcePath = roSrc;
+    roOpts.destRoot = roOut;
+    roOpts.uprezOverlayDir = overlayDir;
+    const auto roRes1 = prepareGameData(roOpts);
+    CHECK(roRes1.ok);
+    CHECK(roRes1.filesExtracted == 2u);
+    CHECK(roRes1.uprezFilesApplied == 1u);
+
+    // Re-running prepare with overwrite must succeed cleanly even after copying read-only source.
+    const auto roRes2 = prepareGameData(roOpts);
+    CHECK(roRes2.ok);
+    CHECK(roRes2.filesExtracted == 2u);
+    CHECK(roRes2.uprezFilesApplied == 1u);
+
+    // Restore write permission so remove_all can clean up roSrc on Windows.
+    fs::permissions(roSrc / "Home" / "hud.tga",
+                    fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace, ec);
     fs::remove_all(baseTmp, ec);
 }
 

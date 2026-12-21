@@ -267,6 +267,17 @@ inline bool pathIsEqualOrInside(const std::filesystem::path& candidate,
     return false;
 }
 
+inline void clearReadOnlyPermission(const std::filesystem::path& path) noexcept {
+    std::error_code ec;
+    const auto status = std::filesystem::status(path, ec);
+    if (ec || !std::filesystem::exists(status)) return;
+    const auto perms = status.permissions();
+    const auto writable = perms | std::filesystem::perms::owner_write;
+    if (writable != perms) {
+        std::filesystem::permissions(path, writable, std::filesystem::perm_options::replace, ec);
+    }
+}
+
 }  // namespace detail
 
 struct IsoEntry {
@@ -450,6 +461,7 @@ public:
                 return false;
             }
         }
+        detail::clearReadOnlyPermission(destFile);
         std::ofstream out(destFile, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) {
             setError(errorOut, "Failed to open destination file for writing.");
@@ -519,6 +531,11 @@ private:
             setError(errorOut, "ISO directory cycle detected.");
             return false;
         }
+        struct VisitedGuard {
+            std::unordered_set<std::uint32_t>& set;
+            std::uint32_t key;
+            ~VisitedGuard() { set.erase(key); }
+        } visitedGuard{visitedDirs, dirLba};
         const std::uint64_t baseOffset = static_cast<std::uint64_t>(dirLba) * blockSize_;
         if (baseOffset > fileSize_ || static_cast<std::uint64_t>(dirSize) > fileSize_ - baseOffset) {
             setError(errorOut, "ISO directory extent exceeds image bounds.");
@@ -731,6 +748,9 @@ inline bool copyFileChecked(const std::filesystem::path& src,
                 return false;
             }
         }
+        if (!preserveExisting) {
+            clearReadOnlyPermission(dst);
+        }
         std::filesystem::copy_file(src, dst,
                                    preserveExisting
                                        ? std::filesystem::copy_options::skip_existing
@@ -740,6 +760,7 @@ inline bool copyFileChecked(const std::filesystem::path& src,
             errorOut = "Failed copying file into destination root.";
             return false;
         }
+        clearReadOnlyPermission(dst);
     }
     ++filesOut;
     bytesOut += static_cast<std::uint64_t>(sz);
@@ -824,8 +845,11 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     }
     if (!opts.uprezOverlayDir.empty()) {
         std::error_code overlayEc;
-        if (std::filesystem::is_directory(opts.uprezOverlayDir, overlayEc) && !overlayEc &&
-            detail::pathIsEqualOrInside(opts.destRoot, opts.uprezOverlayDir)) {
+        if (!std::filesystem::is_directory(opts.uprezOverlayDir, overlayEc) || overlayEc) {
+            res.error = "Uprez overlay path does not exist or is not a directory.";
+            return res;
+        }
+        if (detail::pathIsEqualOrInside(opts.destRoot, opts.uprezOverlayDir)) {
             res.error = "Destination root must not equal or lie inside the uprez overlay folder.";
             return res;
         }
