@@ -4918,6 +4918,29 @@ object WeatherElementRain:WeatherElement
                                               OpticsOverlayKind::ThermalOptics &&
                                           thermalPostLuma != thermalPreLuma,
                                       "integrated LiveVisualsHook renders ThermalOptics overlay separately in onRenderOverlay");
+
+                                // Verify buildLiveVisualsFrameInputFromContext propagates
+                                // FieldSession opticsVisionMode == kPlayerOpticsModeNightVision
+                                // and LiveVisualsHook preserves it without manual setters.
+                                {
+                                    pp::FieldTickResult nvTick{};
+                                    nvTick.sim.opticsVisionMode = pp::kPlayerOpticsModeNightVision;
+                                    pp::GameLoopFrameContext nvCtx{};
+                                    nvCtx.lastTick = &nvTick;
+                                    const LiveVisualsFrameInput nvIn =
+                                        buildLiveVisualsFrameInputFromContext(nvCtx);
+                                    check(nvIn.activeOptic == OpticsOverlayKind::NightVision &&
+                                              nvIn.nightVisionActive,
+                                          "buildLiveVisualsFrameInputFromContext propagates NightVision opticsVisionMode");
+
+                                    intHook.clearOpticsState();
+                                    intHook.onAfterStep(nvCtx);
+                                    check(intHook.lastFrame().viewmodel.nightVisionActive &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                              intHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                                  OpticsOverlayKind::NightVision,
+                                          "LiveVisualsHook preserves NightVision from ctx.lastTick opticsVisionMode");
+                                }
                             }
                             intStepper.shutdown();
                         }
