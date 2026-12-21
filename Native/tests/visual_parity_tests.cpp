@@ -3395,6 +3395,220 @@ object WeatherElementRain:WeatherElement
                               "submitLiveVisualsFrame renders warm Thermal optics overlay pixels");
                     }
 
+                    // Verify Binoculars and WeaponScope overlays submit cleanly without
+                    // activating nightVisionActive and visibly tint the frame.
+                    {
+                        auto checkOpticTint = [&](OpticsOverlayKind kind,
+                                                  std::array<std::uint8_t, 3> tint,
+                                                  const char* label) {
+                            LiveVisualsFrameOutput of = snowFrame;
+                            of.submission.celestialDraws.clear();
+                            of.celestial.daylightFactor = 1.0f;
+                            of.submission.uniforms.weather.lightningFlash = 0.0f;
+                            of.weatherParticles.clear();
+                            OpticsOverlayDrawDesc desc{};
+                            desc.active = true;
+                            desc.kind = kind;
+                            desc.opacity01 = 0.55f;
+                            desc.tintRgb = tint;
+                            desc.disablesFog = true;
+                            of.viewmodel.opticsOverlay = desc;
+
+                            LiveVisualsFramePassInput oi{};
+                            oi.frame = &of;
+                            oi.materials = &windPipe.session().rig.materials;
+                            oi.submitOpticsOverlay = true;
+                            oi.opticsOverlaySrv = whiteSrv.get();
+
+                            const float clearDark[4]{0.08f, 0.08f, 0.08f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearDark);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, oi);
+                            check(pr.succeeded() && pr.opticsOverlaySubmitted &&
+                                      !pr.nightVisionActive,
+                                  label);
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map Binoculars/Scope overlay readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 4u; y < (kH * 3u) / 4u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 4u; x < (kW * 3u) / 4u; ++x) {
+                                    sumR += row[x * 4u + 0u];
+                                    sumG += row[x * 4u + 1u];
+                                    sumB += row[x * 4u + 2u];
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            const double oR = sumR / static_cast<double>(n);
+                            const double oG = sumG / static_cast<double>(n);
+                            const double oB = sumB / static_cast<double>(n);
+                            const bool tinted = (oR > baseR + 20.0) || (oG > baseG + 20.0) || (oB > baseB + 20.0);
+                            check(tinted, label);
+                        };
+                        checkOpticTint(OpticsOverlayKind::Binoculars, {180u, 200u, 220u},
+                                       "submitLiveVisualsFrame Binoculars overlay tints cleanly");
+                        checkOpticTint(OpticsOverlayKind::WeaponScope, {190u, 210u, 190u},
+                                       "submitLiveVisualsFrame WeaponScope overlay tints cleanly");
+                    }
+
+                    // Verify Animal-surface wound ImpactDecal billboards vertically (visible
+                    // side-on at eye level) and WaterRipple lifts cleanly above y=0 water plane.
+                    {
+                        TransientVisualFx wound{};
+                        wound.kind = TransientFxKind::ImpactDecal;
+                        wound.surface = ImpactSurfaceKind::Animal;
+                        wound.assetStem = "bullet_entry_wound";
+                        wound.position = {0.0f, 0.0f, 0.0f};
+                        wound.scale = 0.65f;
+                        wound.remainingLifeSec = 2.0f;
+                        wound.initialLifeSec = 2.0f;
+                        const std::vector<TransientVisualFx> woundList{wound};
+
+                        LiveVisualsFrameOutput wf = snowFrame;
+                        wf.submission.celestialDraws.clear();
+                        wf.celestial.daylightFactor = 1.0f;
+                        wf.submission.uniforms.weather.lightningFlash = 0.0f;
+                        wf.weatherParticles.clear();
+                        wf.viewmodel.opticsOverlay.reset();
+
+                        LiveVisualsFramePassInput wi{};
+                        wi.frame = &wf;
+                        wi.materials = &windPipe.session().rig.materials;
+                        wi.viewProjection = pp::identityMatrix();
+                        wi.cameraRight = {1.0f, 0.0f, 0.0f};
+                        wi.cameraUp = {0.0f, 1.0f, 0.0f};
+                        wi.transientFx = &woundList;
+                        wi.fxSrv = whiteSrv.get();
+                        wi.fxSrvIsFallbackWhite = true;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult wr =
+                            submitLiveVisualsFrame(submitter, target, wi);
+                        check(wr.succeeded() && wr.fxSubmitted == 1u,
+                              "submitLiveVisualsFrame Animal wound ImpactDecal pass succeeded");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE wm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &wm)),
+                              "map Animal wound decal readback succeeded");
+                        const auto* wbytes = static_cast<const std::uint8_t*>(wm.pData);
+                        std::size_t woundRedCount = 0u;
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = wbytes + static_cast<std::size_t>(y) * wm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (r > 100u && r > g + 60u && r > b + 60u) {
+                                    ++woundRedCount;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        check(woundRedCount > 0u,
+                              "submitLiveVisualsFrame renders vertical red Animal wound decal side-on");
+
+                        // WaterRipple horizontal decal above dark water plane at y=0.
+                        pp::CameraPose rpPose{};
+                        rpPose.eye = {0.0f, 3.0f, 0.0f};
+                        rpPose.lookDirection = {0.0f, -0.8f, 0.6f};
+                        rpPose.up = {0.0f, 0.6f, 0.8f};
+                        pp::PerspectiveParams rpPersp{};
+                        rpPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        rpPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        rpPersp.nearPlane = 0.1f;
+                        rpPersp.farPlane = 100.0f;
+                        const pp::CameraMatrices rpCam = pp::buildCameraMatrices(rpPose, rpPersp);
+
+                        pp::DrawBatch waterPlane =
+                            makeQuadBatch(0.0f, -10.0f, 10.0f, AlphaMode::Opaque, DepthMode::ReadWrite);
+                        waterPlane.viewProjection = rpCam.viewProjection;
+                        waterPlane.world = pp::identityMatrix();
+                        waterPlane.vertices[0].position = {-10.0f, 0.0f, -10.0f};
+                        waterPlane.vertices[1].position = {-10.0f, 0.0f, 10.0f};
+                        waterPlane.vertices[2].position = {10.0f, 0.0f, 10.0f};
+                        waterPlane.vertices[3].position = {10.0f, 0.0f, -10.0f};
+                        for (auto& v : waterPlane.vertices) {
+                            v.color = {20u, 30u, 50u};
+                            v.alpha = 255u;
+                        }
+                        waterPlane.state.vertexColor = VertexColorMode::ModulateRgb;
+                        waterPlane.state.cull = CullMode::None;
+                        waterPlane.texture.bound = true;
+                        LiveSceneBatchEntry wpe{};
+                        wpe.batch = &waterPlane;
+                        wpe.textureSrv = whiteSrv.get();
+                        wpe.item.materialStem = "no_fog";
+                        const std::vector<LiveSceneBatchEntry> wpEntries{wpe};
+
+                        VisualMaterialCache rpMats = windPipe.session().rig.materials;
+                        VisualMaterialTags noFogTags{};
+                        noFogTags.fogEnabled = false;
+                        rpMats.setFromTags("no_fog", noFogTags);
+
+                        auto measureRipple = [&](bool withRipple, double& outB) {
+                            std::vector<TransientVisualFx> rps;
+                            if (withRipple) {
+                                TransientVisualFx rp{};
+                                rp.kind = TransientFxKind::WaterRipple;
+                                rp.position = {0.0f, 0.0f, 2.25f};
+                                rp.scale = 6.0f;
+                                rp.remainingLifeSec = 1.5f;
+                                rp.initialLifeSec = 1.5f;
+                                rps.push_back(rp);
+                            }
+                            LiveVisualsFramePassInput ri{};
+                            ri.frame = &wf;
+                            ri.materials = &rpMats;
+                            ri.viewProjection = rpCam.viewProjection;
+                            ri.cameraPos = {0.0f, 3.0f, 0.0f};
+                            ri.cameraRight = {1.0f, 0.0f, 0.0f};
+                            ri.cameraUp = {0.0f, 0.6f, 0.8f};
+                            ri.sceneBatches = &wpEntries;
+                            ri.transientFx = withRipple ? &rps : nullptr;
+                            ri.fxSrv = withRipple ? whiteSrv.get() : nullptr;
+                            ri.fxSrvIsFallbackWhite = true;
+
+                            context->ClearRenderTargetView(rtv.get(), clearBlack);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult rr =
+                                submitLiveVisualsFrame(submitter, target, ri);
+                            check(rr.succeeded() && rr.sceneSubmitted == 1u &&
+                                      rr.fxSubmitted == (withRipple ? 1u : 0u),
+                                  "submitLiveVisualsFrame WaterRipple pass succeeded");
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE rm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &rm)),
+                                  "map WaterRipple readback succeeded");
+                            const auto* rbytes = static_cast<const std::uint8_t*>(rm.pData);
+                            double sumB = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = kH / 2u - 4u; y < kH / 2u + 4u; ++y) {
+                                const auto* row = rbytes + static_cast<std::size_t>(y) * rm.RowPitch;
+                                for (UINT x = kW / 2u - 4u; x < kW / 2u + 4u; ++x) {
+                                    sumB += row[x * 4u + 2u];
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            outB = sumB / static_cast<double>(n);
+                        };
+                        double baseWB = 0.0, ripB = 0.0;
+                        measureRipple(false, baseWB);
+                        measureRipple(true, ripB);
+                        check(ripB > baseWB + 50.0,
+                              "submitLiveVisualsFrame WaterRipple renders cleanly above water plane");
+                    }
+
                     // Verify viewmodelDepthClearContext prevents a close foreground wall from
                     // occluding the first-person weapon viewmodel on the live frame.
                     {
