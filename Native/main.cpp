@@ -565,6 +565,13 @@ d3d11::ComRef<ID3D11ShaderResourceView> createFallbackTerrainSrv(ID3D11Device* d
     return srv;
 }
 
+static bool isWaterTerrainBatch(const DrawBatch& batch) {
+    return batch.source == BatchSourceKind::ZoneTerrain &&
+           batch.layerOrdinal == 0u &&
+           !batch.texture.name.empty() &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "water");
+}
+
 SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
                                      const std::optional<std::vector<std::uint32_t>>& visibleFaces) {
     DrawState baseState{};
@@ -612,7 +619,20 @@ SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
     for (std::size_t layer = 1u; layer < maxLayers; ++layer) {
         sceneOpts.layerStateOverrides[layer] = overlayState;
     }
-    return buildZoneScene(map, sceneOpts);
+    SceneBatchList result = buildZoneScene(map, sceneOpts);
+    for (DrawBatch& batch : result.batches) {
+        if (isWaterTerrainBatch(batch)) {
+            batch.state.alpha = AlphaMode::AlphaBlend;
+            batch.state.depth = DepthMode::ReadOnly;
+            batch.state.vertexColor = VertexColorMode::ModulateRgba;
+            for (SceneVertex& v : batch.vertices) {
+                if (v.alpha > 180u) {
+                    v.alpha = 180u;
+                }
+            }
+        }
+    }
+    return result;
 }
 
 struct LiveGameApp;
@@ -3456,6 +3476,8 @@ struct LiveGameApp {
                 }
 
                 // Live multi-layer terrain submission using current FieldRuntime camera matrices.
+                // Defer translucent water sheets until after props/decals/actors so water never
+                // writes opaque depth over trees or dinosaurs.
                 const WalkFrameView view = fieldRuntime.buildFrameView(
                     wf,
                     *boundaryFog,
@@ -3468,7 +3490,9 @@ struct LiveGameApp {
                     if (visualsHook.hasBinding()) {
                         visualsHook.lastBinding().applyFogToBatch(batch, false, true);
                     }
-                    (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                    if (!isWaterTerrainBatch(batch)) {
+                        (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                    }
                 }
 
                 // Placed static props/flora submission (opaque + alpha-test, then alpha-blend).
@@ -3718,6 +3742,13 @@ struct LiveGameApp {
                 } else if (pendingActorDiagLog) {
                     pendingActorDiagLog = false;
                     appendActorDiagLog("first_hunt_frame_empty", wf, nullptr, S_OK, nullptr, S_OK);
+                }
+
+                // Deferred translucent water pass (after terrain, props, decals, and actors).
+                for (DrawBatch& batch : terrainScene.batches) {
+                    if (isWaterTerrainBatch(batch)) {
+                        (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                    }
                 }
 
                 // Arm muzzle flash BEFORE onRenderOverlay and Present() so the flash draws
@@ -5858,7 +5889,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         // Continue firing at the same living dinosaur until incapacitated/defeated
                         // to prove lethal combat, death/sleep animation clip switch, and counters.
                         int extraShots = 0;
-                        constexpr int kMaxExtraShots = 25;
+                        constexpr int kMaxExtraShots = 50;
                         while (extraShots < kMaxExtraShots) {
                             const auto& curActor = app.fieldRuntime.actors()[bestIdx];
                             if (curActor.incapacitated || curActor.defeated) {
