@@ -20077,6 +20077,11 @@ static void testCombatBannersAndOpticsToggle() {
                   classifyWavStem("ws-railgun-fire.wav") == AudioCueCategory::WeaponFire &&
                   classifyWavStem("ws-shrinkray-fire.wav") == AudioCueCategory::WeaponFire,
               "classifyWavStem keeps one-shot weapon fire WAV stems as WeaponFire");
+        check(classifyWavStem("ws-railgun-powerup.wav") == AudioCueCategory::WeaponReload &&
+                  classifyWavStem("ws-stasis-powerup.wav") == AudioCueCategory::WeaponReload,
+              "classifyWavStem maps weapon powerup WAV stems to WeaponReload");
+        check(classifyWavStem("ws-mine-beep.wav") == AudioCueCategory::UiClick,
+              "classifyWavStem maps ws-mine-beep to UiClick");
     }
 
     // 12l. scheduleDinoDeathDrop normalizes species key even when dinos.scr
@@ -20123,6 +20128,8 @@ static void testCombatBannersAndOpticsToggle() {
         liveBank.addClip(makeClip("ws-test-fire", AudioCueCategory::WeaponFire));
         liveBank.addClip(makeClip("ws-test-reload", AudioCueCategory::WeaponReload));
         liveBank.addClip(makeClip("ws-test-empty", AudioCueCategory::WeaponNoAmmo));
+        liveBank.addClip(makeClip("ui-test-click", AudioCueCategory::UiClick));
+        liveBank.addClip(makeClip("amb-test-loop", AudioCueCategory::AmbientLoop));
 
         pp::FieldTickResult tick{};
         pp::FieldAudioCueEvent pumpCue{};
@@ -20131,16 +20138,31 @@ static void testCombatBannersAndOpticsToggle() {
         pp::FieldAudioCueEvent emptyCue{};
         emptyCue.soundGroup = pp::kWeaponSoundGroup;
         emptyCue.soundName = "ws-rifle-empty";
+        pp::FieldAudioCueEvent powerupCue{};
+        powerupCue.soundGroup = pp::kWeaponSoundGroup;
+        powerupCue.soundName = "ws-railgun-powerup";
+        pp::FieldAudioCueEvent beepCue{};
+        beepCue.soundGroup = pp::kWeaponSoundGroup;
+        beepCue.soundName = "ws-mine-beep";
+        pp::FieldAudioCueEvent loopCue{};
+        loopCue.soundGroup = pp::kWeaponSoundGroup;
+        loopCue.soundName = "ws-electron-rod-humloop";
         tick.sim.audioCues.push_back(pumpCue);
         tick.sim.audioCues.push_back(emptyCue);
+        tick.sim.audioCues.push_back(powerupCue);
+        tick.sim.audioCues.push_back(beepCue);
+        tick.sim.audioCues.push_back(loopCue);
 
         LiveAudioHudFrameInputs inputs{};
         inputs.dtSec = 1.0 / 60.0;
         const auto res = live.updateFromFieldTick(tick, {}, inputs);
-        check(res.fieldSoundEvents.size() == 2u &&
+        check(res.fieldSoundEvents.size() == 5u &&
                   res.fieldSoundEvents[0].stem == "ws-test-reload" &&
-                  res.fieldSoundEvents[1].stem == "ws-test-empty",
-              "mapFieldCueToCueId classifies weapon pump/empty fallbacks to reload/noammo");
+                  res.fieldSoundEvents[1].stem == "ws-test-empty" &&
+                  res.fieldSoundEvents[2].stem == "ws-test-reload" &&
+                  res.fieldSoundEvents[3].stem == "ui-test-click" &&
+                  res.fieldSoundEvents[4].stem == "amb-test-loop",
+              "mapFieldCueToCueId classifies weapon pump/empty/powerup/beep/loop fallbacks accurately");
     }
 
     // 12m. Classify bird-call ambient stems as AmbientLoop and fall back Velociraptor/raptor to Utahraptor stems when no as-raptor-* exists.

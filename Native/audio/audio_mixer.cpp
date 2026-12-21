@@ -154,8 +154,13 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         return AudioCueCategory::WeaponNoAmmo;
     }
     if (contains(s, "reload") || contains(s, "cock") || contains(s, "pump") ||
-        (contains(s, "ws-") && contains(s, "load"))) {
+        ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+         (contains(s, "load") || contains(s, "powerup")))) {
         return AudioCueCategory::WeaponReload;
+    }
+    if ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+        contains(s, "beep")) {
+        return AudioCueCategory::UiClick;
     }
     if ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
         contains(s, "loop")) {

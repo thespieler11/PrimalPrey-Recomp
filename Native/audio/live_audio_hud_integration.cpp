@@ -66,8 +66,13 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         } else if (lowerName.find("load") != std::string::npos ||
                    lowerName.find("reload") != std::string::npos ||
                    lowerName.find("cock") != std::string::npos ||
-                   lowerName.find("pump") != std::string::npos) {
+                   lowerName.find("pump") != std::string::npos ||
+                   lowerName.find("powerup") != std::string::npos) {
             outCategory = AudioCueCategory::WeaponReload;
+        } else if (lowerName.find("beep") != std::string::npos) {
+            outCategory = AudioCueCategory::UiClick;
+        } else if (lowerName.find("loop") != std::string::npos) {
+            outCategory = AudioCueCategory::AmbientLoop;
         }
         if (!name.empty()) {
             return std::string(name);
