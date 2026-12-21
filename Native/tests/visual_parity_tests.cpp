@@ -5218,13 +5218,48 @@ object WeatherElementRain:WeatherElement
                                             context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
                                             const LiveVisualsFramePassResult thermalPassRes =
                                                 submitLiveVisualsFrame(submitter, target, thermalPassIn);
+                                            context->CopyResource(stagingTex.get(), colorTex.get());
+                                            D3D11_MAPPED_SUBRESOURCE thermalMap{};
+                                            std::array<std::uint8_t, 4> thermalPx{0u, 0u, 0u, 0u};
+                                            if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &thermalMap))) {
+                                                const auto* row = static_cast<const std::uint8_t*>(thermalMap.pData) +
+                                                                  static_cast<std::size_t>(kH / 2u) * thermalMap.RowPitch;
+                                                const std::size_t off = static_cast<std::size_t>(kW / 2u) * 4u;
+                                                thermalPx = {row[off + 0u], row[off + 1u], row[off + 2u], row[off + 3u]};
+                                                context->Unmap(stagingTex.get(), 0u);
+                                            }
                                             check(!thermalNvFrame.viewmodel.nightVisionActive &&
                                                       !thermalNvBind.nightVisionActive &&
                                                       thermalPassRes.succeeded() &&
                                                       thermalPassRes.opticsOverlaySubmitted &&
                                                       !thermalPassRes.nightVisionActive &&
-                                                      !submitter.nightVisionActive(),
-                                                  "ThermalOptics clears stale nightVisionActive in LiveVisualsPipeline and submitter");
+                                                      !submitter.nightVisionActive() &&
+                                                      thermalPx[0] > 200u &&
+                                                      thermalPx[0] > thermalPx[1] &&
+                                                      thermalPx[1] > thermalPx[2],
+                                                  "ThermalOptics clears stale nightVisionActive and renders warm thermal tint without NV bleed");
+
+                                            // LiveVisualsHook setter contract: explicit optics setters
+                                            // hide the weapon under binoculars/scope, and thermal clears
+                                            // night vision even if setNightVisionActive was enabled.
+                                            {
+                                                LiveVisualsHook nvComboHook;
+                                                GameLoopFrameContext comboCtx{};
+                                                comboCtx.viewportWidth = kW;
+                                                comboCtx.viewportHeight = kH;
+                                                comboCtx.simDtSeconds = 1.0 / 60.0;
+                                                nvComboHook.onInit(comboCtx);
+                                                nvComboHook.setNightVisionActive(true);
+                                                nvComboHook.setThermalActive(true);
+                                                nvComboHook.onAfterStep(comboCtx);
+                                                check(!nvComboHook.lastFrame().viewmodel.nightVisionActive &&
+                                                          !nvComboHook.lastBinding().nightVisionActive &&
+                                                          nvComboHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                                          nvComboHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                                              OpticsOverlayKind::ThermalOptics,
+                                                      "LiveVisualsHook clears setNightVisionActive under setThermalActive");
+                                                nvComboHook.onShutdown();
+                                            }
                                         }
                                     }
                                 }
