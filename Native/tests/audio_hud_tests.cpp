@@ -20992,13 +20992,18 @@ static void testCombatBannersAndOpticsToggle() {
             nlTick.sim.hurtFlash.alpha = 0.0f;
 
             // Regression: dead player (playerHealth == 0) on an Active tick with
-            // stale sim hurtFlash.active must not keep hurtFlashActive true or
-            // emit a HurtFlash overlay quad (matching AudioHudSession death clear).
+            // stale sim hurtFlash.active and stale player pain audio cue must not
+            // keep hurtFlashActive true, emit a HurtFlash overlay quad, or dispatch
+            // phantom pain/death audio (matching AudioHudSession death clear).
             nlTick.mission.status = pp::MissionStatus::Active;
             nlTick.sim.playerHealth = 0.0f;
             nlTick.sim.playerDamageTaken = 0.0f;
             nlTick.sim.hurtFlash.active = true;
             nlTick.sim.hurtFlash.alpha = 0.7f;
+            pp::FieldAudioCueEvent staleDeadPainCue{};
+            staleDeadPainCue.soundGroup = "PlayerSounds";
+            staleDeadPainCue.soundSlot = 11u; // PlayerSoundSlot::Pain1
+            nlTick.sim.audioCues = {staleDeadPainCue};
             const auto deadStaleHurtRes =
                 noLoopBridge.updateFromFieldTick(nlTick, {}, nlInputs);
             check(!deadStaleHurtRes.sessionStep.playerAlive &&
@@ -21012,6 +21017,10 @@ static void testCombatBannersAndOpticsToggle() {
             }
             check(!hasDeadHurtQuad,
                   "Dead player on Active tick emits no HurtFlash overlay quad for stale sim hurt flash");
+            check(deadStaleHurtRes.fieldSoundEvents.empty() &&
+                      deadStaleHurtRes.sessionStep.soundEvents.empty(),
+                  "Dead player on Active tick with stale hurt flash suppresses phantom pain/death audio cues");
+            nlTick.sim.audioCues.clear();
             nlTick.sim.hurtFlash.active = false;
             nlTick.sim.hurtFlash.alpha = 0.0f;
             nlTick.sim.playerHealth = 100.0f;
