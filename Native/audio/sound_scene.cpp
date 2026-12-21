@@ -105,38 +105,47 @@ const AudioClip* findSpeciesDinoClip(const AudioBank& bank,
         return nullptr;
     }
 
-    auto collectMatches = [&](std::string_view token) {
-        std::vector<const AudioClip*> matches;
-        const std::string prefix = "as-" + species + "-" + std::string(token);
-        for (const AudioClip& clip : bank.clips()) {
-            const std::string stem = toLowerAscii(clip.stem);
-            if (stem.rfind(prefix, 0) != 0) {
-                continue;
+    auto collectForSpecies = [&](std::string_view sp) {
+        auto collectMatches = [&](std::string_view token) {
+            std::vector<const AudioClip*> matches;
+            const std::string prefix = "as-" + std::string(sp) + "-" + std::string(token);
+            for (const AudioClip& clip : bank.clips()) {
+                const std::string stem = toLowerAscii(clip.stem);
+                if (stem.rfind(prefix, 0) != 0) {
+                    continue;
+                }
+                if (stem.size() >= 3u && stem.compare(stem.size() - 3u, 3u, "old") == 0) {
+                    continue;
+                }
+                matches.push_back(&clip);
             }
-            if (stem.size() >= 3u && stem.compare(stem.size() - 3u, 3u, "old") == 0) {
-                continue;
+            return matches;
+        };
+
+        std::vector<const AudioClip*> found;
+        if (kind == DinoCueKind::Vocal) {
+            found = collectMatches("roar");
+        } else if (kind == DinoCueKind::Pain) {
+            found = collectMatches("pain");
+            if (found.empty()) {
+                found = collectMatches("roar");
             }
-            matches.push_back(&clip);
+        } else if (kind == DinoCueKind::Death) {
+            found = collectMatches("death");
+            if (found.empty()) {
+                found = collectMatches("pain");
+            }
+            if (found.empty()) {
+                found = collectMatches("roar");
+            }
         }
-        return matches;
+        return found;
     };
 
-    std::vector<const AudioClip*> matches;
-    if (kind == DinoCueKind::Vocal) {
-        matches = collectMatches("roar");
-    } else if (kind == DinoCueKind::Pain) {
-        matches = collectMatches("pain");
-        if (matches.empty()) {
-            matches = collectMatches("roar");
-        }
-    } else if (kind == DinoCueKind::Death) {
-        matches = collectMatches("death");
-        if (matches.empty()) {
-            matches = collectMatches("pain");
-        }
-        if (matches.empty()) {
-            matches = collectMatches("roar");
-        }
+    std::vector<const AudioClip*> matches = collectForSpecies(species);
+    if (matches.empty() && species == "raptor") {
+        // The authentic Primal Prey corpus ships As-Utahraptor-* stems and no As-Raptor-*.
+        matches = collectForSpecies("utahraptor");
     }
     if (matches.empty()) {
         return nullptr;

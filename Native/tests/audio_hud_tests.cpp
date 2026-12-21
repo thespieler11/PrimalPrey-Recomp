@@ -20090,6 +20090,48 @@ static void testCombatBannersAndOpticsToggle() {
                   res.fieldSoundEvents[1].stem == "ws-test-empty",
               "mapFieldCueToCueId classifies weapon pump/empty fallbacks to reload/noammo");
     }
+
+    // 12m. Classify bird-call ambient stems as AmbientLoop and fall back Velociraptor/raptor to Utahraptor stems when no as-raptor-* exists.
+    {
+        check(classifyWavStem("bird-call01.wav") == AudioCueCategory::AmbientLoop &&
+                  classifyWavStem("bird-call02.wav") == AudioCueCategory::AmbientLoop &&
+                  classifyWavStem("bird-call03.wav") == AudioCueCategory::AmbientLoop,
+              "classifyWavStem classifies bird-call ambient stems as AmbientLoop");
+
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        AudioCueTable cues;
+        auto makeClip = [](std::string_view stem, AudioCueCategory cat) {
+            AudioClip c;
+            c.stem = stem;
+            c.basename = std::string(stem) + ".wav";
+            c.sampleRate = 22050u;
+            c.category = cat;
+            c.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            c.decodedFrames = 160u;
+            return c;
+        };
+        bank.addClip(makeClip("as-utahraptor-roar", AudioCueCategory::DinoVocal));
+        bank.addClip(makeClip("as-utahraptor-pain", AudioCueCategory::DinoPain));
+        bank.addClip(makeClip("as-triceratops-roar", AudioCueCategory::DinoVocal));
+
+        ListenerState listener{};
+        listener.forward = {0.0f, 0.0f, 1.0f};
+        listener.right = {1.0f, 0.0f, 0.0f};
+        listener.up = {0.0f, 1.0f, 0.0f};
+        SpatialSoundParams params{};
+        params.positional = true;
+        params.position = {1.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        const CuePlayResult vocal = playDinoCue(
+            mixer, bank, cues, "Velociraptor 1", DinoCueKind::Vocal, listener, params, 0u);
+        const CuePlayResult pain = playDinoCue(
+            mixer, bank, cues, "Raptor", DinoCueKind::Pain, listener, params, 0u);
+        check(vocal.ok() && vocal.stem == "as-utahraptor-roar" &&
+                  pain.ok() && pain.stem == "as-utahraptor-pain",
+              "playDinoCue falls back to authentic as-utahraptor-* stems when no as-raptor-* exists");
+    }
 }
 
 int main(int argc, char** argv) {

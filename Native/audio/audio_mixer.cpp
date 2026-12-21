@@ -167,6 +167,9 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
     if (contains(s, "callbox")) {
         return AudioCueCategory::UiClick;
     }
+    if (contains(s, "bird")) {
+        return AudioCueCategory::AmbientLoop;
+    }
     if (contains(s, "roar") || contains(s, "bark") || contains(s, "call") ||
         contains(s, "growl") || contains(s, "screech") || contains(s, "hiss") ||
         contains(s, "snarl") || contains(s, "grunt") || contains(s, "vocal") ||
