@@ -15378,6 +15378,71 @@ object WeatherElementRain:WeatherElement
               session.transientFx.active()[1].assetStem == "sonic_projectile",
           "emitWeaponFireFx spawns SonicGun flash and sonic_projectile FX");
 
+    // 4c. Viewmodel stems and short names emit matching muzzle flash + special FX.
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_stasis_gun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_stasis" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "stasis_projectile",
+          "emitWeaponFireFx handles v_stasis_gun alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_sonic_gun", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_sonic" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "sonic_projectile",
+          "emitWeaponFireFx handles v_sonic_gun alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_shock_rod", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_shock" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shock_arc",
+          "emitWeaponFireFx handles v_shock_rod alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "SDWShock", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_shock" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shock_arc",
+          "emitWeaponFireFx handles SDWShock alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_shrink_ray", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].assetStem == "flash_shrink" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shrink_arc",
+          "emitWeaponFireFx handles v_shrink_ray alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "stasis", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "stasis_projectile",
+          "emitWeaponFireFx handles short stasis alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "sonic", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "sonic_projectile",
+          "emitWeaponFireFx handles short sonic alias");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "v_stasis_mine", {5.0f, 0.0f, 5.0f});
+    check(n == 1u && session.transientFx.size() == 1u &&
+              session.transientFx.active()[0].kind == TransientFxKind::StasisField,
+          "emitWeaponFireFx handles v_stasis_mine alias");
+
+    const SpecialWeaponFxAsset* trankDartAsset = resolveSpecialWeaponFxAsset("v_tranquilizer_rifle");
+    check(trankDartAsset != nullptr && trankDartAsset->kind == SpecialWeaponFxKind::TrankDart,
+          "resolveSpecialWeaponFxAsset handles v_tranquilizer_rifle");
+
     // 5. StasisMine / stasis_effect spawns StasisField (no muzzle flash).
     session.transientFx.clear();
     n = emitWeaponFireFx(session, "StasisMine", {5.0f, 0.0f, 5.0f});
