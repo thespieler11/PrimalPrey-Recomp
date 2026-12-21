@@ -4840,6 +4840,44 @@ object WeatherElementRain:WeatherElement
                                 check(stormRes.succeeded() && !stormRes.opticsOverlaySubmitted &&
                                           postOverlayLuma != preOverlayLuma,
                                       "integrated LiveVisualsHook renders WeaponScope overlay separately in onRenderOverlay");
+
+                                // Switch to NightVision overlay and verify split world/overlay execution
+                                // keeps opticsOverlaySubmitted == false in onRenderWorld while lifting
+                                // green luminance inside onRenderOverlay.
+                                intHook.clearOpticsState();
+                                intHook.setNightVisionActive(true);
+                                intHook.pipeline().setTimeOfDay(120);
+                                intHook.pipeline().setWeatherIntensity(0.0f);
+                                stormScopedRgb = {0.0, 0.0, 0.0};
+                                stormDarkRgb = {0.0, 0.0, 0.0};
+                                intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                    [](const pp::GameLoopFrameContext&) {},
+                                                    [](const pp::GameLoopFrameContext&) {});
+                                check(stormRes.succeeded() && !stormRes.opticsOverlaySubmitted &&
+                                          intHook.lastFrame().viewmodel.nightVisionActive &&
+                                          intHook.lastFrame().viewmodel.opticsOverlay.has_value() &&
+                                          intHook.lastFrame().viewmodel.opticsOverlay->kind ==
+                                              OpticsOverlayKind::NightVision &&
+                                          stormScopedRgb[1] > stormDarkRgb[1] + 15.0,
+                                      "integrated LiveVisualsHook renders NightVision green overlay separately in onRenderOverlay");
+
+                                // Switch to clear noon with NightVision off and verify daylight sky/sun
+                                // brightness lift over night frame.
+                                intHook.clearOpticsState();
+                                measureOverlay = false;
+                                intHook.pipeline().setTimeOfDay(720);
+                                intHook.pipeline().setWeatherIntensity(0.0f);
+                                intHook.pipeline().session().rig.sky.weather.lightningFlash = 0.0f;
+                                stormDarkRgb = {0.0, 0.0, 0.0};
+                                intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                    [](const pp::GameLoopFrameContext&) {},
+                                                    [](const pp::GameLoopFrameContext&) {});
+                                check(stormRes.succeeded() && !stormRes.opticsOverlaySubmitted &&
+                                          !intHook.lastFrame().viewmodel.nightVisionActive &&
+                                          intHook.lastFrame().celestial.sunVisible &&
+                                          stormDarkRgb[0] + stormDarkRgb[1] + stormDarkRgb[2] >
+                                              preOverlayLuma + 20.0,
+                                      "integrated LiveVisualsHook transitions cleanly from NightVision to clear noon daylight");
                             }
                             intStepper.shutdown();
                         }
