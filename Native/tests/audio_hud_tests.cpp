@@ -19942,6 +19942,62 @@ static void testCombatBannersAndOpticsToggle() {
                   rFinalKill.snapshot.callboxText == "HUNT COMPLETE" &&
                   rFinalKill.snapshot.reticleColor == pp::hud::ReticleColor::Red,
               "Hunt-completing kill after reset keeps HUNT COMPLETE banner and red reticle");
+
+        // 12h. Mission status edge transitions dispatch authentic outcome audio cues once.
+        auto makeOutcomeClip = [](const char* stem) {
+            AudioClip c{};
+            c.basename = std::string(stem) + ".wav";
+            c.stem = stem;
+            c.formatTag = 1u;
+            c.channels = 1u;
+            c.sampleRate = 22050u;
+            c.decodedFrames = 256u;
+            c.category = classifyWavStem(stem);
+            c.pcm.assign(256u, static_cast<std::int16_t>(8192));
+            return c;
+        };
+        LiveAudioHudConfig outCfg{};
+        outCfg.useWasapiIfAvailable = false;
+        outCfg.enableAmbientLoop = false;
+        outCfg.enableWeatherAudio = false;
+        outCfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration outBridge(outCfg);
+        outBridge.session().sound().bank().addClip(makeOutcomeClip("claimvortex"));
+        outBridge.session().sound().bank().addClip(makeOutcomeClip("transition-out"));
+        outBridge.session().sound().cues().bind(kWorldCueVortexClaim, "claimvortex");
+        outBridge.session().sound().cues().bind(kUiCueTransitionOut, "transition-out");
+
+        pp::FieldTickResult oTick{};
+        oTick.sim.playerHealth = 100.0f;
+        oTick.mission.status = pp::MissionStatus::Succeeded;
+        auto rOutWin = outBridge.updateFromFieldTick(oTick, {}, dIn);
+        bool sawClaim = false;
+        for (const auto& ev : rOutWin.sessionStep.soundEvents) {
+            if (ev.stem == "claimvortex") sawClaim = true;
+        }
+        check(sawClaim, "Mission Succeeded transition dispatches claimvortex audio cue");
+
+        auto rOutWinRepeat = outBridge.updateFromFieldTick(oTick, {}, dIn);
+        bool sawClaimRepeat = false;
+        for (const auto& ev : rOutWinRepeat.sessionStep.soundEvents) {
+            if (ev.stem == "claimvortex") sawClaimRepeat = true;
+        }
+        check(!sawClaimRepeat, "Mission Succeeded steady state does not re-trigger claimvortex");
+
+        oTick.mission.status = pp::MissionStatus::Failed;
+        auto rOutFail = outBridge.updateFromFieldTick(oTick, {}, dIn);
+        bool sawFailCue = false;
+        for (const auto& ev : rOutFail.fieldSoundEvents) {
+            if (ev.stem == "transition-out") sawFailCue = true;
+        }
+        check(sawFailCue, "Mission Failed transition dispatches transition-out audio cue");
+
+        auto rOutFailRepeat = outBridge.updateFromFieldTick(oTick, {}, dIn);
+        bool sawFailCueRepeat = false;
+        for (const auto& ev : rOutFailRepeat.fieldSoundEvents) {
+            if (ev.stem == "transition-out") sawFailCueRepeat = true;
+        }
+        check(!sawFailCueRepeat, "Mission Failed steady state does not re-trigger transition-out");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

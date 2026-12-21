@@ -783,17 +783,20 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     bool missionOutcomeTriggered = false;
+    bool playMissionFailedCue = false;
     if (tick.mission.status != prevMissionStatus_) {
         if (tick.mission.status == pp::MissionStatus::Succeeded) {
             combatBannerText_ = "HUNT COMPLETE";
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
+            triggers.vortexClaim = true;
         } else if (tick.mission.status == pp::MissionStatus::Failed) {
             combatBannerText_ = tick.mission.failureDetail.empty()
                                     ? std::string("MISSION FAILED")
                                     : ("MISSION FAILED: " + tick.mission.failureDetail);
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
+            playMissionFailedCue = true;
         }
         prevMissionStatus_ = tick.mission.status;
     }
@@ -867,6 +870,22 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
 
     // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();
+
+    if (playMissionFailedCue && activeBackend_ && sr.soundEnabled()) {
+        SpatialSoundParams failParams{};
+        failParams.positional = false;
+        failParams.loop = false;
+        failParams.baseGain = 0.85f;
+        failParams.position = out.listener.position;
+        failParams = sr.buses().applyBusGain(AudioBus::Ui, failParams);
+        const CuePlayResult failRes = playCueAt(
+            *activeBackend_, sr.bank(), sr.cues(), kUiCueTransitionOut,
+            out.listener, failParams);
+        if (failRes.handle != kInvalidVoice) {
+            out.fieldSoundEvents.push_back(failRes);
+            ++stats_.fieldAudioCuesDispatched;
+        }
+    }
 
     // Dispatch spatial dino pain / death audio (+ delayed death-drop thud) when
     // FieldRuntime reports a hit or incapacitation, since FieldSession::step()
