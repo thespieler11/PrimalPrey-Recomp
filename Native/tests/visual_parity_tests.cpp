@@ -4709,6 +4709,138 @@ object WeatherElementRain:WeatherElement
                             check(intRes.succeeded() && intRes.fxSubmitted == 2u &&
                                       intWithFxRgb[0] > intNoFxRgb[0] + 5.0,
                                   "integrated LiveVisualsHook renders MuzzleFlash + Blood FX pixels over scene");
+
+                            // Also verify storm weather particles, wind-scrolled cloud plane,
+                            // celestial sun/moon billboard, and lightning flash brightness lift
+                            // through the exact same LiveVisualsHook -> submitLiveVisualsFrame path.
+                            {
+                                LiveVisualsFramePassResult stormRes{};
+                                std::array<double, 3> stormDarkRgb{0.0, 0.0, 0.0};
+                                std::array<double, 3> stormFlashRgb{0.0, 0.0, 0.0};
+                                std::array<double, 3> stormScopedRgb{0.0, 0.0, 0.0};
+                                bool measureOverlay = false;
+
+                                pp::TextureRef cloudTex{};
+                                pp::TextureRef weatherTex{};
+                                pp::TextureRef celestialTex{};
+                                pp::TextureRef scopeTex{};
+
+                                intHook.setWeaponKey("shotgun");
+                                intHook.pipeline().setTimeOfDay(120); // night
+                                intHook.pipeline().setWind(WindState{0.0f, 12.0f, 5.36f});
+                                intHook.pipeline().setWeatherIntensity(1.0f);
+                                intHook.setFrameInputProvider(
+                                    [&](const pp::GameLoopFrameContext&, LiveVisualsFrameInput& in) {
+                                        in.cameraPos = {0.0f, 0.0f, 0.0f};
+                                        in.cameraForward = {0.0f, 0.0f, 1.0f};
+                                        in.hasCameraForward = true;
+                                    });
+                                intHook.setRenderWorldCallback(
+                                    [&](const pp::GameLoopFrameContext&,
+                                        const LiveVisualsFrameOutput& out,
+                                        const D3D11VisualFrameBinding&) {
+                                        LiveVisualsFramePassInput si{};
+                                        si.frame = &out;
+                                        si.materials = &intHook.pipeline().session().rig.materials;
+                                        si.viewProjection = intCam.viewProjection;
+                                        si.cameraPos = {0.0f, 0.0f, 0.0f};
+                                        si.cameraRight = {1.0f, 0.0f, 0.0f};
+                                        si.cameraUp = {0.0f, 1.0f, 0.0f};
+                                        si.submitCloudPlane = true;
+                                        si.cloudTexture = cloudTex;
+                                        si.cloudSrv = whiteSrv.get();
+                                        si.cloudAltitudeMeters = 10.0f;
+                                        si.cloudHalfExtentMeters = 80.0f;
+                                        si.celestialTexture = celestialTex;
+                                        si.celestialSrv = whiteSrv.get();
+                                        si.weatherTexture = weatherTex;
+                                        si.weatherSrv = whiteSrv.get();
+                                        si.maxWeatherParticles = 64u;
+                                        si.sceneBatches = &intScenes;
+                                        si.dinoBatches = &intDinos;
+                                        si.dinoAnims = &intHook.pipeline().dinoAnims();
+                                        si.waterBatch = &waterQuad;
+                                        si.waterSrv = whiteSrv.get();
+                                        si.viewmodelBatch = &vmQuad;
+                                        si.viewmodelSrv = whiteSrv.get();
+                                        si.viewmodelApplyFog = false;
+                                        si.viewmodelDepthClearContext = context.get();
+                                        si.submitOpticsOverlay = false;
+
+                                        const float clearNight[4]{0.02f, 0.03f, 0.06f, 1.0f};
+                                        context->ClearRenderTargetView(rtv.get(), clearNight);
+                                        context->ClearDepthStencilView(
+                                            dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                        stormRes = submitLiveVisualsFrame(submitter, target, si);
+                                        if (measureOverlay) {
+                                            // world-only baseline before overlay callback
+                                            stormDarkRgb = measureMeanRgb();
+                                        } else if (intHook.lastFrame().submission.uniforms.weather.lightningFlash > 0.05f) {
+                                            stormFlashRgb = measureMeanRgb();
+                                        } else {
+                                            stormDarkRgb = measureMeanRgb();
+                                        }
+                                    });
+                                intHook.setRenderOverlayCallback(
+                                    [&](const pp::GameLoopFrameContext&,
+                                        const LiveVisualsFrameOutput& out,
+                                        const D3D11VisualFrameBinding& binding) {
+                                        if (!measureOverlay ||
+                                            !out.viewmodel.opticsOverlay.has_value()) {
+                                            return;
+                                        }
+                                        const HRESULT ohr = submitOpticsOverlayWithVisualFrame(
+                                            submitter, target, binding,
+                                            *out.viewmodel.opticsOverlay, scopeTex,
+                                            whiteSrv.get(), pp::d3d11::BlendMode::Standard);
+                                        check(SUCCEEDED(ohr),
+                                              "integrated LiveVisualsHook WeaponScope overlay submit succeeded");
+                                        stormScopedRgb = measureMeanRgb();
+                                    });
+
+                                // Night storm baseline (no lightning flash).
+                                intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                    [](const pp::GameLoopFrameContext&) {},
+                                                    [](const pp::GameLoopFrameContext&) {});
+                                const bool baseStormOk =
+                                    stormRes.succeeded() &&
+                                    stormRes.skySubmitted &&
+                                    stormRes.cloudSubmitted &&
+                                    stormRes.sceneSubmitted == 1u &&
+                                    stormRes.floraSubmitted == 1u &&
+                                    stormRes.dinoSubmitted == 1u &&
+                                    stormRes.waterSubmitted &&
+                                    stormRes.viewmodelSubmitted &&
+                                    !stormRes.opticsOverlaySubmitted;
+                                check(baseStormOk,
+                                      "integrated LiveVisualsHook night storm submits sky, cloud, world, flora, dino, water, viewmodel");
+
+                                // Trigger lightning flash and verify measurable pixel brightness lift.
+                                intHook.pipeline().triggerLightning(1.0f);
+                                intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                    [](const pp::GameLoopFrameContext&) {},
+                                                    [](const pp::GameLoopFrameContext&) {});
+                                const double darkLuma =
+                                    stormDarkRgb[0] + stormDarkRgb[1] + stormDarkRgb[2];
+                                const double flashLuma =
+                                    stormFlashRgb[0] + stormFlashRgb[1] + stormFlashRgb[2];
+                                check(stormRes.succeeded() && flashLuma > darkLuma + 10.0,
+                                      "integrated LiveVisualsHook lightning flash lifts storm frame luminance");
+
+                                // Enable WeaponScope overlay and verify split world/overlay execution.
+                                intHook.setScopeActive(true);
+                                measureOverlay = true;
+                                intStepper.runFrame(1.0 / 60.0, gti, true,
+                                                    [](const pp::GameLoopFrameContext&) {},
+                                                    [](const pp::GameLoopFrameContext&) {});
+                                const double preOverlayLuma =
+                                    stormDarkRgb[0] + stormDarkRgb[1] + stormDarkRgb[2];
+                                const double postOverlayLuma =
+                                    stormScopedRgb[0] + stormScopedRgb[1] + stormScopedRgb[2];
+                                check(stormRes.succeeded() && !stormRes.opticsOverlaySubmitted &&
+                                          postOverlayLuma != preOverlayLuma,
+                                      "integrated LiveVisualsHook renders WeaponScope overlay separately in onRenderOverlay");
+                            }
                             intStepper.shutdown();
                         }
                     }
