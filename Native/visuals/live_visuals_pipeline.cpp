@@ -298,10 +298,12 @@ inline void applyUprezToViewmodel(LiveViewmodelState& vm,
     const UprezTextureEntry* entry = keyEntry;
     if (entry == nullptr) {
         entry = stemEntry;
-    } else if (stemEntry != nullptr &&
-               stemEntry->category == keyEntry->category &&
-               detail::isBetterUprezCandidate(*stemEntry, *keyEntry, keyEntry->category)) {
-        entry = stemEntry;
+    } else if (stemEntry != nullptr) {
+        if ((!keyEntry->isUprez() && stemEntry->isUprez()) ||
+            (stemEntry->category == keyEntry->category &&
+             detail::isBetterUprezCandidate(*stemEntry, *keyEntry, keyEntry->category))) {
+            entry = stemEntry;
+        }
     }
     if (entry != nullptr) {
         vm.uprezTexturePath = entry->path.generic_string();

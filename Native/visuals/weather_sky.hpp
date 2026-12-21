@@ -1191,6 +1191,9 @@ inline const MissionTodEntry* findMissionTodByObjectName(
     const std::vector<MissionTodEntry>& table,
     std::string_view objectName) noexcept {
     const std::string want = detail::toLowerAscii(objectName);
+    if (want.empty()) {
+        return nullptr;
+    }
     for (const auto& entry : table) {
         if (detail::toLowerAscii(entry.objectName) == want) {
             return &entry;

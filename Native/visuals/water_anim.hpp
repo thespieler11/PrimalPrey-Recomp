@@ -839,6 +839,9 @@ inline std::vector<DinoAnimProfile> parseDinosaursAnimProfilesSss(std::string_vi
 inline const DinoAnimProfile* findDinoAnimProfile(const std::vector<DinoAnimProfile>& profiles,
                                                   std::string_view speciesName) noexcept {
     const std::string want = detail::normalizeDinoSpeciesKey(speciesName);
+    if (want.empty()) {
+        return nullptr;
+    }
     for (const auto& p : profiles) {
         if (detail::normalizeDinoSpeciesKey(p.speciesName) == want) {
             return &p;

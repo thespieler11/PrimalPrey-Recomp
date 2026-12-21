@@ -22437,18 +22437,29 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                     igProf.speciesName = "Iguanodon";
                     dinoProfs.push_back(igProf);
 
+                    DinoAnimProfile emptyProf{};
+                    emptyProf.speciesName = "";
+                    dinoProfs.push_back(emptyProf);
+                    std::vector<MissionTodEntry> todTable{};
+                    MissionTodEntry emptyMission{};
+                    emptyMission.objectName = "";
+                    todTable.push_back(emptyMission);
+
                     ZoneVisualSession profSess{};
                     profSess.dinoProfiles = &dinoProfs;
                     check(findDinoAnimProfile(dinoProfs, "file;Models\\Animals\\triceratops.SSM") != nullptr &&
                               findDinoAnimProfile(dinoProfs, "FILE;t_rex.SSM") != nullptr &&
                               findDinoAnimProfile(dinoProfs, "Models/Animals/iguanadon.SSM") != nullptr &&
+                              findDinoAnimProfile(dinoProfs, "") == nullptr &&
+                              findDinoAnimProfile(dinoProfs, "file;") == nullptr &&
+                              findMissionTodByObjectName(todTable, "") == nullptr &&
                               resolveSessionDinoSkinStem(profSess, "file;Models\\Animals\\triceratops.SSM",
                                                          DinoSkinVariant::Male, DinoSkinPart::Primary) ==
                                   "tri_m_body_override" &&
                               resolveSessionDinoSkinStem(profSess, "Triceratops",
                                                          DinoSkinVariant::Female, DinoSkinPart::Primary) ==
                                   resolveDinoSkinTextureStem("Triceratops", DinoSkinVariant::Female, DinoSkinPart::Primary),
-                          "findDinoAnimProfile and resolveSessionDinoSkinStem strip file;/dir/ext prefixes");
+                          "findDinoAnimProfile, findMissionTodByObjectName, and resolveSessionDinoSkinStem guard empty keys and strip file;/dir/ext prefixes");
 
                     LiveVisualsPipeline dinoNormPipe;
                     pp::FieldActorSyncState prefixedDino{};
