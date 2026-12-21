@@ -904,9 +904,6 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         bool foundAnySetupEntry = false;
         std::vector<std::string> skippedDirPrefixes;
         for (const auto& e : iso.entries()) {
-            if (detail::isCrackPath(e.path)) {
-                continue;
-            }
             if (e.path.size() < kSetupPrefix.size()) continue;
             if (!detail::iequalsAscii(std::string_view(e.path).substr(0, kSetupPrefix.size()),
                                       kSetupPrefix)) {
@@ -933,7 +930,7 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             if (insideSkippedDir) {
                 continue;
             }
-            if (opts.shouldSkip && opts.shouldSkip(relStr)) {
+            if (detail::isCrackPath(relStr) || (opts.shouldSkip && opts.shouldSkip(relStr))) {
                 if (e.isDirectory) {
                     skippedDirPrefixes.push_back(relLower + "/");
                 }
@@ -992,6 +989,7 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                                            overlayBytes, res.error)) {
                 return res;
             }
+            res.filesSkipped += overlaySkipped;
             res.bytesExtracted += overlayBytes;
         }
     }

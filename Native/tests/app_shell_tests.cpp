@@ -56786,6 +56786,32 @@ void testIsoSetupSyntheticIsoAndFolders() {
         CHECK(!fs::exists(baseTmp / "out_iso_prune" / "Home"));
     }
 
+    // 4c. Skipped /Crack/ inside uprezOverlayDir is pruned and counted in filesSkipped.
+    {
+        const fs::path uprezWithCrack = baseTmp / "uprez_with_crack";
+        fs::create_directories(uprezWithCrack / "Home" / "2d art", ec);
+        fs::create_directories(uprezWithCrack / "Crack", ec);
+        {
+            std::ofstream(uprezWithCrack / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "UPREZ_V2";
+            std::ofstream(uprezWithCrack / "Crack" / "bad.exe",
+                          std::ios::binary | std::ios::trunc)
+                << "CRACK";
+        }
+        SetupPrepareOptions overlaySkipOpts{};
+        overlaySkipOpts.sourcePath = isoPath;
+        overlaySkipOpts.destRoot = baseTmp / "out_iso_overlay_skip";
+        overlaySkipOpts.uprezOverlayDir = uprezWithCrack;
+        const auto resOverlaySkip = prepareGameData(overlaySkipOpts);
+        CHECK(resOverlaySkip.ok);
+        CHECK(resOverlaySkip.uprezFilesApplied == 1u);
+        CHECK(resOverlaySkip.filesSkipped == 1u);
+        CHECK(!fs::exists(baseTmp / "out_iso_overlay_skip" / "Crack"));
+        CHECK(readWholeTextFile(baseTmp / "out_iso_overlay_skip" / "Home" / "2d art" /
+                                "Crosshair_Green.jpg") == "UPREZ_V2");
+    }
+
     // 5. Extracted ISO folder (/Setup/Home) detection and prepare
     const fs::path extractedFolder = baseTmp / "extracted_iso";
     fs::create_directories(extractedFolder / "Setup" / "Home", ec);
