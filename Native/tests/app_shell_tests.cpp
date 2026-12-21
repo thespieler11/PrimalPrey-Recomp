@@ -1,4 +1,5 @@
 #include "app/live_app_host.hpp"
+#include "app/iso_setup.hpp"
 #include "app/app_shell_game_loop_hooks.hpp"
 #include "app/win32_window_adapter.hpp"
 #include "app/app_shell.hpp"
@@ -225,7 +226,7 @@ void testBindingsAndSensitivityControls() {
     util.setKey(AppKey::M, true);
     util.setKey(AppKey::Q, true);
     snap = controls.update(util, 1.0 / 60.0);
-    CHECK(!snap.radarEnabled);
+    CHECK(snap.radarEnabled);
     CHECK(snap.equipmentActive);
 
     // Focus loss releases held inputs and latched stance.
@@ -238,7 +239,7 @@ void testBindingsAndSensitivityControls() {
     CHECK(!controls.crouchLatched());
     CHECK(!controls.sprintLatched());
     // Persistent radar/weapon slot preferences survive focus loss.
-    CHECK(!snap.radarEnabled);
+    CHECK(snap.radarEnabled);
     CHECK(snap.activeWeaponSlot == 6);
 }
 
@@ -33250,7 +33251,7 @@ static void testLiveGameHostEquipmentAndCallBoxEdges() {
     CHECK(refocused.opticsBinocActive);
     CHECK(!refocused.callBoxTriggered);
 
-    // First press of M (radarEnabled true -> false) triggers callbox immediately.
+    // First press of M (radarEnabled false -> true) triggers callbox immediately.
     RawFrameInput mDown{};
     mDown.focused = true;
     mDown.setKey(AppKey::M, true);
@@ -56553,6 +56554,307 @@ void testLiveGameHostModalExitImplicitCursorRestore() {
 #endif
 }
 
+namespace {
+
+void writeLe16Buf(std::uint8_t* p, std::uint16_t v) {
+    p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+    p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+}
+
+void writeLe32Buf(std::uint8_t* p, std::uint32_t v) {
+    p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+    p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    p[2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+    p[3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+}
+
+void writeBoth32Buf(std::uint8_t* p, std::uint32_t v) {
+    writeLe32Buf(p, v);
+    p[4] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    p[5] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+    p[6] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    p[7] = static_cast<std::uint8_t>(v & 0xFFu);
+}
+
+std::vector<std::uint8_t> encodeUtf16BeAscii(std::string_view s) {
+    std::vector<std::uint8_t> out;
+    out.reserve(s.size() * 2u);
+    for (char c : s) {
+        out.push_back(0x00u);
+        out.push_back(static_cast<std::uint8_t>(c));
+    }
+    return out;
+}
+
+void appendDirRecord(std::vector<std::uint8_t>& sector,
+                     std::size_t& cursor,
+                     std::uint32_t lba,
+                     std::uint32_t dataSize,
+                     bool isDir,
+                     const std::vector<std::uint8_t>& idBytes) {
+    std::uint8_t recLen = static_cast<std::uint8_t>(33u + idBytes.size());
+    if ((recLen & 1u) != 0u) ++recLen;
+    sector[cursor] = recLen;
+    writeBoth32Buf(&sector[cursor + 2], lba);
+    writeBoth32Buf(&sector[cursor + 10], dataSize);
+    sector[cursor + 25] = isDir ? 0x02u : 0x00u;
+    sector[cursor + 32] = static_cast<std::uint8_t>(idBytes.size());
+    std::copy(idBytes.begin(), idBytes.end(), sector.begin() + static_cast<std::ptrdiff_t>(cursor + 33));
+    cursor += recLen;
+}
+
+std::vector<std::uint8_t> buildSyntheticJolietIso() {
+    constexpr std::size_t kSec = 2048u;
+    constexpr std::uint32_t kTotalSectors = 28u;
+    std::vector<std::uint8_t> img(kTotalSectors * kSec, 0u);
+
+    auto sectorPtr = [&](std::uint32_t lba) -> std::uint8_t* {
+        return img.data() + static_cast<std::size_t>(lba) * kSec;
+    };
+
+    // Layout:
+    //  16: PVD, 17: Joliet SVD, 18: VD Terminator
+    //  19: Root dir
+    //  20: /Setup dir
+    //  21: /Setup/Home dir
+    //  22: /Setup/Home/2d art dir
+    //  23: /Crack dir
+    //  24: /Setup/Dino.cat
+    //  25: /Setup/Home/2d art/Crosshair_Green.jpg
+    //  26: /Crack/fake.exe
+    //  27: /Autorun.exe
+
+    // PVD at 16
+    std::uint8_t* pvd = sectorPtr(16);
+    pvd[0] = 1u;
+    std::memcpy(&pvd[1], "CD001", 5);
+    pvd[6] = 1u;
+    std::memcpy(&pvd[40], "TEST_PVD", 8);
+    writeLe16Buf(&pvd[128], static_cast<std::uint16_t>(kSec));
+    pvd[156] = 34u;
+    writeBoth32Buf(&pvd[156 + 2], 19u);
+    writeBoth32Buf(&pvd[156 + 10], static_cast<std::uint32_t>(kSec));
+    pvd[156 + 25] = 0x02u;
+    pvd[156 + 32] = 1u;
+
+    // Joliet SVD at 17
+    std::uint8_t* svd = sectorPtr(17);
+    svd[0] = 2u;
+    std::memcpy(&svd[1], "CD001", 5);
+    svd[6] = 1u;
+    const auto volUtf16 = encodeUtf16BeAscii("TEST_PRIMAL");
+    std::copy(volUtf16.begin(), volUtf16.end(), &svd[40]);
+    svd[88] = 0x25u;
+    svd[89] = 0x2Fu;
+    svd[90] = 0x45u;  // UCS-2 Level 3
+    writeLe16Buf(&svd[128], static_cast<std::uint16_t>(kSec));
+    svd[156] = 34u;
+    writeBoth32Buf(&svd[156 + 2], 19u);
+    writeBoth32Buf(&svd[156 + 10], static_cast<std::uint32_t>(kSec));
+    svd[156 + 25] = 0x02u;
+    svd[156 + 32] = 1u;
+
+    // Terminator at 18
+    std::uint8_t* term = sectorPtr(18);
+    term[0] = 255u;
+    std::memcpy(&term[1], "CD001", 5);
+    term[6] = 1u;
+
+    const std::string catData = "SYNTH_DINO_CAT_DATA";
+    const std::string stockArt = "STOCK_CROSSHAIR_BYTES";
+    const std::string crackData = "NEVER_EXTRACT_CRACK";
+    const std::string autorunData = "AUTORUN_SKIP";
+    std::copy(catData.begin(), catData.end(), sectorPtr(24));
+    std::copy(stockArt.begin(), stockArt.end(), sectorPtr(25));
+    std::copy(crackData.begin(), crackData.end(), sectorPtr(26));
+    std::copy(autorunData.begin(), autorunData.end(), sectorPtr(27));
+
+    auto writeDirSector = [&](std::uint32_t selfLba, std::uint32_t parentLba,
+                              const std::vector<std::tuple<std::uint32_t, std::uint32_t, bool, std::string>>& kids) {
+        std::vector<std::uint8_t> sec(kSec, 0u);
+        std::size_t cur = 0;
+        appendDirRecord(sec, cur, selfLba, static_cast<std::uint32_t>(kSec), true, {0x00u});
+        appendDirRecord(sec, cur, parentLba, static_cast<std::uint32_t>(kSec), true, {0x01u});
+        for (const auto& [lba, sz, isDir, name] : kids) {
+            appendDirRecord(sec, cur, lba, sz, isDir, encodeUtf16BeAscii(name));
+        }
+        std::copy(sec.begin(), sec.end(), sectorPtr(selfLba));
+    };
+
+    writeDirSector(19, 19, {
+        {20u, static_cast<std::uint32_t>(kSec), true, "Setup"},
+        {23u, static_cast<std::uint32_t>(kSec), true, "Crack"},
+        {27u, static_cast<std::uint32_t>(autorunData.size()), false, "Autorun.exe;1"},
+    });
+    writeDirSector(20, 19, {
+        {21u, static_cast<std::uint32_t>(kSec), true, "Home"},
+        {24u, static_cast<std::uint32_t>(catData.size()), false, "Dino.cat;1"},
+    });
+    writeDirSector(21, 20, {
+        {22u, static_cast<std::uint32_t>(kSec), true, "2d art"},
+    });
+    writeDirSector(22, 21, {
+        {25u, static_cast<std::uint32_t>(stockArt.size()), false, "Crosshair_Green.jpg;1"},
+    });
+    writeDirSector(23, 19, {
+        {26u, static_cast<std::uint32_t>(crackData.size()), false, "fake.exe;1"},
+    });
+    return img;
+}
+
+std::string readWholeTextFile(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)),
+                       std::istreambuf_iterator<char>());
+}
+
+}  // namespace
+
+void testIsoSetupSyntheticIsoAndFolders() {
+    using namespace pp::app::iso_setup;
+    namespace fs = std::filesystem;
+
+    const fs::path baseTmp = fs::temp_directory_path() / "pp_iso_setup_test";
+    std::error_code ec;
+    fs::remove_all(baseTmp, ec);
+    fs::create_directories(baseTmp, ec);
+
+    // 1. Write synthetic Joliet ISO
+    const fs::path isoPath = baseTmp / "test_primal.iso";
+    {
+        const auto bytes = buildSyntheticJolietIso();
+        std::ofstream out(isoPath, std::ios::binary | std::ios::trunc);
+        CHECK(out.is_open());
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    }
+
+    const auto isoInfo = detectGameSource(isoPath);
+    CHECK(isoInfo.valid);
+    CHECK(isoInfo.kind == SourceKind::IsoFile);
+
+    // 2. Uprez overlay dir
+    const fs::path uprezDir = baseTmp / "uprez";
+    fs::create_directories(uprezDir / "Home" / "2d art", ec);
+    const std::string uprezArt = "UPREZ_FULL_RES_CROSSHAIR";
+    {
+        std::ofstream out(uprezDir / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc);
+        out << uprezArt;
+    }
+
+    // 3. Extract ISO -> destRoot with uprez overlay applied after base extraction
+    const fs::path destFromIso = baseTmp / "out_iso";
+    SetupPrepareOptions opts{};
+    opts.sourcePath = isoPath;
+    opts.destRoot = destFromIso;
+    opts.uprezOverlayDir = uprezDir;
+    const auto resIso = prepareGameData(opts);
+    CHECK(resIso.ok);
+    CHECK(resIso.detectedKind == SourceKind::IsoFile);
+    CHECK(resIso.usedJoliet);
+    CHECK(resIso.volumeId == "TEST_PRIMAL");
+    CHECK(resIso.filesExtracted == 2u);
+    CHECK(resIso.uprezFilesApplied == 1u);
+    CHECK(fs::exists(destFromIso / "Dino.cat"));
+    CHECK(readWholeTextFile(destFromIso / "Dino.cat") == "SYNTH_DINO_CAT_DATA");
+    CHECK(readWholeTextFile(destFromIso / "Home" / "2d art" / "Crosshair_Green.jpg") == uprezArt);
+    CHECK(!fs::exists(destFromIso / "Crack"));
+    CHECK(!fs::exists(destFromIso / "Autorun.exe"));
+    CHECK(fs::equivalent(resIso.resolvedHomeDir, destFromIso / "Home", ec));
+
+    // 4. preserveExisting skips overwriting already extracted files
+    opts.uprezOverlayDir.clear();
+    opts.preserveExisting = true;
+    const auto resSkip = prepareGameData(opts);
+    CHECK(resSkip.ok);
+    CHECK(resSkip.filesExtracted == 0u);
+    CHECK(resSkip.filesSkipped == 2u);
+    CHECK(readWholeTextFile(destFromIso / "Home" / "2d art" / "Crosshair_Green.jpg") == uprezArt);
+
+    // 5. Extracted ISO folder (/Setup/Home) detection and prepare
+    const fs::path extractedFolder = baseTmp / "extracted_iso";
+    fs::create_directories(extractedFolder / "Setup" / "Home", ec);
+    {
+        std::ofstream out(extractedFolder / "Setup" / "Dino.cat", std::ios::binary);
+        out << "EXTRACTED_CAT";
+    }
+    const auto extInfo = detectGameSource(extractedFolder);
+    CHECK(extInfo.valid);
+    CHECK(extInfo.kind == SourceKind::ExtractedIsoFolder);
+    SetupPrepareOptions extOpts{};
+    extOpts.sourcePath = extractedFolder;
+    extOpts.destRoot = baseTmp / "out_extracted";
+    const auto resExt = prepareGameData(extOpts);
+    CHECK(resExt.ok);
+    CHECK(readWholeTextFile(baseTmp / "out_extracted" / "Dino.cat") == "EXTRACTED_CAT");
+
+    // 6. Safety: reject destRoot inside/equal to folder sourcePath
+    SetupPrepareOptions badOpts{};
+    badOpts.sourcePath = extractedFolder;
+    badOpts.destRoot = extractedFolder / "nested_dest";
+    const auto resBad = prepareGameData(badOpts);
+    CHECK(!resBad.ok);
+
+    // 7. Installed folder (Home + Dino.cat) detection and prepare
+    const fs::path instFolder = baseTmp / "out_extracted";
+    const auto instInfo = detectGameSource(instFolder);
+    CHECK(instInfo.valid);
+    CHECK(instInfo.kind == SourceKind::InstalledFolder);
+
+    // 8. Garbage .iso rejected
+    const fs::path badIso = baseTmp / "garbage.iso";
+    {
+        std::ofstream out(badIso, std::ios::binary);
+        out << "not an iso";
+    }
+    CHECK(!detectGameSource(badIso).valid);
+
+    fs::remove_all(baseTmp, ec);
+}
+
+void testIsoSetupRealIsoReadOnly() {
+    using namespace pp::app::iso_setup;
+    namespace fs = std::filesystem;
+
+    const fs::path realIso =
+        R"(C:\Users\clint\Downloads\Primal-Prey_Win_EN_ISO-Version\Primal-Prey-V100.iso)";
+    std::error_code ec;
+    if (!fs::is_regular_file(realIso, ec) || ec) {
+        return;  // Optional host read-only verification when ISO is present.
+    }
+
+    const auto info = detectGameSource(realIso);
+    CHECK(info.valid);
+    CHECK(info.kind == SourceKind::IsoFile);
+
+    IsoImage iso;
+    std::string err;
+    CHECK(iso.open(realIso, &err));
+    CHECK(iso.usesJoliet());
+    CHECK(iso.volumeId() == "PRIMAL_V100");
+    CHECK(iso.findEntry("/Setup/Dino.cat") != nullptr);
+    CHECK(iso.findEntry("/Setup/Home/maps/cretaceous13.zon") != nullptr);
+
+    const IsoEntry* cat = iso.findEntry("/Setup/Dino.cat");
+    if (cat) {
+        std::vector<std::uint8_t> bytes;
+        CHECK(iso.readFile(*cat, bytes, &err));
+        CHECK(bytes.size() == 83523u);
+    }
+
+    SetupPrepareOptions dryOpts{};
+    dryOpts.sourcePath = realIso;
+    dryOpts.destRoot = fs::temp_directory_path() / "pp_real_iso_dryrun_unused";
+    dryOpts.dryRun = true;
+    const auto dryRes = prepareGameData(dryOpts);
+    CHECK(dryRes.ok);
+    CHECK(dryRes.detectedKind == SourceKind::IsoFile);
+    CHECK(dryRes.filesExtracted > 900u);
+    CHECK(dryRes.bytesExtracted > 50u * 1024u * 1024u);
+    CHECK(!fs::exists(dryOpts.destRoot, ec));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -57018,6 +57320,8 @@ int main(int argc, char** argv) {
             testLiveGameHostAuthenticMenuCursorReplacement();
             testAppShellGameLoopHooksModalExitImplicitCursorRestore();
             testLiveGameHostModalExitImplicitCursorRestore();
+            testIsoSetupSyntheticIsoAndFolders();
+            testIsoSetupRealIsoReadOnly();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
