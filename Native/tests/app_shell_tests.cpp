@@ -44580,19 +44580,42 @@ static void testHooksFullMenuToPlayAndEscapePauseAt1280x960And720() {
         }
 #endif
 
-        // Verify QuickQuitDialog "no" button hit-tests inside canvas when Paused.
-        const ScreenButtonRect* noBtn = findButtonById(AuthenticScreen::QuickQuitDialog, 0);
-        CHECK(noBtn != nullptr);
-        if (noBtn != nullptr) {
-            const CanvasPoint c = vp.virtualToClient(
-                noBtn->rect.x + noBtn->rect.w * 0.5f,
-                noBtn->rect.y + noBtn->rect.h * 0.5f);
-            hooks.routeWindowMessage(
-                win32_msg::kMouseMove, 0,
-                packXY(static_cast<std::int16_t>(c.x), static_cast<std::int16_t>(c.y)));
+        // Verify QuickQuitDialog "yes", "no", and "options" (all id==0) resolve by name
+        // and hit-test inside the centered 640x480 canvas when Paused.
+        for (const std::string_view btnName : {"yes", "no", "options"}) {
+            const ScreenButtonRect* btn =
+                findButtonByName(AuthenticScreen::QuickQuitDialog, btnName);
+            CHECK(btn != nullptr);
+            if (btn != nullptr) {
+                CHECK(btn->name == btnName);
+                const CanvasPoint c = vp.virtualToClient(
+                    btn->rect.x + btn->rect.w * 0.5f,
+                    btn->rect.y + btn->rect.h * 0.5f);
+                hooks.routeWindowMessage(
+                    win32_msg::kMouseMove, 0,
+                    packXY(static_cast<std::int16_t>(c.x), static_cast<std::int16_t>(c.y)));
+                hooks.onBeforeStep(ctx, in);
+                CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+                CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog) == btn);
+                hooks.onAfterStep(ctx);
+            }
+        }
+        CHECK(findButtonByName(AuthenticScreen::QuickQuitDialog, "") == nullptr);
+        CHECK(findButtonByName(AuthenticScreen::QuickQuitDialog, "missing") == nullptr);
+        const ScreenButtonRect* optSettingsBtn =
+            findButtonByName(AuthenticScreen::Options, "settings");
+        CHECK(optSettingsBtn != nullptr);
+        CHECK(optSettingsBtn != nullptr && optSettingsBtn->name == "settings");
+
+        // On pillarboxed resolutions (1280x720 has 160px left/right margins), moves
+        // inside the margin must report cursorInsideCanvas == false and hit nothing.
+        if (vp.isPillarboxed()) {
+            const std::intptr_t leftMarginLp = packXY(static_cast<std::int16_t>(vp.offsetX * 0.5f),
+                                                      static_cast<std::int16_t>(rc.height / 2));
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0, leftMarginLp);
             hooks.onBeforeStep(ctx, in);
-            CHECK(hooks.lastMenuInput().cursorInsideCanvas);
-            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog) != nullptr);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog) == nullptr);
             hooks.onAfterStep(ctx);
         }
 

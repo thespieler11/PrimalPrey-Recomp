@@ -263,6 +263,19 @@ inline const ScreenButtonRect* findButtonById(AuthenticScreen screen, std::int32
     return nullptr;
 }
 
+inline const ScreenButtonRect* findButtonByName(AuthenticScreen screen,
+                                                std::string_view name) noexcept {
+    if (name.empty()) {
+        return nullptr;
+    }
+    for (const ScreenButtonRect& btn : buttonsForScreen(screen)) {
+        if (btn.name == name) {
+            return &btn;
+        }
+    }
+    return nullptr;
+}
+
 // Hit-tests a client-space pixel coordinate against the screen's authentic
 // screens.scr rectangles after applying the uniform centered 640x480 transform.
 // Clicks inside pillarbox/letterbox margins always return nullptr.
