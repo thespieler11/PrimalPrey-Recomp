@@ -631,7 +631,7 @@ bool WeaponLoopController::update(IAudioBackend& backend,
     SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
     params.loop = true;
     const CuePlayResult res = playCueOrStem(
-        backend, bank, cues, std::string(desiredCue), AudioCueCategory::WeaponFire, listener, params);
+        backend, bank, cues, std::string(desiredCue), AudioCueCategory::AmbientLoop, listener, params);
     if (res.ok()) {
         activeVoice_ = res.handle;
         activeCueId_.assign(desiredCue);

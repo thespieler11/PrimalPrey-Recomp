@@ -5572,16 +5572,21 @@ void testWeaponLoopController() {
     check(!ctrl.isActive() && ctrl.activeCueId().empty(),
           "stop() on inactive WeaponLoopController is safe and idempotent");
 
-    // Unbound weapon idle loop falls back to WeaponFire category instead of silence.
+    // Unbound weapon idle loop falls back to AmbientLoop (never looping a gunshot).
     {
         AudioBank fallbackBank;
         fallbackBank.addClip(makeConstClip("ws-rifle-fire", 22050, 256, 1000));
         AudioCueTable emptyCues;
         SoftwareAudioMixer fbMixer(44100);
         WeaponLoopController fbCtrl;
+        check(!fbCtrl.update(fbMixer, fallbackBank, emptyCues, "Railgun", listener, 1.0f) &&
+                  !fbCtrl.isActive(),
+              "unbound WeaponLoopController::update does not fall back to WeaponFire");
+
+        fallbackBank.addClip(makeConstClip("amb-hum-loop", 22050, 256, 1000));
         check(fbCtrl.update(fbMixer, fallbackBank, emptyCues, "Railgun", listener, 1.0f) &&
                   fbCtrl.isActive() && fbMixer.isPlaying(fbCtrl.activeVoice()),
-              "unbound WeaponLoopController::update falls back to WeaponFire");
+              "unbound WeaponLoopController::update falls back to AmbientLoop");
         fbCtrl.stop(fbMixer);
     }
 }
