@@ -774,6 +774,9 @@ public:
     // through the uprez index, enforcing its matching overlay category so
     // non-HUD assets sharing a stem cannot shadow it and Clint's full-resolution
     // uprez images always beat low-res .stx fallbacks.
+    // Also bridges archive/code stems ("hud_compass", "hud_bar_full", "hud_icon_*")
+    // with authentic ISO /Setup/Home/models/weapons/crosshair/ stems ("compass",
+    // "bars_full", "icon_*") and selects the highest-priority/resolution match.
     [[nodiscard]] const UprezTextureEntry* resolveHudOverlay(
         std::string_view stemOrRelPath) const noexcept {
         const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
@@ -789,7 +792,35 @@ public:
                       ? TextureVisualCategory::CrosshairOverlay
                       : TextureVisualCategory::HudOverlay;
         }
-        return resolve(stemOrRelPath, cat);
+        const UprezTextureEntry* best = resolve(stemOrRelPath, cat);
+        if (cat == TextureVisualCategory::HudOverlay) {
+            std::string alias;
+            if (baseStem == "hud_compass") {
+                alias = "compass";
+            } else if (baseStem == "compass") {
+                alias = "hud_compass";
+            } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty") {
+                alias = "bars_empty";
+            } else if (baseStem == "bars_empty") {
+                alias = "hud_bar_empty";
+            } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full") {
+                alias = "bars_full";
+            } else if (baseStem == "bars_full") {
+                alias = "hud_bar_full";
+            } else if (baseStem.rfind("hud_icon_", 0u) == 0u) {
+                alias = baseStem.substr(4u); // "icon_*"
+            } else if (baseStem.rfind("icon_", 0u) == 0u) {
+                alias = "hud_" + baseStem;   // "hud_icon_*"
+            }
+            if (!alias.empty()) {
+                const UprezTextureEntry* cand = resolve(alias, cat);
+                if (cand != nullptr &&
+                    (best == nullptr || detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                    best = cand;
+                }
+            }
+        }
+        return best;
     }
 
     // Resolves a live world/terrain/water/skybox/flora texture with an optional

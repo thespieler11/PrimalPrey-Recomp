@@ -27214,11 +27214,14 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     const fs::path chHome = homeDir / "models" / "weapons" / "crosshair";
     const fs::path chTopaz = topazDir / "models" / "weapons" / "crosshair";
     touch(chHome / "compass.stx");
+    touch(chHome / "hud_compass.stx");
     writeFakePng(chTopaz / "compass.png", 1024u, 512u);
     touch(chHome / "bars_full.stx");
     writeFakePng(chTopaz / "bars_full.png", 512u, 128u);
     touch(chHome / "icon_bullet_a.stx");
     writeFakePng(chTopaz / "icon_bullet_a.png", 256u, 256u);
+    touch(chHome / "icon_health.stx");
+    writeFakePng(chTopaz / "hud_icon_health.png", 256u, 256u);
     touch(chHome / "crosshair_green.stx");
     writeFakePng(chTopaz / "crosshair_green.png", 512u, 512u);
     touch(homeDir / "models" / "equipment" / "tsu_map.stx");
@@ -27261,6 +27264,36 @@ static void testAuthenticIsoHudRoutingAndUprez() {
               tsuMap->category == TextureVisualCategory::TsuOverlay &&
               tsuMap->dimensions.width == 1024u && tsuMap->dimensions.height == 1024u,
           "resolveHudOverlay preserves TsuOverlay for full-res 1024x1024 tsu_map");
+
+    // Verify hud_* <-> ISO stem aliasing prefers full-res uprez images over .stx fallbacks.
+    const UprezTextureEntry* hudCompass = idx.resolveHudOverlay("hud_compass");
+    check(hudCompass != nullptr && hudCompass->isUprez() &&
+              hudCompass->tier == UprezTextureTier::TopazEmbeddedPng &&
+              hudCompass->dimensions.width == 1024u &&
+              hudCompass->dimensions.height == 512u &&
+              hudCompass->normalizedBaseStem == "compass",
+          "resolveHudOverlay aliases hud_compass to uprez compass.png over hud_compass.stx");
+
+    const UprezTextureEntry* hudBarFull = idx.resolveHudOverlay("hud_bar_full");
+    check(hudBarFull != nullptr && hudBarFull->isUprez() &&
+              hudBarFull->dimensions.width == 512u &&
+              hudBarFull->dimensions.height == 128u &&
+              hudBarFull->normalizedBaseStem == "bars_full",
+          "resolveHudOverlay aliases hud_bar_full to uprez bars_full.png");
+
+    const UprezTextureEntry* hudBullet = idx.resolveHudOverlay("hud_icon_bullet_a");
+    check(hudBullet != nullptr && hudBullet->isUprez() &&
+              hudBullet->dimensions.width == 256u &&
+              hudBullet->dimensions.height == 256u &&
+              hudBullet->normalizedBaseStem == "icon_bullet_a",
+          "resolveHudOverlay aliases hud_icon_bullet_a to uprez icon_bullet_a.png");
+
+    const UprezTextureEntry* isoHealth = idx.resolveHudOverlay("icon_health");
+    check(isoHealth != nullptr && isoHealth->isUprez() &&
+              isoHealth->dimensions.width == 256u &&
+              isoHealth->dimensions.height == 256u &&
+              isoHealth->normalizedBaseStem == "hud_icon_health",
+          "resolveHudOverlay aliases icon_health to uprez hud_icon_health.png over icon_health.stx");
 
     // Verify LiveVisualsHook forwards resolveHudOverlay cleanly.
     LiveVisualsHook hook;
