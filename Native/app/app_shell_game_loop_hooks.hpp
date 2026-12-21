@@ -142,6 +142,9 @@ public:
             updateCursorClip(false, false);
         } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
             effectiveFocused_ = !minimized_;
+            if (effectiveFocused_ && lastSeenPhase_ == GameLoopPhase::Playing && !paused_) {
+                keepCursorHiddenNoClip();
+            }
         }
         if (res.modalLoopEntered) {
             controls_.releaseAll();
@@ -189,7 +192,7 @@ public:
                 (lastSeenPhase_ == GameLoopPhase::Playing) &&
                 !paused_ && effectiveFocused_ && !minimized_;
             if (keepHidden) {
-                releaseCursorClipOnly();
+                keepCursorHiddenNoClip();
             } else {
                 updateCursorClip(false, false);
             }
@@ -278,7 +281,7 @@ public:
         const bool keepHidden =
             (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
         if (keepHidden) {
-            releaseCursorClipOnly();
+            keepCursorHiddenNoClip();
         } else {
             updateCursorClip(false, false);
         }
@@ -444,7 +447,7 @@ public:
         const bool keepHidden =
             (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
         if (keepHidden) {
-            releaseCursorClipOnly();
+            keepCursorHiddenNoClip();
         } else {
             updateCursorClip(false, false);
         }
@@ -807,14 +810,27 @@ private:
 #endif
     }
 
+    void keepCursorHiddenNoClip() noexcept {
+        const bool wasHidden = cursorHidden_;
+        cursorHidden_ = true;
+        releaseCursorClipOnly();
+        if (!wasHidden) {
+            windowPump_.resetCursorAnchor();
+        }
+#ifdef _WIN32
+        SetCursor(nullptr);
+#endif
+    }
+
     void updateCursorClip(bool activeGameplay, bool focused) noexcept {
         const bool wantHide = activeGameplay && focused && !minimized_;
         const bool wantClip = config_.enableCursorClip && wantHide;
         const bool wasHidden = cursorHidden_;
+        const bool wasClipped = cursorClipped_;
         cursorHidden_ = wantHide;
         cursorClipped_ = wantClip;
-        if (wantHide && !wasHidden) {
-            // Drop any stale menu/pause WM_MOUSEMOVE anchor so entering gameplay never jumps.
+        if ((wantHide && !wasHidden) || (wantClip && !wasClipped)) {
+            // Drop any stale menu/pause or unclipped WM_MOUSEMOVE anchor so entering gameplay never jumps.
             windowPump_.resetCursorAnchor();
         }
 #ifdef _WIN32

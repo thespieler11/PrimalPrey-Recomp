@@ -43480,6 +43480,101 @@ static void testAuthenticMenuStateFlowPillarboxEdgesAndSettingsCursor() {
     host.shutdown(false);
 }
 
+static void testPlayingImmediateCursorHideOnRestoreAndRefocus() {
+    using namespace pp::app;
+
+    auto packPos = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = true;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = true;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks appShell(cfg);
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = true;
+    CHECK(stepper.initialize(loopCfg));
+
+    // Enter active Playing frame so cursor is hidden and clipped.
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    // 1. Minimize clears hide+clip; SIZE_RESTORED immediately re-hides cursor
+    //    before the next onBeforeStep() so WM_SETCURSOR cannot flash c_menu.bmp.
+    appShell.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(appShell.isMinimized());
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+    appShell.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packPos(1280, 720));
+    CHECK(!appShell.isMinimized());
+    CHECK(appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(appShell.isCursorClipped());
+
+    // 2. WM_KILLFOCUS clears hide+clip; WM_SETFOCUS immediately re-hides cursor
+    //    before the next onBeforeStep() (no 1-frame menu cursor flash on Alt-Tab back).
+    appShell.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+
+    // 3. WM_ACTIVATE(WA_INACTIVE) clears hide+clip; WA_ACTIVE immediately re-hides cursor.
+    appShell.routeWindowMessage(win32_window_msg::kActivate, win32_window_msg::kActivateInactive, 0);
+    CHECK(!appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+    appShell.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
+    CHECK(appShell.isCursorHidden());
+    CHECK(!appShell.isCursorClipped());
+
+    // 4. Paused keeps cursor visible across WM_KILLFOCUS -> WM_SETFOCUS.
+    appShell.setPaused(true);
+    CHECK(!appShell.isCursorHidden());
+    appShell.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(!appShell.isCursorHidden());
+
+    // 5. Menu keeps cursor visible across WM_KILLFOCUS -> WM_SETFOCUS and routes keys.
+    appShell.setPaused(false);
+    stepper.setPhase(GameLoopPhase::Menu);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.isCursorHidden());
+    appShell.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(!appShell.isCursorHidden());
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x28u /* VK_DOWN */, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().downPressed);
+
+    // 6. WM_SETFOCUS while minimized must NOT prematurely hide cursor.
+    stepper.setPhase(GameLoopPhase::Playing);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    appShell.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(!appShell.isCursorHidden());
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(!appShell.isCursorHidden());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -43847,6 +43942,7 @@ int main(int argc, char** argv) {
             testMenuSameFrameTapsActivateFocusAndPauseSelfCloseGuard();
             testMenuPadPauseKillFocusAndFullEquipmentMissionFlow();
             testAuthenticMenuStateFlowPillarboxEdgesAndSettingsCursor();
+            testPlayingImmediateCursorHideOnRestoreAndRefocus();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
