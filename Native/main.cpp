@@ -6693,6 +6693,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     m12Launch.contractObjectName = "Mission12";
                     m12Launch.weaponId = "rifleproj";
                     m12Launch.equippedWeaponIds = {"rifleproj"};
+                    if (!menu->isInLiveHunt()) {
+                        (void)menu->openContractSelect();
+                        (void)menu->openHuntBriefing();
+                        if (menu->beginHuntLoad()) {
+                            (void)menu->finishHuntLoad();
+                        }
+                    }
+                    require(menu->isInLiveHunt(),
+                            "Mission12 smoke did not enter live hunt UI state");
                     app.reloadWorldForLaunch(m12Launch);
                     app.stepper.setPaused(false);
                     app.stepper.setPhase(GameLoopPhase::Playing);
