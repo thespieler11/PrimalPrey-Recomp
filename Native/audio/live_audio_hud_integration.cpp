@@ -606,7 +606,7 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
             if (rawName == nullptr || *rawName == '\0') {
                 const bool isSplash =
                     (cue.soundGroup != nullptr &&
-                     std::string_view(cue.soundGroup).find("Splash") != std::string_view::npos);
+                     toLowerAsciiLocal(cue.soundGroup).find("splash") != std::string::npos);
                 played = playDinoCue(
                     *activeBackend_,
                     sr.bank(),
