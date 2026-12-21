@@ -263,9 +263,38 @@ inline bool isStockProjectileFxStem(std::string_view lowStem) noexcept {
            lowStem == "sonic_projectile" || lowStem == "stasis_projectile";
 }
 
+inline bool isStockHudDigitIconStem(std::string_view lowStem) noexcept {
+    if (lowStem.size() == 6u && lowStem.compare(0u, 5u, "icon_") == 0 &&
+        std::isdigit(static_cast<unsigned char>(lowStem[5]))) {
+        return true;
+    }
+    if (lowStem.size() == 8u && lowStem.compare(0u, 5u, "icon_") == 0 &&
+        std::isdigit(static_cast<unsigned char>(lowStem[5])) &&
+        lowStem[6] == '_' && lowStem[7] == 'a') {
+        return true;
+    }
+    return false;
+}
+
 inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
-    return lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_icon_", 0) == 0 ||
-           lowStem == "hud_compass";
+    if (lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_icon_", 0) == 0 ||
+        lowStem == "hud_compass") {
+        return true;
+    }
+    // Authentic ISO /Setup/Home/models/weapons/crosshair/ HUD sprite stems
+    // (compass, segmented bar strips, health/ammo/battery icons & digit masks).
+    if (lowStem == "compass" || lowStem == "compass_a" ||
+        lowStem == "bars_a" || lowStem == "bars_empty" || lowStem == "bars_full" ||
+        lowStem == "bars_solid_a" || lowStem == "bars_solid_full" ||
+        lowStem == "icon_back" || lowStem == "icon_red" || lowStem == "icon_yellow" ||
+        lowStem == "icon_health" || lowStem == "icon_health_a" ||
+        lowStem == "icon_bullet" || lowStem == "icon_bullet_a" ||
+        lowStem == "icon_shell" || lowStem == "icon_shell_a" ||
+        lowStem == "icon_tranq" || lowStem == "icon_tranq_a" ||
+        lowStem == "icon_battery" || lowStem == "icon_battery_a") {
+        return true;
+    }
+    return isStockHudDigitIconStem(lowStem);
 }
 
 } // namespace detail
@@ -330,9 +359,12 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::ImpactDecal, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
     }
 
-    // 7. Crosshair overlays (0214..0227)
+    // 7. Crosshair overlays (0214..0227 + authentic ISO crosshair alpha masks)
     if (const CrosshairTextureRule* ch = resolveCrosshairTextureRule(low)) {
         return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, ch->materialTagStem, true, true, true};
+    }
+    if (low == "crosshair_a" || low == "crosshair_cross_a") {
+        return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, "crosshair", true, true, true};
     }
 
     // 8. HUD overlays (0228..0250)

@@ -770,6 +770,28 @@ public:
         return direct;
     }
 
+    // Resolves an authentic HUD, crosshair, or TSU map/radar overlay sprite
+    // through the uprez index, enforcing its matching overlay category so
+    // non-HUD assets sharing a stem cannot shadow it and Clint's full-resolution
+    // uprez images always beat low-res .stx fallbacks.
+    [[nodiscard]] const UprezTextureEntry* resolveHudOverlay(
+        std::string_view stemOrRelPath) const noexcept {
+        const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
+        const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
+        const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
+        TextureVisualCategory cat =
+            detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
+        if (cat != TextureVisualCategory::CrosshairOverlay &&
+            cat != TextureVisualCategory::TsuOverlay &&
+            cat != TextureVisualCategory::OpticsOverlay &&
+            cat != TextureVisualCategory::HudOverlay) {
+            cat = (baseStem.rfind("crosshair", 0u) == 0u)
+                      ? TextureVisualCategory::CrosshairOverlay
+                      : TextureVisualCategory::HudOverlay;
+        }
+        return resolve(stemOrRelPath, cat);
+    }
+
     // Resolves a live world/terrain/water/skybox/flora texture with an optional
     // category hint (defaults to folder-aware + archive-prefix-aware inference
     // so relative paths like "2D Art/Particles/Dirt.stx" keep their category).

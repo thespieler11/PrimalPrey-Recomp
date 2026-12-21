@@ -372,6 +372,11 @@ const UprezTextureEntry* LiveVisualsPipeline::resolveWeaponOrViewmodel(
     return uprezIndex_ ? uprezIndex_->resolveWeaponOrViewmodel(weaponOrViewmodelStemOrPath) : nullptr;
 }
 
+const UprezTextureEntry* LiveVisualsPipeline::resolveHudOverlay(
+    std::string_view stemOrRelPath) const noexcept {
+    return uprezIndex_ ? uprezIndex_->resolveHudOverlay(stemOrRelPath) : nullptr;
+}
+
 void LiveVisualsPipeline::configure(const LiveVisualsConfig& config) {
     config_ = config;
     ZoneVisualSession& sess = session();

@@ -27135,6 +27135,143 @@ void testLiveVisualsHookThermalSuppressesNvWithBinocularsSynthetic() {
           "thermalActive suppresses nightVisionActive even when scope overrides activeOptic");
 }
 
+static void testAuthenticIsoHudRoutingAndUprez() {
+    using namespace pp::visuals;
+    namespace fs = std::filesystem;
+
+    // All authentic ISO /Setup/Home/models/weapons/crosshair/ HUD sprite stems
+    // must classify as HudOverlay (or CrosshairOverlay for crosshair_*) even
+    // when queried without a folder prefix.
+    const char* const kIsoHudStems[] = {
+        "bars_a.jpg", "bars_empty.jpg", "bars_full.jpg",
+        "bars_solid_a.jpg", "bars_solid_full.jpg",
+        "compass.jpg", "compass_a.jpg",
+        "icon_0_a.jpg", "icon_4_a.jpg", "icon_9_a.jpg",
+        "icon_back.jpg", "icon_red.jpg", "icon_yellow.jpg",
+        "icon_bullet_a.jpg", "icon_health_a.jpg",
+        "icon_shell_a.jpg", "icon_tranq_a.jpg", "icon_battery_a.jpg",
+    };
+    for (const char* stem : kIsoHudStems) {
+        const TextureVisualRoute r = resolveTextureVisualRoute(stem);
+        check(r.category == TextureVisualCategory::HudOverlay &&
+                  r.pass == VisualDrawPass::Overlay &&
+                  r.noFog && r.isHudOrOverlay,
+              "ISO HUD sprite stem routes to HudOverlay/Overlay/noFog");
+    }
+
+    const char* const kIsoCrosshairStems[] = {
+        "crosshair_green.jpg", "crosshair_a.jpg", "crosshair_cross_a.jpg",
+    };
+    for (const char* stem : kIsoCrosshairStems) {
+        const TextureVisualRoute r = resolveTextureVisualRoute(stem);
+        check(r.category == TextureVisualCategory::CrosshairOverlay &&
+                  r.pass == VisualDrawPass::Overlay &&
+                  r.noFog && r.isHudOrOverlay,
+              "ISO crosshair sprite stem routes to CrosshairOverlay/Overlay/noFog");
+    }
+
+    // TSU radar/map art stays separated in TsuOverlay (M map tool only).
+    const TextureVisualRoute tsuMapRoute = resolveTextureVisualRoute("tsu_map");
+    const TextureVisualRoute tsuBlipRoute = resolveTextureVisualRoute("tsu_blip_dino");
+    check(tsuMapRoute.category == TextureVisualCategory::TsuOverlay &&
+              tsuBlipRoute.category == TextureVisualCategory::TsuOverlay &&
+              tsuMapRoute.pass == VisualDrawPass::Overlay &&
+              tsuBlipRoute.pass == VisualDrawPass::Overlay,
+          "TSU radar/map sprites stay in TsuOverlay");
+
+    // Verify resolveHudOverlay prefers full-resolution uprez PNGs/BMPs over
+    // low-res .stx fallbacks and never lets unrelated categories shadow HUD art.
+    std::error_code ec;
+    const fs::path tempRoot = fs::temp_directory_path(ec) / "pp_iso_hud_uprez_test";
+    fs::remove_all(tempRoot, ec);
+    const fs::path homeDir = tempRoot / "Home";
+    const fs::path topazDir = tempRoot / "Topaz";
+    auto touch = [](const fs::path& p) {
+        std::error_code mkEc;
+        fs::create_directories(p.parent_path(), mkEc);
+        std::ofstream out(p, std::ios::binary);
+        out << "stx";
+    };
+    auto writeFakePng = [](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+        std::error_code mkEc;
+        fs::create_directories(p.parent_path(), mkEc);
+        std::ofstream out(p, std::ios::binary);
+        const unsigned char bytes[24]{
+            0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+            static_cast<unsigned char>((w >> 24u) & 0xFFu),
+            static_cast<unsigned char>((w >> 16u) & 0xFFu),
+            static_cast<unsigned char>((w >> 8u) & 0xFFu),
+            static_cast<unsigned char>(w & 0xFFu),
+            static_cast<unsigned char>((h >> 24u) & 0xFFu),
+            static_cast<unsigned char>((h >> 16u) & 0xFFu),
+            static_cast<unsigned char>((h >> 8u) & 0xFFu),
+            static_cast<unsigned char>(h & 0xFFu),
+        };
+        out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+    };
+
+    const fs::path chHome = homeDir / "models" / "weapons" / "crosshair";
+    const fs::path chTopaz = topazDir / "models" / "weapons" / "crosshair";
+    touch(chHome / "compass.stx");
+    writeFakePng(chTopaz / "compass.png", 1024u, 512u);
+    touch(chHome / "bars_full.stx");
+    writeFakePng(chTopaz / "bars_full.png", 512u, 128u);
+    touch(chHome / "icon_bullet_a.stx");
+    writeFakePng(chTopaz / "icon_bullet_a.png", 256u, 256u);
+    touch(chHome / "crosshair_green.stx");
+    writeFakePng(chTopaz / "crosshair_green.png", 512u, 512u);
+    touch(homeDir / "models" / "equipment" / "tsu_map.stx");
+    writeFakePng(topazDir / "models" / "equipment" / "tsu_map.png", 1024u, 1024u);
+    // Unrelated higher-res Particle PNG sharing "compass" must never shadow HudOverlay.
+    writeFakePng(topazDir / "2d art" / "Particles" / "compass.png", 4096u, 4096u);
+
+    UprezTextureIndex idx;
+    idx.buildFromDirectories(homeDir, topazDir);
+
+    const UprezTextureEntry* compass = idx.resolveHudOverlay("compass");
+    check(compass != nullptr && compass->isUprez() &&
+              compass->tier == UprezTextureTier::TopazEmbeddedPng &&
+              compass->category == TextureVisualCategory::HudOverlay &&
+              compass->dimensions.valid &&
+              compass->dimensions.width == 1024u &&
+              compass->dimensions.height == 512u,
+          "resolveHudOverlay selects full-res 1024x512 compass Topaz PNG over .stx and Particle");
+
+    const UprezTextureEntry* bars = idx.resolveHudOverlay("models/weapons/crosshair/bars_full.jpg");
+    check(bars != nullptr && bars->isUprez() &&
+              bars->category == TextureVisualCategory::HudOverlay &&
+              bars->dimensions.width == 512u && bars->dimensions.height == 128u,
+          "resolveHudOverlay selects full-res 512x128 bars_full Topaz PNG");
+
+    const UprezTextureEntry* bullet = idx.resolveHudOverlay("icon_bullet_a");
+    check(bullet != nullptr && bullet->isUprez() &&
+              bullet->category == TextureVisualCategory::HudOverlay &&
+              bullet->dimensions.width == 256u && bullet->dimensions.height == 256u,
+          "resolveHudOverlay selects full-res 256x256 icon_bullet_a Topaz PNG");
+
+    const UprezTextureEntry* crosshair = idx.resolveHudOverlay("crosshair_green");
+    check(crosshair != nullptr && crosshair->isUprez() &&
+              crosshair->category == TextureVisualCategory::CrosshairOverlay &&
+              crosshair->dimensions.width == 512u && crosshair->dimensions.height == 512u,
+          "resolveHudOverlay selects full-res 512x512 crosshair_green Topaz PNG");
+
+    const UprezTextureEntry* tsuMap = idx.resolveHudOverlay("tsu_map");
+    check(tsuMap != nullptr && tsuMap->isUprez() &&
+              tsuMap->category == TextureVisualCategory::TsuOverlay &&
+              tsuMap->dimensions.width == 1024u && tsuMap->dimensions.height == 1024u,
+          "resolveHudOverlay preserves TsuOverlay for full-res 1024x1024 tsu_map");
+
+    // Verify LiveVisualsHook forwards resolveHudOverlay cleanly.
+    LiveVisualsHook hook;
+    hook.attachUprezIndex(&idx);
+    const UprezTextureEntry* hookedCompass = hook.resolveHudOverlay("compass");
+    check(hookedCompass != nullptr && hookedCompass->path == compass->path,
+          "LiveVisualsHook::resolveHudOverlay forwards to UprezTextureIndex");
+
+    fs::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -27304,6 +27441,7 @@ int main(int argc, char** argv) {
         testLiveVisualsPruneRemovedFieldActorsSynthetic();
         testLiveVisualsHookThermalSuppressesNvWithBinocularsSynthetic();
         testUprezTextureResolverSynthetic();
+        testAuthenticIsoHudRoutingAndUprez();
     }
 
     if (g_failures != 0) {
