@@ -51166,6 +51166,199 @@ static void testMenuLivePlaytestCursorScaleAndScopedHuntPauseFlow() {
 #endif
 }
 
+static void testMenuPillarboxEdgePrecisionKeyboardGamepadAndCursorLifecycle() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16));
+    };
+
+    // 1. Verify exact pillarbox boundaries at 1280x720 (scale=1.5, offsetX=160, scaledW=960).
+    const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
+    CHECK(vp720.isPillarboxed() && !vp720.isLetterboxed());
+    CHECK(std::fabs(vp720.scale - 1.5f) < 0.01f);
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.01f);
+    CHECK(!vp720.isInsideCanvas(159.0f, 360.0f));
+    CHECK(vp720.isInsideCanvas(160.0f, 360.0f));
+    CHECK(vp720.isInsideCanvas(1119.0f, 360.0f));
+    CHECK(!vp720.isInsideCanvas(1120.0f, 360.0f));
+
+    // 2. Verify exact min-inclusive / max-exclusive screens.scr bounds at 1280x960 (scale=2.0).
+    const CanvasViewport640x480 vp960 = computeCanvasViewport640x480(1280, 960);
+    CHECK(!vp960.isPillarboxed() && !vp960.isLetterboxed());
+    CHECK(std::fabs(vp960.scale - 2.0f) < 0.01f);
+
+    auto checkButtonExactBounds = [&](AuthenticScreen screen, std::string_view name, std::int32_t id,
+                                      const CanvasViewport640x480& vp) {
+        const ScreenButtonRect* btn = findButtonByName(screen, name);
+        CHECK(btn != nullptr && btn->id == id);
+        const CanvasPoint minPt = vp.virtualToClient(btn->rect.x, btn->rect.y);
+        const CanvasPoint maxPt = vp.virtualToClient(btn->rect.x + btn->rect.w,
+                                                     btn->rect.y + btn->rect.h);
+        const ScreenButtonRect* hitMin = hitTestScreenButtons(screen, minPt.x, minPt.y, vp);
+        CHECK(hitMin != nullptr && hitMin->id == id && hitMin->name == name);
+        const ScreenButtonRect* missMax = hitTestScreenButtons(screen, maxPt.x, maxPt.y, vp);
+        CHECK(missMax == nullptr);
+        const ScreenButtonRect* missAbove = hitTestScreenButtons(screen, minPt.x, minPt.y - 1.0f, vp);
+        CHECK(missAbove == nullptr);
+        const ScreenButtonRect* missLeft = hitTestScreenButtons(screen, minPt.x - 1.0f, minPt.y, vp);
+        CHECK(missLeft == nullptr);
+    };
+
+    checkButtonExactBounds(AuthenticScreen::MainMenu, "hunt", 500, vp960);
+    checkButtonExactBounds(AuthenticScreen::CreateHunter, "ok", 185, vp960);
+    checkButtonExactBounds(AuthenticScreen::ChooseMission, "next", 150, vp960);
+    checkButtonExactBounds(AuthenticScreen::ChooseEquipment, "hunt", 175, vp960);
+
+    checkButtonExactBounds(AuthenticScreen::MainMenu, "hunt", 500, vp720);
+    checkButtonExactBounds(AuthenticScreen::CreateHunter, "ok", 185, vp720);
+    checkButtonExactBounds(AuthenticScreen::ChooseMission, "next", 150, vp720);
+    checkButtonExactBounds(AuthenticScreen::ChooseEquipment, "hunt", 175, vp720);
+
+    // 3. Keyboard navigation rising-edge gating + focus-loss clear + refocus in Menu phase.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.focused = true;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput in{};
+    const std::pair<std::uint32_t, bool (MenuInputSnapshot::*)> navKeys[] = {
+        {0x26u /* VK_UP */, &MenuInputSnapshot::upPressed},
+        {0x28u /* VK_DOWN */, &MenuInputSnapshot::downPressed},
+        {0x25u /* VK_LEFT */, &MenuInputSnapshot::leftPressed},
+        {0x27u /* VK_RIGHT */, &MenuInputSnapshot::rightPressed},
+        {0x0Du /* VK_RETURN */, &MenuInputSnapshot::confirmPressed},
+        {0x1Bu /* VK_ESCAPE */, &MenuInputSnapshot::cancelPressed},
+    };
+    for (const auto& [vk, flag] : navKeys) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, vk, 0);
+        hooks.onBeforeStep(ctx, in);
+        CHECK(hooks.lastMenuInput().focused);
+        CHECK(hooks.lastMenuInput().*flag);
+        hooks.onAfterStep(ctx);
+
+        // Held key must not re-fire rising edge on the next frame.
+        hooks.onBeforeStep(ctx, in);
+        CHECK(!(hooks.lastMenuInput().*flag));
+        hooks.onAfterStep(ctx);
+
+        hooks.routeWindowMessage(win32_msg::kKeyUp, vk, 0);
+        hooks.onBeforeStep(ctx, in);
+        CHECK(!(hooks.lastMenuInput().*flag));
+        hooks.onAfterStep(ctx);
+    }
+
+    // WM_KILLFOCUS clears held menu input and restores OS cursor ownership.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().focused);
+    CHECK(!hooks.lastMenuInput().downPressed);
+    hooks.onAfterStep(ctx);
+
+    // 4. Gamepad DPad + South/East navigation in Menu phase via raw override.
+    RawFrameInput padRaw{};
+    padRaw.focused = true;
+    padRaw.padConnected = true;
+    padRaw.setPad(AppPadBtn::DPadDown, true);
+    padRaw.setPad(AppPadBtn::South, true);
+    hooks.setRawInputOverride(padRaw);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().downPressed);
+    CHECK(hooks.lastMenuInput().confirmPressed);
+    hooks.onAfterStep(ctx);
+
+    padRaw = RawFrameInput{};
+    padRaw.focused = true;
+    padRaw.padConnected = true;
+    padRaw.setPad(AppPadBtn::DPadUp, true);
+    padRaw.setPad(AppPadBtn::East, true);
+    hooks.setRawInputOverride(padRaw);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().upPressed);
+    CHECK(hooks.lastMenuInput().cancelPressed);
+    hooks.onAfterStep(ctx);
+    hooks.clearRawInputOverride();
+
+    // 5. Mouse click inside pillarbox margin misses; inside canvas hits button.
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u, packXY(159, 360));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    hooks.onAfterStep(ctx);
+
+    const ScreenButtonRect* huntBtn = findButtonByName(AuthenticScreen::MainMenu, "hunt");
+    CHECK(huntBtn != nullptr);
+    const CanvasPoint huntPt = vp720.virtualToClient(
+        huntBtn->rect.x + huntBtn->rect.w * 0.5f,
+        huntBtn->rect.y + huntBtn->rect.h * 0.5f);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0u,
+                             packXY(static_cast<std::int16_t>(std::lround(huntPt.x)),
+                                    static_cast<std::int16_t>(std::lround(huntPt.y))));
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 0u,
+                             packXY(static_cast<std::int16_t>(std::lround(huntPt.x)),
+                                    static_cast<std::int16_t>(std::lround(huntPt.y))));
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == huntBtn);
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0u,
+                             packXY(static_cast<std::int16_t>(std::lround(huntPt.x)),
+                                    static_cast<std::int16_t>(std::lround(huntPt.y))));
+
+    // 6. Playing hides OS cursor; Pause and KillFocus restore it; Shutdown restores IDC_ARROW.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, in);
+    CHECK(hooks.isCursorHidden());
+#ifdef _WIN32
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(hooks.handleSetCursor());
+    CHECK(GetCursor() == nullptr);
+#endif
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, in);
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(hooks.paused());
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+
+    hooks.onShutdown();
+#ifdef _WIN32
+    CHECK(GetCursor() == osArrow);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -51589,6 +51782,7 @@ int main(int argc, char** argv) {
             testHeldHuntLmbSuppressesFrame1FireAndPauseQuickQuitPillarbox();
             testMenuFullFlowKeyboardMousePillarboxFocusAndReclick();
             testMenuLivePlaytestCursorScaleAndScopedHuntPauseFlow();
+            testMenuPillarboxEdgePrecisionKeyboardGamepadAndCursorLifecycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
