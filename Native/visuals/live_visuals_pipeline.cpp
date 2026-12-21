@@ -237,7 +237,7 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         key == "usestasismine") {
         return "v_stasis_mine";
     }
-    if (key == "tsu" || key == "mappingdevice") {
+    if (key == "tsu" || key == "mappingdevice" || key == "sdemappingdevice") {
         return "v_tsu";
     }
     if (hadVPrefix) {

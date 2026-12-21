@@ -22372,10 +22372,14 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                 equipCmdIn.weaponKey = "usestasismine";
                 const LiveVisualsFrameOutput useMineVmOut =
                     payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
+                equipCmdIn.weaponKey = "SDEMappingDevice";
+                const LiveVisualsFrameOutput tsuClassVmOut =
+                    payloadPipe.stepFrame(equipCmdIn, nullptr, nullptr);
                 check(useCallBoxVmOut.viewmodel.modelStem == "v_call_box" &&
                           useBaitVmOut.viewmodel.modelStem == "v_dino_bait" &&
-                          useMineVmOut.viewmodel.modelStem == "v_stasis_mine",
-                      "LiveVisualsPipeline routes usecallbox/usebait/usestasismine to equipment viewmodel stems");
+                          useMineVmOut.viewmodel.modelStem == "v_stasis_mine" &&
+                          tsuClassVmOut.viewmodel.modelStem == "v_tsu",
+                      "LiveVisualsPipeline routes usecallbox/usebait/usestasismine/SDEMappingDevice to equipment viewmodel stems");
 
                 check(resolveWeaponTextureStem("SDWSonic") == "sonic_gun" &&
                           resolveWeaponTextureStem("SDWShock") == "shock_rod" &&
