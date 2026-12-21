@@ -22374,6 +22374,14 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                           prefixedShrink != nullptr && prefixedShrink->kind == SpecialWeaponFxKind::ShrinkArc,
                       "resolveSpecialWeaponFxAsset strips file;/dir/archive-prefix/ext");
 
+                check(resolveFloraAssetRule("file;2D Art\\Flora\\0205-Lilly_pad.stx") != nullptr &&
+                          resolveWeaponTextureStem("file;Models\\Weapons\\0273-rifle.stx") == "rifle" &&
+                          resolveWeaponTextureStem("FILE;v_shotgun.SSM") == "shotgun" &&
+                          resolveDinoSkinTextureStem("file;triceratops", DinoSkinVariant::Male, DinoSkinPart::Primary) == "tri_m_body" &&
+                          resolveTrophySignTextureStem("file;2D Art\\0307-sign_uta.stx") == "sign_uta" &&
+                          resolveTrophyMountSkinStem("file;Models\\t_rex_m_troph.SSM") == "trex_m_body",
+                      "surface_flora resolvers strip file; prefix alongside dir/archive-prefix/ext");
+
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
                 const SpecialWeaponFxAsset* shockArcAlias = resolveSpecialWeaponFxAsset("shockarc");

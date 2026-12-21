@@ -30,9 +30,17 @@ namespace pp::visuals {
 
 namespace detail {
 
-// Strips directory path, file extension, and leading numeric archive prefix
-// (e.g. "0205-Lilly_pad.stx" -> "Lilly_pad").
+// Strips optional "file;" prefix, directory path, file extension, and leading
+// numeric archive prefix (e.g. "file;0205-Lilly_pad.stx" -> "Lilly_pad").
 inline std::string_view stripAssetStemAndPrefix(std::string_view input) noexcept {
+    if (input.size() >= 5u &&
+        (input[0] == 'f' || input[0] == 'F') &&
+        (input[1] == 'i' || input[1] == 'I') &&
+        (input[2] == 'l' || input[2] == 'L') &&
+        (input[3] == 'e' || input[3] == 'E') &&
+        input[4] == ';') {
+        input.remove_prefix(5u);
+    }
     const std::size_t slash = input.find_last_of("/\\");
     if (slash != std::string_view::npos) {
         input = input.substr(slash + 1);
@@ -325,7 +333,7 @@ inline constexpr std::array<DinoSkinPrefixEntry, 9> kStockDinoSkinPrefixes = {{
 }};
 
 inline const DinoSkinPrefixEntry* resolveDinoSkinPrefix(std::string_view speciesOrAlias) noexcept {
-    const std::string low = detail::toLowerAscii(speciesOrAlias);
+    const std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(speciesOrAlias));
     if (low == "iguanadon") {
         return &kStockDinoSkinPrefixes[1];
     }
