@@ -19628,12 +19628,29 @@ void testAudioHudGameLoopHook() {
                   owningHook.integration().backend().activeVoiceCount() > 0u,
               "Weather loop starts cleanly on software_mixer before backend switch");
 
+        AudioClip emitterClip{};
+        emitterClip.stem = "river_loop";
+        emitterClip.channels = 1u;
+        emitterClip.sampleRate = 44100u;
+        emitterClip.pcm.assign(4410u, 6000);
+        emitterClip.decodedFrames = emitterClip.pcm.size();
+        sr.bank().addClip(std::move(emitterClip));
+        const bool emAdded = sr.registerMapSoundEmitter(
+            "test_river", "river_loop", Vec3{0.0f, 0.0f, 2.0f}, true, 1.0f, 100.0f, 1.0f);
+        sr.update(pp::hud::HudSnapshot{}, 0.016);
+        const AmbientEmitter* emBefore = sr.findEmitter("test_river");
+        check(emAdded && emBefore != nullptr && emBefore->activeVoice != kInvalidVoice,
+              "Ambient map emitter starts cleanly on software_mixer before backend switch");
+
         owningHook.setUseWasapiIfAvailable(true);
+        const AmbientEmitter* emAfter = sr.findEmitter("test_river");
         check(!owningHook.integration().stats().ambientLoopActive &&
                   !owningHook.integration().stats().weatherLoopActive &&
                   sr.weather().loopVoice() == kInvalidVoice &&
+                  emAfter != nullptr && emAfter->activeVoice == kInvalidVoice &&
+                  sr.stats().activeEmitters == 0u &&
                   owningHook.integration().backendStatus() == "wasapi_pending_init",
-              "Switching software_mixer -> WASAPI resets ambient and weather loop state before init");
+              "Switching software_mixer -> WASAPI resets ambient, weather, and emitter loop state before init");
         check(std::fabs(owningHook.integration().backend().masterGain() - 0.42f) < 1e-4f &&
                   owningHook.integration().backend().isMuted() &&
                   owningHook.integration().backend().limiterMode() == OutputLimiterMode::SoftClip &&

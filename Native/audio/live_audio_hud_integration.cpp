@@ -462,6 +462,7 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
         stats_.ambientLoopActive = false;
         if (session_) {
             session_->sound().stopWeather();
+            session_->sound().stopAllEmitters();
         }
         stats_.weatherLoopActive = false;
         if (!ownedSoftware_) {
@@ -493,6 +494,7 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
             stats_.ambientLoopActive = false;
             if (session_) {
                 session_->sound().stopWeather();
+                session_->sound().stopAllEmitters();
             }
             stats_.weatherLoopActive = false;
             if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
@@ -520,6 +522,7 @@ bool LiveAudioHudIntegration::initializeOutput() {
         stats_.ambientLoopActive = false;
         if (session_) {
             session_->sound().stopWeather();
+            session_->sound().stopAllEmitters();
         }
         stats_.weatherLoopActive = false;
         if (!ownedSoftware_) {
@@ -580,6 +583,7 @@ bool LiveAudioHudIntegration::initializeOutput() {
     stats_.ambientLoopActive = false;
     if (session_) {
         session_->sound().stopWeather();
+        session_->sound().stopAllEmitters();
     }
     stats_.weatherLoopActive = false;
     if (!ownedSoftware_) {
@@ -607,6 +611,7 @@ void LiveAudioHudIntegration::shutdownOutput() noexcept {
     stats_.ambientLoopActive = false;
     if (session_) {
         session_->sound().stopWeather();
+        session_->sound().stopAllEmitters();
     }
     stats_.weatherLoopActive = false;
     if (ownedWasapi_) {
