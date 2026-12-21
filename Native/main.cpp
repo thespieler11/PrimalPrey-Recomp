@@ -6257,7 +6257,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "restart_hunt did not clear muzzle flash state");
                 require(!app.audioHudHook.binocularsActive() &&
                             !app.audioHudHook.nightVisionActive() &&
-                            !app.audioHudHook.isAudioPaused(),
+                            !app.audioHudHook.isAudioPaused() &&
+                            app.audioHudHook.audioCuesDispatched() == 0u,
                         "restart_hunt did not reset AudioHudHook optics/audio pause state");
                 require(!app.visualsHook.binocularsActive() &&
                             !app.visualsHook.nightVisionActive(),
@@ -6322,7 +6323,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "exit_hunt did not clear optics/muzzle state");
                 require(!app.audioHudHook.binocularsActive() &&
                             !app.audioHudHook.nightVisionActive() &&
-                            !app.audioHudHook.isAudioPaused(),
+                            !app.audioHudHook.isAudioPaused() &&
+                            app.audioHudHook.audioCuesDispatched() == 0u,
                         "exit_hunt did not reset AudioHudHook state");
                 require(!app.visualsHook.binocularsActive() &&
                             !app.visualsHook.nightVisionActive(),
@@ -6606,6 +6608,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(!app.audioHudHook.binocularsActive() &&
                         !app.audioHudHook.nightVisionActive() &&
                         !app.audioHudHook.isAudioPaused() &&
+                        app.audioHudHook.audioCuesDispatched() == 0u &&
                         app.audioHudHook.muzzleFlashIntensity() <= 0.0f &&
                         !app.visualsHook.binocularsActive() &&
                         !app.visualsHook.nightVisionActive(),

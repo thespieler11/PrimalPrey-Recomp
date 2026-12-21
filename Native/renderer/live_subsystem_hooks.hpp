@@ -1084,6 +1084,7 @@ public:
         muzzleFlashIntensity_ = 0.0f;
         binocularsActive_ = false;
         nightVisionActive_ = false;
+        audioCuesDispatched_ = 0u;
         hasResult_ = false;
         lastResult_ = pp::audio::LiveAudioHudFrameResult{};
         if (initialized_ && audioHud_) {
