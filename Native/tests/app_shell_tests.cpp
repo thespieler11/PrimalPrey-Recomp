@@ -45667,6 +45667,38 @@ static void testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale() {
     CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
     CHECK(GetCursor() == host2.authenticMenuCursor());
 
+    // Same-scale WM_SIZE (1280x960 -> 1280x964, |scaleDelta| < 0.01f) restores
+    // c_menu.bmp immediately even without changing the loaded cursor scale.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const std::intptr_t lpSameScaleSize =
+        (static_cast<std::intptr_t>(964) << 16) | static_cast<std::intptr_t>(1280);
+    const WindowPumpResult sameScaleSizeRes =
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lpSameScaleSize);
+    CHECK(sameScaleSizeRes.sizeChanged && !sameScaleSizeRes.minimized);
+    CHECK(std::fabs(adapter.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(GetCursor() == host2.authenticMenuCursor());
+
+    // WM_DISPLAYCHANGE in Windowed mode (skips applyDisplayMode) also restores c_menu.bmp.
+    SetCursor(osArrow);
+    CHECK(GetCursor() == osArrow);
+    const std::intptr_t lpDisp1080 =
+        (static_cast<std::intptr_t>(1080) << 16) | static_cast<std::intptr_t>(1920);
+    const WindowPumpResult winDispRes =
+        adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, lpDisp1080);
+    CHECK(winDispRes.displayChanged);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(GetCursor() == host2.authenticMenuCursor());
+
+    // While unfocused, neither same-scale WM_SIZE nor WM_DISPLAYCHANGE overwrites IDC_ARROW.
+    adapter.routeMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    SetCursor(osArrow);
+    (void)adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lpSameScaleSize);
+    CHECK(GetCursor() == osArrow);
+    (void)adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, lpDisp1080);
+    CHECK(GetCursor() == osArrow);
+
     adapter.destroy();
     host2.shutdown(false);
     host.shutdown(false);

@@ -159,6 +159,15 @@ public:
                 }
             }
             refreshAuthenticCursorScale();
+#ifdef _WIN32
+            const WindowCursorAction action = cursorAction();
+            if (action == WindowCursorAction::HideCursor) {
+                SetCursor(nullptr);
+            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                       authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         if (res.displayChanged && res.width > 0 && res.height > 0 &&
             lastDisplayMode_ != DisplayMode::Windowed) {
@@ -178,6 +187,16 @@ public:
             next.width = res.width;
             next.height = res.height;
             applyDisplayMode(next, keepVisible);
+        } else if (res.displayChanged) {
+#ifdef _WIN32
+            const WindowCursorAction action = cursorAction();
+            if (action == WindowCursorAction::HideCursor) {
+                SetCursor(nullptr);
+            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                       authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         if (res.dpiChanged) {
             const std::int32_t nextDpi = res.dpiX > 0 ? res.dpiX : res.dpiY;
