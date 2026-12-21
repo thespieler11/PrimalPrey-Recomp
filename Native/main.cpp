@@ -718,6 +718,15 @@ struct LiveGameApp {
     bool huntCompletionRouted = false;
     bool huntAbortedToMenu = false;
     bool pendingActorDiagLog = false;
+    bool forceSmokeActorProbe = false;
+    bool lastSmokeProbeValid = false;
+    std::size_t lastSmokeProbeActorIdx = 0u;
+    int lastSmokeProbePx = 0;
+    int lastSmokeProbePy = 0;
+    int lastSmokeProbeChanged3x3 = -1;
+    int lastSmokeProbeChangedBox = -1;
+    int lastSmokeProbeChangedFull = -1;
+    int lastSmokeProbeNoDepthPx = -1;
     std::uint32_t actorDiagTurnFollowupCount = 0u;
     std::uint32_t actorDiagMoveFollowupCount = 0u;
     float lastActorDiagYaw = 0.0f;
@@ -3652,7 +3661,20 @@ struct LiveGameApp {
                     bool wantActorDiagThisFrame = false;
                     bool actorDiagIsMove = false;
                     const char* actorDiagStage = "hunt_frame_delta";
-                    if (pendingActorDiagLog) {
+                    const bool isSmokeProbe = forceSmokeActorProbe;
+                    if (isSmokeProbe) {
+                        forceSmokeActorProbe = false;
+                        lastSmokeProbeValid = false;
+                        lastSmokeProbeActorIdx = 0u;
+                        lastSmokeProbePx = 0;
+                        lastSmokeProbePy = 0;
+                        lastSmokeProbeChanged3x3 = -1;
+                        lastSmokeProbeChangedBox = -1;
+                        lastSmokeProbeChangedFull = -1;
+                        lastSmokeProbeNoDepthPx = -1;
+                        wantActorDiagThisFrame = true;
+                        actorDiagStage = "smoke_actor_probe";
+                    } else if (pendingActorDiagLog) {
                         wantActorDiagThisFrame = true;
                         actorDiagStage = "first_hunt_frame";
                     } else if (!headless) {
@@ -3677,7 +3699,7 @@ struct LiveGameApp {
                     }
                     ActorPixelProbe pixelProbe{};
                     d3d11::ComRef<ID3D11Texture2D> actorDiagBeforeSnap;
-                    if (wantActorDiagThisFrame && !headless) {
+                    if (wantActorDiagThisFrame && (!headless || isSmokeProbe)) {
                         pixelProbe = findNearestOnScreenActorProbe(wf, view.matrices.viewProjection);
                         if (pixelProbe.valid) {
                             pixelProbe.nearPlane = view.perspective.nearPlane;
@@ -3736,7 +3758,17 @@ struct LiveGameApp {
                                 }
                             }
                         }
-                        if (pendingActorDiagLog) {
+                        if (isSmokeProbe) {
+                            lastSmokeProbeValid = pixelProbe.valid;
+                            lastSmokeProbeActorIdx = pixelProbe.actorIndex;
+                            lastSmokeProbePx = pixelProbe.px;
+                            lastSmokeProbePy = pixelProbe.py;
+                            lastSmokeProbeChanged3x3 = pixelProbe.changedPixels3x3;
+                            lastSmokeProbeChangedBox = pixelProbe.changedPixelsBox;
+                            lastSmokeProbeChangedFull = pixelProbe.changedPixelsFull;
+                            lastSmokeProbeNoDepthPx =
+                                pixelProbe.hasNoDepthProbe ? pixelProbe.noDepthPixels : -1;
+                        } else if (pendingActorDiagLog) {
                             pendingActorDiagLog = false;
                             lastActorDiagYaw = wf.flyPose.yaw;
                             lastActorDiagEye = wf.cameraPose.eye;
@@ -3749,15 +3781,17 @@ struct LiveGameApp {
                                 ++actorDiagTurnFollowupCount;
                             }
                         }
-                        appendActorDiagLog(
-                            actorDiagStage,
-                            wf,
-                            &actorOpaqueStats,
-                            actorOpaqueHr,
-                            &actorAlphaStats,
-                            actorAlphaHr,
-                            &view.matrices.viewProjection,
-                            pixelProbe.valid ? &pixelProbe : nullptr);
+                        if (!headless) {
+                            appendActorDiagLog(
+                                actorDiagStage,
+                                wf,
+                                &actorOpaqueStats,
+                                actorOpaqueHr,
+                                &actorAlphaStats,
+                                actorAlphaHr,
+                                &view.matrices.viewProjection,
+                                pixelProbe.valid ? &pixelProbe : nullptr);
+                        }
                     }
                 } else if (pendingActorDiagLog) {
                     pendingActorDiagLog = false;
@@ -5871,7 +5905,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         const auto& curWcfg = app.fieldRuntime.session().weaponConfig();
                         auto readyState = makeFieldWeaponState(curWcfg);
                         (void)app.fieldRuntime.setWeapon(curWcfg, readyState);
+                        app.forceSmokeActorProbe = true;
                         app.stepOneFrame(app.config.fixedDtSeconds);
+                        std::cerr << "[dino_pixel_smoke] valid=" << (app.lastSmokeProbeValid ? 1 : 0)
+                                  << " idx=" << app.lastSmokeProbeActorIdx
+                                  << " px=(" << app.lastSmokeProbePx << "," << app.lastSmokeProbePy << ")"
+                                  << " changed3x3=" << app.lastSmokeProbeChanged3x3
+                                  << " changedBox=" << app.lastSmokeProbeChangedBox
+                                  << " changedFull=" << app.lastSmokeProbeChangedFull
+                                  << " noDepthPx=" << app.lastSmokeProbeNoDepthPx
+                                  << "\n";
+                        require(app.lastSmokeProbeValid && app.lastSmokeProbeChangedFull > 0,
+                                "clear-LOS dinosaur rendered zero pixels in backbuffer");
                         if (!smokeCapDir.empty()) {
                             std::vector<std::uint8_t> dinoLosBgra;
                             if (readbackOffscreenBgra(
@@ -6971,7 +7016,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             ws.pitch = std::clamp(std::atan2(dy, (std::max)(h, 0.01f)), -1.2f, 1.2f);
                             const auto& wcfg = app.fieldRuntime.session().weaponConfig();
                             (void)app.fieldRuntime.setWeapon(wcfg, makeFieldWeaponState(wcfg));
+                            app.forceSmokeActorProbe = true;
                             app.stepOneFrame(app.config.fixedDtSeconds);
+                            std::cerr << "[mission12_pixel_smoke] valid=" << (app.lastSmokeProbeValid ? 1 : 0)
+                                      << " idx=" << app.lastSmokeProbeActorIdx
+                                      << " px=(" << app.lastSmokeProbePx << "," << app.lastSmokeProbePy << ")"
+                                      << " changed3x3=" << app.lastSmokeProbeChanged3x3
+                                      << " changedBox=" << app.lastSmokeProbeChangedBox
+                                      << " changedFull=" << app.lastSmokeProbeChangedFull
+                                      << " noDepthPx=" << app.lastSmokeProbeNoDepthPx
+                                      << "\n";
+                            require(app.lastSmokeProbeValid && app.lastSmokeProbeChangedFull > 0,
+                                    "Mission12 Styracosaurus rendered zero pixels in backbuffer");
                             const auto& m12Overlay = app.audioHudHook.lastResult().overlay;
                             require(std::fabs(m12Overlay.viewportWidth - static_cast<float>(fbW)) < 0.5f &&
                                         std::fabs(m12Overlay.viewportHeight - static_cast<float>(fbH)) < 0.5f,
