@@ -12404,8 +12404,20 @@ void testMuzzleFlashAndRailTrailSynthetic() {
           "SDWShrink resolves flash_shrink");
     check(resolveMuzzleFlashTextureStem("SonicProj") == "flash_sonic",
           "SonicProj resolves flash_sonic");
+    check(resolveMuzzleFlashTextureStem("sonic_projectile") == "flash_sonic" &&
+              resolveMuzzleFlashTextureStem("SonicVisible") == "flash_sonic",
+          "sonic_projectile and SonicVisible resolve flash_sonic");
     check(resolveMuzzleFlashTextureStem("StasisGun") == "flash_stasis",
           "StasisGun resolves flash_stasis");
+    check(resolveMuzzleFlashTextureStem("stasis_projectile") == "flash_stasis",
+          "stasis_projectile resolves flash_stasis");
+    check(resolveWeaponTextureStem("rail_trail") == "railgun" &&
+              resolveWeaponTextureStem("shock_arc") == "shock_rod" &&
+              resolveWeaponTextureStem("shrink_arc") == "shrink_ray" &&
+              resolveWeaponTextureStem("sonic_projectile") == "sonic_gun" &&
+              resolveWeaponTextureStem("SonicVisible") == "sonic_gun" &&
+              resolveWeaponTextureStem("stasis_projectile") == "stasis_gun",
+          "resolveWeaponTextureStem handles underscored FX/arc/projectile and SonicVisible aliases");
     check(resolveMuzzleFlashTextureStem("TrankRifleProj") == "flash_tranquilizer",
           "TrankRifleProj resolves flash_tranquilizer");
     check(resolveMuzzleFlashTextureStem("FoamGun").empty(),

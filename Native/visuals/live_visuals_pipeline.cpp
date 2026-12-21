@@ -99,7 +99,8 @@ inline std::string resolveWeaponFireFxKey(std::string_view weaponKey) {
         return "shrinkray";
     }
     if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-        key == "sonicproj" || key == "sonicprojectile") {
+        key == "sonicproj" || key == "sonicprojectile" ||
+        key == "sonicvisible") {
         return "sonicgun";
     }
     if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
@@ -159,7 +160,8 @@ inline std::string_view resolveWeaponProjectileKey(
             return "ShrinkProj";
         }
         if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-            key == "sonicproj" || key == "sonicprojectile") {
+            key == "sonicproj" || key == "sonicprojectile" ||
+            key == "sonicvisible") {
             return "SonicProj";
         }
         if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||
@@ -219,7 +221,8 @@ inline std::string resolveViewmodelStem(std::string_view weaponKey) {
         return "v_shrink_ray";
     }
     if (key == "sonicgun" || key == "sonic" || key == "sdwsonic" ||
-        key == "sonicproj" || key == "sonicprojectile") {
+        key == "sonicproj" || key == "sonicprojectile" ||
+        key == "sonicvisible") {
         return "v_sonic_gun";
     }
     if (key == "stasisgun" || key == "stasis" || key == "sdwstasis" ||

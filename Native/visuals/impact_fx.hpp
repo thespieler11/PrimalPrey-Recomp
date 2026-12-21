@@ -841,6 +841,9 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         eqLower(weaponOrProjectileName, "sonicgun") ||
         eqLower(weaponOrProjectileName, "sonic_gun") ||
         eqLower(weaponOrProjectileName, "sonicproj") ||
+        eqLower(weaponOrProjectileName, "sonicprojectile") ||
+        eqLower(weaponOrProjectileName, "sonic_projectile") ||
+        eqLower(weaponOrProjectileName, "sonicvisible") ||
         eqLower(weaponOrProjectileName, "v_sonic_gun") ||
         eqLower(weaponOrProjectileName, "sdwsonic") ||
         eqLower(weaponOrProjectileName, "flash_sonic")) {
@@ -850,6 +853,8 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         eqLower(weaponOrProjectileName, "stasisgun") ||
         eqLower(weaponOrProjectileName, "stasis_gun") ||
         eqLower(weaponOrProjectileName, "stasisproj") ||
+        eqLower(weaponOrProjectileName, "stasisprojectile") ||
+        eqLower(weaponOrProjectileName, "stasis_projectile") ||
         eqLower(weaponOrProjectileName, "v_stasis_gun") ||
         eqLower(weaponOrProjectileName, "sdwstasis") ||
         eqLower(weaponOrProjectileName, "flash_stasis")) {
