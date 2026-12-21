@@ -23848,6 +23848,14 @@ static void testUprezTextureResolverSynthetic() {
                   reticleRedKey->dimensions.width == 512u &&
                   reticleRedKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel resolves reticle_red to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* vReticleRedKey =
+            pipeline.resolveWeaponOrViewmodel("Models/Weapons/Crosshair/v_reticle_red.stx");
+        check(vReticleRedKey != nullptr &&
+                  vReticleRedKey->category == TextureVisualCategory::HudOverlay &&
+                  vReticleRedKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vReticleRedKey->dimensions.width == 512u &&
+                  vReticleRedKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel infers folder category for v_-prefixed unknown crosshair stem");
         const UprezTextureEntry* tsuMapKey =
             pipeline.resolveWeaponOrViewmodel("tsu_map");
         check(tsuMapKey != nullptr &&

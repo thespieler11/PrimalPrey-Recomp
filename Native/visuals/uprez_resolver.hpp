@@ -690,12 +690,10 @@ public:
         } else if (baseCat == TextureVisualCategory::Unknown &&
                    baseStem.rfind("crosshair", 0u) == 0u) {
             cat = TextureVisualCategory::CrosshairOverlay;
-        } else if (hasViewmodelPrefix) {
-            const TextureVisualCategory strippedCat =
-                resolveTextureVisualRoute(unprefixed).category;
-            if (strippedCat == TextureVisualCategory::Equipment) {
-                cat = TextureVisualCategory::Equipment;
-            }
+        } else if (hasViewmodelPrefix &&
+                   resolveTextureVisualRoute(unprefixed).category ==
+                       TextureVisualCategory::Equipment) {
+            cat = TextureVisualCategory::Equipment;
         } else if (baseCat == TextureVisualCategory::Unknown) {
             const std::string relStem =
                 detail::normalizeRelativeTextureStem(weaponOrViewmodelStemOrPath);
