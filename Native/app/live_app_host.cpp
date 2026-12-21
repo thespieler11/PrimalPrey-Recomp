@@ -223,6 +223,7 @@ void LiveGameHost::unbindWin32Window() noexcept {
         cursorClipped_ = false;
         cursorHidden_ = false;
     }
+    prevAllowCustomCursor_ = false;
     if (hwnd_ != nullptr) {
         host_.windowPump().detachRawMouse();
         hwnd_ = nullptr;
@@ -249,6 +250,7 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     pendingCallBoxTrigger_ = false;
     cursorClipped_ = false;
     cursorHidden_ = false;
+    prevAllowCustomCursor_ = false;
     hasExternalControllerInput_ = false;
     externalControllerInput_ = RawFrameInput{};
     windState_ = config_.initialWind.sanitized();
@@ -570,6 +572,17 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
 #ifdef _WIN32
     const bool allowCustomCursor =
         focused && !host_.isMinimized() && host_.windowPump().accumulator().isFocused();
+    const bool wasAllowCustomCursor = prevAllowCustomCursor_;
+    prevAllowCustomCursor_ = allowCustomCursor;
+    const auto restoreVisibleCursor = [&]() noexcept {
+        if (wasHidden) {
+            SetCursor(authenticMenuCursor_ != nullptr
+                          ? authenticMenuCursor_
+                          : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        } else if (!wasAllowCustomCursor && authenticMenuCursor_ != nullptr) {
+            SetCursor(authenticMenuCursor_);
+        }
+    };
     const auto restoreOsArrowIfOwned = [&]() noexcept {
         if (wasHidden || (authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_)) {
             SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -579,11 +592,7 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         if (wantHide && !wasHidden) {
             SetCursor(nullptr);
         } else if (!wantHide && allowCustomCursor) {
-            if (wasHidden) {
-                SetCursor(authenticMenuCursor_ != nullptr
-                              ? authenticMenuCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-            }
+            restoreVisibleCursor();
         } else if (!wantHide) {
             restoreOsArrowIfOwned();
         }
@@ -607,11 +616,7 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             cursorHidden_ = false;
             ClipCursor(nullptr);
             if (allowCustomCursor) {
-                if (wasHidden) {
-                    SetCursor(authenticMenuCursor_ != nullptr
-                                  ? authenticMenuCursor_
-                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                }
+                restoreVisibleCursor();
             } else {
                 restoreOsArrowIfOwned();
             }
@@ -621,11 +626,7 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         if (wantHide && !wasHidden) {
             SetCursor(nullptr);
         } else if (!wantHide && allowCustomCursor) {
-            if (wasHidden) {
-                SetCursor(authenticMenuCursor_ != nullptr
-                              ? authenticMenuCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-            }
+            restoreVisibleCursor();
         } else if (!wantHide) {
             restoreOsArrowIfOwned();
         }

@@ -45812,6 +45812,80 @@ static void testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors() {
 #endif
 }
 
+static void testLiveGameHostStepFrameRefocusRestoresAuthenticMenuCursor() {
+#ifdef _WIN32
+    using namespace pp::app;
+
+    const std::filesystem::path playtestRoot = "H:\\PP-playtest-unified";
+    const std::filesystem::path cursorPath = resolveAuthenticMenuCursorPath(playtestRoot);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(cursorPath, ec)) {
+        return;
+    }
+
+    const HCURSOR osArrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    CHECK(osArrow != nullptr);
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.loadAudioHudCorpus = false;
+    cfg.loadVisualAssetPack = false;
+    cfg.enableZoneVisuals = false;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.cliArgs = {"PreyNative", "--headless", "--width", "1280", "--height", "720"};
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    CHECK(adapter.loadAuthenticCursor(playtestRoot));
+    const HCURSOR menuCursor = host.authenticMenuCursor();
+    CHECK(menuCursor != nullptr && menuCursor != osArrow);
+    CHECK(GetCursor() == menuCursor);
+
+    // Focus loss via stepFrame rawInputOverride restores IDC_ARROW; refocusing
+    // via rawInputOverride (without WM_SETFOCUS) restores the authentic menu cursor.
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    (void)host.stepFrame(1.0 / 60.0, 0.0, &unfocused);
+    CHECK(GetCursor() == osArrow);
+
+    RawFrameInput focused{};
+    focused.focused = true;
+    (void)host.stepFrame(1.0 / 60.0, 0.0, &focused);
+    CHECK(GetCursor() == menuCursor);
+
+    // Entering LiveHunt hides the cursor; refocusing via PauseMenu restores menuCursor.
+    auto& router = host.host().driver().controller().shell().router();
+    ContractSelection contract{};
+    contract.contractId = "cursor_refocus_test";
+    contract.title = "Cursor Refocus Test";
+    contract.zoneFile = "test.zon";
+    CHECK(router.selectContract(contract) == TransitionResult::Ok);
+    CHECK(router.startLoad() == TransitionResult::Ok);
+    CHECK(router.completeLoad() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0, &focused);
+    CHECK(GetCursor() == nullptr);
+
+    (void)host.stepFrame(1.0 / 60.0, 0.0, &unfocused);
+    CHECK(GetCursor() == osArrow);
+
+    CHECK(router.requestPause() == TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    (void)host.stepFrame(1.0 / 60.0, 0.0, &focused);
+    CHECK(GetCursor() == menuCursor);
+
+    adapter.destroy();
+    host.shutdown(false);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -46200,6 +46274,7 @@ int main(int argc, char** argv) {
             testHooksOnResizeRestoresMenuCursorWithoutMinimize();
             testWin32WindowAdapterApplyDisplayModeEnforcesCursorSameScale();
             testFocusLossAndMinimizeRestoreOsArrowFromActiveCursors();
+            testLiveGameHostStepFrameRefocusRestoresAuthenticMenuCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
