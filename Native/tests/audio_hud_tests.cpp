@@ -12652,10 +12652,35 @@ void testHudD3D11OverlayWarp() {
         check(SUCCEEDED(overlay.draw(prodSubmitter, dirtyTarget, drawList)) &&
                   overlay.lastSubmittedQuadCount() == expectedDrawn,
               "HudD3D11Overlay::draw ProductionD3D11Submitter sanitizes dirty scene target");
-        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        const float knownBg[4] = {0.08f, 0.12f, 0.16f, 1.0f};
+        context->ClearRenderTargetView(rtv.get(), knownBg);
         check(SUCCEEDED(overlay.draw(prodSubmitter, rtv.get(), 128.0f, 128.0f, drawList)) &&
                   overlay.lastSubmittedQuadCount() == expectedDrawn,
               "HudD3D11Overlay::draw ProductionD3D11Submitter RTV overload succeeded");
+        if (stageTex) {
+            context->CopyResource(stageTex.get(), rtTex.get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                const std::uint8_t bgR = base[0u];
+                const std::uint8_t bgG = base[1u];
+                const std::uint8_t bgB = base[2u];
+                std::size_t changedPixels = 0u;
+                for (std::uint32_t y = 0; y < 128u; ++y) {
+                    const auto* row = base + y * mapped.RowPitch;
+                    for (std::uint32_t x = 0; x < 128u; ++x) {
+                        if (row[x * 4u + 0u] != bgR ||
+                            row[x * 4u + 1u] != bgG ||
+                            row[x * 4u + 2u] != bgB) {
+                            ++changedPixels;
+                        }
+                    }
+                }
+                context->Unmap(stageTex.get(), 0u);
+                check(changedPixels > 100u,
+                      "ProductionD3D11Submitter HUD overlay changed pixels over known background");
+            }
+        }
     }
 
     // Verify optional skipping of untextured text quads (including labelled
