@@ -28,6 +28,8 @@
 #endif
 #include "visuals/live_visuals_pipeline.hpp"
 
+#include <iostream>
+
 #ifdef DrawState
 #undef DrawState
 #endif
@@ -1130,9 +1132,19 @@ public:
         if (!audioDir_.empty() || !scriptsDir_.empty() || !stxDir_.empty()) {
             corpusLoaded_ = audioHud_->loadCorpus(audioDir_, scriptsDir_, stxDir_, nullptr);
         }
+        outputInitialized_ = false;
         if (useWasapi_) {
-            (void)audioHud_->initializeOutput();
+            outputInitialized_ = audioHud_->initializeOutput();
         }
+        std::cerr << "[audio_hud] wasapiCompiled="
+#ifdef PP_AUDIO_ENABLE_WASAPI
+                  << 1
+#else
+                  << 0
+#endif
+                  << " wasapiRequested=" << (useWasapi_ ? 1 : 0)
+                  << " outputInitialized=" << (outputInitialized_ ? 1 : 0)
+                  << " corpusLoaded=" << (corpusLoaded_ ? 1 : 0) << "\n";
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         if (ctx.d3dDevice != nullptr) {
             auto* dev = static_cast<ID3D11Device*>(ctx.d3dDevice);
@@ -1432,12 +1444,14 @@ public:
         initialized_ = false;
         hasResult_ = false;
         audioPaused_ = false;
+        outputInitialized_ = false;
     }
 
     pp::audio::LiveAudioHudIntegration* audioHud() noexcept { return audioHud_.get(); }
     const pp::audio::LiveAudioHudIntegration* audioHud() const noexcept { return audioHud_.get(); }
     const pp::audio::LiveAudioHudFrameResult& lastResult() const noexcept { return lastResult_; }
     bool isInitialized() const noexcept { return initialized_; }
+    bool isOutputInitialized() const noexcept { return outputInitialized_; }
     bool isCorpusLoaded() const noexcept { return corpusLoaded_; }
     std::size_t loadedHudTextures() const noexcept { return loadedHudTextures_; }
     const std::vector<std::string>& boundHudUprezEntries() const noexcept {
@@ -1465,6 +1479,7 @@ private:
     bool overlayInitialized_ = false;
 #endif
     bool useWasapi_ = false;
+    bool outputInitialized_ = false;
     bool skipUntexturedTextQuads_ = true;
     bool renderTextGlyphs_ = true;
     bool suppressOverlay_ = false;
