@@ -607,6 +607,8 @@ public:
                 controls_.actionHeld(raw, AppAction::PrimaryFire)) {
                 suppressFireUntilRelease_ = true;
             }
+            // Drop any stale pending zoom delta queued while outside Playing.
+            pendingZoomDelta_ = 0.0f;
             controls_.syncHeldFromRaw(latchRaw);
         }
 

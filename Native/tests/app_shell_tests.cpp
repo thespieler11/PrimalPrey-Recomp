@@ -55067,6 +55067,106 @@ void testMenuFullFlowCursorFocusAndQuickQuitNoResume() {
     std::filesystem::remove_all(tmpRoot, ec);
 }
 
+void testMenuAndPauseTransitionDropsStaleLookWheelAndZoom() {
+    using namespace pp::app;
+
+    auto makeLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableCursorClip = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280;
+    ctx.viewportHeight = 720;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    ctx.simStepsThisFrame = 1;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput tickInput{};
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    CHECK(vp720.isPillarboxed());
+    CHECK(approxEq(vp720.scale, 1.5f, 1e-4f));
+    CHECK(approxEq(vp720.offsetX, 160.0f, 1e-3f));
+
+    // Move across the menu to click ChooseEquipment "hunt", while scrolling the
+    // wheel and queuing a pendingZoomDelta before transitioning Menu -> Playing.
+    const ScreenButtonRect* eqHunt = findButtonByName(AuthenticScreen::ChooseEquipment, "hunt");
+    CHECK(eqHunt != nullptr);
+    const CanvasPoint eqHuntPt = vp720.virtualToClient(
+        eqHunt->rect.x + eqHunt->rect.w * 0.5f, eqHunt->rect.y + eqHunt->rect.h * 0.5f);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(200, 120));
+    hooks.onBeforeStep(ctx, tickInput);
+    hooks.onAfterStep(ctx);
+
+    // Click ChooseEquipment "hunt" on a Menu frame (1280x720 pillarbox), queue
+    // a stale pendingZoomDelta while still in Menu, then transition Menu -> Playing
+    // with LMB still held: frame 1 must drop pendingZoomDelta, suppress fireHeld,
+    // and hide the OS cursor.
+    const std::int32_t huntX = static_cast<std::int32_t>(std::lround(eqHuntPt.x));
+    const std::int32_t huntY = static_cast<std::int32_t>(std::lround(eqHuntPt.y));
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(huntX, huntY));
+    hooks.routeWindowMessage(win32_msg::kLButtonDown, 1, makeLParam(huntX, huntY));
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.lastMenuInput().mouseLeftPressed);
+    CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::ChooseEquipment) == eqHunt);
+    hooks.onAfterStep(ctx);
+
+    hooks.setPendingZoomDelta(2.0f);
+    const int slotBefore = hooks.controls().activeWeaponSlot();
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    CHECK(tickInput.weapon.zoomDelta == 0.0f);
+    CHECK(!tickInput.weapon.fireHeld);
+    CHECK(hooks.controls().activeWeaponSlot() == slotBefore);
+    hooks.onAfterStep(ctx);
+
+    // Release LMB, then confirm live raw look DOES move the camera on normal Playing frames.
+    hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, makeLParam(huntX, huntY));
+    hooks.windowPump().accumulator().addWin32RawMouseCounts(20, -10);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(std::fabs(tickInput.walk.lookYawDeltaRad) > 0.0f);
+    CHECK(std::fabs(tickInput.walk.lookPitchDeltaRad) > 0.0f);
+    hooks.onAfterStep(ctx);
+
+    // Escape opens Paused, queue a stale pendingZoomDelta while paused, then
+    // resume Paused -> Playing: frame 1 after resume must drop pendingZoomDelta
+    // and hide the OS cursor again.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.setPendingZoomDelta(-1.5f);
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.isCursorHidden());
+    CHECK(tickInput.weapon.zoomDelta == 0.0f);
+    CHECK(hooks.controls().activeWeaponSlot() == slotBefore);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -55517,6 +55617,7 @@ int main(int argc, char** argv) {
             testMenuResizeInvalidatesStaleCursorAndQuickQuitResume();
             testMenuFallbackCursorPillarboxAndQuickQuitYesOverlap();
             testMenuFullFlowCursorFocusAndQuickQuitNoResume();
+            testMenuAndPauseTransitionDropsStaleLookWheelAndZoom();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
