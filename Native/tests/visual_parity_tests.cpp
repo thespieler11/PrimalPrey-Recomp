@@ -23872,6 +23872,22 @@ static void testUprezTextureResolverSynthetic() {
                   vCrosshairFlatKey->dimensions.width == 512u &&
                   vCrosshairFlatKey->dimensions.height == 512u,
               "resolveWorldTexture resolves flat v_crosshair_* to 512x512 CrosshairOverlay Topaz PNG");
+        const UprezTextureEntry* vReticleFlatKey =
+            pipeline.resolveWorldTexture("v_reticle_red.stx");
+        check(vReticleFlatKey != nullptr &&
+                  vReticleFlatKey->category == TextureVisualCategory::HudOverlay &&
+                  vReticleFlatKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  vReticleFlatKey->dimensions.width == 512u &&
+                  vReticleFlatKey->dimensions.height == 512u,
+              "resolveWorldTexture resolves flat v_reticle_* to 512x512 HudOverlay Topaz PNG");
+        const UprezTextureEntry* reticleFlatWeaponKey =
+            pipeline.resolveWeaponOrViewmodel("reticle_red.stx");
+        check(reticleFlatWeaponKey != nullptr &&
+                  reticleFlatWeaponKey->category == TextureVisualCategory::HudOverlay &&
+                  reticleFlatWeaponKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  reticleFlatWeaponKey->dimensions.width == 512u &&
+                  reticleFlatWeaponKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel resolves flat reticle_* to 512x512 HudOverlay Topaz PNG");
         const UprezTextureEntry* tsuMapKey =
             pipeline.resolveWeaponOrViewmodel("tsu_map");
         check(tsuMapKey != nullptr &&
