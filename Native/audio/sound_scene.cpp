@@ -25,9 +25,15 @@ std::string normalizeSpeciesToken(std::string_view sv) {
     std::string out;
     out.reserve(sv.size());
     for (unsigned char c : sv) {
-        if (std::isalnum(c)) {
+        if (std::isalpha(c)) {
             out.push_back(static_cast<char>(std::tolower(c)));
         }
+    }
+    if (out == "tyrannosaurus" || out == "tyrannosaurusrex") {
+        return "trex";
+    }
+    if (out == "velociraptor") {
+        return "raptor";
     }
     return out;
 }
@@ -99,32 +105,47 @@ const AudioClip* findSpeciesDinoClip(const AudioBank& bank,
         return nullptr;
     }
 
-    auto collectMatches = [&](std::string_view token) {
-        std::vector<const AudioClip*> matches;
-        const std::string prefix = "as-" + species + "-" + std::string(token);
-        for (const AudioClip& clip : bank.clips()) {
-            const std::string stem = toLowerAscii(clip.stem);
-            if (stem.rfind(prefix, 0) != 0) {
-                continue;
+    auto collectForSpecies = [&](std::string_view sp) {
+        auto collectMatches = [&](std::string_view token) {
+            std::vector<const AudioClip*> matches;
+            const std::string prefix = "as-" + std::string(sp) + "-" + std::string(token);
+            for (const AudioClip& clip : bank.clips()) {
+                const std::string stem = toLowerAscii(clip.stem);
+                if (stem.rfind(prefix, 0) != 0) {
+                    continue;
+                }
+                if (stem.size() >= 3u && stem.compare(stem.size() - 3u, 3u, "old") == 0) {
+                    continue;
+                }
+                matches.push_back(&clip);
             }
-            if (stem.size() >= 3u && stem.compare(stem.size() - 3u, 3u, "old") == 0) {
-                continue;
+            return matches;
+        };
+
+        std::vector<const AudioClip*> found;
+        if (kind == DinoCueKind::Vocal) {
+            found = collectMatches("roar");
+        } else if (kind == DinoCueKind::Pain) {
+            found = collectMatches("pain");
+            if (found.empty()) {
+                found = collectMatches("roar");
             }
-            matches.push_back(&clip);
+        } else if (kind == DinoCueKind::Death) {
+            found = collectMatches("death");
+            if (found.empty()) {
+                found = collectMatches("pain");
+            }
+            if (found.empty()) {
+                found = collectMatches("roar");
+            }
         }
-        return matches;
+        return found;
     };
 
-    std::vector<const AudioClip*> matches;
-    if (kind == DinoCueKind::Vocal) {
-        matches = collectMatches("roar");
-    } else if (kind == DinoCueKind::Pain) {
-        matches = collectMatches("pain");
-    } else if (kind == DinoCueKind::Death) {
-        matches = collectMatches("death");
-        if (matches.empty()) {
-            matches = collectMatches("pain");
-        }
+    std::vector<const AudioClip*> matches = collectForSpecies(species);
+    if (matches.empty() && species == "raptor") {
+        // The authentic Primal Prey corpus ships As-Utahraptor-* stems and no As-Raptor-*.
+        matches = collectForSpecies("utahraptor");
     }
     if (matches.empty()) {
         return nullptr;
@@ -203,11 +224,20 @@ CuePlayResult playDinoCue(IAudioBackend& backend,
                           const ListenerState& listener,
                           const SpatialSoundParams& params,
                           std::size_t fallbackVariantIndex) {
-    const std::string cueId =
-        "dino:" + toLowerAscii(dinoName) + ":" + dinoCueKindGroup(kind);
+    const std::string lowerName = toLowerAscii(dinoName);
+    const std::string kindGroup = dinoCueKindGroup(kind);
+    const std::string cueId = "dino:" + lowerName + ":" + kindGroup;
     CuePlayResult res = playCueAt(backend, bank, cues, cueId, listener, params);
     if (res.ok()) {
         return res;
+    }
+    const std::string normalized = normalizeSpeciesToken(dinoName);
+    if (!normalized.empty() && normalized != lowerName) {
+        const std::string normCueId = "dino:" + normalized + ":" + kindGroup;
+        res = playCueAt(backend, bank, cues, normCueId, listener, params);
+        if (res.ok()) {
+            return res;
+        }
     }
     if (const AudioClip* clip = findSpeciesDinoClip(bank, dinoName, kind, fallbackVariantIndex)) {
         const SpatialSoundParams safe = sanitizeSpatialParams(params);
@@ -266,13 +296,21 @@ void ScheduledSoundQueue::scheduleDinoDeathDrop(const ScriptAudioConfig& cfg,
                                                 const SpatialSoundParams& params,
                                                 std::size_t fallbackVariantIndex) {
     double delay = 0.0;
-    if (const DinoAudioEntry* dino = cfg.findDino(dinoName)) {
+    const DinoAudioEntry* dino = cfg.findDino(dinoName);
+    const std::string normalized = normalizeSpeciesToken(dinoName);
+    if (dino == nullptr && !normalized.empty()) {
+        dino = cfg.findDino(normalized);
+    }
+    if (dino != nullptr) {
         delay = (std::isfinite(dino->deathDropSoundDelaySec) &&
                  dino->deathDropSoundDelaySec > 0.0f)
                     ? static_cast<double>(dino->deathDropSoundDelaySec)
                     : 0.0;
     }
-    const std::string cueId = "dino:" + toLowerAscii(dinoName) + ":deathdrop";
+    const std::string resolvedKey = (dino != nullptr && !dino->name.empty())
+                                        ? toLowerAscii(dino->name)
+                                        : (!normalized.empty() ? normalized : toLowerAscii(dinoName));
+    const std::string cueId = "dino:" + resolvedKey + ":deathdrop";
     schedule(cueId, delay, params, AudioCueCategory::DinoDeath, fallbackVariantIndex);
 }
 

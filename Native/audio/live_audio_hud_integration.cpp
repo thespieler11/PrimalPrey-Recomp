@@ -5,6 +5,7 @@
 #include "core/ground_walk.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <string_view>
 
@@ -13,6 +14,15 @@ namespace pp::audio {
 namespace {
 
 inline constexpr double kRadToDegLocal = 57.2957795130823208768;
+
+inline std::string toLowerAsciiLocal(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char ch : sv) {
+        out.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    return out;
+}
 
 inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
                                       AudioCueCategory& outCategory) {
@@ -29,25 +39,32 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         return std::string(kPlayerCueDeath);
     }
     if (pp::isPlayerFootstepCue(cue.soundGroup, cue.soundSlot)) {
+        const std::string lowerName = toLowerAsciiLocal(name);
         outCategory = AudioCueCategory::FootstepDirt;
-        if (name.find("water") != std::string_view::npos) {
+        if (lowerName.find("water") != std::string::npos) {
             outCategory = AudioCueCategory::FootstepWater;
             return std::string(kPlayerCueFootWater);
         }
-        if (name.find("mud") != std::string_view::npos) {
+        if (lowerName.find("mud") != std::string::npos) {
             return std::string(kPlayerCueFootMud);
         }
-        if (name.find("stone") != std::string_view::npos) {
+        if (lowerName.find("stone") != std::string::npos) {
             return std::string(kPlayerCueFootStone);
         }
         return std::string(kPlayerCueFootDirt);
     }
     if (pp::isWeaponSoundGroup(cue.soundGroup)) {
+        const std::string lowerName = toLowerAsciiLocal(name);
         outCategory = AudioCueCategory::WeaponFire;
-        if (name.find("load") != std::string_view::npos || name.find("reload") != std::string_view::npos) {
-            outCategory = AudioCueCategory::WeaponReload;
-        } else if (name.find("noammo") != std::string_view::npos || name.find("dry") != std::string_view::npos) {
+        if (lowerName.find("noammo") != std::string::npos ||
+            lowerName.find("dry") != std::string::npos ||
+            lowerName.find("empty") != std::string::npos) {
             outCategory = AudioCueCategory::WeaponNoAmmo;
+        } else if (lowerName.find("load") != std::string::npos ||
+                   lowerName.find("reload") != std::string::npos ||
+                   lowerName.find("cock") != std::string::npos ||
+                   lowerName.find("pump") != std::string::npos) {
+            outCategory = AudioCueCategory::WeaponReload;
         }
         if (!name.empty()) {
             return std::string(name);
@@ -55,7 +72,8 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         return std::string(kWeaponCueRifleFire);
     }
     if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
-        const bool isSplash = (group.find("Splash") != std::string_view::npos);
+        const std::string lowerGroup = toLowerAsciiLocal(group);
+        const bool isSplash = (lowerGroup.find("splash") != std::string::npos);
         outCategory = isSplash
                           ? AudioCueCategory::FootstepWater
                           : AudioCueCategory::FootstepDirt;
@@ -593,7 +611,7 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
             if (rawName == nullptr || *rawName == '\0') {
                 const bool isSplash =
                     (cue.soundGroup != nullptr &&
-                     std::string_view(cue.soundGroup).find("Splash") != std::string_view::npos);
+                     toLowerAsciiLocal(cue.soundGroup).find("splash") != std::string::npos);
                 played = playDinoCue(
                     *activeBackend_,
                     sr.bank(),

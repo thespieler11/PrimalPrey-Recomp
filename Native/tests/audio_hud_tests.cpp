@@ -19836,6 +19836,301 @@ static void testCombatBannersAndOpticsToggle() {
                   sRes.fieldSoundEvents[2].stem == "as-footstep-small01" &&
                   sRes.fieldSoundEvents[3].stem == "as-footstep-big01",
               "Unnamed wildlife calls and dino footsteps resolve actor species by actorId");
+
+        // 12g. Instance-numbered actor names and Tyrannosaurus aliases match corpus WAV stems.
+        addS("As-TRex-roar", AudioCueCategory::DinoVocal);
+        addS("As-TRex-pain", AudioCueCategory::DinoPain);
+        pp::FieldActorSyncState numberedTrike{};
+        numberedTrike.actorId = 303u;
+        numberedTrike.actorName = "Triceratops 02";
+        numberedTrike.position = {4.0f, 0.0f, 6.0f};
+        pp::FieldActorSyncState rex{};
+        rex.actorId = 404u;
+        rex.speciesName = "Tyrannosaurus Rex";
+        rex.position = {8.0f, 0.0f, 12.0f};
+        pp::FieldAudioCueEvent numberedTrikeCall{};
+        numberedTrikeCall.actorId = 303u;
+        numberedTrikeCall.position = numberedTrike.position;
+        pp::FieldAudioCueEvent rexCall{};
+        rexCall.actorId = 404u;
+        rexCall.position = rex.position;
+        sTick.sim.audioCues = {numberedTrikeCall, rexCall};
+        auto aRes = speciesBridge.updateFromFieldTick(sTick, {numberedTrike, rex}, sIn);
+        check(aRes.fieldSoundEvents.size() == 2u &&
+                  aRes.fieldSoundEvents[0].stem == "as-triceratops-roar" &&
+                  aRes.fieldSoundEvents[1].stem == "as-trex-roar",
+              "Instance-numbered actor names and Tyrannosaurus Rex alias match species WAV stems");
+
+        // 12h. Velociraptor alias, same-species pain/death roar fallback, and normalized death-drop delay.
+        addS("As-Raptor-roar", AudioCueCategory::DinoVocal);
+        ListenerState dinoListener{};
+        SpatialSoundParams dinoParams{};
+        dinoParams.position = {2.0f, 0.0f, 3.0f};
+        dinoParams.baseGain = 1.0f;
+        const CuePlayResult velociraptorVocal = playDinoCue(
+            speciesBridge.backend(),
+            speciesBridge.session().sound().bank(),
+            speciesBridge.session().sound().cues(),
+            "Velociraptor",
+            DinoCueKind::Vocal,
+            dinoListener,
+            dinoParams);
+        const CuePlayResult troodonPain = playDinoCue(
+            speciesBridge.backend(),
+            speciesBridge.session().sound().bank(),
+            speciesBridge.session().sound().cues(),
+            "Troodon",
+            DinoCueKind::Pain,
+            dinoListener,
+            dinoParams);
+        const CuePlayResult troodonDeath = playDinoCue(
+            speciesBridge.backend(),
+            speciesBridge.session().sound().bank(),
+            speciesBridge.session().sound().cues(),
+            "Troodon",
+            DinoCueKind::Death,
+            dinoListener,
+            dinoParams);
+        check(velociraptorVocal.ok() && velociraptorVocal.stem == "as-raptor-roar" &&
+                  troodonPain.ok() && troodonPain.stem == "as-troodon-roar" &&
+                  troodonDeath.ok() && troodonDeath.stem == "as-troodon-roar",
+              "Velociraptor aliases to raptor and roar-only species stay species-matched for pain/death");
+
+        ScriptAudioConfig delayCfg{};
+        DinoAudioEntry trikeDelay{};
+        trikeDelay.name = "Triceratops";
+        trikeDelay.deathDropSoundDelaySec = 0.75f;
+        DinoAudioEntry trexDelay{};
+        trexDelay.name = "TRex";
+        trexDelay.deathDropSoundDelaySec = 1.25f;
+        delayCfg.dinos = {trikeDelay, trexDelay};
+        ScheduledSoundQueue delayQueue;
+        delayQueue.scheduleDinoDeathDrop(delayCfg, "Triceratops 02", dinoParams);
+        delayQueue.scheduleDinoDeathDrop(delayCfg, "Tyrannosaurus Rex", dinoParams);
+        auto earlyTick = delayQueue.tick(0.5, speciesBridge.backend(),
+                                         speciesBridge.session().sound().bank(),
+                                         speciesBridge.session().sound().cues(),
+                                         dinoListener);
+        auto trikeTick = delayQueue.tick(0.3, speciesBridge.backend(),
+                                         speciesBridge.session().sound().bank(),
+                                         speciesBridge.session().sound().cues(),
+                                         dinoListener);
+        auto trexTick = delayQueue.tick(0.5, speciesBridge.backend(),
+                                        speciesBridge.session().sound().bank(),
+                                        speciesBridge.session().sound().cues(),
+                                        dinoListener);
+        check(earlyTick.empty() && trikeTick.size() == 1u && trexTick.size() == 1u &&
+                  delayQueue.pendingCount() == 0u,
+              "scheduleDinoDeathDrop resolves Dinosaurs.sss delay for numbered and aliased names");
+    }
+
+    // 12i. Mixed-case weapon reload/noammo and player footstep water cues
+    // fall back to their proper AudioCueCategory instead of firing WeaponFire or FootstepDirt.
+    {
+        LiveAudioHudConfig caseCfg{};
+        caseCfg.useWasapiIfAvailable = false;
+        caseCfg.enableAmbientLoop = false;
+        caseCfg.enableWeatherAudio = false;
+        caseCfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration caseBridge(caseCfg);
+        auto& bank = caseBridge.session().sound().bank();
+        auto makeClip = [](const char* stem, AudioCueCategory cat) {
+            AudioClip clip{};
+            clip.stem = stem;
+            clip.basename = std::string(stem) + ".wav";
+            clip.sampleRate = 22050u;
+            clip.category = cat;
+            clip.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            clip.decodedFrames = 160u;
+            return clip;
+        };
+        bank.addClip(makeClip("ws-test-fire", AudioCueCategory::WeaponFire));
+        bank.addClip(makeClip("ws-test-reload", AudioCueCategory::WeaponReload));
+        bank.addClip(makeClip("ws-test-noammo", AudioCueCategory::WeaponNoAmmo));
+        bank.addClip(makeClip("ps-test-water", AudioCueCategory::FootstepWater));
+        bank.addClip(makeClip("ps-test-dirt", AudioCueCategory::FootstepDirt));
+
+        pp::FieldTickResult tick{};
+        pp::FieldAudioCueEvent reloadCue{};
+        reloadCue.soundGroup = pp::kWeaponSoundGroup;
+        reloadCue.soundName = "WS-Unknown-Reload";
+        pp::FieldAudioCueEvent dryCue{};
+        dryCue.soundGroup = pp::kWeaponSoundGroup;
+        dryCue.soundName = "WS-Unknown-NoAmmo";
+        pp::FieldAudioCueEvent waterCue{};
+        waterCue.soundGroup = pp::kPlayerSoundGroup;
+        waterCue.soundSlot = pp::kPlayerFootstepSlotFirst;
+        waterCue.soundName = "Foot_Water";
+        tick.sim.audioCues = {reloadCue, dryCue, waterCue};
+
+        LiveAudioHudFrameInputs inputs{};
+        inputs.dtSec = 1.0 / 60.0;
+        const auto res = caseBridge.updateFromFieldTick(tick, {}, inputs);
+        check(res.fieldSoundEvents.size() == 3u &&
+                  res.fieldSoundEvents[0].stem == "ws-test-reload" &&
+                  res.fieldSoundEvents[1].stem == "ws-test-noammo" &&
+                  res.fieldSoundEvents[2].stem == "ps-test-water",
+              "mixed-case weapon reload/noammo and player water footstep cues classify case-insensitively");
+    }
+
+    // 12j. Normalized species lookup for script-registered dino cues and scheduled death drops.
+    {
+        auto makeClip = [](const char* stem, AudioCueCategory cat) {
+            AudioClip clip{};
+            clip.stem = stem;
+            clip.basename = std::string(stem) + ".wav";
+            clip.sampleRate = 22050u;
+            clip.category = cat;
+            clip.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            clip.decodedFrames = 160u;
+            return clip;
+        };
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        bank.addClip(makeClip("as-raptor-custom-death", AudioCueCategory::DinoDeath));
+        bank.addClip(makeClip("as-raptor-custom-drop", AudioCueCategory::DinoDeath));
+        bank.addClip(makeClip("as-generic-death", AudioCueCategory::DinoDeath));
+
+        AudioCueTable cues;
+        cues.bind("dino:raptor:death", "as-raptor-custom-death");
+        cues.bind("dino:raptor:deathdrop", "as-raptor-custom-drop");
+
+        ListenerState listener{};
+        SpatialSoundParams params{};
+        params.position = {1.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        const CuePlayResult deathRes = playDinoCue(
+            mixer, bank, cues, "Velociraptor 1", DinoCueKind::Death, listener, params, 0u);
+        check(deathRes.ok() && deathRes.stem == "as-raptor-custom-death",
+              "playDinoCue matches normalized script cue for numbered Velociraptor alias");
+
+        ScriptAudioConfig cfg;
+        DinoAudioEntry entry{};
+        entry.name = "raptor";
+        entry.deathDropSoundDelaySec = 0.25f;
+        cfg.dinos.push_back(entry);
+
+        ScheduledSoundQueue queue;
+        queue.scheduleDinoDeathDrop(cfg, "Velociraptor 1", params, 0u);
+        const auto fired = queue.tick(0.30, mixer, bank, cues, listener);
+        check(fired.size() == 1u && fired[0].stem == "as-raptor-custom-drop",
+              "scheduleDinoDeathDrop matches normalized script cue for numbered Velociraptor alias");
+    }
+
+    // 12k. Callbox equipment WAV stems must not be misclassified as DinoVocal
+    // via the generic "call" substring match.
+    {
+        check(classifyWavStem("callbox-changecall-switch.wav") == AudioCueCategory::UiClick,
+              "classifyWavStem maps callbox-changecall-switch to UiClick");
+        check(classifyWavStem("callbox-loop.wav") == AudioCueCategory::UiClick,
+              "classifyWavStem maps callbox-loop to UiClick");
+    }
+
+    // 12l. scheduleDinoDeathDrop normalizes species key even when dinos.scr
+    // has no entry, and weapon cue fallback maps pump/cock -> WeaponReload
+    // and empty -> WeaponNoAmmo (matching classifyWavStem).
+    {
+        auto makeClip = [](std::string_view stem, AudioCueCategory cat) {
+            AudioClip clip;
+            clip.stem = stem;
+            clip.basename = std::string(stem) + ".wav";
+            clip.sampleRate = 22050u;
+            clip.category = cat;
+            clip.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            clip.decodedFrames = 160u;
+            return clip;
+        };
+
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        bank.addClip(makeClip("as-raptor-custom-drop", AudioCueCategory::DinoDeath));
+        bank.addClip(makeClip("as-generic-death", AudioCueCategory::DinoDeath));
+        AudioCueTable cues;
+        cues.bind("dino:raptor:deathdrop", "as-raptor-custom-drop");
+
+        ScriptAudioConfig emptyCfg;
+        ListenerState listener{};
+        SpatialSoundParams params{};
+        params.position = {1.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        ScheduledSoundQueue queue;
+        queue.scheduleDinoDeathDrop(emptyCfg, "Velociraptor 1", params, 0u);
+        const auto fired = queue.tick(0.01, mixer, bank, cues, listener);
+        check(fired.size() == 1u && fired[0].stem == "as-raptor-custom-drop",
+              "scheduleDinoDeathDrop normalizes species key without dinos.scr entry");
+
+        LiveAudioHudConfig cfg{};
+        cfg.useWasapiIfAvailable = false;
+        cfg.emitOverlayDrawList = false;
+        cfg.enableAmbientLoop = false;
+        cfg.enableWeatherAudio = false;
+        LiveAudioHudIntegration live(cfg);
+        auto& liveBank = live.session().sound().bank();
+        liveBank.addClip(makeClip("ws-test-fire", AudioCueCategory::WeaponFire));
+        liveBank.addClip(makeClip("ws-test-reload", AudioCueCategory::WeaponReload));
+        liveBank.addClip(makeClip("ws-test-empty", AudioCueCategory::WeaponNoAmmo));
+
+        pp::FieldTickResult tick{};
+        pp::FieldAudioCueEvent pumpCue{};
+        pumpCue.soundGroup = pp::kWeaponSoundGroup;
+        pumpCue.soundName = "ws-shotgun-pump";
+        pp::FieldAudioCueEvent emptyCue{};
+        emptyCue.soundGroup = pp::kWeaponSoundGroup;
+        emptyCue.soundName = "ws-rifle-empty";
+        tick.sim.audioCues.push_back(pumpCue);
+        tick.sim.audioCues.push_back(emptyCue);
+
+        LiveAudioHudFrameInputs inputs{};
+        inputs.dtSec = 1.0 / 60.0;
+        const auto res = live.updateFromFieldTick(tick, {}, inputs);
+        check(res.fieldSoundEvents.size() == 2u &&
+                  res.fieldSoundEvents[0].stem == "ws-test-reload" &&
+                  res.fieldSoundEvents[1].stem == "ws-test-empty",
+              "mapFieldCueToCueId classifies weapon pump/empty fallbacks to reload/noammo");
+    }
+
+    // 12m. Classify bird-call ambient stems as AmbientLoop and fall back Velociraptor/raptor to Utahraptor stems when no as-raptor-* exists.
+    {
+        check(classifyWavStem("bird-call01.wav") == AudioCueCategory::AmbientLoop &&
+                  classifyWavStem("bird-call02.wav") == AudioCueCategory::AmbientLoop &&
+                  classifyWavStem("bird-call03.wav") == AudioCueCategory::AmbientLoop,
+              "classifyWavStem classifies bird-call ambient stems as AmbientLoop");
+
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        AudioCueTable cues;
+        auto makeClip = [](std::string_view stem, AudioCueCategory cat) {
+            AudioClip c;
+            c.stem = stem;
+            c.basename = std::string(stem) + ".wav";
+            c.sampleRate = 22050u;
+            c.category = cat;
+            c.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            c.decodedFrames = 160u;
+            return c;
+        };
+        bank.addClip(makeClip("as-utahraptor-roar", AudioCueCategory::DinoVocal));
+        bank.addClip(makeClip("as-utahraptor-pain", AudioCueCategory::DinoPain));
+        bank.addClip(makeClip("as-triceratops-roar", AudioCueCategory::DinoVocal));
+
+        ListenerState listener{};
+        listener.forward = {0.0f, 0.0f, 1.0f};
+        listener.right = {1.0f, 0.0f, 0.0f};
+        listener.up = {0.0f, 1.0f, 0.0f};
+        SpatialSoundParams params{};
+        params.positional = true;
+        params.position = {1.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        const CuePlayResult vocal = playDinoCue(
+            mixer, bank, cues, "Velociraptor 1", DinoCueKind::Vocal, listener, params, 0u);
+        const CuePlayResult pain = playDinoCue(
+            mixer, bank, cues, "Raptor", DinoCueKind::Pain, listener, params, 0u);
+        check(vocal.ok() && vocal.stem == "as-utahraptor-roar" &&
+                  pain.ok() && pain.stem == "as-utahraptor-pain",
+              "playDinoCue falls back to authentic as-utahraptor-* stems when no as-raptor-* exists");
     }
 }
 
