@@ -858,9 +858,6 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     viewmodel_.visible = input.showWeaponViewmodel;
     viewmodel_.reloading = tick ? tick->reloading : false;
     viewmodel_.reloadProgress01 = tick ? clamp01(tick->reloadProgress) : 0.0f;
-    viewmodel_.nightVisionActive =
-        input.nightVisionActive || input.activeOptic == OpticsOverlayKind::NightVision;
-
     if (input.activeOptic != OpticsOverlayKind::None && input.opticsIntensity01 > 0.0f) {
         const OpticsOverlayDrawDesc desc =
             buildOpticsOverlayDraw(input.activeOptic, clamp01(input.opticsIntensity01));
@@ -869,6 +866,13 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     } else {
         viewmodel_.opticsOverlay = resolveSessionOpticsOverlay(sess, clamp01(input.opticsIntensity01));
     }
+
+    const bool thermalActive = viewmodel_.opticsOverlay.has_value() &&
+                               viewmodel_.opticsOverlay->active &&
+                               viewmodel_.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics;
+    viewmodel_.nightVisionActive =
+        !thermalActive &&
+        (input.nightVisionActive || input.activeOptic == OpticsOverlayKind::NightVision);
 }
 
 LiveFogWallParams LiveVisualsPipeline::resolveFogWall(

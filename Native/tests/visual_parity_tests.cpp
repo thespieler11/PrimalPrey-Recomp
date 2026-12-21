@@ -5167,6 +5167,64 @@ object WeatherElementRain:WeatherElement
                                                       intOptPx[1] > intOptPx[0] + 100u &&
                                                       intOptPx[1] > intOptPx[2] + 100u,
                                                   "submitLiveVisualsFrame suppresses multi-batch viewmodel and tints Binoculars overlay with NightVision");
+
+                                            // Same single-call contract for WeaponScope + NightVision.
+                                            intOptFrame.viewmodel.opticsOverlay =
+                                                buildOpticsOverlayDraw(OpticsOverlayKind::WeaponScope, 1.0f);
+                                            context->ClearRenderTargetView(rtv.get(), clearZero);
+                                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                            const LiveVisualsFramePassResult scopeOptRes =
+                                                submitLiveVisualsFrame(submitter, target, intOptIn);
+                                            context->CopyResource(stagingTex.get(), colorTex.get());
+                                            D3D11_MAPPED_SUBRESOURCE scopeOptMap{};
+                                            std::array<std::uint8_t, 4> scopeOptPx{0u, 0u, 0u, 0u};
+                                            if (SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &scopeOptMap))) {
+                                                const auto* row = static_cast<const std::uint8_t*>(scopeOptMap.pData) +
+                                                                  static_cast<std::size_t>(kH / 2u) * scopeOptMap.RowPitch;
+                                                const std::size_t off = static_cast<std::size_t>(kW / 2u) * 4u;
+                                                scopeOptPx = {row[off + 0u], row[off + 1u], row[off + 2u], row[off + 3u]};
+                                                context->Unmap(stagingTex.get(), 0u);
+                                            }
+                                            check(scopeOptRes.succeeded() &&
+                                                      !scopeOptRes.viewmodelSubmitted &&
+                                                      scopeOptRes.viewmodelBatchCount == 0u &&
+                                                      scopeOptRes.opticsOverlaySubmitted &&
+                                                      scopeOptRes.nightVisionActive &&
+                                                      scopeOptPx[1] > 200u &&
+                                                      scopeOptPx[1] > scopeOptPx[0] + 100u &&
+                                                      scopeOptPx[1] > scopeOptPx[2] + 100u,
+                                                  "submitLiveVisualsFrame suppresses multi-batch viewmodel and tints WeaponScope overlay with NightVision");
+
+                                            // ThermalOptics must override stale input.nightVisionActive so
+                                            // green NightVision never bleeds into thermal vision.
+                                            LiveVisualsPipeline thermalPipe;
+                                            LiveVisualsFrameInput thermalNvIn{};
+                                            thermalNvIn.dtSec = 1.0f / 60.0f;
+                                            thermalNvIn.activeOptic = OpticsOverlayKind::ThermalOptics;
+                                            thermalNvIn.opticsIntensity01 = 1.0f;
+                                            thermalNvIn.nightVisionActive = true;
+                                            const LiveVisualsFrameOutput thermalNvFrame =
+                                                thermalPipe.stepFrame(thermalNvIn);
+                                            const D3D11VisualFrameBinding thermalNvBind =
+                                                buildD3D11VisualFrameBinding(thermalNvFrame);
+                                            LiveVisualsFramePassInput thermalPassIn{};
+                                            thermalPassIn.frame = &thermalNvFrame;
+                                            thermalPassIn.materials = &windPipe.session().rig.materials;
+                                            thermalPassIn.submitOpticsOverlay = true;
+                                            thermalPassIn.opticsOverlayTexture.bound = true;
+                                            thermalPassIn.opticsOverlaySrv = whiteSrv.get();
+                                            thermalPassIn.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+                                            context->ClearRenderTargetView(rtv.get(), clearZero);
+                                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                                            const LiveVisualsFramePassResult thermalPassRes =
+                                                submitLiveVisualsFrame(submitter, target, thermalPassIn);
+                                            check(!thermalNvFrame.viewmodel.nightVisionActive &&
+                                                      !thermalNvBind.nightVisionActive &&
+                                                      thermalPassRes.succeeded() &&
+                                                      thermalPassRes.opticsOverlaySubmitted &&
+                                                      !thermalPassRes.nightVisionActive &&
+                                                      !submitter.nightVisionActive(),
+                                                  "ThermalOptics clears stale nightVisionActive in LiveVisualsPipeline and submitter");
                                         }
                                     }
                                 }
