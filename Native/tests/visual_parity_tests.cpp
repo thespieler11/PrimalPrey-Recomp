@@ -15515,6 +15515,40 @@ object WeatherElementRain:WeatherElement
               session.transientFx.active()[0].kind == TransientFxKind::StasisField,
           "emitWeaponFireFx handles v_stasis_mine alias");
 
+    // Verify file; prefix, numbered archive prefix, and extensions normalize cleanly.
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "file;v_railgun.ssm", {2.0f, 3.0f, 4.0f}, 0.0f);
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_railgun" &&
+              session.transientFx.active()[1].kind == TransientFxKind::RailTrail,
+          "emitWeaponFireFx normalizes file;v_railgun.ssm");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "0260-rail_trail.stx", {2.0f, 3.0f, 4.0f}, 0.0f);
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_railgun" &&
+              session.transientFx.active()[1].kind == TransientFxKind::RailTrail,
+          "emitWeaponFireFx normalizes 0260-rail_trail.stx");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "0252-flash_railgun.stx", {2.0f, 3.0f, 4.0f}, 0.0f);
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_railgun" &&
+              session.transientFx.active()[1].kind == TransientFxKind::RailTrail,
+          "emitWeaponFireFx normalizes 0252-flash_railgun.stx");
+
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "file;v_shock_rod.ssm", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[0].assetStem == "flash_shock" &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc &&
+              session.transientFx.active()[1].assetStem == "shock_arc",
+          "emitWeaponFireFx normalizes file;v_shock_rod.ssm");
+
     const SpecialWeaponFxAsset* trankDartAsset = resolveSpecialWeaponFxAsset("v_tranquilizer_rifle");
     check(trankDartAsset != nullptr && trankDartAsset->kind == SpecialWeaponFxKind::TrankDart,
           "resolveSpecialWeaponFxAsset handles v_tranquilizer_rifle");

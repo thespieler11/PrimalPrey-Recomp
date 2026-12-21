@@ -382,33 +382,46 @@ inline std::size_t emitWeaponFireFx(
     float scale = 1.0f,
     bool spawnTrailOrArc = true,
     float cameraDistance = 0.0f) {
+    if (weaponOrProjectileKey.size() >= 5u &&
+        (weaponOrProjectileKey[0] == 'f' || weaponOrProjectileKey[0] == 'F') &&
+        (weaponOrProjectileKey[1] == 'i' || weaponOrProjectileKey[1] == 'I') &&
+        (weaponOrProjectileKey[2] == 'l' || weaponOrProjectileKey[2] == 'L') &&
+        (weaponOrProjectileKey[3] == 'e' || weaponOrProjectileKey[3] == 'E') &&
+        weaponOrProjectileKey[4] == ';') {
+        weaponOrProjectileKey.remove_prefix(5u);
+    }
+    const std::string normalizedKey =
+        detail::toLowerAscii(detail::stripAssetStemAndPrefix(weaponOrProjectileKey));
+    const std::string_view lookupKey =
+        normalizedKey.empty() ? weaponOrProjectileKey : std::string_view(normalizedKey);
+
     std::size_t spawned = 0u;
     if (session.transientFx.spawnMuzzleFlash(
-            weaponOrProjectileKey, muzzlePos, yawRad, scale, -1.0f, cameraDistance)) {
+            lookupKey, muzzlePos, yawRad, scale, -1.0f, cameraDistance)) {
         ++spawned;
     }
     if (!spawnTrailOrArc) {
         return spawned;
     }
 
-    const std::string low = detail::toLowerAscii(weaponOrProjectileKey);
     const bool isRailgun =
-        low == "rail" || low == "railgun" || low == "railproj" ||
-        low == "sdwrail" || low == "v_railgun" ||
-        low == "rail_trail" || low == "railtrail";
+        lookupKey == "rail" || lookupKey == "railgun" || lookupKey == "railproj" ||
+        lookupKey == "sdwrail" || lookupKey == "v_railgun" ||
+        lookupKey == "rail_trail" || lookupKey == "railtrail" ||
+        lookupKey == "flash_railgun";
     if (isRailgun) {
         session.transientFx.spawnRailTrail(muzzlePos, yawRad, scale, -1.0f, cameraDistance);
         ++spawned;
         return spawned;
     }
 
-    if (const SpecialWeaponFxAsset* asset = resolveSpecialWeaponFxAsset(weaponOrProjectileKey)) {
+    if (const SpecialWeaponFxAsset* asset = resolveSpecialWeaponFxAsset(lookupKey)) {
         if (asset->kind == SpecialWeaponFxKind::ShockArc ||
             asset->kind == SpecialWeaponFxKind::ShrinkArc ||
             asset->kind == SpecialWeaponFxKind::StasisProjectile ||
             asset->kind == SpecialWeaponFxKind::SonicProjectile) {
             if (session.transientFx.spawnSpecialArc(
-                    weaponOrProjectileKey, muzzlePos, yawRad, scale, -1.0f, cameraDistance)) {
+                    lookupKey, muzzlePos, yawRad, scale, -1.0f, cameraDistance)) {
                 ++spawned;
             }
         } else if (asset->kind == SpecialWeaponFxKind::StasisEffect ||
