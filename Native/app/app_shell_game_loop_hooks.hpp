@@ -247,7 +247,8 @@ public:
                     suppressFireUntilRelease_ = true;
                 }
                 if (lastSeenPhase_ == GameLoopPhase::Playing &&
-                    effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
+                    effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
+                    !quitRequested_) {
                     keepCursorHiddenNoClip();
                 }
             }
@@ -773,11 +774,13 @@ public:
     }
 
     void onAfterStep(const GameLoopFrameContext& ctx) override {
-        if (ctx.simStepsThisFrame > 0u ||
-            ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
+        const bool inactive =
+            ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ ||
+            !ctx.focused || !effectiveFocused_ || minimized_ || quitRequested_;
+        if (ctx.simStepsThisFrame > 0u || inactive) {
             clearCarriedInput();
         }
-        if (ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
+        if (inactive) {
             updateCursorClip(false, false);
         }
     }

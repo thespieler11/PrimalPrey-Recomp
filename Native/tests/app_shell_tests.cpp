@@ -56058,6 +56058,10 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     CHECK(!hooks.isCursorHidden());
     CHECK(!hooks.lastMenuInput().focused);
     CHECK(!hooks.lastMenuInput().downPressed);
+    hooks.setPaused(false);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(!hooks.isCursorClipped());
 #ifdef _WIN32
     CHECK(!hooks.handleSetCursor());
 #endif
