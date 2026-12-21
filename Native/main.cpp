@@ -3614,6 +3614,26 @@ struct LiveGameApp {
                     if (ctx.simDtSeconds > 0.0) {
                         actorPlayback.advance(ctx.simDtSeconds);
                     }
+                    // Lift incapacitated (dead/asleep) ground actors whose death/sleep clip
+                    // keyframes dip below the terrain surface so the carcass rests on the ground.
+                    if (fieldRuntime.hasSession() && !fieldRuntime.actors().empty()) {
+                        const auto& liveActors = fieldRuntime.actors();
+                        const auto& pbActors = actorPlayback.actors();
+                        for (std::size_t ai = 0u; ai < pbActors.size(); ++ai) {
+                            const std::size_t spawnIdx = pbActors[ai].spec.huntSpawnIndex;
+                            for (const FieldActorSyncState& fa : liveActors) {
+                                if (fa.huntSpawnIndex == spawnIdx) {
+                                    if (fa.incapacitated && !fa.isFlyer) {
+                                        const GroundSample gs =
+                                            walkRuntime.sampler().sample(fa.position.x, fa.position.z);
+                                        const float targetGroundY = gs.valid ? gs.groundY : fa.position.y;
+                                        actorPlayback.applyActorGroundLiftY(ai, targetGroundY);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     const FogParams* actorFrameFog =
                         visualsHook.hasBinding() ? &visualsHook.lastBinding().fog : nullptr;
                     actorPlayback.updateFrame(
@@ -6048,6 +6068,23 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             (bestIdx < app.actorPlayback.actors().size())
                                 ? app.actorPlayback.actors()[bestIdx].clip.resolvedName
                                 : std::string("none");
+                        float endMinY = 0.0f;
+                        float endMaxY = 0.0f;
+                        bool hasEndY = false;
+                        if (bestIdx < app.actorPlayback.actors().size()) {
+                            for (const auto& ab : app.actorPlayback.actors()[bestIdx].batches) {
+                                if (!ab.hasWorldBounds) continue;
+                                if (!hasEndY) {
+                                    endMinY = ab.worldBounds.min.y;
+                                    endMaxY = ab.worldBounds.max.y;
+                                    hasEndY = true;
+                                } else {
+                                    endMinY = (std::min)(endMinY, ab.worldBounds.min.y);
+                                    endMaxY = (std::max)(endMaxY, ab.worldBounds.max.y);
+                                }
+                            }
+                        }
+                        const GroundSample endGs = app.walkRuntime.sampler().sample(endActor.position.x, endActor.position.z);
                         std::cerr << "[dino_kill_smoke] idx=" << bestIdx
                                   << " extraShots=" << extraShots
                                   << " shots=" << statsAfter.shotsFired << "->" << statsKill.shotsFired
@@ -6059,6 +6096,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                   << " totalDefeated=" << statsKill.actorsDefeated
                                   << " totalIncap=" << statsKill.actorsIncapacitated
                                   << " clip=" << endClip
+                                  << " actorY=" << endActor.position.y
+                                  << " groundY=" << (endGs.valid ? endGs.groundY : 0.0f)
+                                  << " minY=" << endMinY
+                                  << " maxY=" << endMaxY
                                   << " postHunt=" << (menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary ? 1 : 0)
                                   << "\n";
                         for (std::size_t di = 0u; di < app.actorPlayback.actors().size(); ++di) {

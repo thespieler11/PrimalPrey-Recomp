@@ -824,6 +824,38 @@ public:
         }
     }
 
+    // Shifts every batch of an animated actor vertically in world space so a
+    // death/sleep pose whose keyframes dip below the terrain surface rests on targetMinY.
+    void applyActorGroundLiftY(std::size_t actorIndex, float targetMinY) noexcept {
+        if (actorIndex >= actors_.size() || !std::isfinite(targetMinY)) {
+            return;
+        }
+        AnimatedActorState& actor = actors_[actorIndex];
+        float minY = 0.0f;
+        bool hasMinY = false;
+        for (const AnimatedActorBatch& ab : actor.batches) {
+            if (!ab.hasWorldBounds || !ab.visibleAtSampleFrame) {
+                continue;
+            }
+            if (!hasMinY || ab.worldBounds.min.y < minY) {
+                minY = ab.worldBounds.min.y;
+                hasMinY = true;
+            }
+        }
+        if (!hasMinY || !std::isfinite(minY) || minY >= targetMinY) {
+            return;
+        }
+        const float liftY = targetMinY - minY;
+        for (AnimatedActorBatch& ab : actor.batches) {
+            ab.pmb.batch.world[3][1] += liftY;
+            ab.pmb.worldOrigin.y += liftY;
+            if (ab.hasWorldBounds) {
+                ab.worldBounds.min.y += liftY;
+                ab.worldBounds.max.y += liftY;
+            }
+        }
+    }
+
     // Returns the initial world matrix recorded at build() time for actorIndex's first batch.
     const Matrix* actorInitialWorld(std::size_t actorIndex) const noexcept {
         if (actorIndex >= actors_.size() || actors_[actorIndex].batches.empty()) {
