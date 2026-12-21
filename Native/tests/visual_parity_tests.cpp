@@ -8069,9 +8069,9 @@ object WeatherElementRain:WeatherElement
                       "section 21 Binoculars overlay has no green night-vision tint leak");
             }
 
-            // 21b) WARP pixel checks for +Z (axis 2, sign +1) and +Y (axis 1, sign +1)
-            //      viewmodel barrel orientations through inferViewmodelBarrelOrientation +
-            //      buildViewmodelCameraSpaceMvp + submitLiveVisualsFrame.
+            // 21b) WARP pixel checks for all 6 cardinal barrel axes (+Z, +Y, -Z, +X, -X, -Y)
+            //      through inferViewmodelBarrelOrientation + buildViewmodelCameraSpaceMvp +
+            //      computeViewmodelMuzzleTipCameraSpace + submitLiveVisualsFrame.
             {
                 auto makeBox21b = [](float x0, float y0, float z0,
                                      float x1, float y1, float z1,
@@ -8235,6 +8235,13 @@ object WeatherElementRain:WeatherElement
                     makeBox21b(0.45f, -0.22f, -0.18f, 1.00f, 0.22f, 0.18f, {25u, 65u, 235u}, t19),
                     makeBox21b(-1.00f, -0.05f, -0.05f, -0.35f, 0.05f, 0.05f, {235u, 35u, 35u}, t19),
                     0, -1);
+
+                // -Y barrel: wide blue stock at +Y, narrow red barrel at -Y.
+                verifyAxis21b(
+                    "section 21b inferViewmodelBarrelOrientation detects -Y barrel",
+                    makeBox21b(-0.18f, 0.45f, -0.22f, 0.18f, 1.00f, 0.22f, {25u, 65u, 235u}, t19),
+                    makeBox21b(-0.05f, -1.00f, -0.05f, 0.05f, -0.35f, 0.05f, {235u, 35u, 35u}, t19),
+                    1, -1);
             }
         }
 
