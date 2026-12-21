@@ -55981,6 +55981,19 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     CHECK(!host.shouldHideCursor(true));
     CHECK(!host.isCursorHidden());
 
+    // A focused rawInputOverride passed to stepFrame after WM_CLOSE must still be
+    // forced unfocused and request exit cleanly without re-hiding/clipping the cursor.
+    RawFrameInput postCloseRaw{};
+    postCloseRaw.focused = true;
+    postCloseRaw.setKey(AppKey::W, true);
+    postCloseRaw.setMouse(AppMouseBtn::Left, true);
+    const LiveGameHostFrameResult postCloseStep =
+        host.stepFrame(1.0 / 60.0, 0.0, &postCloseRaw, 1.0f);
+    CHECK(!postCloseStep.focused);
+    CHECK(postCloseStep.exitRequested);
+    CHECK(!host.isCursorHidden());
+    CHECK(!host.isCursorClipped());
+
     adapter.destroy();
     host.shutdown(false);
 }

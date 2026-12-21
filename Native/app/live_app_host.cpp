@@ -731,7 +731,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
 #endif
     }
 
-    if (host_.isMinimized()) {
+    if (host_.isMinimized() || host_.shouldQuit()) {
         combinedInput.focused = false;
     }
     out.focused = combinedInput.focused;
