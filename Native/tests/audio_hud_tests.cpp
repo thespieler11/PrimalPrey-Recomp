@@ -20353,9 +20353,6 @@ static void testCombatBannersAndOpticsToggle() {
         zSound.bank().addClip(std::move(zRailLoopClip));
         zSound.populateDefaultCues();
 
-        zTick.mission.status = pp::MissionStatus::Failed;
-        zCtx.phase = pp::GameLoopPhase::Playing;
-        zeroStepOutcomeHook.onAfterStep(zCtx);
         std::vector<pp::hud::CallBoxAudioEvent> zCbStart = {
             {pp::hud::CallBoxAudioEventKind::LoopStart,
              pp::hud::kCallBoxLoopSoundStem,
@@ -20363,9 +20360,27 @@ static void testCombatBannersAndOpticsToggle() {
              true,
              150.0f},
         };
-        zSound.dispatchCallBoxEvents(zCbStart);
         pp::hud::HudSnapshot zLoopSnap{};
         zLoopSnap.weapon.name = "Railgun";
+
+        // Regression: direct Playing Active -> Failed transition (without Summary)
+        // must immediately clear pending scheduled sounds and stop callbox/weapon loops.
+        zSound.dispatchCallBoxEvents(zCbStart);
+        zSound.update(zLoopSnap, 0.016);
+        zSound.scheduleDinoDeathDrop("TRex", zDropParams, 0u);
+        check(zSound.scheduler().pendingCount() > 0u &&
+                  zSound.activeCallBoxLoop() != kInvalidVoice &&
+                  zSound.activeWeaponLoop() != kInvalidVoice,
+              "loops and scheduled sound active before Playing Active -> Failed transition");
+        zTick.mission.status = pp::MissionStatus::Failed;
+        zCtx.phase = pp::GameLoopPhase::Playing;
+        zeroStepOutcomeHook.onAfterStep(zCtx);
+        check(zSound.scheduler().pendingCount() == 0u &&
+                  zSound.activeCallBoxLoop() == kInvalidVoice &&
+                  zSound.activeWeaponLoop() == kInvalidVoice,
+              "Direct Playing Active -> Failed clears scheduled sounds and stops callbox/weapon loops");
+
+        zSound.dispatchCallBoxEvents(zCbStart);
         zSound.update(zLoopSnap, 0.016);
         zSound.scheduleDinoDeathDrop("TRex", zDropParams, 0u);
         check(zSound.scheduler().pendingCount() > 0u,

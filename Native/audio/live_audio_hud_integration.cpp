@@ -842,6 +842,11 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
             triggers.vortexClaim = true;
+            if (session_) {
+                session_->sound().scheduler().clear();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
+            }
         } else if (tick.mission.status == pp::MissionStatus::Failed) {
             combatBannerText_ = tick.mission.failureDetail.empty()
                                     ? std::string("MISSION FAILED")
@@ -849,6 +854,11 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
             playMissionFailedCue = true;
+            if (session_) {
+                session_->sound().scheduler().clear();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
+            }
         } else if (tick.mission.status == pp::MissionStatus::Active) {
             combatBannerText_.clear();
             combatBannerRemainingSec_ = 0.0;
