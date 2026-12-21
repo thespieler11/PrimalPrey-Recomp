@@ -12969,6 +12969,28 @@ void testHudD3D11OverlayWarp() {
                 const auto panel = pp::hud::buildGameInfoPanel(
                     static_cast<float>(kW), static_cast<float>(kH),
                     pp::hud::ScreenLayoutSlot::MissionDialog, dlgContent);
+                pp::hud::HudFrameOutput bgOnlyFrame{};
+                bgOnlyFrame.mergedSprites = panel.sprites;
+                const auto bgOnlyDraw = pp::hud::buildHudOverlayDrawList(
+                    bgOnlyFrame, static_cast<float>(kW), static_cast<float>(kH));
+                context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+                const HRESULT dlgBgHr = overlay.draw(
+                    prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
+                    bgOnlyDraw);
+                std::vector<std::uint8_t> dlgBgPixels(static_cast<std::size_t>(kW) * kH * 4u, 0u);
+                if (SUCCEEDED(dlgBgHr)) {
+                    context->CopyResource(stage640.get(), rt640.get());
+                    D3D11_MAPPED_SUBRESOURCE mb{};
+                    if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &mb))) {
+                        const auto* base = static_cast<const std::uint8_t*>(mb.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            std::memcpy(dlgBgPixels.data() + static_cast<std::size_t>(y) * kW * 4u,
+                                        base + y * mb.RowPitch,
+                                        static_cast<std::size_t>(kW) * 4u);
+                        }
+                        context->Unmap(stage640.get(), 0u);
+                    }
+                }
                 pp::hud::HudFrameOutput panelFrame{};
                 panelFrame.mergedSprites = panel.sprites;
                 panelFrame.mergedTexts = panel.texts;
@@ -12978,12 +13000,35 @@ void testHudD3D11OverlayWarp() {
                 const HRESULT dlgHr = overlay.draw(
                     prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH),
                     panelDraw);
-                check(SUCCEEDED(dlgHr) && prodSubmitter.lastError().empty() &&
-                          overlay.lastTexturedQuadCount() >= 1u,
-                      "ProductionD3D11Submitter accepted authentic dialog_bg panel overlay");
+                check(SUCCEEDED(dlgBgHr) && SUCCEEDED(dlgHr) && prodSubmitter.lastError().empty() &&
+                          overlay.lastTexturedQuadCount() >= 1u &&
+                          (!overlay.hasFontAtlas() || overlay.lastTextGlyphQuadCount() >= 20u),
+                      "ProductionD3D11Submitter accepted authentic dialog_bg panel overlay with TGA font glyphs");
                 const std::size_t dlgChanged = countChangedPixels(kBgU8);
-                check(dlgChanged > 5000u,
-                      "Authentic dialog_bg panel changed pixels over 640x480 background");
+                std::size_t dlgTextOverBgChanged = 0u;
+                context->CopyResource(stage640.get(), rt640.get());
+                {
+                    D3D11_MAPPED_SUBRESOURCE mt{};
+                    if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &mt))) {
+                        const auto* base = static_cast<const std::uint8_t*>(mt.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = base + y * mt.RowPitch;
+                            const auto* bgRow = dlgBgPixels.data() + static_cast<std::size_t>(y) * kW * 4u;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const int dr = static_cast<int>(row[x * 4u + 0u]) - bgRow[x * 4u + 0u];
+                                const int dg = static_cast<int>(row[x * 4u + 1u]) - bgRow[x * 4u + 1u];
+                                const int db = static_cast<int>(row[x * 4u + 2u]) - bgRow[x * 4u + 2u];
+                                if (std::abs(dr) > 2 || std::abs(dg) > 2 || std::abs(db) > 2) {
+                                    ++dlgTextOverBgChanged;
+                                }
+                            }
+                        }
+                        context->Unmap(stage640.get(), 0u);
+                    }
+                }
+                check(dlgChanged > 5000u &&
+                          (!overlay.hasFontAtlas() || dlgTextOverBgChanged > 100u),
+                      "Authentic dialog_bg panel and scaled TGA text changed pixels over 640x480 background");
             }
 
             // Authentic TSU radar disc pixel check on 640x480 target.
