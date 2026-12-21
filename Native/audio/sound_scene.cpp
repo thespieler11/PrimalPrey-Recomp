@@ -215,11 +215,20 @@ CuePlayResult playDinoCue(IAudioBackend& backend,
                           const ListenerState& listener,
                           const SpatialSoundParams& params,
                           std::size_t fallbackVariantIndex) {
-    const std::string cueId =
-        "dino:" + toLowerAscii(dinoName) + ":" + dinoCueKindGroup(kind);
+    const std::string lowerName = toLowerAscii(dinoName);
+    const std::string kindGroup = dinoCueKindGroup(kind);
+    const std::string cueId = "dino:" + lowerName + ":" + kindGroup;
     CuePlayResult res = playCueAt(backend, bank, cues, cueId, listener, params);
     if (res.ok()) {
         return res;
+    }
+    const std::string normalized = normalizeSpeciesToken(dinoName);
+    if (!normalized.empty() && normalized != lowerName) {
+        const std::string normCueId = "dino:" + normalized + ":" + kindGroup;
+        res = playCueAt(backend, bank, cues, normCueId, listener, params);
+        if (res.ok()) {
+            return res;
+        }
     }
     if (const AudioClip* clip = findSpeciesDinoClip(bank, dinoName, kind, fallbackVariantIndex)) {
         const SpatialSoundParams safe = sanitizeSpatialParams(params);
@@ -291,7 +300,10 @@ void ScheduledSoundQueue::scheduleDinoDeathDrop(const ScriptAudioConfig& cfg,
                     ? static_cast<double>(dino->deathDropSoundDelaySec)
                     : 0.0;
     }
-    const std::string cueId = "dino:" + toLowerAscii(dinoName) + ":deathdrop";
+    const std::string resolvedKey = (dino != nullptr && !dino->name.empty())
+                                        ? toLowerAscii(dino->name)
+                                        : toLowerAscii(dinoName);
+    const std::string cueId = "dino:" + resolvedKey + ":deathdrop";
     schedule(cueId, delay, params, AudioCueCategory::DinoDeath, fallbackVariantIndex);
 }
 

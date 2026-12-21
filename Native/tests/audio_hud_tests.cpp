@@ -19972,6 +19972,51 @@ static void testCombatBannersAndOpticsToggle() {
                   res.fieldSoundEvents[2].stem == "ps-test-water",
               "mixed-case weapon reload/noammo and player water footstep cues classify case-insensitively");
     }
+
+    // 12j. Normalized species lookup for script-registered dino cues and scheduled death drops.
+    {
+        auto makeClip = [](const char* stem, AudioCueCategory cat) {
+            AudioClip clip{};
+            clip.stem = stem;
+            clip.basename = std::string(stem) + ".wav";
+            clip.sampleRate = 22050u;
+            clip.category = cat;
+            clip.pcm.assign(160u, static_cast<std::int16_t>(4000));
+            clip.decodedFrames = 160u;
+            return clip;
+        };
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        bank.addClip(makeClip("as-raptor-custom-death", AudioCueCategory::DinoDeath));
+        bank.addClip(makeClip("as-raptor-custom-drop", AudioCueCategory::DinoDeath));
+        bank.addClip(makeClip("as-generic-death", AudioCueCategory::DinoDeath));
+
+        AudioCueTable cues;
+        cues.bind("dino:raptor:death", "as-raptor-custom-death");
+        cues.bind("dino:raptor:deathdrop", "as-raptor-custom-drop");
+
+        ListenerState listener{};
+        SpatialSoundParams params{};
+        params.position = {1.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        const CuePlayResult deathRes = playDinoCue(
+            mixer, bank, cues, "Velociraptor 1", DinoCueKind::Death, listener, params, 0u);
+        check(deathRes.ok() && deathRes.stem == "as-raptor-custom-death",
+              "playDinoCue matches normalized script cue for numbered Velociraptor alias");
+
+        ScriptAudioConfig cfg;
+        DinoAudioEntry entry{};
+        entry.name = "raptor";
+        entry.deathDropSoundDelaySec = 0.25f;
+        cfg.dinos.push_back(entry);
+
+        ScheduledSoundQueue queue;
+        queue.scheduleDinoDeathDrop(cfg, "Velociraptor 1", params, 0u);
+        const auto fired = queue.tick(0.30, mixer, bank, cues, listener);
+        check(fired.size() == 1u && fired[0].stem == "as-raptor-custom-drop",
+              "scheduleDinoDeathDrop matches normalized script cue for numbered Velociraptor alias");
+    }
 }
 
 int main(int argc, char** argv) {
