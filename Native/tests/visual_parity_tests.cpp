@@ -24588,6 +24588,37 @@ void testLiveVisualsHookAndMotionsSynthetic() {
         check(!zeroBinocOut.viewmodel.visible,
               "LiveVisualsPipeline hides weapon viewmodel under Binoculars even at zero opacity");
 
+        opticSess.equip.reset();
+        opticSess.equip.handleCommand("usethermal");
+        LiveVisualsFrameInput zeroSessThermalIn{};
+        zeroSessThermalIn.dtSec = 1.0f / 60.0f;
+        zeroSessThermalIn.showWeaponViewmodel = true;
+        zeroSessThermalIn.opticsIntensity01 = 0.0f;
+        zeroSessThermalIn.nightVisionActive = true;
+        const LiveVisualsFrameOutput zeroSessThermalOut = opticPipe.stepFrame(zeroSessThermalIn);
+        check(zeroSessThermalOut.viewmodel.visible && !zeroSessThermalOut.viewmodel.nightVisionActive,
+              "LiveVisualsPipeline suppresses stale nightVisionActive for session ThermalOptics at zero opacity");
+
+        opticSess.equip.reset();
+        opticSess.equip.handleCommand("usebinoculars");
+        LiveVisualsFrameInput zeroSessBinocIn{};
+        zeroSessBinocIn.dtSec = 1.0f / 60.0f;
+        zeroSessBinocIn.showWeaponViewmodel = true;
+        zeroSessBinocIn.opticsIntensity01 = 0.0f;
+        const LiveVisualsFrameOutput zeroSessBinocOut = opticPipe.stepFrame(zeroSessBinocIn);
+        check(!zeroSessBinocOut.viewmodel.visible,
+              "LiveVisualsPipeline hides weapon viewmodel for session Binoculars at zero opacity");
+
+        opticSess.equip.reset();
+        opticSess.equip.handleCommand("usenightvision");
+        LiveVisualsFrameInput zeroSessNvIn{};
+        zeroSessNvIn.dtSec = 1.0f / 60.0f;
+        zeroSessNvIn.showWeaponViewmodel = true;
+        zeroSessNvIn.opticsIntensity01 = 0.0f;
+        const LiveVisualsFrameOutput zeroSessNvOut = opticPipe.stepFrame(zeroSessNvIn);
+        check(zeroSessNvOut.viewmodel.visible && zeroSessNvOut.viewmodel.nightVisionActive,
+              "LiveVisualsPipeline propagates session NightVision at zero opacity");
+
         opticSess.equip.handleCommand("loadscope");
         opticSess.equip.handleCommand("usescope");
         const LiveVisualsFrameOutput sessScopeOut = opticPipe.stepFrame(sessBinocIn);
