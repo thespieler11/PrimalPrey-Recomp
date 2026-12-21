@@ -110,6 +110,8 @@ const char* audioCueCategoryName(AudioCueCategory category) noexcept {
     case AudioCueCategory::DinoVocal:      return "dino_vocal";
     case AudioCueCategory::DinoPain:       return "dino_pain";
     case AudioCueCategory::DinoDeath:      return "dino_death";
+    case AudioCueCategory::PlayerPain:     return "player_pain";
+    case AudioCueCategory::PlayerDeath:    return "player_death";
     case AudioCueCategory::AmbientLoop:    return "ambient_loop";
     case AudioCueCategory::WeatherThunder: return "weather_thunder";
     case AudioCueCategory::UiClick:        return "ui_click";
@@ -156,6 +158,12 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         contains(s, "fire") || contains(s, "shot") || contains(s, "gun") ||
         contains(s, "rifle") || contains(s, "laser") || contains(s, "rail")) {
         return AudioCueCategory::WeaponFire;
+    }
+    if (contains(s, "player-pain")) {
+        return AudioCueCategory::PlayerPain;
+    }
+    if (contains(s, "player-death")) {
+        return AudioCueCategory::PlayerDeath;
     }
     if (contains(s, "death") || contains(s, "die") || contains(s, "fall")) {
         return AudioCueCategory::DinoDeath;

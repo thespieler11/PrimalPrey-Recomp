@@ -77,6 +77,8 @@ enum class AudioCueCategory {
     DinoVocal,
     DinoPain,
     DinoDeath,
+    PlayerPain,
+    PlayerDeath,
     AmbientLoop,
     WeatherThunder,
     UiClick,

@@ -11989,7 +11989,8 @@ void testLiveAudioHudIntegration() {
     bank.addClip(makeToneClip("ws-rifle-load", 330.0f, pp::audio::AudioCueCategory::WeaponReload));
     bank.addClip(makeToneClip("footstep01", 180.0f, pp::audio::AudioCueCategory::FootstepDirt));
     bank.addClip(makeToneClip("raptor_roar", 240.0f, pp::audio::AudioCueCategory::DinoVocal));
-    bank.addClip(makeToneClip("player-pain01", 520.0f, pp::audio::AudioCueCategory::Unknown));
+    bank.addClip(makeToneClip("As-Utahraptor-pain", 210.0f, pp::audio::AudioCueCategory::DinoPain));
+    bank.addClip(makeToneClip("player-pain01", 520.0f, pp::audio::AudioCueCategory::PlayerPain));
     cues.bind(std::string(pp::audio::kWeaponCueRifleFire), "ws-rifle-fire");
     cues.bind(std::string(pp::audio::kWeaponCueRifleLoad), "ws-rifle-load");
     cues.bind(std::string(pp::audio::kPlayerCueFootDirt), "footstep01");
@@ -20131,6 +20132,52 @@ static void testCombatBannersAndOpticsToggle() {
         check(vocal.ok() && vocal.stem == "as-utahraptor-roar" &&
                   pain.ok() && pain.stem == "as-utahraptor-pain",
               "playDinoCue falls back to authentic as-utahraptor-* stems when no as-raptor-* exists");
+    }
+
+    // 12n. Classify player-pain*/player-death into PlayerPain/PlayerDeath so they never leak into dino fallbacks.
+    {
+        check(classifyWavStem("player-pain01.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-pain02.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-pain03.wav") == AudioCueCategory::PlayerPain &&
+                  classifyWavStem("player-death.wav") == AudioCueCategory::PlayerDeath,
+              "classifyWavStem classifies player pain/death stems separately from dino categories");
+        check(classifyWavStem("player-in-quicksand.wav") == AudioCueCategory::AmbientLoop,
+              "classifyWavStem keeps player-in-quicksand as AmbientLoop");
+
+        SoftwareAudioMixer mixer(44100u);
+        AudioBank bank;
+        AudioCueTable cues;
+        auto makeClip = [](std::string_view stem) {
+            AudioClip c;
+            c.stem = stem;
+            c.basename = std::string(stem) + ".wav";
+            c.sampleRate = 22050u;
+            c.category = classifyWavStem(c.basename);
+            c.pcm.assign(160u, static_cast<std::int16_t>(3000));
+            c.decodedFrames = 160u;
+            return c;
+        };
+        bank.addClip(makeClip("player-pain01"));
+        bank.addClip(makeClip("player-death"));
+        bank.addClip(makeClip("As-Triceratops-pain"));
+        bank.addClip(makeClip("dyno-death-drop"));
+
+        ListenerState listener{};
+        listener.forward = {0.0f, 0.0f, 1.0f};
+        listener.right = {1.0f, 0.0f, 0.0f};
+        listener.up = {0.0f, 1.0f, 0.0f};
+        SpatialSoundParams params{};
+        params.positional = true;
+        params.position = {0.0f, 0.0f, 2.0f};
+        params.baseGain = 1.0f;
+
+        const CuePlayResult pain = playDinoCue(
+            mixer, bank, cues, "UnknownDino", DinoCueKind::Pain, listener, params, 0u);
+        const CuePlayResult death = playDinoCue(
+            mixer, bank, cues, "UnknownDino", DinoCueKind::Death, listener, params, 0u);
+        check(pain.ok() && pain.stem == "as-triceratops-pain" &&
+                  death.ok() && death.stem == "dyno-death-drop",
+              "playDinoCue fallback never selects player-pain or player-death");
     }
 }
 
