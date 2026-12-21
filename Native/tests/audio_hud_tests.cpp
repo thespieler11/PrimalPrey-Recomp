@@ -20573,6 +20573,62 @@ static void testCombatBannersAndOpticsToggle() {
                   zeroStepOutcomeHook.integration().session().hud().optics().mode() ==
                       pp::hud::OpticsMode::None,
               "Player death clears hook optics toggles, OpticsState, and night vision tint on Playing frame");
+
+        // Regression: one-shot thunderTrigger must not fire unpaused on a
+        // mission-outcome transition frame over the hunt-complete / fail cue.
+        LiveAudioHudConfig thCfg{};
+        thCfg.useWasapiIfAvailable = false;
+        thCfg.enableAmbientLoop = true;
+        thCfg.enableWeatherAudio = true;
+        thCfg.emitOverlayDrawList = false;
+        LiveAudioHudIntegration thBridge(thCfg);
+        auto& thSr = thBridge.session().sound();
+        AudioClip thClip{};
+        thClip.stem = "thunder01";
+        thClip.category = AudioCueCategory::WeatherThunder;
+        thClip.sampleRate = 22050u;
+        thClip.channels = 1u;
+        thClip.pcm.assign(2205u, 3000);
+        thClip.decodedFrames = thClip.pcm.size();
+        thSr.bank().addClip(std::move(thClip));
+        WeatherAudioConfig wCfg{};
+        WeatherElementAudio thRain{};
+        thRain.name = "WeatherElementRain";
+        thRain.loopSoundStem = "rain";
+        thRain.loopMinVolumeMb = -2000;
+        thRain.minElements = 0;
+        thRain.maxElements = 100;
+        thRain.hasThunder = true;
+        thRain.isWet = true;
+        wCfg.elements.push_back(thRain);
+        WeatherThunderEntry thEntry{};
+        thEntry.key = "Thunder00";
+        thEntry.minPrecip = 0.0f;
+        thEntry.maxPrecip = 1.0f;
+        thEntry.soundRef = "Weather:thunder01";
+        thEntry.soundStem = "thunder01";
+        wCfg.thunder.push_back(thEntry);
+        thSr.weather().setConfig(wCfg);
+        pp::FieldTickResult thTick{};
+        thTick.sim.playerHealth = 100.0f;
+        thTick.mission.status = pp::MissionStatus::Active;
+        LiveAudioHudFrameInputs thInputs{};
+        thInputs.dtSec = 1.0 / 60.0;
+        thInputs.weatherElement = "WeatherElementRain";
+        thInputs.weatherIntensity = 0.8f;
+        thInputs.thunderTrigger = false;
+        (void)thBridge.updateFromFieldTick(thTick, {}, thInputs);
+
+        thTick.mission.status = pp::MissionStatus::Failed;
+        thInputs.thunderTrigger = true;
+        const auto thOutcomeRes = thBridge.updateFromFieldTick(thTick, {}, thInputs);
+        check(!thOutcomeRes.thunderPlayed && thBridge.stats().thunderEventsDispatched == 0u,
+              "Mission-outcome transition suppresses one-shot thunderTrigger");
+
+        thTick.mission.status = pp::MissionStatus::Active;
+        const auto thActiveRes = thBridge.updateFromFieldTick(thTick, {}, thInputs);
+        check(thActiveRes.thunderPlayed && thBridge.stats().thunderEventsDispatched == 1u,
+              "Active play resumes dispatching thunderTrigger after retry");
     }
 
     // 12f. Unnamed wildlife calls and unnamed dino footsteps resolve actor species by actorId.

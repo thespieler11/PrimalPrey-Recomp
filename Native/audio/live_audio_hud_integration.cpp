@@ -1128,7 +1128,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 sr.stopWeather();
             }
 
-            if (inputs.thunderTrigger) {
+            if (inputs.thunderTrigger && !missionOutcomeTriggered) {
                 const float precip =
                     (intensity > 1.0f && weatherElem != nullptr && weatherElem->maxElements > 0)
                         ? std::clamp(intensity / static_cast<float>(weatherElem->maxElements), 0.0f, 1.0f)
