@@ -22416,6 +22416,45 @@ void testLiveVisualsHookAndMotionsSynthetic() {
                               ModelVisualCategory::Portal,
                       "model_routing resolveModelVisualRoute strips file;/dir/ext prefixes");
 
+                {
+                    std::vector<DinoAnimProfile> dinoProfs;
+                    DinoAnimProfile triProf{};
+                    triProf.speciesName = "Triceratops";
+                    triProf.skins.skinGroups[0] = "tri_m_body_override";
+                    dinoProfs.push_back(triProf);
+                    DinoAnimProfile trexProf{};
+                    trexProf.speciesName = "TRex";
+                    dinoProfs.push_back(trexProf);
+                    DinoAnimProfile igProf{};
+                    igProf.speciesName = "Iguanodon";
+                    dinoProfs.push_back(igProf);
+
+                    ZoneVisualSession profSess{};
+                    profSess.dinoProfiles = &dinoProfs;
+                    check(findDinoAnimProfile(dinoProfs, "file;Models\\Animals\\triceratops.SSM") != nullptr &&
+                              findDinoAnimProfile(dinoProfs, "FILE;t_rex.SSM") != nullptr &&
+                              findDinoAnimProfile(dinoProfs, "Models/Animals/iguanadon.SSM") != nullptr &&
+                              resolveSessionDinoSkinStem(profSess, "file;Models\\Animals\\triceratops.SSM",
+                                                         DinoSkinVariant::Male, DinoSkinPart::Primary) ==
+                                  "tri_m_body_override",
+                          "findDinoAnimProfile and resolveSessionDinoSkinStem strip file;/dir/ext prefixes");
+
+                    LiveVisualsPipeline dinoNormPipe;
+                    pp::FieldActorSyncState prefixedDino{};
+                    prefixedDino.actorId = 777u;
+                    prefixedDino.speciesName = "file;Models\\Animals\\TRex.SSM";
+                    prefixedDino.vitalStatus = pp::ActorVitalStatus::Awake;
+                    std::vector<pp::FieldActorSyncState> prefixedActors{prefixedDino};
+                    LiveVisualsFrameInput prefixedIn{};
+                    prefixedIn.dtSec = 1.0f / 60.0f;
+                    (void)dinoNormPipe.stepFrame(prefixedIn, nullptr, &prefixedActors);
+                    const auto dinoIt = dinoNormPipe.dinoAnims().find(777u);
+                    check(dinoIt != dinoNormPipe.dinoAnims().end() &&
+                              dinoIt->second.modelStem == "t_rex" &&
+                              dinoIt->second.modelRoute.category == ModelVisualCategory::Dinosaur,
+                          "LiveVisualsPipeline normalizes file;/dir/ext prefixes in dino speciesName to modelStem");
+                }
+
                 const SpecialWeaponFxAsset* trankAsset = resolveSpecialWeaponFxAsset("SDWTranq");
                 const SpecialWeaponFxAsset* trankRifleAsset = resolveSpecialWeaponFxAsset("trank_rifle");
                 const SpecialWeaponFxAsset* shockArcAlias = resolveSpecialWeaponFxAsset("shockarc");

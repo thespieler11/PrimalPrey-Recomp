@@ -266,7 +266,7 @@ inline std::string_view footprintSpeciesName(DinosaurSpecies species) noexcept {
 }
 
 inline std::string resolveDinoModelStem(std::string_view speciesName) {
-    const std::string low = detail::toLowerAscii(speciesName);
+    const std::string low = normalizeWeaponFxKey(speciesName);
     const std::string key = stripSeparatorsLower(low);
     if (key == "trex" || key == "tyrannosaurus" || key == "tyrannosaurusrex") {
         return "t_rex";
