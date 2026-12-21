@@ -145,7 +145,7 @@ public:
             clearCarriedInput();
             updateCursorClip(false, false);
         } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
-            effectiveFocused_ = !minimized_;
+            effectiveFocused_ = !minimized_ && !quitRequested_;
             enforceActiveCursor();
         }
         if (res.modalLoopEntered) {
@@ -888,7 +888,7 @@ private:
     }
 
     void enforceActiveCursor() noexcept {
-        if (modalLoopCursorReleased_) {
+        if (modalLoopCursorReleased_ || quitRequested_) {
             updateCursorClip(false, false);
             return;
         }

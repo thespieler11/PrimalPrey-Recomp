@@ -516,7 +516,7 @@ bool LiveGameHost::toggleOpticsScope() noexcept {
 }
 
 bool LiveGameHost::shouldHideCursor(bool focused) const noexcept {
-    if (!focused || host_.isMinimized() || modalLoopCursorReleased_ ||
+    if (!focused || host_.shouldQuit() || host_.isMinimized() || modalLoopCursorReleased_ ||
         !host_.windowPump().accumulator().isFocused()) {
         return false;
     }
@@ -555,7 +555,7 @@ void LiveGameHost::enforceActiveCursor(bool focused) noexcept {
     updateCursorClipState(focused);
 #ifdef _WIN32
     const bool allowCustomCursor =
-        focused && !host_.isMinimized() && !modalLoopCursorReleased_ &&
+        focused && !host_.shouldQuit() && !host_.isMinimized() && !modalLoopCursorReleased_ &&
         host_.windowPump().accumulator().isFocused();
     if (allowCustomCursor && authenticMenuCursor_ != nullptr) {
         SetCursor(authenticMenuCursor_);
@@ -579,7 +579,7 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     }
 #ifdef _WIN32
     const bool allowCustomCursor =
-        focused && !host_.isMinimized() && !modalLoopCursorReleased_ &&
+        focused && !host_.shouldQuit() && !host_.isMinimized() && !modalLoopCursorReleased_ &&
         host_.windowPump().accumulator().isFocused();
     const bool wasAllowCustomCursor = prevAllowCustomCursor_;
     prevAllowCustomCursor_ = allowCustomCursor;

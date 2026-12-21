@@ -55937,6 +55937,16 @@ void testWin32WindowAdapterModalLoopCursorLifecycle() {
     CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
     CHECK(!host.isCursorHidden());
 
+    // Subsequent focus/resize/display/modal-exit events after WM_CLOSE must not
+    // re-hide or re-engage the custom cursor while shutting down.
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    adapter.routeMessage(win32_window_msg::kDisplayChange, 32u, wh960);
+    adapter.routeMessage(win32_window_msg::kExitMenuLoop, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+    CHECK(!host.shouldHideCursor(true));
+    CHECK(!host.isCursorHidden());
+
     adapter.destroy();
     host.shutdown(false);
 }
@@ -56026,6 +56036,19 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     CHECK(hooks.paused());
     CHECK(hooks.consumePauseToggle());
     CHECK(!hooks.isCursorHidden());
+
+    // WM_CLOSE releases OS cursor and blocks subsequent focus/resize/modal-exit
+    // events from restoring custom cursor or re-hiding it during shutdown.
+    const auto closeRes = hooks.routeWindowMessage(win32_window_msg::kClose, 0, 0);
+    CHECK(closeRes.closeRequested);
+    CHECK(hooks.quitRequested());
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, wh960);
+    hooks.routeWindowMessage(win32_window_msg::kExitMenuLoop, 0, 0);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
 
     hooks.onShutdown();
 }
