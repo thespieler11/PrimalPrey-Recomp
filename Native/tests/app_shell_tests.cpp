@@ -53380,6 +53380,197 @@ void testReboundPauseUnboundEscapeSameFrameTapDoesNotBypass() {
     hooks.onShutdown();
 }
 
+void testMenuEndToEndPillarboxCursorColorkeyAndEscapePause() {
+    using namespace pp;
+    using namespace pp::app;
+
+    auto makeLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16));
+    };
+
+    // Build a synthetic 11x19 uncompressed 24-bit BGR BMP matching c_menu.bmp layout:
+    // magenta (255,0,255) background, black (0,0,0) outline, white (255,255,255) fill.
+    const std::int32_t bmpW = kAuthenticCursorWidth;
+    const std::int32_t bmpH = kAuthenticCursorHeight;
+    const std::size_t rowBytes = static_cast<std::size_t>(bmpW) * 3u;
+    const std::size_t stride = (rowBytes + 3u) & ~static_cast<std::size_t>(3u);
+    const std::size_t pixelBytes = stride * static_cast<std::size_t>(bmpH);
+    const std::size_t totalBytes = 54u + pixelBytes;
+    std::vector<std::uint8_t> bmp(totalBytes, 0u);
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    bmp[2] = static_cast<std::uint8_t>(totalBytes & 0xFFu);
+    bmp[3] = static_cast<std::uint8_t>((totalBytes >> 8) & 0xFFu);
+    bmp[10] = 54u;
+    bmp[14] = 40u;
+    bmp[18] = static_cast<std::uint8_t>(bmpW);
+    bmp[22] = static_cast<std::uint8_t>(bmpH);
+    bmp[26] = 1u;
+    bmp[28] = 24u;
+    for (std::int32_t y = 0; y < bmpH; ++y) {
+        std::uint8_t* row = bmp.data() + 54u + static_cast<std::size_t>(y) * stride;
+        for (std::int32_t x = 0; x < bmpW; ++x) {
+            std::uint8_t r = 255u, g = 0u, b = 255u;
+            if (x == 0 && y == bmpH - 1) {
+                r = 0u; g = 0u; b = 0u; // top-left pixel after bottom-up flip (opaque outline)
+            } else if (x == 1 && y == bmpH - 2) {
+                r = 255u; g = 255u; b = 255u; // interior fill
+            }
+            row[static_cast<std::size_t>(x) * 3u + 0u] = b;
+            row[static_cast<std::size_t>(x) * 3u + 1u] = g;
+            row[static_cast<std::size_t>(x) * 3u + 2u] = r;
+        }
+    }
+
+    RgbaBitmap decoded{};
+    CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), decoded, BmpColorKey::Magenta));
+    CHECK(decoded.width == bmpW);
+    CHECK(decoded.height == bmpH);
+    CHECK(decoded.rgba[0] == 0u && decoded.rgba[1] == 0u && decoded.rgba[2] == 0u && decoded.rgba[3] == 255u);
+    CHECK(decoded.rgba[(1u * static_cast<std::size_t>(bmpW) + 1u) * 4u + 3u] == 255u);
+    CHECK(decoded.rgba[(0u * static_cast<std::size_t>(bmpW) + 1u) * 4u + 3u] == 0u);
+
+    const RgbaBitmap scaled2x = scaleRgbaBitmapNearest(decoded, 2.0f);
+    CHECK(scaled2x.width == bmpW * 2 && scaled2x.height == bmpH * 2);
+    CHECK(scaled2x.rgba[3] == 255u);
+    CHECK(scaled2x.rgba[(0u * static_cast<std::size_t>(scaled2x.width) + 2u) * 4u + 3u] == 0u);
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+
+    AppShellGameLoopHooks hooks(cfg);
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+    CHECK(!hooks.isCursorHidden());
+
+    FieldTickInput tickInput{};
+
+    // Keyboard Up/Down/Left/Right/Enter/Escape all reach Menu phase.
+    const std::uint32_t menuKeys[] = {
+        0x26u /* VK_UP */, 0x28u /* VK_DOWN */, 0x25u /* VK_LEFT */,
+        0x27u /* VK_RIGHT */, 0x0Du /* VK_RETURN */, 0x1Bu /* VK_ESCAPE */
+    };
+    for (std::size_t i = 0; i < 6; ++i) {
+        hooks.routeWindowMessage(win32_msg::kKeyDown, menuKeys[i], 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, menuKeys[i], 0);
+        hooks.onBeforeStep(ctx, tickInput);
+        const MenuInputSnapshot& m = hooks.lastMenuInput();
+        CHECK(m.focused);
+        CHECK(m.upPressed == (i == 0));
+        CHECK(m.downPressed == (i == 1));
+        CHECK(m.leftPressed == (i == 2));
+        CHECK(m.rightPressed == (i == 3));
+        CHECK(m.confirmPressed == (i == 4));
+        CHECK(m.cancelPressed == (i == 5));
+        hooks.onAfterStep(ctx);
+    }
+
+    // Helper: move + click authentic button center by name and verify hit-test.
+    auto clickButton = [&](AuthenticScreen screen, std::string_view name) {
+        const ScreenButtonRect* btn = findButtonByName(screen, name);
+        CHECK(btn != nullptr);
+        if (btn == nullptr) {
+            return;
+        }
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+        const CanvasPoint cp = vp.virtualToClient(
+            btn->rect.x + btn->rect.w * 0.5f,
+            btn->rect.y + btn->rect.h * 0.5f);
+        const std::int32_t cx = static_cast<std::int32_t>(std::lround(cp.x));
+        const std::int32_t cy = static_cast<std::int32_t>(std::lround(cp.y));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, makeLParam(cx, cy));
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(hooks.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->name == name);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, makeLParam(cx, cy));
+        hooks.onBeforeStep(ctx, tickInput);
+        CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        hooks.onAfterStep(ctx);
+    };
+
+    // 1280x960 (4:3, scale 2.0, no pillarbox): MainMenu -> CreateHunter -> ChooseMission.
+    const CanvasViewport640x480 vp960 = hooks.canvasViewport();
+    CHECK(std::fabs(vp960.scale - 2.0f) < 1e-4f);
+    CHECK(!vp960.isPillarboxed());
+    clickButton(AuthenticScreen::MainMenu, "new_hunter");
+    clickButton(AuthenticScreen::CreateHunter, "ok");
+
+    // Resize to 1280x720 (16:9, scale 1.5, pillarbox offsetX = 160).
+    hooks.onResize(1280u, 720u);
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    const CanvasViewport640x480 vp720 = hooks.canvasViewport();
+    CHECK(std::fabs(vp720.scale - 1.5f) < 1e-4f);
+    CHECK(vp720.isPillarboxed());
+    CHECK(std::fabs(vp720.offsetX - 160.0f) < 1e-3f);
+
+    // Click inside left & right pillarbox bars must miss all buttons.
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::ChooseMission, 100, 360) == nullptr);
+    CHECK(hooks.hitTestScreenPoint(AuthenticScreen::ChooseMission, 1180, 360) == nullptr);
+    hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(100, 360));
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+    hooks.onAfterStep(ctx);
+
+    // Complete flow at 1280x720: ChooseMission -> ChooseEquipment -> Play.
+    clickButton(AuthenticScreen::ChooseMission, "next");
+    clickButton(AuthenticScreen::ChooseEquipment, "hunt");
+
+    // Enter Playing: OS cursor hidden.
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.paused());
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // Escape opens Pause and restores cursor visibility.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(!hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    // Resume Playing, then lose focus: cursor restored and inputs released.
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(hooks.consumePauseToggle());
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(hooks.isCursorHidden());
+    hooks.onAfterStep(ctx);
+
+    hooks.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    ctx.focused = false;
+    hooks.onBeforeStep(ctx, tickInput);
+    CHECK(!hooks.isCursorHidden());
+    CHECK(hooks.lastSnapshot().released);
+    hooks.onAfterStep(ctx);
+
+    hooks.onShutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -53821,6 +54012,7 @@ int main(int argc, char** argv) {
             testMenuSameFrameKeyReTapAndEscapeRePressPause();
             testMenuReboundPauseKeyHeldOnPlayAndAuthenticMenuClickFlow();
             testReboundPauseUnboundEscapeSameFrameTapDoesNotBypass();
+            testMenuEndToEndPillarboxCursorColorkeyAndEscapePause();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
