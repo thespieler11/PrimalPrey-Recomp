@@ -196,14 +196,6 @@ public:
             }
         }
         if (res.displayChanged) {
-            const bool keepHidden =
-                (lastSeenPhase_ == GameLoopPhase::Playing) &&
-                !paused_ && effectiveFocused_ && !minimized_;
-            if (keepHidden) {
-                keepCursorHiddenNoClip();
-            } else {
-                updateCursorClip(false, false);
-            }
             if (res.width > 0 && res.height > 0 &&
                 display_.mode != DisplayMode::Windowed) {
                 DisplayConfig next = display_;
@@ -212,6 +204,19 @@ public:
                 setDisplay(next);
                 windowPump_.resetCursorAnchor();
                 fullscreenTogglePending_ = true;
+            }
+            const bool keepHidden =
+                (lastSeenPhase_ == GameLoopPhase::Playing) &&
+                !paused_ && effectiveFocused_ && !minimized_;
+            if (keepHidden) {
+                keepCursorHiddenNoClip();
+            } else {
+                updateCursorClip(false, false);
+#ifdef _WIN32
+                if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
+                    SetCursor(authenticCursor_);
+                }
+#endif
             }
         }
         if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
@@ -296,6 +301,11 @@ public:
             keepCursorHiddenNoClip();
         } else {
             updateCursorClip(false, false);
+#ifdef _WIN32
+            if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
+                SetCursor(authenticCursor_);
+            }
+#endif
         }
         fullscreenTogglePending_ = true;
     }
@@ -465,6 +475,7 @@ public:
             savedWindowedHeight_ = display_.height;
         }
         windowPump_.resetCursorAnchor();
+        refreshAuthenticCursorScale();
         const bool keepHidden =
             (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
         if (keepHidden) {
@@ -477,7 +488,6 @@ public:
             }
 #endif
         }
-        refreshAuthenticCursorScale();
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
