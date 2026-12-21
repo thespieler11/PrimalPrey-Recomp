@@ -892,6 +892,9 @@ struct LiveGameApp {
         FieldRuntimeConfig fieldCfg{};
         fieldCfg.session.player.emitFootstepAudioCues = true;
         fieldCfg.speciesTuning.emitFootstepAudioCues = true;
+        // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
+        // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
+        fieldCfg.speciesTuning.maxWaterDepth = 4.0f;
         fieldCfg.session.emitWildlifeFootstepAudioCues = true;
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
@@ -1293,6 +1296,9 @@ struct LiveGameApp {
                         FieldRuntimeConfig liveFieldCfg{};
                         liveFieldCfg.session.player.emitFootstepAudioCues = true;
                         liveFieldCfg.speciesTuning.emitFootstepAudioCues = true;
+                        // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
+                        // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
+                        liveFieldCfg.speciesTuning.maxWaterDepth = 4.0f;
                         liveFieldCfg.session.emitWildlifeFootstepAudioCues = true;
                         fieldRuntime = FieldRuntime::create(
                             walkRuntime,
@@ -5781,6 +5787,12 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 if (bestIdx < liveActors.size()) {
                     const auto& targetActor = liveActors[bestIdx];
                     const auto& sampler = app.walkRuntime.sampler();
+                    {
+                        const auto& frStats = app.fieldRuntime.stats();
+                        std::cerr << "[dino_ground_smoke] grounded=" << frStats.actorsGrounded
+                                  << " ungrounded=" << frStats.actorsUngrounded
+                                  << " total=" << liveActors.size() << "\n";
+                    }
                     auto& walkState = app.walkRuntime.mutableSession().mutableController().mutableState();
                     const float standEye = walkState.eyeOffset;
                     const float probeDist = 18.0f;
@@ -5891,7 +5903,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         // Continue firing at the same living dinosaur until incapacitated/defeated
                         // to prove lethal combat, death/sleep animation clip switch, and counters.
                         int extraShots = 0;
-                        constexpr int kMaxExtraShots = 50;
+                        constexpr int kMaxExtraShots = 65;
                         while (extraShots < kMaxExtraShots) {
                             const auto& curActor = app.fieldRuntime.actors()[bestIdx];
                             if (curActor.incapacitated || curActor.defeated) {
@@ -5913,15 +5925,77 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             Point kAim = liveCur.position;
                             kAim.y += (bestCenter.y - targetActor.position.y);
                             {
-                                const float adx = kAim.x - walkState.x;
-                                const float ady = kAim.y - walkState.eyeY;
-                                const float adz = kAim.z - walkState.z;
-                                const float ah = std::sqrt(adx * adx + adz * adz);
+                                float adx = kAim.x - walkState.x;
+                                float ady = kAim.y - walkState.eyeY;
+                                float adz = kAim.z - walkState.z;
+                                float ah = std::sqrt(adx * adx + adz * adz);
+                                // Fleeing grounded wildlife can outrun the stationary smoke camera or crest a hill.
+                                bool needReposition = (ah > 25.0f);
+                                if (!needReposition) {
+                                    for (int si = 1; si < 16; ++si) {
+                                        const float t = static_cast<float>(si) / 16.0f;
+                                        const GroundSample ls = sampler.sample(
+                                            walkState.x + (kAim.x - walkState.x) * t,
+                                            walkState.z + (kAim.z - walkState.z) * t);
+                                        if (ls.valid && ls.groundY > walkState.eyeY + (kAim.y - walkState.eyeY) * t) {
+                                            needReposition = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (needReposition) {
+                                    for (int ai = 0; ai < 12; ++ai) {
+                                        const float ang = kTwoPi * (static_cast<float>(ai) / 12.0f);
+                                        const float cx = kAim.x + std::cos(ang) * probeDist;
+                                        const float cz = kAim.z + std::sin(ang) * probeDist;
+                                        const GroundSample gs = sampler.sample(cx, cz);
+                                        if (!gs.valid) continue;
+                                        const float cy = gs.groundY + standEye;
+                                        bool blocked = false;
+                                        for (int si = 1; si < 16; ++si) {
+                                            const float t = static_cast<float>(si) / 16.0f;
+                                            const GroundSample ls = sampler.sample(
+                                                cx + (kAim.x - cx) * t,
+                                                cz + (kAim.z - cz) * t);
+                                            if (ls.valid && ls.groundY > cy + (kAim.y - cy) * t) {
+                                                blocked = true;
+                                                break;
+                                            }
+                                        }
+                                        if (!blocked) {
+                                            walkState.x = cx;
+                                            walkState.groundY = gs.groundY;
+                                            walkState.z = cz;
+                                            walkState.eyeY = cy;
+                                            walkState.grounded = true;
+                                            adx = kAim.x - walkState.x;
+                                            ady = kAim.y - walkState.eyeY;
+                                            adz = kAim.z - walkState.z;
+                                            ah = std::sqrt(adx * adx + adz * adz);
+                                            break;
+                                        }
+                                    }
+                                }
                                 walkState.yaw = std::atan2(adx, adz);
                                 walkState.pitch = std::clamp(std::atan2(ady, (std::max)(ah, 0.01f)), -1.2f, 1.2f);
                             }
                             // Step one settle frame with aim updated before pulling the trigger.
                             app.stepOneFrame(app.config.fixedDtSeconds);
+                            // Re-aim after the settle frame so fleeing wildlife doesn't sidestep the shot.
+                            {
+                                const auto& livePostSettle = app.fieldRuntime.actors()[bestIdx];
+                                if (livePostSettle.incapacitated || livePostSettle.defeated) {
+                                    break;
+                                }
+                                Point sAim = livePostSettle.position;
+                                sAim.y += (bestCenter.y - targetActor.position.y);
+                                const float sdx = sAim.x - walkState.x;
+                                const float sdy = sAim.y - walkState.eyeY;
+                                const float sdz = sAim.z - walkState.z;
+                                const float sh = std::sqrt(sdx * sdx + sdz * sdz);
+                                walkState.yaw = std::atan2(sdx, sdz);
+                                walkState.pitch = std::clamp(std::atan2(sdy, (std::max)(sh, 0.01f)), -1.2f, 1.2f);
+                            }
                             pp::app::RawFrameInput kPad{};
                             kPad.padConnected = true;
                             kPad.setPad(pp::app::AppPadBtn::RT, true);
