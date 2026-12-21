@@ -20086,6 +20086,9 @@ static void testCombatBannersAndOpticsToggle() {
               "classifyWavStem maps callbox-changecall-switch to UiClick");
         check(classifyWavStem("callbox-loop.wav") == AudioCueCategory::AmbientLoop,
               "classifyWavStem maps callbox-loop to AmbientLoop");
+        check(classifyWavStem("callbox-roar.wav") == AudioCueCategory::DinoVocal &&
+                  classifyWavStem("callbox-trex-roar.wav") == AudioCueCategory::DinoVocal,
+              "classifyWavStem maps callbox roar/vocal stems to DinoVocal");
         check(classifyWavStem("ws-electron-rod-humloop.wav") == AudioCueCategory::AmbientLoop &&
                   classifyWavStem("ws-railgun-loop.wav") == AudioCueCategory::AmbientLoop &&
                   classifyWavStem("ws-shrinkray-hum-loop.wav") == AudioCueCategory::AmbientLoop,

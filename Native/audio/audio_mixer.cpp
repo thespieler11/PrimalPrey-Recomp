@@ -189,8 +189,15 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         return AudioCueCategory::DinoPain;
     }
     if (contains(s, "callbox")) {
-        return contains(s, "loop") ? AudioCueCategory::AmbientLoop
-                                   : AudioCueCategory::UiClick;
+        if (contains(s, "loop")) {
+            return AudioCueCategory::AmbientLoop;
+        }
+        if (contains(s, "roar") || contains(s, "bark") || contains(s, "growl") ||
+            contains(s, "screech") || contains(s, "hiss") || contains(s, "snarl") ||
+            contains(s, "grunt") || contains(s, "vocal")) {
+            return AudioCueCategory::DinoVocal;
+        }
+        return AudioCueCategory::UiClick;
     }
     if (contains(s, "bird")) {
         return AudioCueCategory::AmbientLoop;
