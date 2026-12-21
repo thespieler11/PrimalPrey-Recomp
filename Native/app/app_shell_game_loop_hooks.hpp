@@ -247,7 +247,7 @@ public:
                     suppressFireUntilRelease_ = true;
                 }
                 if (lastSeenPhase_ == GameLoopPhase::Playing &&
-                    effectiveFocused_ && !minimized_) {
+                    effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
                     keepCursorHiddenNoClip();
                 }
             }
@@ -386,7 +386,7 @@ public:
             if (!cursorHidden_ && GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
-        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
+        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -938,7 +938,7 @@ private:
         if (hwnd_ == nullptr) {
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && effectiveFocused_ && !minimized_) {
+            } else if (!wantHide && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
                 restoreVisibleCursor();
             } else if (!wantHide) {
                 restoreOsArrowIfOwned();
@@ -962,7 +962,7 @@ private:
                 cursorClipped_ = false;
                 cursorHidden_ = false;
                 ClipCursor(nullptr);
-                if (effectiveFocused_ && !minimized_) {
+                if (effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
                     restoreVisibleCursor();
                 } else {
                     restoreOsArrowIfOwned();
@@ -972,7 +972,7 @@ private:
             ClipCursor(nullptr);
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && effectiveFocused_ && !minimized_) {
+            } else if (!wantHide && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
                 restoreVisibleCursor();
             } else if (!wantHide) {
                 restoreOsArrowIfOwned();
@@ -997,7 +997,8 @@ private:
                     if (!cursorHidden_ && GetCursor() == nullptr) {
                         SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
                     }
-                } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
+                } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ &&
+                           !modalLoopCursorReleased_) {
                     SetCursor(authenticCursor_);
                 }
             }

@@ -55951,6 +55951,14 @@ void testAppShellGameLoopHooksModalLoopCursorLifecycle() {
     CHECK(!hooks.handleSetCursor());
 #endif
 
+    // External pause/unpause while inside the modal loop must keep cursor released.
+    hooks.setPaused(true);
+    hooks.setPaused(false);
+    CHECK(!hooks.isCursorHidden());
+#ifdef _WIN32
+    CHECK(!hooks.handleSetCursor());
+#endif
+
     // Exit modal drag/resize: cursor re-hides, no stuck W or spurious Escape pause.
     const auto sizeExit = hooks.routeWindowMessage(win32_window_msg::kExitSizeMove, 0, 0);
     CHECK(sizeExit.modalLoopExited);
