@@ -670,9 +670,12 @@ public:
             lastSeenPhase_ = ctx.phase;
             updateCursorClip(false, false);
 #ifdef _WIN32
-            if (effectiveFocused && !wasEffectiveFocused && !minimized_ &&
-                authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
+            if (effectiveFocused && !wasEffectiveFocused && !minimized_) {
+                if (authenticCursor_ != nullptr) {
+                    SetCursor(authenticCursor_);
+                } else if (GetCursor() == nullptr) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
             }
 #endif
             return;
@@ -858,7 +861,9 @@ private:
         }
 #ifdef _WIN32
         const auto restoreOsArrowIfOwned = [&]() noexcept {
-            if (wasHidden || (authenticCursor_ != nullptr && GetCursor() == authenticCursor_)) {
+            if (wasHidden ||
+                (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) ||
+                GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
         };

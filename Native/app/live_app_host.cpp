@@ -577,12 +577,20 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             SetCursor(authenticMenuCursor_ != nullptr
                           ? authenticMenuCursor_
                           : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-        } else if (!wasAllowCustomCursor && authenticMenuCursor_ != nullptr) {
-            SetCursor(authenticMenuCursor_);
+        } else if (!wasAllowCustomCursor) {
+            if (authenticMenuCursor_ != nullptr) {
+                SetCursor(authenticMenuCursor_);
+            } else if (GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        } else if (authenticMenuCursor_ == nullptr && GetCursor() == nullptr) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
     };
     const auto restoreOsArrowIfOwned = [&]() noexcept {
-        if (wasHidden || (authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_)) {
+        if (wasHidden ||
+            (authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_) ||
+            GetCursor() == nullptr) {
             SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
     };
