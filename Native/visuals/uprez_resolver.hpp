@@ -1364,6 +1364,10 @@ public:
             tryWorldAlias("bullet hole ground");
         } else if (baseStem == "bullet hole ground") {
             tryWorldAlias("bullet_hole_ground");
+        } else if (baseStem == "bullet_hole_ground_mask") {
+            tryWorldAlias("bullet hole ground_mask");
+        } else if (baseStem == "bullet hole ground_mask") {
+            tryWorldAlias("bullet_hole_ground_mask");
         } else if (baseStem == "bullet_hole_general") {
             tryWorldAlias("bullet hole general");
         } else if (baseStem == "bullet hole general") {

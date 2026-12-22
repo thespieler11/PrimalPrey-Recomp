@@ -28317,6 +28317,8 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     writeFakePng(extraAliasHome / "models" / "props" / "skeletal remains mask.png", 512u, 512u);
     writeFakePng(extraAliasHome / "models" / "props" / "kiosk screen.png", 512u, 256u);
     writeFakePng(extraAliasHome / "models" / "props" / "kiosk pedastal.png", 256u, 512u);
+    fs::create_directories(extraAliasHome / "2d art" / "Overlays", ec);
+    writeFakePng(extraAliasHome / "2d art" / "Overlays" / "bullet hole ground_mask.png", 256u, 256u);
     UprezTextureIndex extraAliasIdx;
     extraAliasIdx.buildFromDirectories(extraAliasHome);
     const UprezTextureEntry* tranqRifleVm = extraAliasIdx.resolveWeaponOrViewmodel("v_tranquilizer_rifle");
@@ -28391,6 +28393,22 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               resolveTextureVisualRoute("dragonfly_wings_a").category == TextureVisualCategory::AmbientFauna &&
               resolveTextureVisualRoute("dragonfly_wings_a").isAlphaMask,
           "ISO projectile typo and animal/prop alpha masks classify accurately");
+    const UprezTextureEntry* bulletMaskRes = extraAliasIdx.resolveWorldTexture("bullet_hole_ground_mask");
+    check(bulletMaskRes != nullptr && bulletMaskRes->isUprez() &&
+              bulletMaskRes->category == TextureVisualCategory::ImpactDecal &&
+              bulletMaskRes->dimensions.width == 256u && bulletMaskRes->dimensions.height == 256u &&
+              bulletMaskRes->normalizedBaseStem == "bullet hole ground_mask",
+          "resolveWorldTexture bridges bullet_hole_ground_mask to uprez bullet hole ground_mask.png");
+    check(resolveTextureVisualRoute("blood_mask").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("bullet_entry_wound_mask").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("bullet hole ground_mask").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("ripple_mask").category == TextureVisualCategory::WaterRipple &&
+              resolveTextureVisualRoute("footprint_raptor").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_raptor_a").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_hunter").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_hunter_a").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_black").category == TextureVisualCategory::FootprintDecal,
+          "ISO overlay masks and footprint variants classify accurately");
 
     fs::remove_all(tempRoot, ec);
 }

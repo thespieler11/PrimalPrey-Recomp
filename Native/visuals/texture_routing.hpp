@@ -201,7 +201,9 @@ inline bool isStockParticleStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockImpactDecalStem(std::string_view lowStem) noexcept {
-    if (lowStem == "bullet_hole_ground" || lowStem == "bullet_hole_general") {
+    if (lowStem == "bullet_hole_ground" || lowStem == "bullet_hole_general" ||
+        lowStem == "blood_mask" || lowStem == "bullet_entry_wound_mask" ||
+        lowStem == "bullet hole ground_mask" || lowStem == "bullet_hole_ground_mask") {
         return true;
     }
     for (std::string_view stem : kStockImpactDecalTextureStems) {
@@ -213,12 +215,18 @@ inline bool isStockImpactDecalStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockFootprintStem(std::string_view lowStem) noexcept {
-    if (lowStem == "footprint_iguanodon" || lowStem == "footprint_styracosaurus" ||
-        lowStem == "footprint_t_rex" || lowStem == "footprint_utah") {
+    std::string_view base = lowStem;
+    if (base.size() > 2u && base.substr(base.size() - 2u) == "_a") {
+        base.remove_suffix(2u);
+    }
+    if (base == "footprint_iguanodon" || base == "footprint_styracosaurus" ||
+        base == "footprint_t_rex" || base == "footprint_utah" ||
+        base == "footprint_raptor" || base == "footprint_hunter" ||
+        base == "footprint_black") {
         return true;
     }
     for (std::string_view stem : kStockFootprintTextureStems) {
-        if (eqLowerAscii(lowStem, stem)) {
+        if (eqLowerAscii(base, stem)) {
             return true;
         }
     }
@@ -365,7 +373,7 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     if (classifyWaterSurfaceStem(low) != WaterSurfaceKind::None) {
         return {TextureVisualCategory::WaterSurface, VisualDrawPass::Water, "alpha", true, true, false};
     }
-    if (low == kStockWaterRippleTextureStem) {
+    if (low == kStockWaterRippleTextureStem || low == "ripple_mask") {
         return {TextureVisualCategory::WaterRipple, VisualDrawPass::Water, "alpha", true, true, false};
     }
 
