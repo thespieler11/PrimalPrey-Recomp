@@ -2164,9 +2164,9 @@ public:
                 auto drawFittedDlgLine = [&](const std::string& text, float y) {
                     const std::string clipped = text.substr(0u, 38u);
                     const float w = fDlg.measureWidth(clipped);
-                    const float maxW = 196.0f;
+                    const float maxW = 188.0f;
                     const float scale = (w > maxW && w > 1.0f)
-                        ? std::clamp(maxW / w, 0.65f, 1.0f)
+                        ? std::clamp(maxW / w, 0.55f, 1.0f)
                         : 1.0f;
                     drawText(fDlg, clipped, 320.0f, y, true, scale);
                 };
@@ -2209,7 +2209,7 @@ public:
                     if (outcome->trophy.has_value()) {
                         const auto& tr = *outcome->trophy;
                         std::string trophyLine = "Trophy: " + (tr.species.empty() ? "Unknown" : tr.species);
-                        if (!tr.sex.empty()) {
+                        if (!tr.sex.empty() && detail::toLowerAscii(tr.sex) != "unknown") {
                             trophyLine += " (" + tr.sex + ")";
                         }
                         if (tr.weight > 0) {
@@ -2358,14 +2358,23 @@ public:
                     for (std::size_t ti = 0u; ti < maxRows; ++ti) {
                         const auto& tr = prof->trophies[ti];
                         std::string line = tr.species;
-                        if (!tr.sex.empty()) {
+                        if (!tr.sex.empty() && detail::toLowerAscii(tr.sex) != "unknown") {
                             line += " (" + tr.sex + ")";
                         }
                         if (tr.weight > 0) {
                             line += " - " + std::to_string(tr.weight) + " lbs";
                         }
                         if (!tr.missionName.empty()) {
-                            line += " [" + tr.missionName + "]";
+                            std::string missionLabel = tr.missionName;
+                            if (catalog) {
+                                for (const auto& ce : catalog->contracts) {
+                                    if (ce.objectName == tr.missionName && !ce.displayName.empty()) {
+                                        missionLabel = ce.displayName;
+                                        break;
+                                    }
+                                }
+                            }
+                            line += " [" + missionLabel + "]";
                         }
                         drawText(fSmall, line.substr(0u, 56u), 48.0f, ty, false);
                         ty += 16.0f;
