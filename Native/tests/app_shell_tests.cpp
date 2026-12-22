@@ -57724,6 +57724,68 @@ void testShellCliAndHostPrepareSourceFromIso() {
               "KEEP_UNTAMPERED_CROSSHAIR");
     }
 
+    // 11e. --prepare-dry-run + --prepare-preserve-existing combined on an ISO source counts
+    // skipped existing base files and uprez overlay without mutating disk.
+    {
+        const fs::path isoDryPreserveDest = baseTmp / "iso_dry_preserve_out";
+        fs::create_directories(isoDryPreserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(isoDryPreserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "KEEP_ISO_CAT";
+            std::ofstream(isoDryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "KEEP_ISO_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string destStr = isoDryPreserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-dry-run",
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 9, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "iso_file");
+        CHECK(res.preparedFilesExtracted == 0u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("dry-run") != std::string::npos);
+        CHECK(readWholeTextFile(isoDryPreserveDest / "Dino.cat") == "KEEP_ISO_CAT");
+        CHECK(readWholeTextFile(isoDryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "KEEP_ISO_CROSSHAIR");
+    }
+
+    // 11f. --prepare-dry-run rejects a blocking regular file at --data-dir consistently
+    // with non-dry-run prepare.
+    {
+        const fs::path blockingFile = baseTmp / "dry_run_blocking_file";
+        {
+            std::ofstream(blockingFile, std::ios::binary | std::ios::trunc) << "NOT_A_DIR";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string destStr = blockingFile.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--prepare-dry-run",
+        };
+        const auto res = initializeShellHost(session, 6, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(res.message.find("not a directory") != std::string::npos);
+        CHECK(readWholeTextFile(blockingFile) == "NOT_A_DIR");
+    }
+
     // 12. Missing --uprez-dir fails early without creating destRoot
     {
         ShellHostSession session{};

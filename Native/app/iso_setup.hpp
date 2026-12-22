@@ -852,6 +852,14 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         res.error = "Destination root path is empty.";
         return res;
     }
+    {
+        std::error_code destEc;
+        if (std::filesystem::exists(opts.destRoot, destEc) && !destEc &&
+            !std::filesystem::is_directory(opts.destRoot, destEc)) {
+            res.error = "Destination root exists and is not a directory.";
+            return res;
+        }
+    }
 
     const GameSourceInfo info = detectGameSource(opts.sourcePath);
     res.detectedKind = info.kind;
