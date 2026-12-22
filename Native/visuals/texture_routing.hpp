@@ -268,7 +268,9 @@ inline bool isStockCelestialStem(std::string_view lowStem) noexcept {
 inline bool isStockTsuOverlayStem(std::string_view lowStem) noexcept {
     return lowStem == "tsu_blip_dino" || lowStem == "tsu_blip_goal" ||
            lowStem == "tsu_blip_item" || lowStem == "tsu_blip_player" ||
-           lowStem == "tsu_compass" || lowStem == "tsu_key" || lowStem == "tsu_map" ||
+           lowStem == "tsu_compass" || lowStem == "tsu_compass_a" ||
+           lowStem == "tsu_key" || lowStem == "tsu_key_a" ||
+           lowStem == "tsu_map" || lowStem == "tsu_map_a" ||
            lowStem.rfind("tsu_blip_", 0u) == 0u ||
            lowStem.rfind("tsu_key_", 0u) == 0u;
 }
@@ -484,12 +486,16 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     if (low == "time_portal" || low == "time portal" || low == "portal_temp") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldAlphaBlend, "no_fog", true, true, false};
     }
-    if (low == "kiosk_screen") {
+    if (low == "kiosk_screen" || low == "kiosk screen") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "no_fog", false, true, false};
     }
-    if (low == "fallen_log" || low == "haystack_rock" ||
-        low == "haystack_rock_arch" || low == "nest" || low == "skeletal_remains" ||
-        low == "kiosk_pedastal" || low == "kiosk_pedestal" ||
+    if (low == "fallen_log" || low == "fallen log" ||
+        low == "haystack_rock" || low == "haystack rock" ||
+        low == "haystack_rock_arch" || low == "haystack rock arch" ||
+        low == "nest" ||
+        low == "skeletal_remains" || low == "skeletal remains" ||
+        low == "kiosk_pedastal" || low == "kiosk pedastal" ||
+        low == "kiosk_pedestal" || low == "kiosk pedestal" ||
         low == "egg" || low == "eggs" ||
         (low.size() > 5u && low.substr(low.size() - 5u) == "_eggs")) {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "bark", false, false, false};

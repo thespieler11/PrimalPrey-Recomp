@@ -28310,6 +28310,12 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     writeFakePng(extraAliasHome / "models" / "weapons" / "crosshair" / "hud_bars_empty.png", 256u, 64u);
     writeFakePng(extraAliasHome / "models" / "weapons" / "crosshair" / "hud_bar_full.png", 256u, 64u);
     writeFakePng(extraAliasHome / "models" / "props" / "time portal.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "fallen log.png", 512u, 256u);
+    writeFakePng(extraAliasHome / "models" / "props" / "haystack rock.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "haystack rock arch.png", 1024u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "skeletal remains.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "kiosk screen.png", 512u, 256u);
+    writeFakePng(extraAliasHome / "models" / "props" / "kiosk pedastal.png", 256u, 512u);
     UprezTextureIndex extraAliasIdx;
     extraAliasIdx.buildFromDirectories(extraAliasHome);
     const UprezTextureEntry* tranqRifleVm = extraAliasIdx.resolveWeaponOrViewmodel("v_tranquilizer_rifle");
@@ -28337,6 +28343,40 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               portalRes->dimensions.width == 512u && portalRes->dimensions.height == 512u &&
               portalRes->normalizedBaseStem == "time portal",
           "resolveWorldTexture bridges time_portal to uprez time portal.png");
+    const UprezTextureEntry* fallenLogRes = extraAliasIdx.resolveWorldTexture("fallen_log");
+    check(fallenLogRes != nullptr && fallenLogRes->isUprez() &&
+              fallenLogRes->dimensions.width == 512u && fallenLogRes->dimensions.height == 256u &&
+              fallenLogRes->normalizedBaseStem == "fallen log",
+          "resolveWorldTexture bridges fallen_log to uprez fallen log.png");
+    const UprezTextureEntry* haystackRes = extraAliasIdx.resolveWorldTexture("haystack_rock");
+    check(haystackRes != nullptr && haystackRes->isUprez() &&
+              haystackRes->dimensions.width == 512u && haystackRes->dimensions.height == 512u &&
+              haystackRes->normalizedBaseStem == "haystack rock",
+          "resolveWorldTexture bridges haystack_rock to uprez haystack rock.png");
+    const UprezTextureEntry* haystackArchRes = extraAliasIdx.resolveWorldTexture("haystack_rock_arch");
+    check(haystackArchRes != nullptr && haystackArchRes->isUprez() &&
+              haystackArchRes->dimensions.width == 1024u && haystackArchRes->dimensions.height == 512u &&
+              haystackArchRes->normalizedBaseStem == "haystack rock arch",
+          "resolveWorldTexture bridges haystack_rock_arch to uprez haystack rock arch.png");
+    const UprezTextureEntry* skeletonRes = extraAliasIdx.resolveWorldTexture("skeletal_remains");
+    check(skeletonRes != nullptr && skeletonRes->isUprez() &&
+              skeletonRes->dimensions.width == 512u && skeletonRes->dimensions.height == 512u &&
+              skeletonRes->normalizedBaseStem == "skeletal remains",
+          "resolveWorldTexture bridges skeletal_remains to uprez skeletal remains.png");
+    const UprezTextureEntry* kioskScreenRes = extraAliasIdx.resolveWorldTexture("kiosk_screen");
+    check(kioskScreenRes != nullptr && kioskScreenRes->isUprez() &&
+              kioskScreenRes->dimensions.width == 512u && kioskScreenRes->dimensions.height == 256u &&
+              kioskScreenRes->normalizedBaseStem == "kiosk screen",
+          "resolveWorldTexture bridges kiosk_screen to uprez kiosk screen.png");
+    const UprezTextureEntry* kioskPedRes = extraAliasIdx.resolveWorldTexture("kiosk_pedestal");
+    check(kioskPedRes != nullptr && kioskPedRes->isUprez() &&
+              kioskPedRes->dimensions.width == 256u && kioskPedRes->dimensions.height == 512u &&
+              kioskPedRes->normalizedBaseStem == "kiosk pedastal",
+          "resolveWorldTexture bridges kiosk_pedestal to uprez kiosk pedastal.png");
+    check(resolveTextureVisualRoute("tsu_compass_a").category == TextureVisualCategory::TsuOverlay &&
+              resolveTextureVisualRoute("tsu_map_a").category == TextureVisualCategory::TsuOverlay &&
+              resolveTextureVisualRoute("tsu_key_a").category == TextureVisualCategory::TsuOverlay,
+          "tsu_*_a alpha mask stems classify as TsuOverlay");
 
     fs::remove_all(tempRoot, ec);
 }

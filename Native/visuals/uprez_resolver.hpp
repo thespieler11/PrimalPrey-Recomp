@@ -1322,10 +1322,32 @@ public:
             tryWorldAlias("igneous rock2");
         } else if (baseStem == "igneous rock2") {
             tryWorldAlias("igneous_rock2");
-        } else if (baseStem == "kiosk_pedastal") {
+        } else if (baseStem == "kiosk_pedastal" || baseStem == "kiosk pedastal" ||
+                   baseStem == "kiosk_pedestal" || baseStem == "kiosk pedestal") {
             tryWorldAlias("kiosk_pedestal");
-        } else if (baseStem == "kiosk_pedestal") {
             tryWorldAlias("kiosk_pedastal");
+            tryWorldAlias("kiosk pedestal");
+            tryWorldAlias("kiosk pedastal");
+        } else if (baseStem == "kiosk_screen") {
+            tryWorldAlias("kiosk screen");
+        } else if (baseStem == "kiosk screen") {
+            tryWorldAlias("kiosk_screen");
+        } else if (baseStem == "fallen_log") {
+            tryWorldAlias("fallen log");
+        } else if (baseStem == "fallen log") {
+            tryWorldAlias("fallen_log");
+        } else if (baseStem == "haystack_rock") {
+            tryWorldAlias("haystack rock");
+        } else if (baseStem == "haystack rock") {
+            tryWorldAlias("haystack_rock");
+        } else if (baseStem == "haystack_rock_arch") {
+            tryWorldAlias("haystack rock arch");
+        } else if (baseStem == "haystack rock arch") {
+            tryWorldAlias("haystack_rock_arch");
+        } else if (baseStem == "skeletal_remains") {
+            tryWorldAlias("skeletal remains");
+        } else if (baseStem == "skeletal remains") {
+            tryWorldAlias("skeletal_remains");
         } else if (baseStem == "pedistal") {
             tryWorldAlias("pedestal");
         } else if (baseStem == "pedestal") {
