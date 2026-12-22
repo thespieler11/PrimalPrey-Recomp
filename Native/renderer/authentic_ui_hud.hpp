@@ -2121,6 +2121,22 @@ public:
                 bool focusBack = false;
                 bool focusLoadout = false;
                 bool focusHunt = false;
+                auto isStructuredBriefingLine = [](std::string_view id, std::string_view text) {
+                    if (id == "briefing_loadout_line") return true;
+                    static constexpr std::string_view kPrefixes[] = {
+                        "CREDIT:", "Hunter:", "Zone:", "Time:", "Prize money:",
+                        "Primary Weapon:", "Secondary Weapon:", "Target:", "Reward:", "Map:", "Location:"
+                    };
+                    for (std::string_view prefix : kPrefixes) {
+                        if (text.size() >= prefix.size() &&
+                            text.compare(0u, prefix.size(), prefix) == 0) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                std::vector<std::string> briefingLines;
+                bool prevWasDesc = false;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty()) {
                         if (p.itemIndex >= 0 && isNavButtonItemId(p.itemId)) {
@@ -2134,40 +2150,52 @@ public:
                             }
                             continue;
                         }
+                        if (p.itemId == "active_tooltip_text") {
+                            continue;
+                        }
                         if (activeContract && p.text == activeContract->displayName) {
                             continue;
                         }
-                        if (lineY < 405.0f) {
-                            std::size_t pos = 0u;
-                            while (pos < p.text.size() && lineY < 405.0f) {
-                                while (pos < p.text.size() && p.text[pos] == ' ') {
-                                    ++pos;
-                                }
-                                if (pos >= p.text.size()) break;
-                                const float maxW = (lineY < 312.0f) ? 312.0f : 540.0f;
-                                std::size_t bestEnd = pos;
-                                std::size_t scan = pos;
-                                while (scan < p.text.size()) {
-                                    std::size_t wordEnd = p.text.find(' ', scan);
-                                    if (wordEnd == std::string::npos) wordEnd = p.text.size();
-                                    const std::string_view candidate(p.text.data() + pos, wordEnd - pos);
-                                    if (bestEnd > pos && fSmall.measureWidth(candidate) > maxW) {
-                                        break;
-                                    }
-                                    bestEnd = wordEnd;
-                                    if (wordEnd == p.text.size()) break;
-                                    scan = wordEnd + 1u;
-                                }
-                                if (bestEnd == pos) {
-                                    bestEnd = std::min(pos + 1u, p.text.size());
-                                }
-                                const std::string_view wrappedLine(p.text.data() + pos, bestEnd - pos);
-                                drawText(fSmall, wrappedLine, 48.0f, lineY, false, 1.0f,
-                                         0.92f, 0.90f, 0.84f, 1.0f);
-                                lineY += 16.0f;
-                                pos = bestEnd;
-                            }
+                        const bool structured = isStructuredBriefingLine(p.itemId, p.text);
+                        if (!structured && prevWasDesc && !briefingLines.empty()) {
+                            briefingLines.back().push_back(' ');
+                            briefingLines.back() += p.text;
+                        } else {
+                            briefingLines.push_back(p.text);
                         }
+                        prevWasDesc = !structured;
+                    }
+                }
+                for (const auto& lineText : briefingLines) {
+                    if (lineY >= 405.0f) break;
+                    std::size_t pos = 0u;
+                    while (pos < lineText.size() && lineY < 405.0f) {
+                        while (pos < lineText.size() && lineText[pos] == ' ') {
+                            ++pos;
+                        }
+                        if (pos >= lineText.size()) break;
+                        const float maxW = (lineY < 312.0f) ? 312.0f : 540.0f;
+                        std::size_t bestEnd = pos;
+                        std::size_t scan = pos;
+                        while (scan < lineText.size()) {
+                            std::size_t wordEnd = lineText.find(' ', scan);
+                            if (wordEnd == std::string::npos) wordEnd = lineText.size();
+                            const std::string_view candidate(lineText.data() + pos, wordEnd - pos);
+                            if (bestEnd > pos && fSmall.measureWidth(candidate) > maxW) {
+                                break;
+                            }
+                            bestEnd = wordEnd;
+                            if (wordEnd == lineText.size()) break;
+                            scan = wordEnd + 1u;
+                        }
+                        if (bestEnd == pos) {
+                            bestEnd = std::min(pos + 1u, lineText.size());
+                        }
+                        const std::string_view wrappedLine(lineText.data() + pos, bestEnd - pos);
+                        drawText(fSmall, wrappedLine, 48.0f, lineY, false, 1.0f,
+                                 0.92f, 0.90f, 0.84f, 1.0f);
+                        lineY += 16.0f;
+                        pos = bestEnd;
                     }
                 }
                 const bool hoverBriefingFooter =
