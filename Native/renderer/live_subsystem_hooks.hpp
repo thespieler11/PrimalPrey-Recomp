@@ -1435,6 +1435,20 @@ public:
                     }
                     overlayToDraw.quads = std::move(augmented);
                 }
+                // Hide bare CallBox/solid banner background bars (hud_bar_solid_empty)
+                // when no HUD bitmap font atlas is loaded, so an empty yellow bar never
+                // sticks out of the bottom-left edge without readable text.
+                if (authenticHudLoaded_ &&
+                    (!hudOverlay_.renderTextGlyphs() || !hudOverlay_.hasFontAtlas())) {
+                    auto& quads = overlayToDraw.quads;
+                    quads.erase(
+                        std::remove_if(quads.begin(), quads.end(),
+                                       [](const pp::hud::HudOverlayQuad& q) {
+                                           return q.category == pp::hud::HudOverlayCategory::CallBox ||
+                                                  q.stem == "hud_bar_solid_empty";
+                                       }),
+                        quads.end());
+                }
                 if (SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, overlayToDraw))) {
                     ++overlayDrawsSubmitted_;
                 }
