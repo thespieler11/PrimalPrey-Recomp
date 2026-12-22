@@ -331,6 +331,7 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         if (normBaseStem.find("tsu_blip_") == 0u ||
             normBaseStem == "tsu_compass" ||
             normBaseStem == "tsu_key" ||
+            normBaseStem.find("tsu_key_") == 0u ||
             normBaseStem == "tsu_map") {
             return TextureVisualCategory::TsuOverlay;
         }
@@ -363,6 +364,10 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
     const TextureVisualCategory routed = resolveTextureVisualRoute(normBaseStem).category;
     if (routed != TextureVisualCategory::Unknown) {
         return routed;
+    }
+    if (normBaseStem.find("tsu_key_") == 0u ||
+        normBaseStem.find("tsu_blip_") == 0u) {
+        return TextureVisualCategory::TsuOverlay;
     }
     if (normBaseStem.find("crosshair") == 0u ||
         normBaseStem.find("v_crosshair") == 0u) {

@@ -27801,6 +27801,58 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               thermalOverlay->normalizedBaseStem == "thermal",
           "resolveHudOverlay resolves thermal_optics to OpticsOverlay uprez 0140-thermal.png");
 
+    // TSU key legend overlays (tsu_key_bg, tsu_key_player, etc.) and ISO HUD icon alpha masks.
+    const fs::path equipDir = homeDir / "models" / "equipment";
+    touch(equipDir / "tsu_key_player.stx");
+    writeFakePng(equipDir / "tsu_key_player.png", 256u, 256u);
+    writeFakePng(flatTopazDir / "tsu_key_bg.png", 512u, 512u);
+    writeFakePng(crosshairDir / "icon_bullet_a.png", 256u, 256u);
+    writeFakePng(crosshairDir / "icon_health_a.png", 256u, 256u);
+    writeFakePng(flatTopazDir / "icon_back.png", 256u, 256u);
+
+    UprezTextureIndex tsuKeyIdx;
+    tsuKeyIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* tsuKeyPlayer = tsuKeyIdx.resolveHudOverlay("tsu_key_player");
+    check(tsuKeyPlayer != nullptr && tsuKeyPlayer->isUprez() &&
+              tsuKeyPlayer->category == TextureVisualCategory::TsuOverlay &&
+              tsuKeyPlayer->dimensions.width == 256u &&
+              tsuKeyPlayer->dimensions.height == 256u &&
+              tsuKeyPlayer->normalizedBaseStem == "tsu_key_player",
+          "resolveHudOverlay resolves tsu_key_player as TsuOverlay uprez PNG");
+
+    const UprezTextureEntry* tsuKeyBg = tsuKeyIdx.resolveHudOverlay("tsu_key_bg");
+    check(tsuKeyBg != nullptr && tsuKeyBg->isUprez() &&
+              tsuKeyBg->category == TextureVisualCategory::TsuOverlay &&
+              tsuKeyBg->dimensions.width == 512u &&
+              tsuKeyBg->dimensions.height == 512u &&
+              tsuKeyBg->normalizedBaseStem == "tsu_key_bg",
+          "resolveHudOverlay resolves flat tsu_key_bg as TsuOverlay uprez PNG");
+
+    const UprezTextureEntry* bulletAlpha = tsuKeyIdx.resolveHudOverlay("hud_icon_bullet_a");
+    check(bulletAlpha != nullptr && bulletAlpha->isUprez() &&
+              bulletAlpha->category == TextureVisualCategory::HudOverlay &&
+              bulletAlpha->dimensions.width == 256u &&
+              bulletAlpha->dimensions.height == 256u &&
+              bulletAlpha->normalizedBaseStem == "icon_bullet_a",
+          "resolveHudOverlay resolves hud_icon_bullet_a to uprez icon_bullet_a.png");
+
+    const UprezTextureEntry* healthAlpha = tsuKeyIdx.resolveHudOverlay("hud_icon_health_a");
+    check(healthAlpha != nullptr && healthAlpha->isUprez() &&
+              healthAlpha->category == TextureVisualCategory::HudOverlay &&
+              healthAlpha->dimensions.width == 256u &&
+              healthAlpha->dimensions.height == 256u &&
+              healthAlpha->normalizedBaseStem == "icon_health_a",
+          "resolveHudOverlay resolves hud_icon_health_a to uprez icon_health_a.png");
+
+    const UprezTextureEntry* iconBack = tsuKeyIdx.resolveHudOverlay("hud_icon_back");
+    check(iconBack != nullptr && iconBack->isUprez() &&
+              iconBack->category == TextureVisualCategory::HudOverlay &&
+              iconBack->dimensions.width == 256u &&
+              iconBack->dimensions.height == 256u &&
+              iconBack->normalizedBaseStem == "icon_back",
+          "resolveHudOverlay resolves hud_icon_back to flat uprez icon_back.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
