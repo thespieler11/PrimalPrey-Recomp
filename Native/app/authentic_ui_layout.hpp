@@ -546,6 +546,9 @@ inline std::filesystem::path authenticMenuCursorPath(const std::filesystem::path
 // Resolves Interface\cursors\c_menu.bmp under either <homeRoot>/2d art/Interface/cursors/
 // (installed/extracted layout) or <homeRoot>/Interface/cursors/ (2d art root).
 inline std::filesystem::path resolveAuthenticMenuCursorPath(const std::filesystem::path& homeRoot) {
+    if (homeRoot.empty()) {
+        return {};
+    }
     std::error_code ec;
     const std::filesystem::path primary = authenticMenuCursorPath(homeRoot);
     if (std::filesystem::is_regular_file(primary, ec)) {
@@ -704,14 +707,21 @@ inline HCURSOR createWin32CursorFromRgba(const RgbaBitmap& bmp,
 
 inline HCURSOR loadAuthenticMenuCursor(const std::filesystem::path& homeRoot,
                                        float scale = 1.0f) noexcept {
-    RgbaBitmap bmp{};
-    if (!loadUncompressedBmpFileToRgba(resolveAuthenticMenuCursorPath(homeRoot), bmp, BmpColorKey::Magenta)) {
+    if (homeRoot.empty()) {
         return nullptr;
     }
-    if (scale > 1.001f) {
-        bmp = scaleRgbaBitmapNearest(bmp, scale);
+    try {
+        RgbaBitmap bmp{};
+        if (!loadUncompressedBmpFileToRgba(resolveAuthenticMenuCursorPath(homeRoot), bmp, BmpColorKey::Magenta)) {
+            return nullptr;
+        }
+        if (scale > 1.001f) {
+            bmp = scaleRgbaBitmapNearest(bmp, scale);
+        }
+        return createWin32CursorFromRgba(bmp, 0u, 0u);
+    } catch (...) {
+        return nullptr;
     }
-    return createWin32CursorFromRgba(bmp, 0u, 0u);
 }
 
 inline void destroyWin32Cursor(HCURSOR& cursor) noexcept {

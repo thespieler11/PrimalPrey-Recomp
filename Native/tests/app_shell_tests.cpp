@@ -34277,8 +34277,10 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
                       static_cast<std::streamsize>(bmp.size()));
         }
         CHECK(resolveAuthenticMenuCursorPath(tmpRoot) == primaryPath);
+        CHECK(resolveAuthenticMenuCursorPath({}).empty());
 
 #ifdef _WIN32
+        CHECK(loadAuthenticMenuCursor({}) == nullptr);
         hooks.onResize(1280u, 720u);
         CHECK(hooks.loadAuthenticCursor(tmpRoot));
         CHECK(hooks.hasAuthenticCursor());
