@@ -525,6 +525,14 @@ public:
             hostSession_.startup.effectiveFpsCap);
     }
 
+    CanvasViewport640x480 canvasViewport() const noexcept {
+        if (lastClientWidth_ > 0 && lastClientHeight_ > 0) {
+            return computeCanvasViewport640x480(lastClientWidth_, lastClientHeight_);
+        }
+        const DisplayConfig& d = driver_.controller().shell().display();
+        return computeCanvasViewport640x480(d.width, d.height);
+    }
+
     HudScaleTransform hudScaleTransform() const noexcept {
         if (lastClientWidth_ > 0 && lastClientHeight_ > 0) {
             return computeHudScaleTransform(lastClientWidth_, lastClientHeight_);

@@ -276,6 +276,7 @@ public:
 
     AppShellWin32Host& host() noexcept { return host_; }
     const AppShellWin32Host& host() const noexcept { return host_; }
+    CanvasViewport640x480 canvasViewport() const noexcept { return host_.canvasViewport(); }
     HudScaleTransform hudScaleTransform() const noexcept { return host_.hudScaleTransform(); }
 
     FieldRuntime* fieldRuntime() noexcept { return fieldRuntime_.get(); }

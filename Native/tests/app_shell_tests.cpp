@@ -57342,22 +57342,31 @@ void testHudScaleTransformAcrossResolutions() {
         CHECK(approxEq(host.hudScaleTransform().scale, 1.5f));
         CHECK(approxEq(host.hudScaleTransform().centerX, 640.0f));
         CHECK(approxEq(host.hudScaleTransform().bottomY, 720.0f));
+        CHECK(approxEq(host.host().canvasViewport().scale, 1.5f));
+        CHECK(host.canvasViewport().isPillarboxed());
+        CHECK(approxEq(host.canvasViewport().offsetX, 160.0f));
 
-        // Minimize must not collapse HUD scale back to 640x480 / 1.0x.
+        // Minimize must not collapse HUD scale or canvas viewport back to 640x480 / 1.0x.
         host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
         CHECK(approxEq(host.hudScaleTransform().scale, 1.5f));
         CHECK(approxEq(host.hudScaleTransform().bottomY, 720.0f));
+        CHECK(approxEq(host.canvasViewport().scale, 1.5f));
+        CHECK(approxEq(host.canvasViewport().offsetX, 160.0f));
 
         const std::intptr_t lp960 = static_cast<std::intptr_t>(1280u | (960u << 16));
         host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp960);
         CHECK(approxEq(host.hudScaleTransform().scale, 2.0f));
         CHECK(approxEq(host.hudScaleTransform().bottomY, 960.0f));
+        CHECK(!host.canvasViewport().isPillarboxed());
+        CHECK(approxEq(host.canvasViewport().scale, 2.0f));
 
         const std::intptr_t lp1080 = static_cast<std::intptr_t>(1920u | (1080u << 16));
         host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, lp1080);
         CHECK(approxEq(host.hudScaleTransform().scale, 2.25f));
         CHECK(approxEq(host.hudScaleTransform().centerX, 960.0f));
         CHECK(approxEq(host.hudScaleTransform().bottomY, 1080.0f));
+        CHECK(host.canvasViewport().isPillarboxed());
+        CHECK(approxEq(host.canvasViewport().offsetX, 240.0f));
         host.shutdown(false);
     }
 
