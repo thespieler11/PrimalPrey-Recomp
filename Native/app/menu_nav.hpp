@@ -229,6 +229,23 @@ public:
         prevCancel_ = false;
     }
 
+    // Re-latches currently held inputs without emitting rising edges on the next
+    // frame (e.g. holding Escape/Enter across a state transition).
+    void syncHeldFromRaw(const RawFrameInput& raw, const ActionBindingTable& bindings) noexcept {
+        if (!raw.focused) {
+            reset();
+            return;
+        }
+        const bool stickYFinite = raw.padConnected && std::isfinite(raw.moveStickY);
+        prevUp_ = raw.hasKey(AppKey::Up) || raw.hasKey(AppKey::W) ||
+                  raw.hasPad(AppPadBtn::DPadUp) || (stickYFinite && raw.moveStickY > 0.6f);
+        prevDown_ = raw.hasKey(AppKey::Down) || raw.hasKey(AppKey::S) ||
+                    raw.hasPad(AppPadBtn::DPadDown) || (stickYFinite && raw.moveStickY < -0.6f);
+        prevConfirm_ = isActionActive(raw, bindings, AppAction::Confirm);
+        prevCancel_ = isActionActive(raw, bindings, AppAction::Cancel) ||
+                      isActionActive(raw, bindings, AppAction::Pause);
+    }
+
     MenuNavInput sample(const RawFrameInput& raw, const ActionBindingTable& bindings) noexcept {
         MenuNavInput out{};
         if (!raw.focused) {

@@ -58735,6 +58735,76 @@ void testIsoSetupRejectsTrailingDotAndSpaceSegments() {
     CHECK(iso_detail::isSafeRelativePath("Home/2d art/Interface/cursors/c_menu.bmp"));
 }
 
+void testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch() {
+    using namespace pp::app;
+
+    // 1. Direct MenuNavEdgeTracker::syncHeldFromRaw coverage:
+    //    keys held during sync do not emit rising edges until released and pressed again.
+    ActionBindingTable bindings;
+    MenuNavEdgeTracker tracker;
+    RawFrameInput held{};
+    held.focused = true;
+    held.setKey(AppKey::Up, true);
+    held.setKey(AppKey::Enter, true);
+    held.setKey(AppKey::Escape, true);
+    tracker.syncHeldFromRaw(held, bindings);
+
+    const MenuNavInput suppressed = tracker.sample(held, bindings);
+    CHECK(!suppressed.movePrevPressed);
+    CHECK(!suppressed.moveNextPressed);
+    CHECK(!suppressed.confirmPressed);
+    CHECK(!suppressed.cancelPressed);
+
+    // Unfocused sync resets state cleanly.
+    RawFrameInput unfocused = held;
+    unfocused.focused = false;
+    tracker.syncHeldFromRaw(unfocused, bindings);
+    const MenuNavInput afterRefocus = tracker.sample(held, bindings);
+    CHECK(afterRefocus.movePrevPressed);
+    CHECK(afterRefocus.confirmPressed);
+    CHECK(afterRefocus.cancelPressed);
+
+    // 2. ShellController transition latch: holding Enter when entering
+    //    ContractBriefing from MainMenu must NOT immediately fire start_hunt
+    //    on the very next frame (previously edgeTracker_.reset() cleared prevConfirm_).
+    ShellController controller;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "e1_m1";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.title = "Held Enter Regression";
+    controller.setCatalog({entry});
+    CHECK(controller.shell().router().state() == AppState::MainMenu);
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // Frame 1: press Enter on MainMenu ("select_contract") -> ContractBriefing.
+    RawFrameInput enterHeld{};
+    enterHeld.focused = true;
+    enterHeld.setKey(AppKey::Enter, true);
+    const auto r1 = controller.advanceFrame(1.0 / 60.0, enterHeld, noopStep);
+    CHECK(r1.stateBefore == AppState::MainMenu);
+    CHECK(r1.stateAfter == AppState::ContractBriefing);
+    CHECK(r1.stateChanged);
+
+    // Frame 2: keep holding the SAME Enter key -> must stay on ContractBriefing.
+    const auto r2 = controller.advanceFrame(1.0 / 60.0, enterHeld, noopStep);
+    CHECK(r2.stateBefore == AppState::ContractBriefing);
+    CHECK(r2.stateAfter == AppState::ContractBriefing);
+    CHECK(r2.activatedItemId.empty());
+
+    // Frame 3: release Enter -> still on ContractBriefing.
+    RawFrameInput idle{};
+    idle.focused = true;
+    const auto r3 = controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    CHECK(r3.stateAfter == AppState::ContractBriefing);
+
+    // Frame 4: a fresh Enter press starts loading cleanly.
+    const auto r4 = controller.advanceFrame(1.0 / 60.0, enterHeld, noopStep);
+    CHECK(r4.stateBefore == AppState::ContractBriefing);
+    CHECK(r4.stateAfter == AppState::Loading);
+    CHECK(r4.activatedItemId == "start_hunt");
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59212,6 +59282,7 @@ int main(int argc, char** argv) {
             testMenuNavEdgeTrackerNonFiniteStick();
             testAppShellWin32HostSysKeyChordIsolation();
             testIsoSetupRejectsTrailingDotAndSpaceSegments();
+            testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
