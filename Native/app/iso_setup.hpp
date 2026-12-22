@@ -252,8 +252,19 @@ inline bool hasIsoMagicAtSector16(const std::filesystem::path& path) {
             return false;
         }
         const unsigned char type = static_cast<unsigned char>(hdr[0]);
-        if (type == 1u || type == 2u) {
+        if (type == 1u) {
             return true;
+        }
+        if (type == 2u) {
+            std::array<std::uint8_t, 3> esc{};
+            in.seekg(static_cast<std::streamoff>(off + 88u), std::ios::beg);
+            if (!in.good()) return false;
+            if (!in.read(reinterpret_cast<char*>(esc.data()), static_cast<std::streamsize>(esc.size()))) {
+                return false;
+            }
+            if (isJolietEscapeSequence(esc.data())) {
+                return true;
+            }
         }
         if (type == 255u) {
             return false;
@@ -686,7 +697,7 @@ inline GameSourceInfo detectGameSource(const std::filesystem::path& sourcePath) 
             return info;
         }
         if (ext == ".iso") {
-            info.error = "File has .iso extension but lacks a valid ISO9660 Primary/Supplementary Volume Descriptor (CD001).";
+            info.error = "File has .iso extension but lacks a valid ISO9660 Primary/Joliet Volume Descriptor (CD001).";
             return info;
         }
         info.error = "Unsupported source file format (expected .iso or game folder).";

@@ -57238,6 +57238,33 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
         }
         const auto noPvdInfo = detectGameSource(bootIsoPath);
         CHECK(!noPvdInfo.valid);
+
+        // Non-Joliet SVD (type 2 without UCS-2 escape sequence) and no PVD must
+        // be rejected so detectGameSource matches IsoImage::open.
+        writeVdHdr(17u, 2u);
+        img[17u * kDefaultIsoBlockSize + 88u] = 0x00u;
+        img[17u * kDefaultIsoBlockSize + 89u] = 0x00u;
+        img[17u * kDefaultIsoBlockSize + 90u] = 0x00u;
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto nonJolietSvdInfo = detectGameSource(bootIsoPath);
+        CHECK(!nonJolietSvdInfo.valid);
+
+        // Joliet SVD (type 2 with UCS-2 Level 3 escape sequence 25 2F 45) passes.
+        img[17u * kDefaultIsoBlockSize + 88u] = 0x25u;
+        img[17u * kDefaultIsoBlockSize + 89u] = 0x2Fu;
+        img[17u * kDefaultIsoBlockSize + 90u] = 0x45u;
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto jolietSvdInfo = detectGameSource(bootIsoPath);
+        CHECK(jolietSvdInfo.valid);
+        CHECK(jolietSvdInfo.kind == SourceKind::IsoFile);
     }
 
     // Overlay pre-scan skips /Crack/ subdirectories once while applying valid uprez files.
