@@ -252,14 +252,25 @@ inline bool hasIsoMagicAtSector16(const std::filesystem::path& path) {
     return hdr[1] == 'C' && hdr[2] == 'D' && hdr[3] == '0' && hdr[4] == '0' && hdr[5] == '1';
 }
 
+inline void stripTrailingSlashesKeepRoot(std::string& p) noexcept {
+    while (p.size() > 1u && p.back() == '/') {
+        if (p.size() == 3u && p[1] == ':' && std::isalpha(static_cast<unsigned char>(p[0]))) {
+            break;
+        }
+        p.pop_back();
+    }
+}
+
 inline bool pathIsEqualOrInside(const std::filesystem::path& candidate,
                                 const std::filesystem::path& base) {
     std::error_code ec1, ec2;
     const auto cNorm = std::filesystem::weakly_canonical(candidate, ec1);
     const auto bNorm = std::filesystem::weakly_canonical(base, ec2);
     if (ec1 || ec2) return false;
-    const std::string cStr = toLowerCopy(cNorm.generic_u8string());
-    const std::string bStr = toLowerCopy(bNorm.generic_u8string());
+    std::string cStr = toLowerCopy(cNorm.generic_u8string());
+    std::string bStr = toLowerCopy(bNorm.generic_u8string());
+    stripTrailingSlashesKeepRoot(cStr);
+    stripTrailingSlashesKeepRoot(bStr);
     if (cStr == bStr) return true;
     if (cStr.size() > bStr.size() && cStr.compare(0, bStr.size(), bStr) == 0) {
         return bStr.back() == '/' || cStr[bStr.size()] == '/';
@@ -869,8 +880,9 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     }
 
     if (info.kind != SourceKind::IsoFile &&
-        detail::pathIsEqualOrInside(opts.destRoot, opts.sourcePath)) {
-        res.error = "Destination root must not equal or lie inside the source folder.";
+        (detail::pathIsEqualOrInside(opts.destRoot, opts.sourcePath) ||
+         detail::pathIsEqualOrInside(opts.sourcePath, opts.destRoot))) {
+        res.error = "Destination root and source folder must not overlap.";
         return res;
     }
     if (!opts.uprezOverlayDir.empty()) {

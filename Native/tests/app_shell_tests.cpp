@@ -57126,6 +57126,28 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     CHECK(!nestedOverlayRes.ok);
     CHECK(nestedOverlayRes.error.find("uprez overlay") != std::string::npos);
 
+    // Reverse overlap: source folder nested inside destRoot must also be rejected.
+    SetupPrepareOptions parentDestOpts = sameOpts;
+    parentDestOpts.destRoot = baseTmp;
+    const auto parentDestRes = prepareGameData(parentDestOpts);
+    CHECK(!parentDestRes.ok);
+    CHECK(parentDestRes.error.find("source folder") != std::string::npos);
+
+    // Trailing-slash asymmetry must not bypass the overlap guard.
+    SetupPrepareOptions slashSrcOpts = sameOpts;
+    slashSrcOpts.sourcePath = fs::path(srcDir.generic_u8string() + "/");
+    slashSrcOpts.destRoot = srcDir;
+    const auto slashSrcRes = prepareGameData(slashSrcOpts);
+    CHECK(!slashSrcRes.ok);
+    CHECK(slashSrcRes.error.find("source folder") != std::string::npos);
+
+    SetupPrepareOptions slashDstOpts = sameOpts;
+    slashDstOpts.sourcePath = srcDir;
+    slashDstOpts.destRoot = fs::path(srcDir.generic_u8string() + "/");
+    const auto slashDstRes = prepareGameData(slashDstOpts);
+    CHECK(!slashDstRes.ok);
+    CHECK(slashDstRes.error.find("source folder") != std::string::npos);
+
     // Valid separate destRoot succeeds in dry-run.
     SetupPrepareOptions okOpts = sameOpts;
     okOpts.destRoot = baseTmp / "out";
