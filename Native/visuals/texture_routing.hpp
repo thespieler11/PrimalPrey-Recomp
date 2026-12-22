@@ -357,10 +357,10 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     // 3. Particle sprites (0047..0054, incl. 0047-Blood, 0048-Dirt, 0054-Water)
     // Checked before water-surface / terrain / decal rules to disambiguate duplicate archive stems.
     // alpha.sss explicitly sets TXT-RSFog="No" plus alpha-blending/no-zwrite/two-sided state.
-    if (archiveIndex == 54) {
+    if (archiveIndex == 54 || low == "water_a") {
         return {TextureVisualCategory::Particle, VisualDrawPass::Water, "alpha", true, true, false};
     }
-    if (archiveIndex == 47 || archiveIndex == 48 ||
+    if (archiveIndex == 47 || archiveIndex == 48 || low == "blood_a" || low == "dirt_a" ||
         (archiveIndex < 0 && (low == "electron" || low == "rail" || low == "rain01" ||
                               low == "shrink" || low == "sonic"))) {
         return {TextureVisualCategory::Particle, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
@@ -514,7 +514,10 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
 
-    // 18. Terrain & gallery architecture (0001..0029 + ISO space/underscore/spelling variants)
+    // 18. Terrain & gallery architecture (0001..0029 + ISO space/underscore/spelling/mask variants)
+    if (low == "basic_weave_alpha" || low == "glass_fence_a" || low == "transparent_mask") {
+        return {TextureVisualCategory::Terrain, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
+    }
     if (const TerrainSurfaceRule* terrain = resolveTerrainSurfaceRule(low)) {
         const bool isGlassOrClear = (low == "glass_fence" || low == "transparent");
         const bool isLava = (low == "lava");

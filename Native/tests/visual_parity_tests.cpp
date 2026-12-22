@@ -28432,6 +28432,43 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               resolveTextureVisualRoute("footprint_black").category == TextureVisualCategory::FootprintDecal,
           "ISO overlay masks and footprint variants classify accurately");
 
+    writeFakePng(extraAliasHome / "2d art" / "Particles" / "blood_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Particles" / "dirt_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Particles" / "water_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Ground textures" / "basic_weave_alpha.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Ground textures" / "glass_fence_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Ground textures" / "transparent_mask.png", 256u, 256u);
+    UprezTextureIndex maskAliasIdx;
+    maskAliasIdx.buildFromDirectories(extraAliasHome);
+    check(resolveTextureVisualRoute("blood_a").category == TextureVisualCategory::Particle &&
+              resolveTextureVisualRoute("blood_a").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("blood_a").isAlphaMask &&
+              resolveTextureVisualRoute("dirt_a").category == TextureVisualCategory::Particle &&
+              resolveTextureVisualRoute("dirt_a").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("dirt_a").isAlphaMask &&
+              resolveTextureVisualRoute("water_a").category == TextureVisualCategory::Particle &&
+              resolveTextureVisualRoute("water_a").pass == VisualDrawPass::Water &&
+              resolveTextureVisualRoute("water_a").isAlphaMask &&
+              resolveTextureVisualRoute("basic_weave_alpha").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("basic_weave_alpha").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("basic_weave_alpha").isAlphaMask &&
+              resolveTextureVisualRoute("glass_fence_a").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("glass_fence_a").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("glass_fence_a").isAlphaMask &&
+              resolveTextureVisualRoute("transparent_mask").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("transparent_mask").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("transparent_mask").isAlphaMask,
+          "ISO particle and ground alpha masks classify accurately");
+    const UprezTextureEntry* waterMaskRes = maskAliasIdx.resolveWorldTexture("water_a");
+    const UprezTextureEntry* glassMaskRes = maskAliasIdx.resolveWorldTexture("glass_fence_a");
+    check(waterMaskRes != nullptr && waterMaskRes->isUprez() &&
+              waterMaskRes->category == TextureVisualCategory::Particle &&
+              waterMaskRes->dimensions.width == 256u && waterMaskRes->dimensions.height == 256u &&
+              glassMaskRes != nullptr && glassMaskRes->isUprez() &&
+              glassMaskRes->category == TextureVisualCategory::Terrain &&
+              glassMaskRes->dimensions.width == 256u && glassMaskRes->dimensions.height == 256u,
+          "resolveWorldTexture resolves ISO particle and ground alpha masks at uprez dimensions");
+
     fs::remove_all(tempRoot, ec);
 }
 
