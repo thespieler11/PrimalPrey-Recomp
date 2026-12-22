@@ -2523,7 +2523,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
             if (raw <= 10) return static_cast<float>(raw) / 10.0f;
             return std::min(1.0f, static_cast<float>(raw) / 100.0f);
         };
-        if (storeItem &&
+        if (storeItem && storeItem->kind == StoreItem::Kind::Weapon &&
             (storeItem->uiRangeBar > 0 || storeItem->uiStunBar > 0 || storeItem->uiAmmoBar > 0)) {
             struct StatBarSpec {
                 const char* label;

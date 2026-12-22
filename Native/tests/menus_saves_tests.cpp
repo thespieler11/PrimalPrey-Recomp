@@ -6797,6 +6797,16 @@ void testRowTooltipsStoreStatsAndLoadLastHunterShortcut() {
     expensiveWeapon.subEpisode = 1;
     catalog.weapons = {cheapWeapon, expensiveWeapon};
 
+    StoreItem equipWithBars;
+    equipWithBars.kind = StoreItem::Kind::Equipment;
+    equipWithBars.id = "Scope";
+    equipWithBars.displayName = "Thermal Scope";
+    equipWithBars.price = 50;
+    equipWithBars.uiRangeBar = 4;
+    equipWithBars.uiStunBar = 2;
+    equipWithBars.uiAmmoBar = 1;
+    catalog.equipment = {equipWithBars};
+
     CareerFlow flow;
     HunterProfileState profile;
     profile.name = "Tester";
@@ -6829,6 +6839,10 @@ void testRowTooltipsStoreStatsAndLoadLastHunterShortcut() {
     pp::require(cannonRow != nullptr && cannonRow->locked &&
                     cannonRow->tooltip == kNeedMoreMoneyPrompt,
                 "rowtip: unaffordable Cannon gets kNeedMoreMoneyPrompt tooltip");
+
+    const auto* scopeRow = storeVm.findRow("Scope");
+    pp::require(scopeRow != nullptr && scopeRow->subtitle == "Equipment",
+                "rowtip: equipment omits weapon Range/Stun/Ammo stats subtitle");
 
     // Verify stats remain before " [Missing asset]" suffix.
     StoreAssetReport report;

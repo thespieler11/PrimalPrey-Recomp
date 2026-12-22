@@ -702,9 +702,11 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         row.id.assign(itemId);
         row.title = !displayName.empty() ? std::string(displayName) : std::string(itemId);
         row.subtitle = (item.kind == StoreItem::Kind::Weapon) ? "Weapon" : "Equipment";
-        const std::string stats = formatStoreItemStats(item);
-        if (!stats.empty()) {
-            row.subtitle += " (" + stats + ")";
+        if (item.kind == StoreItem::Kind::Weapon) {
+            const std::string stats = formatStoreItemStats(item);
+            if (!stats.empty()) {
+                row.subtitle += " (" + stats + ")";
+            }
         }
         if (assetReport != nullptr) {
             const StoreAssetCheck* check = assetReport->find(item.id);
