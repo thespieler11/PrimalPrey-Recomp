@@ -559,6 +559,23 @@ public:
     WindowPumpResult dispatchWindowMessage(std::uint32_t msg,
                                            std::uintptr_t wParam,
                                            std::intptr_t lParam) noexcept {
+        // Intercept Alt+Enter and pass through Alt+Tab / Alt+Space / Alt+Esc
+        // without leaking AppKey::Enter / Tab / Space / Escape into gameplay or
+        // menu input, matching AppShellGameLoopHooks and Win32WindowAdapter.
+        if ((msg == win32_msg::kSysKeyDown || msg == win32_msg::kSysKeyUp) &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            if (wParam == 0x0Du /* VK_RETURN */) {
+                WindowPumpResult res{};
+                res.handled = true;
+                return res;
+            }
+            if (wParam == 0x09u /* VK_TAB */ ||
+                wParam == 0x20u /* VK_SPACE */ ||
+                wParam == 0x1Bu /* VK_ESCAPE */) {
+                return WindowPumpResult{};
+            }
+        }
+
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
 
         if (res.closeRequested || res.destroyReceived) {

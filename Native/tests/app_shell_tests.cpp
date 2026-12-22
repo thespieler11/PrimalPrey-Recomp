@@ -58665,6 +58665,62 @@ void testMenuNavEdgeTrackerNonFiniteStick() {
     CHECK(rValidDown.moveNextPressed);
 }
 
+void testAppShellWin32HostSysKeyChordIsolation() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"PreyNative", "--headless"};
+    const ShellHostStartupResult startRes = host.startup(2, argv);
+    CHECK(startRes.ok);
+
+    const std::intptr_t altDownLParam = static_cast<std::intptr_t>(1u << 29);
+
+    // Alt+Enter is consumed without leaking AppKey::Enter.
+    const WindowPumpResult altEnterDown =
+        host.dispatchWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altDownLParam);
+    CHECK(altEnterDown.handled);
+    const WindowPumpResult altEnterUp =
+        host.dispatchWindowMessage(win32_msg::kSysKeyUp, 0x0Du /* VK_RETURN */, altDownLParam);
+    CHECK(altEnterUp.handled);
+    const RawFrameInput afterAltEnter = host.windowPump().consumeFrameInput();
+    CHECK(!afterAltEnter.hasKey(AppKey::Enter));
+
+    // Alt+Tab, Alt+Space, and Alt+Esc pass through (handled == false) without leaking keys.
+    const std::uintptr_t passThroughVks[] = {0x09u /* VK_TAB */, 0x20u /* VK_SPACE */, 0x1Bu /* VK_ESCAPE */};
+    const AppKey passThroughKeys[] = {AppKey::Tab, AppKey::Space, AppKey::Escape};
+    for (std::size_t i = 0; i < 3u; ++i) {
+        const WindowPumpResult sysDown =
+            host.dispatchWindowMessage(win32_msg::kSysKeyDown, passThroughVks[i], altDownLParam);
+        CHECK(!sysDown.handled);
+        const RawFrameInput afterDown = host.windowPump().consumeFrameInput();
+        CHECK(!afterDown.hasKey(passThroughKeys[i]));
+
+        const WindowPumpResult sysUp =
+            host.dispatchWindowMessage(win32_msg::kSysKeyUp, passThroughVks[i], altDownLParam);
+        CHECK(!sysUp.handled);
+        const RawFrameInput afterUp = host.windowPump().consumeFrameInput();
+        CHECK(!afterUp.hasKey(passThroughKeys[i]));
+    }
+
+    // Normal (non-Alt) Enter, Tab, Space, Escape still flow through to input state.
+    for (std::size_t i = 0; i < 3u; ++i) {
+        const WindowPumpResult kd =
+            host.dispatchWindowMessage(win32_msg::kKeyDown, passThroughVks[i], 0);
+        CHECK(kd.handled);
+        const RawFrameInput snap = host.windowPump().consumeFrameInput();
+        CHECK(snap.hasKey(passThroughKeys[i]));
+        const WindowPumpResult ku =
+            host.dispatchWindowMessage(win32_msg::kKeyUp, passThroughVks[i], 0);
+        CHECK(ku.handled);
+    }
+    const WindowPumpResult enterDown = host.dispatchWindowMessage(win32_msg::kKeyDown, 0x0Du, 0);
+    CHECK(enterDown.handled);
+    CHECK(host.windowPump().consumeFrameInput().hasKey(AppKey::Enter));
+    CHECK(host.dispatchWindowMessage(win32_msg::kKeyUp, 0x0Du, 0).handled);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59140,6 +59196,7 @@ int main(int argc, char** argv) {
             testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach();
             testLiveGameHostAttachFieldResetsToggleAndAimLatches();
             testMenuNavEdgeTrackerNonFiniteStick();
+            testAppShellWin32HostSysKeyChordIsolation();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
