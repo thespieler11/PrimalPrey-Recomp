@@ -2030,7 +2030,7 @@ void runCorpusTests(int argc, char** argv) {
                             if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &hm))) {
                                 const auto* hbase = static_cast<const std::uint8_t*>(hm.pData);
                                 double hRedSumX = 0.0, hYellowSumX = 0.0;
-                                std::size_t hRed = 0u, hYellow = 0u, hOuterGreen = 0u;
+                                std::size_t hRed = 0u, hYellow = 0u, hOuterGreen = 0u, hOuterYellow = 0u;
                                 for (std::uint32_t y = 452u; y < 478u; ++y) {
                                     const auto* row = hbase + y * hm.RowPitch;
                                     for (std::uint32_t x = 345u; x < 452u; ++x) {
@@ -2041,6 +2041,9 @@ void runCorpusTests(int argc, char** argv) {
                                             hRedSumX += static_cast<double>(x);
                                             ++hRed;
                                         } else if (r > 160 && g > 140 && b < 110) {
+                                            if (x >= 415u) {
+                                                ++hOuterYellow;
+                                            }
                                             hYellowSumX += static_cast<double>(x);
                                             ++hYellow;
                                         } else if (x >= 415u && g > 150 && r < 110 && b < 110) {
@@ -2051,8 +2054,13 @@ void runCorpusTests(int argc, char** argv) {
                                 context->Unmap(stageTex.get(), 0u);
                                 const double hAvgRedX = hRed > 0u ? (hRedSumX / static_cast<double>(hRed)) : 0.0;
                                 const double hAvgYellowX = hYellow > 0u ? (hYellowSumX / static_cast<double>(hYellow)) : 0.0;
-                                check(hRed > 10u && hYellow > 10u && hAvgRedX < hAvgYellowX && hOuterGreen == 0u,
-                                      "priority-A 50% stamina drains outer-right green while keeping red hugging compass");
+                                std::cout << "HUD_PRIORITY_A_50PCT red=" << hRed << "(avgX=" << hAvgRedX
+                                          << ") yellow=" << hYellow << "(avgX=" << hAvgYellowX
+                                          << ") outerGreen=" << hOuterGreen
+                                          << " outerYellow=" << hOuterYellow << "\n";
+                                check(hRed > 10u && hYellow > 10u && hAvgRedX < hAvgYellowX &&
+                                          hOuterGreen == 0u && hOuterYellow == 0u,
+                                      "priority-A 50% stamina drains outer-right green/yellow to dim empty slots while keeping red hugging compass");
                             }
                         }
                     }

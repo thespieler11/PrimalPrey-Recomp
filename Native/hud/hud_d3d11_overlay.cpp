@@ -806,8 +806,11 @@ DecodedRgbaImage buildRightStaminaBarRygImage(const DecodedRgbaImage& src) {
                 const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
                 out.pixels[rowOff + x] = packRgbaU32(nr, ng, nb, a);
             } else if (u >= yellowStartU) {
-                const std::uint8_t nr = g;
-                const std::uint8_t ng = static_cast<std::uint8_t>((static_cast<std::uint32_t>(g) * 215u) / 255u);
+                // bars_a.jpg segment alpha is ~0.75 over the dark green empty
+                // backing; boost yellow slightly so filled middle segments stay
+                // crisp bright yellow after alpha compositing.
+                const std::uint8_t nr = static_cast<std::uint8_t>(std::min(255u, (static_cast<std::uint32_t>(g) * 120u) / 100u));
+                const std::uint8_t ng = static_cast<std::uint8_t>(std::min(255u, (static_cast<std::uint32_t>(g) * 102u) / 100u));
                 const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
                 out.pixels[rowOff + x] = packRgbaU32(nr, ng, nb, a);
             }
