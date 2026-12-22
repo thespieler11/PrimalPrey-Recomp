@@ -57367,6 +57367,13 @@ void testHudScaleTransformAcrossResolutions() {
         CHECK(approxEq(host.hudScaleTransform().bottomY, 1080.0f));
         CHECK(host.canvasViewport().isPillarboxed());
         CHECK(approxEq(host.canvasViewport().offsetX, 240.0f));
+
+        // WM_DISPLAYCHANGE alone does not overwrite AppShellWin32Host's client dimensions
+        // (WM_SIZE remains authoritative so prevClientWidth/prevClientHeight stay accurate).
+        const std::intptr_t lp1440 = static_cast<std::intptr_t>(2560u | (1440u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32u, lp1440);
+        CHECK(approxEq(host.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(host.canvasViewport().offsetX, 240.0f));
         host.shutdown(false);
     }
 
