@@ -812,13 +812,17 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     // drains the mirrored RYG strip symmetrically; fall back to stamina ratio
     // only for callers that leave weapon.maxMag == 0.
     const float staminaFrac =
-        (snapshot.weapon.maxMag > 0)
-            ? clampf(static_cast<float>(std::max(0, snapshot.weapon.ammoInMag)) /
-                         static_cast<float>(snapshot.weapon.maxMag),
-                     0.0f, 1.0f)
-            : ((std::isfinite(snapshot.vitals.maxStamina) && snapshot.vitals.maxStamina > 0.0f)
-                   ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
-                   : 0.0f);
+        snapshot.weapon.chargeMode
+            ? (std::isfinite(snapshot.weapon.charge)
+                   ? clampf(snapshot.weapon.charge, 0.0f, 1.0f)
+                   : 0.0f)
+            : ((snapshot.weapon.maxMag > 0)
+                   ? clampf(static_cast<float>(std::max(0, snapshot.weapon.ammoInMag)) /
+                                static_cast<float>(snapshot.weapon.maxMag),
+                            0.0f, 1.0f)
+                   : ((std::isfinite(snapshot.vitals.maxStamina) && snapshot.vitals.maxStamina > 0.0f)
+                          ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
+                          : 0.0f));
 
     // Left strip: dark green translucent backing behind the red '+' cross,
     // meeting the segmented health bar flush so the left HUD is one strip.
@@ -943,7 +947,10 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         snapshot.reticleMode == ReticleMode::Scope);
     const float ammoIconY = clampToFloat(stripY + (stripH - ammoIconSize) * 0.5);
     const float ammoIconX = clampToFloat(rightBarRight + ammoGap);
-    const int clampedAmmo = std::max(0, snapshot.weapon.ammoInMag);
+    const int clampedAmmo =
+        snapshot.weapon.chargeMode
+            ? static_cast<int>(staminaFrac * 10.0f)
+            : std::max(0, snapshot.weapon.ammoInMag);
     const std::size_t digitCount = std::to_string(clampedAmmo).size();
     const double digitsTotalW =
         static_cast<double>(digitCount) * digitW +

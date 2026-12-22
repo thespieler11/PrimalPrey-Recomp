@@ -275,6 +275,11 @@ struct HudWeaponState {
     int ammoReserve = 0;
     bool reloading = false;
     float reloadProgress = 0.0f; // [0..1]
+    // Energy/charge mode matching SDW*::vt[6]() (0x0045F194): when chargeMode
+    // is true ([this+0x174] != 1), the right-side bar and digit readout track
+    // normalized weapon charge [0..1] (display count trunc(charge * 10)).
+    bool chargeMode = false;
+    float charge = 1.0f; // [0..1]
 };
 
 struct HudEquipmentSlot {

@@ -608,6 +608,66 @@ void testHudReticleCompassAndLayout() {
         }
         check(staminaStemFallback == "hud_bar_full" && near(rightFallbackFrac, 0.6f),
               "hud_stamina_bar_fill falls back to stamina ratio when weapon.maxMag == 0");
+
+        // Energy/charge weapon mode matching SDW*::vt[6]() (0x0045F194):
+        // [this+0x174] != 1 uses normalized charge [0..1] for the right-side bar
+        // and trunc(charge * 10.0f) for the right-side numeric digit readout.
+        noScentSnap.weapon.chargeMode = true;
+        noScentSnap.weapon.charge = 0.75f;
+        noScentSnap.weapon.ammoInMag = 2;
+        noScentSnap.weapon.maxMag = 6;
+        std::string chargeStem;
+        float chargeFrac = -1.0f;
+        float chargeUvOff = -1.0f;
+        bool chargeFlipX = false;
+        std::vector<std::string> chargeDigits;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                chargeStem = sp.textureStem;
+                chargeFrac = sp.fillFraction;
+                chargeUvOff = sp.uvOffsetU;
+                chargeFlipX = sp.flipX;
+            } else if (sp.id.rfind("hud_ammo_digit", 0) == 0) {
+                chargeDigits.push_back(sp.textureStem);
+            }
+        }
+        check(chargeStem == "hud_bar_full" && near(chargeFrac, 0.75f) &&
+                  chargeFlipX && near(chargeUvOff, 0.25f),
+              "hud_stamina_bar_fill binds to weapon.charge when chargeMode is true");
+        check(chargeDigits.size() == 1u && chargeDigits[0] == "hud_icon_7",
+              "chargeMode digit readout displays trunc(charge * 10) = 7");
+
+        noScentSnap.weapon.charge = std::numeric_limits<float>::quiet_NaN();
+        std::string nanChargeStem;
+        float nanChargeFrac = -1.0f;
+        std::vector<std::string> nanChargeDigits;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                nanChargeStem = sp.textureStem;
+                nanChargeFrac = sp.fillFraction;
+            } else if (sp.id.rfind("hud_ammo_digit", 0) == 0) {
+                nanChargeDigits.push_back(sp.textureStem);
+            }
+        }
+        check(nanChargeStem == "hud_bar_empty" && near(nanChargeFrac, 0.0f) &&
+                  nanChargeDigits.size() == 1u && nanChargeDigits[0] == "hud_icon_0",
+              "chargeMode sanitizes NaN charge to 0.0f and displays 0");
+
+        noScentSnap.weapon.charge = 1.5f;
+        float clampedChargeFrac = -1.0f;
+        std::vector<std::string> clampedChargeDigits;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                clampedChargeFrac = sp.fillFraction;
+            } else if (sp.id.rfind("hud_ammo_digit", 0) == 0) {
+                clampedChargeDigits.push_back(sp.textureStem);
+            }
+        }
+        check(near(clampedChargeFrac, 1.0f) &&
+                  clampedChargeDigits.size() == 2u &&
+                  clampedChargeDigits[0] == "hud_icon_1" &&
+                  clampedChargeDigits[1] == "hud_icon_0",
+              "chargeMode clamps charge > 1.0f to 1.0f and displays 10");
     }
     {
         HudSnapshot longCbSnap = snap;
