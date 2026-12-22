@@ -201,6 +201,9 @@ inline bool isStockParticleStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockImpactDecalStem(std::string_view lowStem) noexcept {
+    if (lowStem == "bullet_hole_ground" || lowStem == "bullet_hole_general") {
+        return true;
+    }
     for (std::string_view stem : kStockImpactDecalTextureStems) {
         if (eqLowerAscii(lowStem, stem)) {
             return true;
@@ -210,6 +213,10 @@ inline bool isStockImpactDecalStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockFootprintStem(std::string_view lowStem) noexcept {
+    if (lowStem == "footprint_iguanodon" || lowStem == "footprint_styracosaurus" ||
+        lowStem == "footprint_t_rex" || lowStem == "footprint_utah") {
+        return true;
+    }
     for (std::string_view stem : kStockFootprintTextureStems) {
         if (eqLowerAscii(lowStem, stem)) {
             return true;
@@ -482,12 +489,16 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     }
     if (low == "fallen_log" || low == "haystack_rock" ||
         low == "haystack_rock_arch" || low == "nest" || low == "skeletal_remains" ||
-        low == "kiosk_pedastal" || low == "eggs" ||
+        low == "kiosk_pedastal" || low == "kiosk_pedestal" ||
+        low == "egg" || low == "eggs" ||
         (low.size() > 5u && low.substr(low.size() - 5u) == "_eggs")) {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
 
-    // 18. Terrain & gallery architecture (0001..0029)
+    // 18. Terrain & gallery architecture (0001..0029 + ISO space/underscore/spelling variants)
+    if (low == "igneous rock" || low == "igneous_rock2" || low == "pedestal") {
+        return {TextureVisualCategory::Terrain, VisualDrawPass::WorldOpaque, "bark", false, false, false};
+    }
     if (const TerrainSurfaceRule* terrain = resolveTerrainSurfaceRule(low)) {
         const bool isGlassOrClear = (low == "glass_fence" || low == "transparent");
         const bool isLava = (low == "lava");

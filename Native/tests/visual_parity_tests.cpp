@@ -28201,6 +28201,25 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               indRingRes->normalizedBaseStem == "crosshair_indicator",
           "resolveHudOverlay aliases crosshair_indicator_ring to uprez crosshair_indicator.png");
 
+    // Verify texture_routing classifies ISO filename/typo/spelling aliases directly
+    // even when an uprez PNG sits outside a category-hinting folder.
+    check(resolveTextureVisualRoute("bullet_hole_ground").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("bullet_hole_general").category == TextureVisualCategory::ImpactDecal,
+          "resolveTextureVisualRoute classifies underscore bullet_hole_* aliases as ImpactDecal");
+    check(resolveTextureVisualRoute("footprint_iguanodon").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_styracosaurus").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_t_rex").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_utah").category == TextureVisualCategory::FootprintDecal,
+          "resolveTextureVisualRoute classifies footprint spelling aliases as FootprintDecal");
+    check(resolveTextureVisualRoute("kiosk_pedestal").category == TextureVisualCategory::WorldProp &&
+              resolveTextureVisualRoute("egg").category == TextureVisualCategory::WorldProp,
+          "resolveTextureVisualRoute classifies kiosk_pedestal and egg aliases as WorldProp");
+    check(resolveTextureVisualRoute("igneous rock").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("igneous_rock2").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("pedistal").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("pedestal").category == TextureVisualCategory::Terrain,
+          "resolveTextureVisualRoute classifies igneous rock and pedestal variants as Terrain");
+
     fs::remove_all(tempRoot, ec);
 }
 
