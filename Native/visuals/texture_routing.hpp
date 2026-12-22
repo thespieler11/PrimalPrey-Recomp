@@ -264,7 +264,8 @@ inline bool isStockRailTrailStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockWeaponStem(std::string_view lowStem) noexcept {
-    if (lowStem == "raillgun" || lowStem == "tranquilizer pistol") {
+    if (lowStem == "raillgun" || lowStem == "tranquilizer pistol" ||
+        lowStem == "tranquilizer rifle") {
         return true;
     }
     for (std::string_view stem : kStockWeaponTextureStems) {

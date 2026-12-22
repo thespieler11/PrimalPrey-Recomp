@@ -28960,6 +28960,29 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               tsuMapMask->dimensions.width == 1024u && tsuMapMask->dimensions.height == 1024u,
           "resolveHudOverlay classifies models/equipment/tsu_map_a.png as uprez TsuOverlay");
 
+    // Flat Topaz embedded space-variant weapon PNG ("tranquilizer rifle.png")
+    // must classify as TextureVisualCategory::Weapon and beat low-res .stx fallback.
+    const TextureVisualRoute tranqRifleSpaceRoute =
+        resolveTextureVisualRoute("tranquilizer rifle");
+    check(tranqRifleSpaceRoute.category == TextureVisualCategory::Weapon &&
+              tranqRifleSpaceRoute.pass == VisualDrawPass::WorldOpaque,
+          "resolveTextureVisualRoute classifies 'tranquilizer rifle' as Weapon");
+    const fs::path tranqFlatHome = tempRoot / "tranq_flat_home";
+    const fs::path tranqFlatTopaz = tempRoot / "tranq_flat_topaz";
+    touch(tranqFlatHome / "models" / "weapons" / "tranquilizer_rifle.stx");
+    writeFakePng(tranqFlatTopaz / "tranquilizer rifle.png", 1024u, 1024u);
+    UprezTextureIndex tranqFlatIdx;
+    tranqFlatIdx.buildFromDirectories(tranqFlatHome, tranqFlatTopaz);
+    const UprezTextureEntry* tranqFlatEntry =
+        tranqFlatIdx.resolveWeaponOrViewmodel("tranquilizer_rifle");
+    check(tranqFlatEntry != nullptr && tranqFlatEntry->isUprez() &&
+              tranqFlatEntry->tier == UprezTextureTier::TopazEmbeddedPng &&
+              tranqFlatEntry->category == TextureVisualCategory::Weapon &&
+              tranqFlatEntry->normalizedBaseStem == "tranquilizer rifle" &&
+              tranqFlatEntry->dimensions.width == 1024u &&
+              tranqFlatEntry->dimensions.height == 1024u,
+          "resolveWeaponOrViewmodel resolves flat Topaz 'tranquilizer rifle.png' at full uprez size");
+
     fs::remove_all(tempRoot, ec);
 }
 
