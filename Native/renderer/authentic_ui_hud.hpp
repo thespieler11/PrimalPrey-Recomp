@@ -2048,6 +2048,7 @@ public:
                     delArt = "create_hunter:delete_hunter_over";
                 }
                 drawImg(delArt, 453.0f, 396.0f);
+                drawText(fSmall, "Delete Hunter", 453.0f + 69.0f, 396.0f + 4.0f, true);
                 drawBasicTextButton("OK", 527.0f, 425.0f, hoveredBtnId == "ok" || !confirmDeleteHunterOpen_);
                 if (confirmDeleteHunterOpen_) {
                     // Exact screens.scr:confirmdeletehunter modal overlay.
@@ -2129,6 +2130,9 @@ public:
                                          lowId == "start_hunt" || lowId == "hunt" ||
                                          lowId == "hunt_now") focusHunt = true;
                             }
+                            continue;
+                        }
+                        if (activeContract && p.text == activeContract->displayName) {
                             continue;
                         }
                         if (lineY < 405.0f) {
@@ -2324,23 +2328,27 @@ public:
                 break;
             }
             case pp::ui::ScreenId::Credits: {
-                // Exact screens.scr:credits background (33, 152) with bitmap font credits lines.
+                // Exact screens.scr:credits background (33, 152). The original credits_bg BMP
+                // already contains the full Sunstorm/ARUSH credits text; only draw fallback
+                // text lines when credits_bg is unavailable so nothing overlaps the artwork.
                 drawCommonChrome("credits:credits_bg");
                 drawText(fTitle, "Credits", 320.0f, 114.0f, true, 0.85f);
-                float cy = 180.0f;
-                int shown = 0;
-                for (const auto& p : uiFallback.primitives) {
-                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.itemIndex < 0 && !p.text.empty() && shown < 11 && cy < 406.0f) {
-                        drawText(fSmall, p.text.substr(0u, 60u), 320.0f, cy, true, 1.0f,
-                                 0.94f, 0.92f, 0.86f, 1.0f);
-                        cy += 20.0f;
-                        ++shown;
+                if (!hasKey("credits:credits_bg")) {
+                    float cy = 180.0f;
+                    int shown = 0;
+                    for (const auto& p : uiFallback.primitives) {
+                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                            p.itemIndex < 0 && !p.text.empty() && shown < 11 && cy < 406.0f) {
+                            drawText(fSmall, p.text.substr(0u, 60u), 320.0f, cy, true, 1.0f,
+                                     0.94f, 0.92f, 0.86f, 1.0f);
+                            cy += 20.0f;
+                            ++shown;
+                        }
                     }
-                }
-                if (shown == 0) {
-                    drawText(fBody, "Primal Prey Native Engine", 320.0f, 220.0f, true);
-                    drawText(fSmall, "Clean-room C++ / Direct3D 11 Runtime", 320.0f, 248.0f, true);
+                    if (shown == 0) {
+                        drawText(fBody, "Primal Prey Native Engine", 320.0f, 220.0f, true);
+                        drawText(fSmall, "Clean-room C++ / Direct3D 11 Runtime", 320.0f, 248.0f, true);
+                    }
                 }
                 drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
                 break;

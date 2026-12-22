@@ -5764,6 +5764,17 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 clickVirt(560.0f, 435.0f);
                 require(menu->currentScreen() == pp::ui::ScreenId::HuntBriefing,
                         "ContractSelect NEXT click did not open HuntBriefing");
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                        "authentic UI rejected quads on HuntBriefing");
+                if (!smokeCapDir.empty()) {
+                    std::vector<std::uint8_t> briefBgra;
+                    if (readbackOffscreenBgra(
+                            app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                            briefBgra, fbW, fbH)) {
+                        (void)saveBgraBmp(smokeCapDir / "02b_hunt_briefing.bmp", briefBgra, fbW, fbH);
+                    }
+                }
                 // HuntBriefing Change Loadout click -> LoadoutStore
                 clickVirt(150.0f, 435.0f);
                 require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
@@ -7268,6 +7279,66 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "quickexitdialog No click did not close dialog");
                 require(app.running,
                         "quickexitdialog No click exited the app");
+
+                // Smoke-capture remaining screens.scr menus: ProfileSelect, Dinopedia, Credits.
+                auto captureExtraMenuScreen = [&](const char* filename, const char* label) {
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    const std::string rejMsg = std::string("authentic UI rejected quads on ") + label;
+                    require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u, rejMsg.c_str());
+                    if (app.menusSavesHook.isAuthenticUiReady()) {
+                        const std::string zeroMsg = std::string("authentic UI submitted zero quads on ") + label;
+                        require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u, zeroMsg.c_str());
+                    }
+                    std::vector<std::uint8_t> bgra;
+                    if (readbackOffscreenBgra(
+                            app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                            bgra, fbW, fbH)) {
+                        if (app.menusSavesHook.isAuthenticUiReady()) {
+                            std::size_t magentaPixels = 0u;
+                            std::size_t glyphPixels = 0u;
+                            const std::size_t nPx =
+                                static_cast<std::size_t>(fbW) * static_cast<std::size_t>(fbH);
+                            for (std::size_t i = 0u; i < nPx; ++i) {
+                                const std::size_t p = i * 4u;
+                                const std::uint8_t b = bgra[p + 0u];
+                                const std::uint8_t g = bgra[p + 1u];
+                                const std::uint8_t r = bgra[p + 2u];
+                                if (r >= 180u && g <= 60u && b >= 180u) ++magentaPixels;
+                                if (g >= 160u && r <= 80u && b <= 80u) ++glyphPixels;
+                            }
+                            const std::string magMsg = std::string(label) + " rendered magenta color-key pixels";
+                            const std::string glMsg = std::string(label) + " missing green bitmap font glyph pixels";
+                            require(magentaPixels == 0u, magMsg.c_str());
+                            require(glyphPixels > 50u, glMsg.c_str());
+                        }
+                        if (!smokeCapDir.empty()) {
+                            (void)saveBgraBmp(smokeCapDir / filename, bgra, fbW, fbH);
+                        }
+                    }
+                };
+
+                // ProfileSelect via MainMenu New Hunter button.
+                clickVirt(312.0f, 251.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::ProfileSelect,
+                        "MainMenu New Hunter click did not open ProfileSelect");
+                captureExtraMenuScreen("08b_profile_select.bmp", "ProfileSelect");
+                (void)menu->returnToMainMenu();
+
+                // Dinopedia.
+                if (menu->openDinopedia()) {
+                    captureExtraMenuScreen("08c_dinopedia.bmp", "Dinopedia");
+                    clickVirt(50.0f, 435.0f);
+                    require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                            "Dinopedia BACK click did not return to MainMenu");
+                }
+
+                // Credits.
+                if (menu->openCredits()) {
+                    captureExtraMenuScreen("08d_credits.bmp", "Credits");
+                    clickVirt(50.0f, 435.0f);
+                    require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                            "Credits BACK click did not return to MainMenu");
+                }
             }
 
             // Optional Mission12 (Styracosaurus Rodeo) smoke check: species spawning,
