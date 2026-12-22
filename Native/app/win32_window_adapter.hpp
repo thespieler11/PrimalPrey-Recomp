@@ -426,10 +426,6 @@ public:
 
     // Loads Interface\cursors\c_menu.bmp scaled to the uniform 640x480 viewport scale.
     bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
-        authenticCursorHomeRoot_ = homeRoot;
-        const float targetScale = std::clamp(
-            computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
-            1.0f, 8.0f);
         if (attachedHost_ != nullptr) {
             attachedHost_->setAuthenticMenuCursor(nullptr);
         }
@@ -437,20 +433,46 @@ public:
             SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
         destroyWin32Cursor(authenticCursor_);
-        authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
-        authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-        if (attachedHost_ != nullptr) {
-            attachedHost_->setAuthenticMenuCursor(authenticCursor_);
-        }
-        if (authenticCursor_ == nullptr) {
-            authenticCursorHomeRoot_.clear();
+        authenticCursorScale_ = 1.0f;
+        authenticCursorHomeRoot_.clear();
+        if (homeRoot.empty()) {
             if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
-        } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
-            SetCursor(authenticCursor_);
+            return false;
         }
-        return authenticCursor_ != nullptr;
+        try {
+            const float targetScale = std::clamp(
+                computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
+                1.0f, 8.0f);
+            authenticCursor_ = loadAuthenticMenuCursor(homeRoot, targetScale);
+            if (authenticCursor_ == nullptr) {
+                if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+                return false;
+            }
+            authenticCursorHomeRoot_ = homeRoot;
+            authenticCursorScale_ = targetScale;
+            if (attachedHost_ != nullptr) {
+                attachedHost_->setAuthenticMenuCursor(authenticCursor_);
+            }
+            if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+                SetCursor(authenticCursor_);
+            }
+            return true;
+        } catch (...) {
+            destroyWin32Cursor(authenticCursor_);
+            authenticCursorScale_ = 1.0f;
+            authenticCursorHomeRoot_.clear();
+            if (attachedHost_ != nullptr) {
+                attachedHost_->setAuthenticMenuCursor(nullptr);
+            }
+            if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+            return false;
+        }
     }
 
     bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }

@@ -389,24 +389,43 @@ public:
     // Loads Interface\cursors\c_menu.bmp (11x19) from the given Home root,
     // scaled by the uniform 640x480 viewport scale factor (nearest-neighbor).
     bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
-        authenticCursorHomeRoot_ = homeRoot;
-        const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
         if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
             SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
         destroyWin32Cursor(authenticCursor_);
-        authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
-        authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-        if (authenticCursor_ == nullptr) {
+        authenticCursorScale_ = 1.0f;
+        authenticCursorHomeRoot_.clear();
+        if (homeRoot.empty()) {
+            if (!cursorHidden_ && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+            return false;
+        }
+        try {
+            const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
+            authenticCursor_ = loadAuthenticMenuCursor(homeRoot, targetScale);
+            if (authenticCursor_ == nullptr) {
+                if (!cursorHidden_ && GetCursor() == nullptr) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+                return false;
+            }
+            authenticCursorHomeRoot_ = homeRoot;
+            authenticCursorScale_ = targetScale;
+            if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
+                !quitRequested_) {
+                SetCursor(authenticCursor_);
+            }
+            return true;
+        } catch (...) {
+            destroyWin32Cursor(authenticCursor_);
+            authenticCursorScale_ = 1.0f;
             authenticCursorHomeRoot_.clear();
             if (!cursorHidden_ && GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
-        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
-                   !quitRequested_) {
-            SetCursor(authenticCursor_);
+            return false;
         }
-        return authenticCursor_ != nullptr;
     }
 
     bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }

@@ -56412,6 +56412,18 @@ void testLiveGameHostAuthenticMenuCursorReplacement() {
     (void)host.shutdown(false);
     destroyWin32Cursor(curA);
     destroyWin32Cursor(curB);
+
+    // 7. Empty homeRoot safely clears any loaded authentic cursor and returns false
+    //    on both Win32WindowAdapter and AppShellGameLoopHooks.
+    Win32WindowAdapter adapter{};
+    CHECK(!adapter.loadAuthenticCursor({}));
+    CHECK(!adapter.hasAuthenticCursor());
+    CHECK(approxEq(adapter.authenticCursorScale(), 1.0));
+
+    AppShellGameLoopHooks hooks{};
+    CHECK(!hooks.loadAuthenticCursor({}));
+    CHECK(!hooks.hasAuthenticCursor());
+    CHECK(approxEq(hooks.authenticCursorScale(), 1.0));
 #endif
 }
 
