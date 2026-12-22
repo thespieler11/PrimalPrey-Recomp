@@ -59,9 +59,17 @@ inline std::string formatShellStartupSummary(const ShellHostStartupResult& resul
         result.effectiveFpsCap,
         result.loadedSettings ? "loaded" : "default",
         result.loadedCatalog ? "loaded" : "none");
-    return std::string("preset=") +
-           (result.effectivePresetName.empty() ? "default" : result.effectivePresetName) + " " +
-           formatDisplaySummaryLine(display) + " " + buf;
+    std::string out = std::string("preset=") +
+                      (result.effectivePresetName.empty() ? "default" : result.effectivePresetName) + " " +
+                      formatDisplaySummaryLine(display) + " " + buf;
+    if (result.startPlay) {
+        out += " play=1";
+    }
+    if (!result.homeDir.empty()) {
+        out += " home=";
+        out += result.homeDir;
+    }
+    return out;
 }
 
 struct ShellHostSession {

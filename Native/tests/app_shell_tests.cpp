@@ -58030,6 +58030,10 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(startHost.host().startPlay());
         CHECK(startHost.homeDir() == spacedHomeStr);
         CHECK(startHost.startPlay());
+        CHECK(hostRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(hostRes.startupSummary.find("home=" + spacedHomeStr) != std::string::npos);
+        CHECK(startHost.host().startupSummary().find("play=1") != std::string::npos);
+        CHECK(startHost.host().startupSummary().find("home=" + spacedHomeStr) != std::string::npos);
         startHost.shutdown(false);
 
         LiveGameHostConfig plainCfg = startCfg;
@@ -58041,6 +58045,8 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!startHost.startPlay());
         CHECK(startHost.host().homeDir().empty());
         CHECK(!startHost.host().startPlay());
+        CHECK(startHost.host().startupSummary().find("play=1") == std::string::npos);
+        CHECK(startHost.host().startupSummary().find("home=") == std::string::npos);
         startHost.shutdown(false);
     }
 
