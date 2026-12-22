@@ -28099,6 +28099,10 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_styrachosaurus.png", 256u, 256u);
     writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_trex.png", 256u, 256u);
     writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_utahraptor.png", 256u, 256u);
+    touch(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_cross.stx");
+    writeFakePng(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_cross.png", 512u, 512u);
+    touch(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_indicator.stx");
+    writeFakePng(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_indicator.png", 256u, 256u);
     writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "iguanadon.png", 512u, 512u);
     writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "styrachosaurus.png", 512u, 512u);
     UprezTextureIndex isoAliasIdx;
@@ -28179,6 +28183,18 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               fpUtahRes->category == TextureVisualCategory::FootprintDecal &&
               fpUtahRes->normalizedBaseStem == "footprint_utahraptor",
           "resolveWorldTexture aliases footprint_utah to uprez footprint_utahraptor.png");
+    const UprezTextureEntry* crossReticleRes = isoAliasIdx.resolveHudOverlay("crosshair_reticle_cross");
+    check(crossReticleRes != nullptr && crossReticleRes->isUprez() &&
+              crossReticleRes->category == TextureVisualCategory::CrosshairOverlay &&
+              crossReticleRes->dimensions.width == 512u && crossReticleRes->dimensions.height == 512u &&
+              crossReticleRes->normalizedBaseStem == "crosshair_cross",
+          "resolveHudOverlay aliases crosshair_reticle_cross to uprez crosshair_cross.png");
+    const UprezTextureEntry* indRingRes = isoAliasIdx.resolveHudOverlay("crosshair_indicator_ring");
+    check(indRingRes != nullptr && indRingRes->isUprez() &&
+              indRingRes->category == TextureVisualCategory::CrosshairOverlay &&
+              indRingRes->dimensions.width == 256u && indRingRes->dimensions.height == 256u &&
+              indRingRes->normalizedBaseStem == "crosshair_indicator",
+          "resolveHudOverlay aliases crosshair_indicator_ring to uprez crosshair_indicator.png");
 
     fs::remove_all(tempRoot, ec);
 }

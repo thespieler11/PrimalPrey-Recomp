@@ -997,10 +997,18 @@ public:
                 tryAlias("crosshair_red");
             } else if (baseStem == "crosshair_red") {
                 tryAlias("crosshair_reticle_red");
+            } else if (baseStem == "crosshair_reticle_cross") {
+                tryAlias("crosshair_cross");
+            } else if (baseStem == "crosshair_cross") {
+                tryAlias("crosshair_reticle_cross");
             } else if (baseStem == "crosshair_reticle_cross_a") {
                 tryAlias("crosshair_cross_a");
             } else if (baseStem == "crosshair_cross_a") {
                 tryAlias("crosshair_reticle_cross_a");
+            } else if (baseStem == "crosshair_indicator_ring") {
+                tryAlias("crosshair_indicator");
+            } else if (baseStem == "crosshair_indicator") {
+                tryAlias("crosshair_indicator_ring");
             } else if (baseStem == "crosshair_green_a" ||
                        baseStem == "crosshair_red_a" ||
                        baseStem == "crosshair_reticle_green_a" ||
