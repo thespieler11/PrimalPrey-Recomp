@@ -25727,6 +25727,9 @@ void testShellControllerClearsPauseAndTrophyCardsOnExit() {
     CHECK(ctrl.activateMenuItemId("start_hunt"));
     CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
     ctrl.syncAfterExternalTransition();
+    RawFrameInput releaseIn{};
+    releaseIn.focused = true;
+    ctrl.advanceFrame(1.0 / 60.0, releaseIn, noop);
     ctrl.advanceFrame(1.0 / 60.0, in, noop);
     CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
     CHECK(ctrl.pauseSnapshot().contractId == "clear_cards");
@@ -58805,6 +58808,194 @@ void testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch() {
     CHECK(r4.activatedItemId == "start_hunt");
 }
 
+void testShellControllerHeldCancelAndHooksMenuRoutingMatrix() {
+    using namespace pp;
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // 1. ShellController held-Escape latch across ContractBriefing -> MainMenu
+    //    and LiveHunt -> PauseMenu -> settingsOpen -> close -> resume.
+    ShellController controller;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "e1_m2";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.title = "Held Escape Regression";
+    controller.setCatalog({entry});
+    CHECK(controller.selectCatalogContractByIndex(0));
+    CHECK(controller.shell().router().state() == AppState::ContractBriefing);
+
+    RawFrameInput escHeld{};
+    escHeld.focused = true;
+    escHeld.setKey(AppKey::Escape, true);
+
+    RawFrameInput idle{};
+    idle.focused = true;
+
+    // Holding Escape on ContractBriefing returns to MainMenu without a second
+    // cancelled edge on the following frame.
+    const auto back1 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(back1.stateBefore == AppState::ContractBriefing);
+    CHECK(back1.stateAfter == AppState::MainMenu);
+    CHECK(back1.cancelled);
+
+    const auto back2 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(back2.stateAfter == AppState::MainMenu);
+    CHECK(!back2.cancelled);
+
+    // Release Escape, enter LiveHunt directly via briefing + load complete.
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    CHECK(controller.selectCatalogContractByIndex(0));
+    CHECK(controller.activateMenuItemId("start_hunt"));
+    CHECK(controller.shell().router().completeLoad() == TransitionResult::Ok);
+    controller.syncAfterExternalTransition();
+    CHECK(controller.shell().router().state() == AppState::LiveHunt);
+
+    // Escape in LiveHunt opens PauseMenu; keeping Escape held must NOT resume.
+    const auto p1 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(p1.stateBefore == AppState::LiveHunt);
+    CHECK(p1.stateAfter == AppState::PauseMenu);
+    const auto p2 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(p2.stateAfter == AppState::PauseMenu);
+
+    // Release Escape, open pause settings overlay, press & hold Escape:
+    // overlay closes on frame 1 and PauseMenu stays paused on frame 2.
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    CHECK(controller.activateMenuItemId("settings"));
+    CHECK(controller.isSettingsOpen());
+    const auto s1 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(s1.stateAfter == AppState::PauseMenu);
+    CHECK(!s1.settingsOpen);
+    CHECK(s1.pauseToggleSuppressed);
+    const auto s2 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(s2.stateAfter == AppState::PauseMenu);
+
+    // Fresh Escape press resumes LiveHunt cleanly.
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    const auto res = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(res.stateBefore == AppState::PauseMenu);
+    CHECK(res.stateAfter == AppState::LiveHunt);
+
+    // 2. AppShellGameLoopHooks Menu-phase directional/confirm/cancel routing +
+    //    screens.scr hit-testing at both 1280x960 (2.0x) and 1280x720 (1.5x, pillarbox 160px).
+    auto makeLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+
+    const std::int32_t resolutions[2][2] = {{1280, 960}, {1280, 720}};
+    for (const auto& resPair : resolutions) {
+        const std::int32_t width = resPair[0];
+        const std::int32_t height = resPair[1];
+
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.display.width = width;
+        cfg.display.height = height;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+
+        AppShellGameLoopHooks hooks(cfg);
+        GameLoopFrameContext ctx{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.focused = true;
+        ctx.viewportWidth = static_cast<std::uint32_t>(width);
+        ctx.viewportHeight = static_cast<std::uint32_t>(height);
+        ctx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(hooks.onInit(ctx));
+
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+        if (width == 1280 && height == 960) {
+            CHECK(std::fabs(vp.scale - 2.0f) < 0.001f);
+            CHECK(!vp.isPillarboxed());
+        } else {
+            CHECK(std::fabs(vp.scale - 1.5f) < 0.001f);
+            CHECK(vp.isPillarboxed());
+            CHECK(std::fabs(vp.offsetX - 160.0f) < 0.001f);
+        }
+
+        // Verify all 6 menu keys emit rising edges in GameLoopPhase::Menu.
+        FieldTickInput fieldIn{};
+        const AppKey menuKeys[6] = {
+            AppKey::Up, AppKey::Down, AppKey::Left, AppKey::Right, AppKey::Enter, AppKey::Escape
+        };
+        for (const AppKey k : menuKeys) {
+            RawFrameInput keyDown{};
+            keyDown.focused = true;
+            keyDown.setKey(k, true);
+            hooks.setRawInputOverride(keyDown);
+            hooks.onBeforeStep(ctx, fieldIn);
+            const MenuInputSnapshot& m = hooks.lastMenuInput();
+            CHECK(m.focused);
+            CHECK(m.upPressed == (k == AppKey::Up));
+            CHECK(m.downPressed == (k == AppKey::Down));
+            CHECK(m.leftPressed == (k == AppKey::Left));
+            CHECK(m.rightPressed == (k == AppKey::Right));
+            CHECK(m.confirmPressed == (k == AppKey::Enter));
+            CHECK(m.cancelPressed == (k == AppKey::Escape));
+
+            hooks.setRawInputOverride(idle);
+            hooks.onBeforeStep(ctx, fieldIn);
+        }
+        hooks.clearRawInputOverride();
+
+        // Check pillarbox margin rejection at 1280x720.
+        if (vp.isPillarboxed()) {
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(159, 360));
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().hasCursorPos);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(1120, 360));
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().hasCursorPos);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+        }
+
+        // Authentic screens.scr navigation flow hit-testing:
+        // MainMenu::hunt -> CreateHunter::ok -> ChooseMission::next -> ChooseEquipment::hunt.
+        struct ScreenStep {
+            AuthenticScreen screen;
+            const char* buttonName;
+        };
+        const ScreenStep flow[4] = {
+            {AuthenticScreen::MainMenu, "hunt"},
+            {AuthenticScreen::CreateHunter, "ok"},
+            {AuthenticScreen::ChooseMission, "next"},
+            {AuthenticScreen::ChooseEquipment, "hunt"},
+        };
+        for (const auto& step : flow) {
+            const ScreenButtonRect* btn = findButtonByName(step.screen, step.buttonName);
+            CHECK(btn != nullptr);
+            if (btn == nullptr) {
+                continue;
+            }
+            const CanvasPoint c = vp.virtualToClient(
+                btn->rect.x + btn->rect.w * 0.5f,
+                btn->rect.y + btn->rect.h * 0.5f);
+            const std::int32_t cx = static_cast<std::int32_t>(std::lround(c.x));
+            const std::int32_t cy = static_cast<std::int32_t>(std::lround(c.y));
+            const std::intptr_t lp = makeLParam(cx, cy);
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0, lp);
+            hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, lp);
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.lastMenuInput().mouseLeftPressed);
+            const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(step.screen);
+            CHECK(hit != nullptr && hit->name == step.buttonName);
+
+            hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, lp);
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59283,6 +59474,7 @@ int main(int argc, char** argv) {
             testAppShellWin32HostSysKeyChordIsolation();
             testIsoSetupRejectsTrailingDotAndSpaceSegments();
             testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch();
+            testShellControllerHeldCancelAndHooksMenuRoutingMatrix();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

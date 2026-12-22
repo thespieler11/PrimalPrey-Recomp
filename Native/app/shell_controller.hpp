@@ -340,8 +340,11 @@ public:
             syncCardsForState(stateNow);
             // Re-latch currently held keys so holding Escape/Enter across a state
             // transition (e.g. LiveHunt -> PauseMenu) cannot immediately emit a
-            // spurious rising edge and cancel/confirm on the very next frame.
+            // spurious rising edge and cancel/confirm/unpause on the very next frame.
             edgeTracker_.syncHeldFromRaw(rawInput, shell_.controls().bindings());
+            if (rawInput.focused) {
+                shell_.controls().syncHeldFromRaw(rawInput);
+            }
         } else if (stateNow == AppState::MainMenu ||
                    stateNow == AppState::ContractBriefing ||
                    stateNow == AppState::PauseMenu ||
