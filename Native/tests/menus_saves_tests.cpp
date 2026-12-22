@@ -21644,6 +21644,11 @@ void testBriefingLoadoutTabsAndContractSelection() {
         "  set map \"cretaceous11.zon\"\n"
         "  set random 1\n"
         "}\n"
+        "object Mission17:RandomMission\n{\n"
+        "  set name \"Random Mission\"\n"
+        "  set map \"cretaceous11.zon\"\n"
+        "  set random 1\n"
+        "}\n"
         "object ArtResearch:Mission\n{\n"
         "  set name \"Art Research\"\n"
         "  set map \"cretaceous12.zon\"\n"
@@ -21705,7 +21710,11 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::require(nextBtn != nullptr && trophyBtn->rect.x + trophyBtn->rect.w <= nextBtn->rect.x,
                     "ContractSelect Trophy Room button must not overlap NEXT button");
     }
-    pp::require(live.selectContract("RandomMission"), "selectContract RandomMission failed");
+    pp::require(catalog.findContract("RandomMission") == nullptr,
+                "CareerCatalog::build must skip abstract RandomMission template");
+    pp::require(catalog.findContract("Mission17") != nullptr,
+                "CareerCatalog::build must retain concrete Mission17 random contract");
+    pp::require(live.selectContract("Mission17"), "selectContract Mission17 failed");
     {
         const UiDrawList cDl = live.buildDrawList(1280.0f, 720.0f);
         const UiHitRegion* artHit = cDl.findHitById("ArtResearch");
@@ -21722,7 +21731,7 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::require(res.handled, "clicking ArtResearch row must be handled");
         pp::require(live.flow().selectedContract().has_value() &&
                         live.flow().selectedContract()->objectName == "ArtResearch",
-                    "clicking ArtResearch must select ArtResearch (not leave RandomMission)");
+                    "clicking ArtResearch must select ArtResearch (not leave Mission17)");
         pp::require(live.focusedIndex() == 1,
                     "focusedIndex must stay on ArtResearch after click");
         const UiDrawList afterDl = live.buildDrawList(1280.0f, 720.0f);

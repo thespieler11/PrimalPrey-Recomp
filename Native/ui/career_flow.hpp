@@ -239,8 +239,9 @@ struct CareerCatalog {
         }
 
         for (const auto& m : missions.missions) {
-            // Skip abstract template "Mission" object.
-            if (detail::hunt::iequalsAscii(m.objectName, "Mission")) {
+            // Skip abstract template objects ("Mission" and "RandomMission").
+            if (detail::hunt::iequalsAscii(m.objectName, "Mission") ||
+                detail::hunt::iequalsAscii(m.objectName, "RandomMission")) {
                 continue;
             }
             ContractEntry entry;
