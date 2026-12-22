@@ -306,6 +306,7 @@ public:
     bool exitEarly() const noexcept { return exitEarly_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
     bool isCursorHidden() const noexcept { return cursorHidden_; }
+    bool isModalLoopCursorReleased() const noexcept { return modalLoopCursorReleased_; }
     bool shouldQuit() const noexcept { return !initialized_ || host_.shouldQuit(); }
     std::uint64_t framesExecuted() const noexcept { return framesExecuted_; }
     const LiveGameHostConfig& config() const noexcept { return config_; }

@@ -58438,6 +58438,62 @@ void testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload() {
     hooks.clearRawInputOverride();
 }
 
+void testWin32WindowAdapterModalExitImplicitCursorSync() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Enter a modal menu loop in MainMenu and resume stepping without WM_EXITMENULOOP.
+    adapter.routeMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(host.isModalLoopCursorReleased());
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+    host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(!host.isModalLoopCursorReleased());
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Enter LiveHunt, start WM_ENTERSIZEMOVE, and resume stepping without WM_EXITSIZEMOVE.
+    ContractSelection contract{};
+    contract.contractId = "m_adapter_implicit_modal_exit";
+    contract.title = "Adapter Implicit Modal Exit Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(host.isCursorHidden());
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+    adapter.routeMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(host.isModalLoopCursorReleased());
+    CHECK(!host.isCursorHidden());
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+    host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(!host.isModalLoopCursorReleased());
+    CHECK(host.isCursorHidden());
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -58909,6 +58965,7 @@ int main(int argc, char** argv) {
             testHudScaleTransformAcrossResolutions();
             testShellCliAndHostPrepareSourceFromIso();
             testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload();
+            testWin32WindowAdapterModalExitImplicitCursorSync();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
