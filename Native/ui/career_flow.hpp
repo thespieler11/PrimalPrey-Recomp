@@ -318,6 +318,14 @@ struct CareerCatalog {
         }
 
         for (const auto& e : equip.items) {
+            // Equip.sss defines MappingDevice (Price 0) for the TSU map, but it is not a
+            // store/loadout item: the original PrimalPrey.exe equipment table at VA
+            // 0x005F7D7C holds exactly 8 ids (Binoculars, Nightvision, CallBox,
+            // CoverScent, WeaponScope, DinoBait, StasisMine, ThermalOptics) and the
+            // original help says "Mapping Device (TSU) - always present".
+            if (detail::hunt::iequalsAscii(trimAscii(e.id), "MappingDevice")) {
+                continue;
+            }
             StoreItem item;
             item.kind = StoreItem::Kind::Equipment;
             item.id = std::string(trimAscii(e.id));
@@ -481,6 +489,16 @@ public:
         trimStringSet(profile.ownedWeapons);
         trimStringSet(profile.ownedEquipment);
         trimStringSet(profile.equippedEquipmentIds);
+        // Older saves may carry the Mapping Device as equipped gear; it is always
+        // present and must not occupy one of the three equipment slots.
+        for (auto it = profile.equippedEquipmentIds.begin();
+             it != profile.equippedEquipmentIds.end();) {
+            if (detail::hunt::iequalsAscii(trimAscii(*it), "MappingDevice")) {
+                it = profile.equippedEquipmentIds.erase(it);
+            } else {
+                ++it;
+            }
+        }
         trimStringSet(profile.completedMissions);
         for (auto& t : profile.trophies) {
             t.species = std::string(trimAscii(t.species));

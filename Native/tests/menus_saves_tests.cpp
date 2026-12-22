@@ -656,7 +656,13 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     const auto catalog = CareerCatalog::build(missions, projectiles, equip, dinoCat.get());
     pp::require(!catalog.contracts.empty(), "corpus contracts non-empty");
     pp::require(!catalog.weapons.empty(), "corpus weapons non-empty");
-    pp::require(catalog.equipment.size() == 9u, "corpus has 9 equipment items");
+    // Equip.sss has 9 objects, but MappingDevice is always present and not a store
+    // item (original exe equipment table VA 0x005F7D7C lists 8).
+    pp::require(catalog.equipment.size() == 8u, "corpus has 8 store equipment items");
+    pp::require(catalog.findEquipment("MappingDevice") == nullptr,
+                "corpus store equipment excludes the always-present Mapping Device");
+    pp::require(!catalog.equipment.empty() && catalog.equipment.front().id == "Binoculars",
+                "corpus store equipment starts with Binoculars like the original");
     if (dinoCat) {
         pp::require(catalog.catalogRecordCount > 0u, "Dino.cat record count non-zero");
         const auto assetReport = validateStoreAssets(catalog, *dinoCat);

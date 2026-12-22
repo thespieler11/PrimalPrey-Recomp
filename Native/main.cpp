@@ -1878,23 +1878,10 @@ struct LiveGameApp {
         }
     }
 
-    bool mappingDeviceEquipped() const {
-        const auto* menu = menusSavesHook.menu();
-        if (menu == nullptr) {
-            return false;
-        }
-        const auto& prof = menu->flow().activeProfile();
-        if (!prof.has_value()) {
-            return false;
-        }
-        for (const std::string& rawId : prof->equippedEquipmentIds) {
-            const std::string lower = toLowerAscii(rawId);
-            if (lower.find("mapping") != std::string::npos || lower.find("tsu") != std::string::npos) {
-                return true;
-            }
-        }
-        return false;
-    }
+    // The Mapping Device (TSU overhead map) is not a loadout equipment item: the
+    // original game's help lists "Mapping Device (TSU) - always present", and the
+    // original store equipment table (VA 0x005F7D7C, 8 entries) omits it. The
+    // player always has the map, so 'M' is never gated on equipped gear.
 
     // Equipment carried into the current hunt (launch descriptor, else active profile).
     bool huntEquipmentEquipped(std::initializer_list<const char*> needles) const {
@@ -3895,9 +3882,10 @@ struct LiveGameApp {
                     }
                     prevMineKeyDown = mineDown;
                 }
-                // 'M' toggles the Mapping Device (TSU overhead map/radar disc) when equipped.
+                // 'M' toggles the Mapping Device (TSU overhead map/radar disc). Always
+                // available on every hunt, matching the original game.
                 const bool mappingKeyDown = (GetAsyncKeyState('M') & 0x8000) != 0;
-                if (mappingKeyDown && !prevMappingKeyDown && focused && mappingDeviceEquipped()) {
+                if (mappingKeyDown && !prevMappingKeyDown && focused) {
                     setMappingDeviceOpen(!mappingDeviceOpen);
                 }
                 prevMappingKeyDown = mappingKeyDown;
@@ -6115,7 +6103,9 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             if (!smokeCapDir.empty()) {
                 const auto vtEq = pp::authentic::detail::VirtualScreenTransform::compute(
                     static_cast<float>(cli.width), static_cast<float>(cli.height));
-                for (int eqRow = 1; eqRow < 9; ++eqRow) {
+                // Original Equipment tab lists 8 items (Mapping Device is always present
+                // and not listed), so rows 1..7 are the remaining rows.
+                for (int eqRow = 1; eqRow < 8; ++eqRow) {
                     (void)dispatchMenuClick(app, vtEq.offsetX + 120.0f * vtEq.scale,
                                             vtEq.offsetY + (180.0f + static_cast<float>(eqRow) * 24.0f + 11.0f) * vtEq.scale);
                     app.stepOneFrame(app.config.fixedDtSeconds);
@@ -6245,7 +6235,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)saveBgraBmp(smokeCapDir / "04a_hunt_mapping_device.bmp", mapBgra, fbW, fbH);
                 }
                 std::cerr << "[mapping_device] smoke overlay open=" << app.mappingDeviceOpen
-                          << " equipped=" << app.mappingDeviceEquipped() << "\n";
+                          << " (always available)\n";
                 app.setMappingDeviceOpen(false);
                 app.stepOneFrame(app.config.fixedDtSeconds);
             }
