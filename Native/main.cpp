@@ -4881,6 +4881,35 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                         app, *menu, targetItemId, targetNavIdx, vw, vh, res);
                 }
 #endif
+            } else if (hitId == "buy_item" &&
+                       menu->currentScreen() == pp::ui::ScreenId::LoadoutStore) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+                const int tab = app.menusSavesHook.loadoutTab();
+                const int cursorRow = app.menusSavesHook.loadoutCursorRow();
+                const auto dl = menu->buildDrawList(vw, vh);
+                const auto& cat = app.menusSavesHook.catalog();
+                int targetNavIdx = -1;
+                std::string targetItemId;
+                int visibleIdx = 0;
+                for (const auto& p : dl.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && !p.text.empty()) {
+                        if (pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
+                                &cat, p.itemId, tab)) {
+                            if (visibleIdx == cursorRow) {
+                                targetNavIdx = p.itemIndex;
+                                targetItemId = p.itemId;
+                                break;
+                            }
+                            ++visibleIdx;
+                        }
+                    }
+                }
+                if (targetNavIdx >= 0 && !targetItemId.empty()) {
+                    (void)activateLoadoutRowById(
+                        app, *menu, targetItemId, targetNavIdx, vw, vh, res);
+                }
+#endif
             } else if (hitId == "delete_hunter") {
                 if (menu->flow().activeProfile().has_value()) {
                     app.menusSavesHook.setConfirmDeleteHunterOpen(true);
@@ -5154,6 +5183,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         hitIdx >= 0 && hitIdx != menu->focusedIndex() &&
                         hitId != "episode" && hitId != "mission_row" &&
                         hitId != "tab_weapons" && hitId != "tab_equip" && hitId != "equip_row" &&
+                        hitId != "buy_item" &&
                         hitId != "delete_hunter" && hitId != "confirm_delete_yes" &&
                         hitId != "confirm_delete_no" && hitId != "confirm_exit_yes" &&
                         hitId != "confirm_exit_no" && hitId != "pause_options") {

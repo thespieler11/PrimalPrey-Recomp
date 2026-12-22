@@ -1204,6 +1204,7 @@ public:
             case pp::ui::ScreenId::LoadoutStore:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "hunt_now", -1});
+                out.push_back({508.0f, 387.0f, 79.0f, 23.0f, "buy_item", -1});
                 out.push_back({38.0f, 154.0f, 66.0f, 20.0f, "tab_weapons", 0});
                 out.push_back({105.0f, 154.0f, 66.0f, 20.0f, "tab_equip", 1});
                 for (int r = 0; r < 10; ++r) {
@@ -1941,6 +1942,27 @@ public:
                     }
                     if (!infoLine2.empty()) {
                         drawText(fSmall, infoLine2.substr(0u, 36u), 268.0f, 354.0f, false);
+                    }
+                    // Authentic screens.scr:chooseequipment BasicBuyButton at (508, 387).
+                    if (catalog) {
+                        const pp::ui::StoreItem* found =
+                            (activeLoadoutTab_ == 0)
+                                ? catalog->findWeapon(infoPrim->itemId)
+                                : catalog->findEquipment(infoPrim->itemId);
+                        if (found) {
+                            const bool owned = prof.has_value() &&
+                                ((activeLoadoutTab_ == 0)
+                                    ? (prof->ownedWeapons.count(found->id) > 0u)
+                                    : (prof->ownedEquipment.count(found->id) > 0u));
+                            const bool equipped = prof.has_value() &&
+                                ((activeLoadoutTab_ == 0)
+                                    ? prof->isWeaponEquipped(found->id)
+                                    : (prof->equippedEquipmentIds.count(found->id) > 0u));
+                            if (!equipped) {
+                                drawBasicTextButton(owned ? "EQUIP" : "BUY", 508.0f, 387.0f,
+                                                    hoveredBtnId == "buy_item");
+                            }
+                        }
                     }
                 }
                 const bool hoverLoadoutFooter = (hoveredBtnId == "back" || hoveredBtnId == "hunt_now");
