@@ -1348,6 +1348,10 @@ public:
             tryWorldAlias("skeletal remains");
         } else if (baseStem == "skeletal remains") {
             tryWorldAlias("skeletal_remains");
+        } else if (baseStem == "skeletal_remains_mask") {
+            tryWorldAlias("skeletal remains mask");
+        } else if (baseStem == "skeletal remains mask") {
+            tryWorldAlias("skeletal_remains_mask");
         } else if (baseStem == "pedistal") {
             tryWorldAlias("pedestal");
         } else if (baseStem == "pedestal") {

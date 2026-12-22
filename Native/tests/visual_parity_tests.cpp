@@ -28314,6 +28314,7 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     writeFakePng(extraAliasHome / "models" / "props" / "haystack rock.png", 512u, 512u);
     writeFakePng(extraAliasHome / "models" / "props" / "haystack rock arch.png", 1024u, 512u);
     writeFakePng(extraAliasHome / "models" / "props" / "skeletal remains.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "skeletal remains mask.png", 512u, 512u);
     writeFakePng(extraAliasHome / "models" / "props" / "kiosk screen.png", 512u, 256u);
     writeFakePng(extraAliasHome / "models" / "props" / "kiosk pedastal.png", 256u, 512u);
     UprezTextureIndex extraAliasIdx;
@@ -28363,6 +28364,12 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               skeletonRes->dimensions.width == 512u && skeletonRes->dimensions.height == 512u &&
               skeletonRes->normalizedBaseStem == "skeletal remains",
           "resolveWorldTexture bridges skeletal_remains to uprez skeletal remains.png");
+    const UprezTextureEntry* skeletonMaskRes = extraAliasIdx.resolveWorldTexture("skeletal_remains_mask");
+    check(skeletonMaskRes != nullptr && skeletonMaskRes->isUprez() &&
+              skeletonMaskRes->category == TextureVisualCategory::WorldProp &&
+              skeletonMaskRes->dimensions.width == 512u && skeletonMaskRes->dimensions.height == 512u &&
+              skeletonMaskRes->normalizedBaseStem == "skeletal remains mask",
+          "resolveWorldTexture bridges skeletal_remains_mask to uprez skeletal remains mask.png");
     const UprezTextureEntry* kioskScreenRes = extraAliasIdx.resolveWorldTexture("kiosk_screen");
     check(kioskScreenRes != nullptr && kioskScreenRes->isUprez() &&
               kioskScreenRes->dimensions.width == 512u && kioskScreenRes->dimensions.height == 256u &&
