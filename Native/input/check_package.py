@@ -15,9 +15,10 @@ PROGRAM = "PrimalPreyRecomp.exe"
 MANIFEST = "recomplauncher.json"
 CHECKSUMS = "SHA256SUMS"
 REQUIRED = {PROGRAM, MANIFEST, "README.txt", "THIRD-PARTY-NOTICES.txt", "defaults.json"}
-# The local draft pins the program, argument boundaries and folder prompt.
+# The local draft pins the program, argument boundaries and ISO/folder prompt.
+# Updated for the ISO/folder prepare-source setup manifest (commit 759bf314).
 # A schema-valid change to any of them requires a fresh review.
-DRAFT = "ee663e9ee6784f7296e43bb802705b13dec4b4b0b90f9a252a828d3411587694"
+DRAFT = "6f398106c7be9799a19757a4e8bdb21cb752fed3c9eb3de6ab5deae9841215d4"
 ORIGINAL = "4fe6aeb880f424ba67b0a06dfe65e13bc359b21d5f4b3f549cfb9642bb1b6278"
 
 
