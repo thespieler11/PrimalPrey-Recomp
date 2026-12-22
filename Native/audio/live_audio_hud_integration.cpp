@@ -163,8 +163,20 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
     snap.vitals.maxHealth = (std::isfinite(playerMaxHealth) && playerMaxHealth > 0.0f)
                                 ? playerMaxHealth
                                 : kPlayerDefaultMaxHealthRaw;
-    snap.vitals.stamina = snap.vitals.maxHealth;
-    snap.vitals.maxStamina = snap.vitals.maxHealth;
+    // Right-hand segmented bar mirrors SDECrosshair::vtable[4] (0x0044010A,
+    // bar_right_10..bar_right_100): bound to active weapon ammo/charge
+    // ([this+0xa4] vs [this+0xbc]), draining from right to left toward the compass.
+    if (tick.magazineCapacity > 0u) {
+        snap.vitals.stamina = static_cast<float>(
+            std::min(tick.ammoInMagazine, tick.magazineCapacity));
+        snap.vitals.maxStamina = static_cast<float>(tick.magazineCapacity);
+    } else if (tick.ammoInMagazine > 0u) {
+        snap.vitals.stamina = static_cast<float>(tick.ammoInMagazine);
+        snap.vitals.maxStamina = static_cast<float>(tick.ammoInMagazine);
+    } else {
+        snap.vitals.stamina = 0.0f;
+        snap.vitals.maxStamina = 1.0f;
+    }
     snap.vitals.windDirDeg = inputs.windDirDeg;
     snap.vitals.windSpeedMps = inputs.windSpeedMps;
     snap.vitals.coverScentActive = inputs.coverScentActive;

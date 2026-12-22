@@ -12459,6 +12459,26 @@ void testLiveAudioHudIntegration() {
         const auto timedSnap = pp::audio::buildHudSnapshotFromFieldTick(tickTimed, actors, in1);
         check(timedSnap.showHudTime && near(timedSnap.missionTimeSeconds, 95.0f),
               "live bridge shows hud_time countdown when mission has a time limit");
+        check(near(timedSnap.vitals.stamina, 8.0f) && near(timedSnap.vitals.maxStamina, 8.0f),
+              "live bridge binds right-hand HUD bar to full magazine ammo (8/8)");
+        pp::FieldTickResult tickHalf = tick1;
+        tickHalf.ammoInMagazine = 4u;
+        tickHalf.magazineCapacity = 8u;
+        const auto halfSnap = pp::audio::buildHudSnapshotFromFieldTick(tickHalf, actors, in1);
+        check(near(halfSnap.vitals.stamina, 4.0f) && near(halfSnap.vitals.maxStamina, 8.0f),
+              "live bridge drains right-hand HUD bar with magazine ammo (4/8)");
+        pp::FieldTickResult tickEmpty = tick1;
+        tickEmpty.ammoInMagazine = 0u;
+        tickEmpty.magazineCapacity = 8u;
+        const auto emptySnap = pp::audio::buildHudSnapshotFromFieldTick(tickEmpty, actors, in1);
+        check(near(emptySnap.vitals.stamina, 0.0f) && near(emptySnap.vitals.maxStamina, 8.0f),
+              "live bridge empties right-hand HUD bar at 0 ammo (0/8)");
+        pp::FieldTickResult tickNoCap = tick1;
+        tickNoCap.ammoInMagazine = 0u;
+        tickNoCap.magazineCapacity = 0u;
+        const auto noCapSnap = pp::audio::buildHudSnapshotFromFieldTick(tickNoCap, actors, in1);
+        check(near(noCapSnap.vitals.stamina, 0.0f) && near(noCapSnap.vitals.maxStamina, 1.0f),
+              "live bridge avoids zero maxStamina when magazineCapacity and ammo are 0");
     }
     check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
     check(r1.overlay.radarVisible, "live bridge emits radar/TSU overlay quads");
@@ -13297,7 +13317,7 @@ void testHudD3D11OverlayWarp() {
             tick640.walk.cameraPose.eye = {5.0f, 1.8f, 10.0f};
             tick640.walk.footPosition = {5.0f, 0.0f, 10.0f};
             tick640.walk.flyPose.yaw = 0.5f;
-            tick640.ammoInMagazine = 5u;
+            tick640.ammoInMagazine = 6u;
             tick640.magazineCapacity = 6u;
             tick640.reserveAmmo = 18u;
             tick640.sim.playerHealth = 1800.0f;
