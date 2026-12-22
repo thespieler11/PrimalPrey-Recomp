@@ -496,9 +496,6 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     }
 
     // 18. Terrain & gallery architecture (0001..0029 + ISO space/underscore/spelling variants)
-    if (low == "igneous rock" || low == "igneous_rock2" || low == "pedestal") {
-        return {TextureVisualCategory::Terrain, VisualDrawPass::WorldOpaque, "bark", false, false, false};
-    }
     if (const TerrainSurfaceRule* terrain = resolveTerrainSurfaceRule(low)) {
         const bool isGlassOrClear = (low == "glass_fence" || low == "transparent");
         const bool isLava = (low == "lava");

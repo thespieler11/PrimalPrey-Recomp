@@ -232,7 +232,16 @@ inline constexpr std::array<TerrainSurfaceRule, 29> kStockTerrainSurfaceRules = 
 }};
 
 inline const TerrainSurfaceRule* resolveTerrainSurfaceRule(std::string_view stemOrPath) noexcept {
-    const std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    if (want == "igneous rock") {
+        want = "igneous_rock";
+    } else if (want == "igneous_rock2") {
+        want = "igneous rock2";
+    } else if (want == "kiosk_pedastal") {
+        want = "kiosk_pedestal";
+    } else if (want == "pedestal") {
+        want = "pedistal";
+    }
     for (const auto& rule : kStockTerrainSurfaceRules) {
         if (detail::toLowerAscii(rule.stem) == want) {
             return &rule;

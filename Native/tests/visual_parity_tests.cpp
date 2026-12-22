@@ -28275,6 +28275,20 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               lilyBlossomRes->normalizedBaseStem == "lilly_blossom",
           "resolveWorldTexture aliases lily_blossom to uprez lilly_blossom.png");
 
+    // Verify ISO space/underscore/spelling terrain aliases in surface_flora and texture_routing.
+    check(resolveTerrainSurfaceRule("igneous rock") != nullptr &&
+              resolveTerrainSurfaceRule("igneous rock")->terrainClass == TerrainSurfaceClass::Rock &&
+              resolveTerrainSurfaceRule("igneous_rock2") != nullptr &&
+              resolveTerrainSurfaceRule("igneous_rock2")->terrainClass == TerrainSurfaceClass::Rock &&
+              resolveTerrainSurfaceRule("kiosk_pedastal") != nullptr &&
+              resolveTerrainSurfaceRule("kiosk_pedastal")->terrainClass == TerrainSurfaceClass::Structure &&
+              resolveTerrainSurfaceRule("pedestal") != nullptr &&
+              resolveTerrainSurfaceRule("pedestal")->terrainClass == TerrainSurfaceClass::Structure &&
+              resolveTextureVisualRoute("igneous rock").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("igneous_rock2").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("pedestal").category == TextureVisualCategory::Terrain,
+          "terrain spelling/space/underscore aliases resolve via surface_flora and texture_routing");
+
     fs::remove_all(tempRoot, ec);
 }
 
