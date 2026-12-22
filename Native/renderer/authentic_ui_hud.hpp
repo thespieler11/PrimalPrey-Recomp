@@ -2087,7 +2087,8 @@ public:
                     : "Mission Over";
                 drawText(fTitle, titleText, 320.0f, 114.0f, true, 0.85f);
                 drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
-                float lineY = 240.0f - 42.0f;
+                drawText(fDlg, "Mission Over", 320.0f, 240.0f - 55.0f, true);
+                float lineY = 240.0f - 30.0f;
                 auto drawFittedDlgLine = [&](const std::string& text, float y) {
                     const std::string clipped = text.substr(0u, 38u);
                     const float w = fDlg.measureWidth(clipped);
