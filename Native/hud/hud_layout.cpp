@@ -776,11 +776,20 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const double barW = 92.0 * uiScale;
     const double healthIconSize = barH * 0.85;
     const double healthIconGap = 4.0 * uiScale;
+    // Original hud_icon_bullet/shell/tranq/battery art occupies the left half
+    // of its 1:1 square cell (u ~ 0.05..0.42) while hud_icon_0..9 occupy the
+    // right half (u ~ 0.48..0.90). Crop each to its occupied UV window and
+    // match rect.w to rect.h * uvWidth so texels stay 1:1 with tight spacing.
+    constexpr float kAmmoIconUvOffsetU = 0.02f;
+    constexpr float kAmmoIconUvWidth = 0.44f;
+    constexpr float kAmmoDigitUvOffsetU = 0.46f;
+    constexpr float kAmmoDigitUvWidth = 0.48f;
     const double ammoIconSize = barH * 0.90;
+    const double ammoIconW = ammoIconSize * static_cast<double>(kAmmoIconUvWidth);
     const double digitH = barH * 0.88;
-    const double digitW = digitH;
+    const double digitW = digitH * static_cast<double>(kAmmoDigitUvWidth);
     const double digitSpacing = 1.0 * uiScale;
-    const double ammoGap = 4.0 * uiScale;
+    const double ammoGap = 3.0 * uiScale;
 
     // Anchor left & right strips flush against the outer arc of the compass circle
     // so the curved ends hug the ring without poking inside the half-dial.
@@ -924,7 +933,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const double digitsTotalW =
         static_cast<double>(digitCount) * digitW +
         static_cast<double>(digitCount > 0u ? digitCount - 1u : 0u) * digitSpacing;
-    const float digitsStartX = clampToFloat(rightBarRight + ammoGap + ammoIconSize + ammoGap);
+    const float digitsStartX = clampToFloat(rightBarRight + ammoGap + ammoIconW + ammoGap);
     const float ammoRight = clampToFloat(static_cast<double>(digitsStartX) + digitsTotalW);
     double eqY = stripY - static_cast<double>(safeLineSpacing) - 20.0;
     if (showWeapon) {
@@ -948,7 +957,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             ammoIcon.id = "hud_ammo_icon";
             ammoIcon.textureStem = ammoIconSpriteStem(snapshot.weapon.ammoIcon);
             ammoIcon.rect = {ammoIconX, ammoIconY,
-                             clampToFloat(ammoIconSize), clampToFloat(ammoIconSize)};
+                             clampToFloat(ammoIconW), clampToFloat(ammoIconSize)};
+            ammoIcon.uvOffsetU = kAmmoIconUvOffsetU;
+            ammoIcon.uvWidth = kAmmoIconUvWidth;
             ammoIcon.tint = {255, 224, 64, 255};
             ammoIcon.layer = 3;
             layout.sprites.push_back(std::move(ammoIcon));
@@ -963,6 +974,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             clampToFloat(digitSpacing),
             "hud_ammo_digit");
         for (auto& d : digits) {
+            d.uvOffsetU = kAmmoDigitUvOffsetU;
+            d.uvWidth = kAmmoDigitUvWidth;
             d.tint = {255, 224, 64, 255};
             layout.sprites.push_back(std::move(d));
         }
