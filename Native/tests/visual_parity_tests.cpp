@@ -27965,6 +27965,46 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               themalHudCmd->normalizedBaseStem == "themal_optics",
           "resolveHudOverlay resolves usethermal to uprez themal_optics.png over thermal_optics.stx");
 
+    // hud_layout.cpp also emits "binoculars", and optics callers may query
+    // usebinoculars / night_vision / scope via resolveHudOverlay.
+    touch(equipDir / "binoculars.stx");
+    writeFakePng(equipDir / "binoculars.png", 1024u, 1024u);
+    touch(equipDir / "night_vision.stx");
+    writeFakePng(equipDir / "night_vision.png", 1024u, 1024u);
+    touch(equipDir / "scope.stx");
+    writeFakePng(equipDir / "scope.png", 512u, 512u);
+    UprezTextureIndex hudOpticsEquipIdx;
+    hudOpticsEquipIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* binocHud = hudOpticsEquipIdx.resolveHudOverlay("binoculars");
+    check(binocHud != nullptr && binocHud->isUprez() &&
+              binocHud->category == TextureVisualCategory::Equipment &&
+              binocHud->dimensions.width == 1024u &&
+              binocHud->dimensions.height == 1024u &&
+              binocHud->normalizedBaseStem == "binoculars",
+          "resolveHudOverlay resolves binoculars to Equipment uprez binoculars.png");
+    const UprezTextureEntry* binocCmdHud = hudOpticsEquipIdx.resolveHudOverlay("usebinoculars");
+    check(binocCmdHud != nullptr && binocCmdHud->isUprez() &&
+              binocCmdHud->category == TextureVisualCategory::Equipment &&
+              binocCmdHud->dimensions.width == 1024u &&
+              binocCmdHud->dimensions.height == 1024u &&
+              binocCmdHud->normalizedBaseStem == "binoculars",
+          "resolveHudOverlay resolves usebinoculars to Equipment uprez binoculars.png");
+    const UprezTextureEntry* nvHud = hudOpticsEquipIdx.resolveHudOverlay("night_vision");
+    check(nvHud != nullptr && nvHud->isUprez() &&
+              nvHud->category == TextureVisualCategory::Equipment &&
+              nvHud->dimensions.width == 1024u &&
+              nvHud->dimensions.height == 1024u &&
+              nvHud->normalizedBaseStem == "night_vision",
+          "resolveHudOverlay resolves night_vision to Equipment uprez night_vision.png");
+    const UprezTextureEntry* scopeHud = hudOpticsEquipIdx.resolveHudOverlay("usescope");
+    check(scopeHud != nullptr && scopeHud->isUprez() &&
+              scopeHud->category == TextureVisualCategory::Equipment &&
+              scopeHud->dimensions.width == 512u &&
+              scopeHud->dimensions.height == 512u &&
+              scopeHud->normalizedBaseStem == "scope",
+          "resolveHudOverlay resolves usescope to Equipment uprez scope.png");
+
     fs::remove_all(tempRoot, ec);
 }
 

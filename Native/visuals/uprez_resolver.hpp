@@ -431,7 +431,7 @@ inline std::string_view canonicalEquipmentStemForCompact(std::string_view compac
         compact == "usescope") {
         return "scope";
     }
-    if (compact == "binoc" || compact == "sdebinoc" ||
+    if (compact == "binoculars" || compact == "binoc" || compact == "sdebinoc" ||
         compact == "sdebinoculars" || compact == "usebinoculars") {
         return "binoculars";
     }
@@ -878,20 +878,29 @@ public:
         const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
         const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
         const std::string compact = detail::stripSeparatorsLower(baseStem);
-        const bool isThermalOpticsQuery =
-            (detail::canonicalEquipmentStemForCompact(compact) == "thermal_optics");
+        const std::string_view canonicalEquipStem =
+            detail::canonicalEquipmentStemForCompact(compact);
+        const bool isThermalOpticsQuery = (canonicalEquipStem == "thermal_optics");
+        const bool isHudOpticsEquipQuery =
+            (canonicalEquipStem == "binoculars" ||
+             canonicalEquipStem == "night_vision" ||
+             canonicalEquipStem == "scope");
         TextureVisualCategory cat =
             isThermalOpticsQuery
                 ? TextureVisualCategory::OpticsOverlay
-                : detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
+                : isHudOpticsEquipQuery
+                      ? TextureVisualCategory::Equipment
+                      : detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
         if (cat != TextureVisualCategory::CrosshairOverlay &&
             cat != TextureVisualCategory::TsuOverlay &&
             cat != TextureVisualCategory::OpticsOverlay &&
             cat != TextureVisualCategory::HudOverlay) {
-            if ((baseStem == "tsu" || baseStem == "cover_scent") &&
+            if ((baseStem == "tsu" || baseStem == "cover_scent" ||
+                 isHudOpticsEquipQuery) &&
                 cat == TextureVisualCategory::Equipment) {
-                // Keep Equipment category so hud_layout.cpp's "tsu" and "cover_scent"
-                // HUD queries resolve to their authentic uprez equipment textures.
+                // Keep Equipment category so hud_layout.cpp's "tsu", "cover_scent",
+                // "binoculars", "night_vision", and "scope" HUD queries resolve to
+                // their authentic uprez equipment textures.
             } else if (baseStem == "tsu_beam" &&
                        cat == TextureVisualCategory::EquipmentFx) {
                 // Keep EquipmentFx category so hud_layout.cpp's "tsu_beam" HUD query
@@ -913,7 +922,9 @@ public:
                 best = cand;
             }
         };
-        if (cat == TextureVisualCategory::OpticsOverlay && isThermalOpticsQuery) {
+        if (cat == TextureVisualCategory::Equipment && isHudOpticsEquipQuery) {
+            tryAlias(canonicalEquipStem);
+        } else if (cat == TextureVisualCategory::OpticsOverlay && isThermalOpticsQuery) {
             tryAlias("thermal");
             tryAlias("thermal_optics");
             tryAlias("themal_optics");
