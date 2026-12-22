@@ -868,6 +868,18 @@ public:
                      detail::isBetterUprezCandidate(*variant, *direct, cat))) {
                     direct = variant;
                 }
+            } else if (canonicalWeaponStem == "tranquilizer_rifle" ||
+                       unprefixed == "tranquilizer_rifle" ||
+                       unprefixed == "tranquilizer rifle") {
+                const std::string_view alt =
+                    (unprefixed == "tranquilizer rifle") ? std::string_view("tranquilizer_rifle")
+                                                         : std::string_view("tranquilizer rifle");
+                const UprezTextureEntry* variant = resolve(alt, cat);
+                if (variant != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*variant, *direct, cat))) {
+                    direct = variant;
+                }
             }
         } else if (cat == TextureVisualCategory::MuzzleFlash) {
             // Match ISO filename typo "models/weapons/flash_tranqulizer.jpg".
@@ -1026,14 +1038,20 @@ public:
                 tryAlias("hud_compass_a");
             } else if (baseStem == "hud_bar_a" || baseStem == "hud_bars_a") {
                 tryAlias("bars_a");
+                tryAlias(baseStem == "hud_bar_a" ? "hud_bars_a" : "hud_bar_a");
             } else if (baseStem == "bars_a") {
                 tryAlias("hud_bar_a");
                 tryAlias("hud_bars_a");
             } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty" ||
                        baseStem == "hud_bar_back" || baseStem == "hud_bars_back") {
                 tryAlias("bars_empty");
-                if (baseStem == "hud_bar_back" || baseStem == "hud_bars_back") {
+                if (baseStem == "hud_bar_empty") {
+                    tryAlias("hud_bars_empty");
+                } else if (baseStem == "hud_bars_empty") {
                     tryAlias("hud_bar_empty");
+                } else {
+                    tryAlias("hud_bar_empty");
+                    tryAlias("hud_bars_empty");
                 }
             } else if (baseStem == "bars_empty") {
                 tryAlias("hud_bar_empty");
@@ -1043,8 +1061,13 @@ public:
             } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full" ||
                        baseStem == "hud_bar_fill" || baseStem == "hud_bars_fill") {
                 tryAlias("bars_full");
-                if (baseStem == "hud_bar_fill" || baseStem == "hud_bars_fill") {
+                if (baseStem == "hud_bar_full") {
+                    tryAlias("hud_bars_full");
+                } else if (baseStem == "hud_bars_full") {
                     tryAlias("hud_bar_full");
+                } else {
+                    tryAlias("hud_bar_full");
+                    tryAlias("hud_bars_full");
                 }
             } else if (baseStem == "bars_full") {
                 tryAlias("hud_bar_full");
@@ -1053,28 +1076,35 @@ public:
                 tryAlias("hud_bars_fill");
             } else if (baseStem == "hud_bar_solid_a" || baseStem == "hud_bars_solid_a") {
                 tryAlias("bars_solid_a");
+                tryAlias(baseStem == "hud_bar_solid_a" ? "hud_bars_solid_a" : "hud_bar_solid_a");
             } else if (baseStem == "bars_solid_a") {
                 tryAlias("hud_bar_solid_a");
                 tryAlias("hud_bars_solid_a");
             } else if (baseStem == "hud_bar_solid_full" || baseStem == "hud_bars_solid_full") {
                 tryAlias("bars_solid_full");
+                tryAlias(baseStem == "hud_bar_solid_full" ? "hud_bars_solid_full" : "hud_bar_solid_full");
             } else if (baseStem == "bars_solid_full") {
                 tryAlias("hud_bar_solid_full");
                 tryAlias("hud_bars_solid_full");
             } else if (baseStem == "hud_bar_unavailable" || baseStem == "hud_bars_unavailable") {
                 tryAlias("bars_unavailable");
+                tryAlias(baseStem == "hud_bar_unavailable" ? "hud_bars_unavailable" : "hud_bar_unavailable");
             } else if (baseStem == "bars_unavailable") {
                 tryAlias("hud_bar_unavailable");
                 tryAlias("hud_bars_unavailable");
             } else if (baseStem == "hud_bar_solid_unavailable" ||
                        baseStem == "hud_bars_solid_unavailable") {
                 tryAlias("bars_solid_unavailable");
+                tryAlias(baseStem == "hud_bar_solid_unavailable" ? "hud_bars_solid_unavailable"
+                                                                 : "hud_bar_solid_unavailable");
             } else if (baseStem == "bars_solid_unavailable") {
                 tryAlias("hud_bar_solid_unavailable");
                 tryAlias("hud_bars_solid_unavailable");
             } else if (baseStem == "hud_bar_solid_empty" || baseStem == "hud_bars_solid_empty") {
                 tryAlias("bar_solid_empty");
                 tryAlias("bars_solid_empty");
+                tryAlias(baseStem == "hud_bar_solid_empty" ? "hud_bars_solid_empty"
+                                                           : "hud_bar_solid_empty");
             } else if (baseStem == "bar_solid_empty" || baseStem == "bars_solid_empty") {
                 tryAlias("hud_bar_solid_empty");
                 tryAlias("hud_bars_solid_empty");
@@ -1234,6 +1264,8 @@ public:
                     considerByBaseStem("raillgun");
                 } else if (canonicalWeaponStem == "tranquilizer_pistol") {
                     considerByBaseStem("tranquilizer pistol");
+                } else if (canonicalWeaponStem == "tranquilizer_rifle") {
+                    considerByBaseStem("tranquilizer rifle");
                 }
             }
             // Bridge ISO Dinopedia portrait name variants/spellings.
@@ -1342,6 +1374,10 @@ public:
             tryWorldAlias("lilly_blossom");
         } else if (baseStem == "lilly_blossom") {
             tryWorldAlias("lily_blossom");
+        } else if (baseStem == "time_portal") {
+            tryWorldAlias("time portal");
+        } else if (baseStem == "time portal") {
+            tryWorldAlias("time_portal");
         } else if (baseStem.rfind("trophy_sign_", 0u) == 0u ||
                    baseStem.rfind("sign_", 0u) == 0u) {
             const std::string_view signStem = resolveTrophySignTextureStem(baseStem);

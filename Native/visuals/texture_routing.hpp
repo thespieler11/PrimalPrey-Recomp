@@ -481,7 +481,7 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     }
 
     // 17. World props (0285..0298; 0209-Mollusk_shell is routed above via surface_flora.hpp)
-    if (low == "time_portal") {
+    if (low == "time_portal" || low == "time portal" || low == "portal_temp") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldAlphaBlend, "no_fog", true, true, false};
     }
     if (low == "kiosk_screen") {

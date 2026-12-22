@@ -28300,6 +28300,44 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               resolveWeaponTextureStem("tranquilizer rifle") == "tranquilizer_rifle",
           "resolveWeaponTextureStem bridges ISO raillgun and space-separated weapon aliases");
 
+    // Verify uprez_resolver bridges tranquilizer rifle space variant, hud_bar_*/hud_bars_*,
+    // and time_portal/time portal.
+    const fs::path extraAliasHome = tempRoot / "extra_alias_home";
+    fs::create_directories(extraAliasHome / "models" / "weapons", ec);
+    fs::create_directories(extraAliasHome / "models" / "weapons" / "crosshair", ec);
+    fs::create_directories(extraAliasHome / "models" / "props", ec);
+    writeFakePng(extraAliasHome / "models" / "weapons" / "tranquilizer rifle.png", 1024u, 512u);
+    writeFakePng(extraAliasHome / "models" / "weapons" / "crosshair" / "hud_bars_empty.png", 256u, 64u);
+    writeFakePng(extraAliasHome / "models" / "weapons" / "crosshair" / "hud_bar_full.png", 256u, 64u);
+    writeFakePng(extraAliasHome / "models" / "props" / "time portal.png", 512u, 512u);
+    UprezTextureIndex extraAliasIdx;
+    extraAliasIdx.buildFromDirectories(extraAliasHome);
+    const UprezTextureEntry* tranqRifleVm = extraAliasIdx.resolveWeaponOrViewmodel("v_tranquilizer_rifle");
+    check(tranqRifleVm != nullptr && tranqRifleVm->isUprez() &&
+              tranqRifleVm->dimensions.width == 1024u && tranqRifleVm->dimensions.height == 512u &&
+              tranqRifleVm->normalizedBaseStem == "tranquilizer rifle",
+          "resolveWeaponOrViewmodel bridges v_tranquilizer_rifle to uprez tranquilizer rifle.png");
+    const UprezTextureEntry* tranqRifleMenu = extraAliasIdx.resolveMenuArt("v_tranquilizer_rifle");
+    check(tranqRifleMenu != nullptr && tranqRifleMenu->isUprez() &&
+              tranqRifleMenu->dimensions.width == 1024u && tranqRifleMenu->dimensions.height == 512u &&
+              tranqRifleMenu->normalizedBaseStem == "tranquilizer rifle",
+          "resolveMenuArt bridges v_tranquilizer_rifle to uprez tranquilizer rifle.png");
+    const UprezTextureEntry* barEmptyRes = extraAliasIdx.resolveHudOverlay("hud_bar_empty");
+    check(barEmptyRes != nullptr && barEmptyRes->isUprez() &&
+              barEmptyRes->dimensions.width == 256u && barEmptyRes->dimensions.height == 64u &&
+              barEmptyRes->normalizedBaseStem == "hud_bars_empty",
+          "resolveHudOverlay bridges hud_bar_empty to uprez hud_bars_empty.png");
+    const UprezTextureEntry* barFullRes = extraAliasIdx.resolveHudOverlay("hud_bars_full");
+    check(barFullRes != nullptr && barFullRes->isUprez() &&
+              barFullRes->dimensions.width == 256u && barFullRes->dimensions.height == 64u &&
+              barFullRes->normalizedBaseStem == "hud_bar_full",
+          "resolveHudOverlay bridges hud_bars_full to uprez hud_bar_full.png");
+    const UprezTextureEntry* portalRes = extraAliasIdx.resolveWorldTexture("time_portal");
+    check(portalRes != nullptr && portalRes->isUprez() &&
+              portalRes->dimensions.width == 512u && portalRes->dimensions.height == 512u &&
+              portalRes->normalizedBaseStem == "time portal",
+          "resolveWorldTexture bridges time_portal to uprez time portal.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
