@@ -99,8 +99,14 @@ public:
         frameInputs_.weaponName = std::move(label);
         frameInputs_.ammoIcon = icon;
     }
+    void setActiveWeaponCharge(bool chargeMode, float charge = 1.0f) noexcept {
+        frameInputs_.weaponChargeMode = chargeMode;
+        frameInputs_.weaponCharge = charge;
+    }
     const std::string& activeWeaponLabel() const noexcept { return frameInputs_.weaponName; }
     pp::hud::HudAmmoIcon activeAmmoIcon() const noexcept { return frameInputs_.ammoIcon; }
+    bool activeWeaponChargeMode() const noexcept { return frameInputs_.weaponChargeMode; }
+    float activeWeaponCharge() const noexcept { return frameInputs_.weaponCharge; }
 
     // Optional per-frame inputs (weather, wind, optics, callbox, extra triggers).
     void setFrameInputs(LiveAudioHudFrameInputs inputs);

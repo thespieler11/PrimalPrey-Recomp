@@ -12764,6 +12764,17 @@ void testLiveAudioHudIntegration() {
         check(timedSnap.showHudTime && near(timedSnap.missionTimeSeconds, 95.0f),
               "live bridge shows hud_time countdown when mission has a time limit");
     }
+    {
+        pp::audio::LiveAudioHudFrameInputs chargeInputs = in1;
+        chargeInputs.weaponName = "railgun";
+        chargeInputs.ammoIcon = pp::hud::HudAmmoIcon::Battery;
+        chargeInputs.weaponChargeMode = true;
+        chargeInputs.weaponCharge = 0.65f;
+        const auto chargeSnap = pp::audio::buildHudSnapshotFromFieldTick(tick1, actors, chargeInputs);
+        check(chargeSnap.weapon.chargeMode && near(chargeSnap.weapon.charge, 0.65f) &&
+                  chargeSnap.weapon.ammoIcon == pp::hud::HudAmmoIcon::Battery,
+              "live bridge forwards weaponChargeMode and weaponCharge into HudSnapshot");
+    }
     check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
     check(!r1.overlay.radarVisible && r1.overlay.radarQuadCount == 0u,
           "live bridge keeps radar/TSU blips hidden by default until M map tool is active");
