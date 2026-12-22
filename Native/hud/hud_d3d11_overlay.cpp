@@ -729,32 +729,83 @@ DecodedRgbaImage buildRightStaminaBarRygImage(const DecodedRgbaImage& src) {
     if (out.width == 0u || out.height == 0u || out.pixels.empty()) {
         return out;
     }
+    const auto isBrightGreenBarPixel = [](std::uint32_t px) noexcept -> bool {
+        const std::uint8_t r = static_cast<std::uint8_t>(px & 0xFFu);
+        const std::uint8_t g = static_cast<std::uint8_t>((px >> 8u) & 0xFFu);
+        const std::uint8_t b = static_cast<std::uint8_t>((px >> 16u) & 0xFFu);
+        return g > 155u && r <= 100u && b <= 100u &&
+               static_cast<std::uint32_t>(g) >= static_cast<std::uint32_t>(r) + 55u;
+    };
+
+    // Detect vertical segment runs in the upper band (y in [0.25h, 0.40h]) where
+    // every bar segment is unclipped by the curved compass cutout. Snap the
+    // red/yellow/green color boundaries to the midpoints of the dark gaps so a
+    // color change never slices through the middle of a segment at any resolution.
+    float redStartU = 0.70f;
+    float yellowStartU = 0.30f;
+    const std::uint32_t sampleY0 = out.height / 4u;
+    const std::uint32_t sampleY1 = std::max(sampleY0 + 1u, (out.height * 2u) / 5u);
+    struct SegSpan {
+        std::uint32_t x0 = 0u;
+        std::uint32_t x1 = 0u;
+    };
+    std::vector<SegSpan> segs;
+    bool inSeg = false;
+    std::uint32_t segStart = 0u;
+    for (std::uint32_t x = 0u; x < out.width; ++x) {
+        std::uint32_t hits = 0u;
+        for (std::uint32_t y = sampleY0; y < sampleY1; ++y) {
+            if (isBrightGreenBarPixel(out.pixels[static_cast<std::size_t>(y) * out.width + x])) {
+                ++hits;
+            }
+        }
+        const bool isBarCol = (hits * 2u >= (sampleY1 - sampleY0));
+        if (isBarCol && !inSeg) {
+            segStart = x;
+            inSeg = true;
+        } else if (!isBarCol && inSeg) {
+            if (x - segStart >= 2u) {
+                segs.push_back({segStart, x - 1u});
+            }
+            inSeg = false;
+        }
+    }
+    if (inSeg && out.width - segStart >= 2u) {
+        segs.push_back({segStart, out.width - 1u});
+    }
     const float invW = (out.width > 1u) ? (1.0f / static_cast<float>(out.width - 1u)) : 0.0f;
+    if (segs.size() >= 6u) {
+        // With flipX=true: last 3 segments (rightmost in src) sit on the left
+        // hugging the compass (RED); first 3 (leftmost in src) sit on the right
+        // beside the bullet icon (GREEN); middle segments are YELLOW.
+        const std::size_t redFirstIdx = segs.size() - 3u;
+        const std::size_t yellowFirstIdx = 3u;
+        const float redBoundaryX = 0.5f * static_cast<float>(segs[redFirstIdx - 1u].x1 + segs[redFirstIdx].x0);
+        const float yellowBoundaryX = 0.5f * static_cast<float>(segs[yellowFirstIdx - 1u].x1 + segs[yellowFirstIdx].x0);
+        redStartU = redBoundaryX * invW;
+        yellowStartU = yellowBoundaryX * invW;
+    }
+
     for (std::uint32_t y = 0u; y < out.height; ++y) {
         const std::size_t rowOff = static_cast<std::size_t>(y) * out.width;
         for (std::uint32_t x = 0u; x < out.width; ++x) {
             const std::uint32_t px = out.pixels[rowOff + x];
-            const std::uint8_t r = static_cast<std::uint8_t>(px & 0xFFu);
-            const std::uint8_t g = static_cast<std::uint8_t>((px >> 8u) & 0xFFu);
-            const std::uint8_t b = static_cast<std::uint8_t>((px >> 16u) & 0xFFu);
-            const std::uint8_t a = static_cast<std::uint8_t>((px >> 24u) & 0xFFu);
-            // Recolor only the bright green bar segments of bars_full, keeping
-            // the dark green translucent backing band and exact bars_a alpha.
-            if (g <= 155u || r > 100u || b > 100u ||
-                static_cast<std::uint32_t>(g) < static_cast<std::uint32_t>(r) + 55u) {
+            if (!isBrightGreenBarPixel(px)) {
                 continue;
             }
+            const std::uint8_t g = static_cast<std::uint8_t>((px >> 8u) & 0xFFu);
+            const std::uint8_t a = static_cast<std::uint8_t>((px >> 24u) & 0xFFu);
             const float u = static_cast<float>(x) * invW;
             // Right-side stamina bar renders with flipX=true (10 segments):
-            //   u >= 0.70 -> left 3 segments on screen (hugging compass) -> RED
-            //   0.30..0.70 -> middle 4 segments on screen -> YELLOW
-            //   u < 0.30 -> right 3 segments on screen (near bullet) -> GREEN
-            if (u >= 0.70f) {
+            //   u >= redStartU    -> left 3 segments on screen (hugging compass) -> RED
+            //   yellow..redStartU -> middle 4 segments on screen -> YELLOW
+            //   u < yellowStartU  -> right 3 segments on screen (near bullet) -> GREEN
+            if (u >= redStartU) {
                 const std::uint8_t nr = g;
                 const std::uint8_t ng = static_cast<std::uint8_t>(g / 6u);
                 const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
                 out.pixels[rowOff + x] = packRgbaU32(nr, ng, nb, a);
-            } else if (u >= 0.30f) {
+            } else if (u >= yellowStartU) {
                 const std::uint8_t nr = g;
                 const std::uint8_t ng = static_cast<std::uint8_t>((static_cast<std::uint32_t>(g) * 215u) / 255u);
                 const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
