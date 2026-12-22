@@ -27460,6 +27460,10 @@ void testMenuArtUprezResolutionSynthetic() {
     writeFakePng(homeDir / "2d" / "e2_m3.png", 320u, 240u);
     writeFakePng(topazDir / "e2_m3.png", 1280u, 960u);
 
+    // ISO weapon typo ("raillgun") and canonical class aliases for Choose Equipment.
+    touch(homeDir / "models" / "weapons" / "railgun.stx");
+    writeFakePng(topazDir / "models" / "weapons" / "raillgun.png", 2048u, 1024u);
+
     UprezTextureIndex idx;
     idx.buildFromDirectories(homeDir, topazDir);
 
@@ -27508,6 +27512,25 @@ void testMenuArtUprezResolutionSynthetic() {
               equipCallBox->dimensions.width == 1024u &&
               equipCallBox->dimensions.height == 1024u,
           "resolveMenuArt falls back to full-res Equipment uprez for v_call_box");
+
+    const UprezTextureEntry* equipCallBoxAlias = idx.resolveMenuArt("CallBox");
+    check(equipCallBoxAlias != nullptr && equipCallBoxAlias->path == equipCallBox->path,
+          "resolveMenuArt resolves CallBox class alias to full-res call_box uprez");
+
+    const UprezTextureEntry* equipRifleAlias = idx.resolveMenuArt("SDWRifle");
+    check(equipRifleAlias != nullptr && equipRifleAlias->path == equipRifle->path,
+          "resolveMenuArt resolves SDWRifle class alias to dedicated 2d/rifle portrait");
+
+    const UprezTextureEntry* equipRail = idx.resolveMenuArt("v_railgun");
+    check(equipRail != nullptr && equipRail->isUprez() &&
+              equipRail->category == TextureVisualCategory::Weapon &&
+              equipRail->dimensions.width == 2048u &&
+              equipRail->dimensions.height == 1024u,
+          "resolveMenuArt resolves v_railgun to full-res ISO typo raillgun.png over .stx");
+
+    const UprezTextureEntry* equipRailAlias = idx.resolveMenuArt("SDWRail");
+    check(equipRailAlias != nullptr && equipRailAlias->path == equipRail->path,
+          "resolveMenuArt resolves SDWRail class alias to full-res raillgun.png");
 
     const UprezTextureEntry* optionsBg = idx.resolveMenuArt("options_bg");
     check(optionsBg != nullptr && optionsBg->isUprez() &&

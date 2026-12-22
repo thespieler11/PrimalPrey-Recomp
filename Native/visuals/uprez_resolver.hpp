@@ -392,6 +392,46 @@ inline std::string stripSeparatorsLower(std::string_view s) {
     return out;
 }
 
+inline std::string_view canonicalEquipmentStemForCompact(std::string_view compact) noexcept {
+    if (compact == "callbox" || compact == "sdecallbox" ||
+        compact == "usecallbox") {
+        return "call_box";
+    }
+    if (compact == "dinobait" || compact == "bait" ||
+        compact == "sdedinobait" || compact == "usebait") {
+        return "dino_bait";
+    }
+    if (compact == "stasismine" || compact == "mine" ||
+        compact == "sdestasismine" || compact == "usestasismine") {
+        return "stasis_mine";
+    }
+    if (compact == "coverscent" || compact == "sdecoverscent") {
+        return "cover_scent";
+    }
+    if (compact == "nightvision" || compact == "nightvisionbinocs" ||
+        compact == "sdenightvision" || compact == "usenightvision") {
+        return "night_vision";
+    }
+    if (compact == "thermaloptics" || compact == "thermal" ||
+        compact == "themaloptics" || compact == "usethermal" ||
+        compact == "sdethermaloptics" || compact == "sdethermal") {
+        return "thermal_optics";
+    }
+    if (compact == "weaponscope" || compact == "normalscope" ||
+        compact == "sdeweaponscope" || compact == "sdescope" ||
+        compact == "usescope") {
+        return "scope";
+    }
+    if (compact == "binoc" || compact == "sdebinoc" ||
+        compact == "sdebinoculars" || compact == "usebinoculars") {
+        return "binoculars";
+    }
+    if (compact == "mappingdevice" || compact == "sdemappingdevice") {
+        return "tsu";
+    }
+    return {};
+}
+
 inline bool isViewmodelRoutableNonWeaponCategory(TextureVisualCategory c) noexcept {
     return c == TextureVisualCategory::Equipment ||
            c == TextureVisualCategory::EquipmentFx ||
@@ -685,35 +725,8 @@ public:
                                : std::string_view(baseStem);
         const std::string compact = detail::stripSeparatorsLower(unprefixed);
 
-        std::string canonicalEquipStem;
-        if (compact == "callbox" || compact == "sdecallbox" ||
-            compact == "usecallbox") {
-            canonicalEquipStem = "call_box";
-        } else if (compact == "dinobait" || compact == "bait" ||
-                   compact == "sdedinobait" || compact == "usebait") {
-            canonicalEquipStem = "dino_bait";
-        } else if (compact == "stasismine" || compact == "mine" ||
-                   compact == "sdestasismine" || compact == "usestasismine") {
-            canonicalEquipStem = "stasis_mine";
-        } else if (compact == "coverscent" || compact == "sdecoverscent") {
-            canonicalEquipStem = "cover_scent";
-        } else if (compact == "nightvision" || compact == "nightvisionbinocs" ||
-                   compact == "sdenightvision" || compact == "usenightvision") {
-            canonicalEquipStem = "night_vision";
-        } else if (compact == "thermaloptics" || compact == "thermal" ||
-                   compact == "themaloptics" || compact == "usethermal" ||
-                   compact == "sdethermaloptics" || compact == "sdethermal") {
-            canonicalEquipStem = "thermal_optics";
-        } else if (compact == "weaponscope" || compact == "normalscope" ||
-                   compact == "sdeweaponscope" || compact == "sdescope" ||
-                   compact == "usescope") {
-            canonicalEquipStem = "scope";
-        } else if (compact == "binoc" || compact == "sdebinoc" ||
-                   compact == "sdebinoculars" || compact == "usebinoculars") {
-            canonicalEquipStem = "binoculars";
-        } else if (compact == "mappingdevice" || compact == "sdemappingdevice") {
-            canonicalEquipStem = "tsu";
-        }
+        const std::string_view canonicalEquipStem =
+            detail::canonicalEquipmentStemForCompact(compact);
 
         if (!canonicalEquipStem.empty()) {
             cat = TextureVisualCategory::Equipment;
@@ -1034,15 +1047,47 @@ public:
                     consider(entries_[idx]);
                 }
             }
-            // Viewmodel prefix fallback for Choose Equipment weapon/item pictures
-            // (e.g. "v_rifle" -> "rifle", "v_call_box" -> "call_box").
-            if (baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_') {
-                const std::string unprefixed = baseStem.substr(2u);
-                const auto uIt = byBaseStem_.find(unprefixed);
-                if (uIt != byBaseStem_.end()) {
-                    for (std::size_t idx : uIt->second) {
+            auto considerByBaseStem = [&](std::string_view stem) noexcept {
+                if (stem.empty() || stem == baseStem) {
+                    return;
+                }
+                const auto sIt = byBaseStem_.find(std::string(stem));
+                if (sIt != byBaseStem_.end()) {
+                    for (std::size_t idx : sIt->second) {
                         consider(entries_[idx]);
                     }
+                }
+            };
+            // Viewmodel prefix fallback for Choose Equipment weapon/item pictures
+            // (e.g. "v_rifle" -> "rifle", "v_call_box" -> "call_box").
+            const bool hasViewmodelPrefix =
+                baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_';
+            const std::string_view unprefixed =
+                hasViewmodelPrefix ? std::string_view(baseStem).substr(2u)
+                                   : std::string_view(baseStem);
+            if (hasViewmodelPrefix) {
+                considerByBaseStem(unprefixed);
+            }
+            // Canonical weapon/equipment class aliases and ISO typo fallback
+            // (e.g. "SDWRail" / "v_railgun" -> "railgun" / "raillgun",
+            // "CallBox" -> "call_box", "MappingDevice" -> "tsu").
+            const std::string compact = detail::stripSeparatorsLower(unprefixed);
+            const std::string_view canonicalEquipStem =
+                detail::canonicalEquipmentStemForCompact(compact);
+            if (!canonicalEquipStem.empty()) {
+                considerByBaseStem(canonicalEquipStem);
+            }
+            std::string_view canonicalWeaponStem = resolveWeaponTextureStem(baseStem);
+            if (canonicalWeaponStem.empty()) {
+                canonicalWeaponStem = resolveWeaponTextureStem(compact);
+            }
+            if (canonicalWeaponStem.empty() && unprefixed == "raillgun") {
+                canonicalWeaponStem = "railgun";
+            }
+            if (!canonicalWeaponStem.empty()) {
+                considerByBaseStem(canonicalWeaponStem);
+                if (canonicalWeaponStem == "railgun") {
+                    considerByBaseStem("raillgun");
                 }
             }
         }
