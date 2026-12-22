@@ -1094,6 +1094,27 @@ public:
                     best = cand;
                 }
             }
+            if (best == nullptr || !best->isUprez()) {
+                std::string_view hudReticleStem;
+                if (baseStem == "crosshair_green" || baseStem == "crosshair_reticle_green") {
+                    hudReticleStem = "reticle_green";
+                } else if (baseStem == "crosshair_red" || baseStem == "crosshair_reticle_red") {
+                    hudReticleStem = "reticle_red";
+                } else if (baseStem == "crosshair_cross" || baseStem == "crosshair_reticle_cross") {
+                    hudReticleStem = "reticle_cross";
+                } else if (baseStem == "crosshair_dot" || baseStem == "crosshair_reticle_dot") {
+                    hudReticleStem = "reticle_dot";
+                }
+                if (!hudReticleStem.empty()) {
+                    const UprezTextureEntry* cand =
+                        resolve(hudReticleStem, TextureVisualCategory::HudOverlay);
+                    if (cand != nullptr &&
+                        (best == nullptr || (!best->isUprez() && cand->isUprez()) ||
+                         detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                        best = cand;
+                    }
+                }
+            }
         } else if (cat == TextureVisualCategory::HudOverlay) {
             if (baseStem == "hud_compass") {
                 tryAlias("compass");
@@ -1222,6 +1243,31 @@ public:
                 tryAlias(std::string_view(baseStem).substr(4u)); // "icon_*"
             } else if (baseStem.rfind("icon_", 0u) == 0u) {
                 tryAlias("hud_" + baseStem); // "hud_icon_*"
+            } else if ((baseStem == "reticle_green" || baseStem == "reticle_red" ||
+                        baseStem == "reticle_cross" || baseStem == "reticle_dot") &&
+                       (best == nullptr || !best->isUprez())) {
+                auto tryCrosshairFallback = [&](std::string_view alias) noexcept {
+                    const UprezTextureEntry* cand =
+                        resolve(alias, TextureVisualCategory::CrosshairOverlay);
+                    if (cand != nullptr &&
+                        (best == nullptr || (!best->isUprez() && cand->isUprez()) ||
+                         detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                        best = cand;
+                    }
+                };
+                if (baseStem == "reticle_green") {
+                    tryCrosshairFallback("crosshair_green");
+                    tryCrosshairFallback("crosshair_reticle_green");
+                } else if (baseStem == "reticle_red") {
+                    tryCrosshairFallback("crosshair_red");
+                    tryCrosshairFallback("crosshair_reticle_red");
+                } else if (baseStem == "reticle_cross") {
+                    tryCrosshairFallback("crosshair_cross");
+                    tryCrosshairFallback("crosshair_reticle_cross");
+                } else {
+                    tryCrosshairFallback("crosshair_dot");
+                    tryCrosshairFallback("crosshair_reticle_dot");
+                }
             }
         }
         return best;

@@ -28919,6 +28919,25 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               nvgFromOverlay->dimensions.width == 1280u && nvgFromOverlay->dimensions.height == 960u,
           "resolveHudOverlay falls back night_vision_overlay to uprez Equipment night_vision.png");
 
+    // Symmetric reticle_* (HudOverlay) <-> crosshair_* (CrosshairOverlay) fallback.
+    const fs::path reticleCrossHome = tempRoot / "iso_reticle_cross_home";
+    writeFakePng(reticleCrossHome / "models" / "weapons" / "crosshair" / "crosshair_green.png", 512u, 512u);
+    writeFakePng(reticleCrossHome / "models" / "weapons" / "crosshair" / "reticle_red.png", 256u, 256u);
+    UprezTextureIndex reticleCrossIdx;
+    reticleCrossIdx.buildFromDirectories(reticleCrossHome);
+    const UprezTextureEntry* reticleGreenEntry = reticleCrossIdx.resolveHudOverlay("reticle_green");
+    check(reticleGreenEntry != nullptr && reticleGreenEntry->isUprez() &&
+              reticleGreenEntry->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleGreenEntry->normalizedBaseStem == "crosshair_green" &&
+              reticleGreenEntry->dimensions.width == 512u && reticleGreenEntry->dimensions.height == 512u,
+          "resolveHudOverlay falls back reticle_green to uprez CrosshairOverlay crosshair_green.png");
+    const UprezTextureEntry* crossRedEntry = reticleCrossIdx.resolveHudOverlay("crosshair_red");
+    check(crossRedEntry != nullptr && crossRedEntry->isUprez() &&
+              crossRedEntry->category == TextureVisualCategory::HudOverlay &&
+              crossRedEntry->normalizedBaseStem == "reticle_red" &&
+              crossRedEntry->dimensions.width == 256u && crossRedEntry->dimensions.height == 256u,
+          "resolveHudOverlay falls back crosshair_red to uprez HudOverlay reticle_red.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
