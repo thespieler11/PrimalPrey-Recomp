@@ -28289,6 +28289,17 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               resolveTextureVisualRoute("pedestal").category == TextureVisualCategory::Terrain,
           "terrain spelling/space/underscore aliases resolve via surface_flora and texture_routing");
 
+    // Verify ISO prop/egg/weapon spelling and space aliases in surface_flora.
+    check(classifyWorldPropStem("egg") == WorldPropCategory::NestOrEggs &&
+              classifyWorldPropStem("iguanadon_eggs") == WorldPropCategory::NestOrEggs &&
+              classifyWorldPropStem("styrachosaurus_eggs") == WorldPropCategory::NestOrEggs &&
+              classifyWorldPropStem("kiosk_pedestal") == WorldPropCategory::TrophyGallery,
+          "classifyWorldPropStem bridges ISO egg/kiosk_pedestal spelling aliases");
+    check(resolveWeaponTextureStem("raillgun") == "railgun" &&
+              resolveWeaponTextureStem("tranquilizer pistol") == "tranquilizer_pistol" &&
+              resolveWeaponTextureStem("tranquilizer rifle") == "tranquilizer_rifle",
+          "resolveWeaponTextureStem bridges ISO raillgun and space-separated weapon aliases");
+
     fs::remove_all(tempRoot, ec);
 }
 

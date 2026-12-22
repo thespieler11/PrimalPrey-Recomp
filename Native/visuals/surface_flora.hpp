@@ -571,15 +571,17 @@ inline WorldPropCategory classifyWorldPropStem(std::string_view stemOrPath) noex
         low == "skeletal_remains") {
         return WorldPropCategory::TerrainProp;
     }
-    if (low == "nest" || low == "eggs" || low == "gastonia_eggs" ||
-        low == "iguanodon_eggs" || low == "lambeosaurus_eggs" ||
-        low == "styracosaurus_eggs" || low == "triceratops_eggs") {
+    if (low == "nest" || low == "egg" || low == "eggs" || low == "gastonia_eggs" ||
+        low == "iguanodon_eggs" || low == "iguanadon_eggs" ||
+        low == "lambeosaurus_eggs" || low == "styracosaurus_eggs" ||
+        low == "styrachosaurus_eggs" || low == "triceratops_eggs") {
         return WorldPropCategory::NestOrEggs;
     }
     if (low == "time_portal" || low == "time portal" || low == "portal_temp") {
         return WorldPropCategory::TimePortal;
     }
-    if (low == "kiosk_pedastal" || low == "kiosk_screen" || low.rfind("sign_", 0) == 0 ||
+    if (low == "kiosk_pedastal" || low == "kiosk_pedestal" ||
+        low == "kiosk_screen" || low.rfind("sign_", 0) == 0 ||
         low.rfind("trophy_sign_", 0) == 0) {
         return WorldPropCategory::TrophyGallery;
     }
@@ -615,7 +617,7 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
             return stem;
         }
     }
-    if (low == "rail" || low == "sdwrail" || low == "railproj" ||
+    if (low == "rail" || low == "raillgun" || low == "sdwrail" || low == "railproj" ||
         low == "railtrail" || low == "rail_trail") {
         return "railgun";
     }
@@ -647,13 +649,13 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
     if (low == "tranq" || low == "trank" || low == "tranquilizer" ||
         low == "tranq_pistol" || low == "tranqpistol" ||
         low == "trank_pistol" || low == "trankpistol" ||
-        low == "tranquilizerpistol" ||
+        low == "tranquilizer pistol" || low == "tranquilizerpistol" ||
         low == "sdwtranq" || low == "trankproj") {
         return "tranquilizer_pistol";
     }
     if (low == "tranq_rifle" || low == "tranqrifle" ||
         low == "trank_rifle" || low == "trankrifle" ||
-        low == "tranquilizerrifle" ||
+        low == "tranquilizer rifle" || low == "tranquilizerrifle" ||
         low == "sdwtranqr" || low == "trankrifleproj") {
         return "tranquilizer_rifle";
     }
