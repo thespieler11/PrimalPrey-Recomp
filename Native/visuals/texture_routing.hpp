@@ -261,7 +261,9 @@ inline bool isStockCelestialStem(std::string_view lowStem) noexcept {
 inline bool isStockTsuOverlayStem(std::string_view lowStem) noexcept {
     return lowStem == "tsu_blip_dino" || lowStem == "tsu_blip_goal" ||
            lowStem == "tsu_blip_item" || lowStem == "tsu_blip_player" ||
-           lowStem == "tsu_compass" || lowStem == "tsu_key" || lowStem == "tsu_map";
+           lowStem == "tsu_compass" || lowStem == "tsu_key" || lowStem == "tsu_map" ||
+           lowStem.rfind("tsu_blip_", 0u) == 0u ||
+           lowStem.rfind("tsu_key_", 0u) == 0u;
 }
 
 inline bool isStockProjectileFxStem(std::string_view lowStem) noexcept {

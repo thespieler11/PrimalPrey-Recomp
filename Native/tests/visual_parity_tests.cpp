@@ -27388,6 +27388,19 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     check(hookedCompass != nullptr && hookedCompass->path == compass->path,
           "LiveVisualsHook::resolveHudOverlay forwards to UprezTextureIndex");
 
+    // Verify texture_routing.hpp classifies tsu_key_* and tsu_blip_* variants
+    // consistently with uprez_resolver.hpp.
+    const TextureVisualRoute tsuKeyA = resolveTextureVisualRoute("tsu_key_a");
+    check(tsuKeyA.category == TextureVisualCategory::TsuOverlay &&
+              tsuKeyA.pass == VisualDrawPass::Overlay &&
+              tsuKeyA.materialStem == "tsu",
+          "resolveTextureVisualRoute classifies tsu_key_a as TsuOverlay");
+    const TextureVisualRoute tsuBlipAlt = resolveTextureVisualRoute("tsu_blip_target");
+    check(tsuBlipAlt.category == TextureVisualCategory::TsuOverlay &&
+              tsuBlipAlt.pass == VisualDrawPass::Overlay &&
+              tsuBlipAlt.materialStem == "tsu",
+          "resolveTextureVisualRoute classifies tsu_blip_* variants as TsuOverlay");
+
     fs::remove_all(tempRoot, ec);
 }
 
