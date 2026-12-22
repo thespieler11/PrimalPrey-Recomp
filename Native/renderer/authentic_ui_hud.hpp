@@ -1838,8 +1838,12 @@ public:
                             sawRandomRow = true;
                         }
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
-                        if (p.selected || (!anyRowSelected && p.focused) || p.hovered ||
-                            (hoveredBtnId == "mission_row" && hoveredBtnIdx == row)) {
+                        const bool isRowHighlighted =
+                            p.selected ||
+                            (!anyRowSelected && (p.focused || (activeContract && rowContract == activeContract))) ||
+                            p.hovered ||
+                            (hoveredBtnId == "mission_row" && hoveredBtnIdx == row);
+                        if (isRowHighlighted) {
                             drawImg("choose_mission:mission_select", 39.0f, ry);
                         }
                         const bool rowDone = rowContract && isMissionCompleted(rowContract->objectName);
@@ -2042,7 +2046,11 @@ public:
                         p.itemIndex >= 0 && row < 8 && !p.text.empty() &&
                         !isNavButtonItemId(p.itemId)) {
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
-                        if (p.focused || p.selected || p.hovered ||
+                        const bool isActiveProfileRow =
+                            menu.flow().activeProfile().has_value() &&
+                            detail::toLowerAscii(p.text) ==
+                                detail::toLowerAscii(menu.flow().activeProfile()->name);
+                        if (p.focused || p.selected || p.hovered || isActiveProfileRow ||
                             (!confirmDeleteHunterOpen_ && hoveredBtnId == "hunter_row" && hoveredBtnIdx == row)) {
                             drawImg("create_hunter:selected_hunter", 33.0f, ry);
                         }
@@ -2161,6 +2169,11 @@ public:
                             continue;
                         }
                         if (activeContract && p.text == activeContract->displayName) {
+                            continue;
+                        }
+                        if (activeContract &&
+                            p.text.size() >= 12u &&
+                            p.text.compare(0u, 12u, "Prize money:") == 0) {
                             continue;
                         }
                         const bool structured = isStructuredBriefingLine(p.itemId, p.text);
