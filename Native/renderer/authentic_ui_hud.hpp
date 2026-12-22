@@ -2271,8 +2271,11 @@ public:
                 drawText(fTitle, "Trophy Room", 320.0f, 114.0f, true, 0.85f);
                 const auto& prof = menu.flow().activeProfile();
                 if (prof.has_value() && !prof->trophies.empty()) {
-                    const std::size_t maxRows = std::min<std::size_t>(prof->trophies.size(), 10u);
-                    float ty = 178.0f;
+                    // Place trophy rows in the dark band beneath trophy_bg (y=152..367)
+                    // above the BACK button (y=425) so the bright green bitmap font is
+                    // crisp and unobstructed instead of washed out over the sky strip.
+                    const std::size_t maxRows = std::min<std::size_t>(prof->trophies.size(), 3u);
+                    float ty = 374.0f;
                     for (std::size_t ti = 0u; ti < maxRows; ++ti) {
                         const auto& tr = prof->trophies[ti];
                         std::string line = tr.species;
@@ -2286,10 +2289,10 @@ public:
                             line += " [" + tr.missionName + "]";
                         }
                         drawText(fSmall, line.substr(0u, 56u), 48.0f, ty, false);
-                        ty += 22.0f;
+                        ty += 16.0f;
                     }
                 } else {
-                    drawText(fBody, "No trophies recorded yet.", 320.0f, 250.0f, true);
+                    drawText(fBody, "No trophies recorded yet.", 320.0f, 388.0f, true);
                 }
                 drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
                 break;
