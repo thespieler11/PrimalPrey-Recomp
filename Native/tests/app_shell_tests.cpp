@@ -57360,6 +57360,61 @@ void testHudScaleTransformAcrossResolutions() {
         CHECK(approxEq(host.hudScaleTransform().bottomY, 1080.0f));
         host.shutdown(false);
     }
+
+    // Win32WindowAdapter::hudScaleTransform() and canvasViewport() track applyDisplayMode
+    // and WM_SIZE resizes, and ignore minimize.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig lcfg{};
+        lcfg.headless = true;
+        lcfg.enableCursorClip = false;
+        lcfg.enableRawMouse = false;
+        lcfg.enableXInput = false;
+        lcfg.attachDefaultFlatField = false;
+        lcfg.cliArgs = {
+            "pp_test",
+            "--mode=windowed",
+            "--width=640",
+            "--height=480",
+            "--headless",
+        };
+        std::string err;
+        CHECK(host.startup(lcfg, &err));
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        DisplayConfig d640{};
+        d640.mode = DisplayMode::Windowed;
+        d640.width = 640;
+        d640.height = 480;
+        CHECK(adapter.applyDisplayMode(d640, false));
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(adapter.canvasViewport().scale, 1.0f));
+        CHECK(!adapter.canvasViewport().isPillarboxed());
+
+        const std::intptr_t lp720 = static_cast<std::intptr_t>(1280u | (720u << 16));
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp720);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(adapter.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(adapter.hudScaleTransform().bottomY, 720.0f));
+        CHECK(adapter.canvasViewport().isPillarboxed());
+        CHECK(approxEq(adapter.canvasViewport().offsetX, 160.0f));
+
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(adapter.hudScaleTransform().bottomY, 720.0f));
+
+        const std::intptr_t lp960 = static_cast<std::intptr_t>(1280u | (960u << 16));
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp960);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 2.0f));
+        CHECK(!adapter.canvasViewport().isPillarboxed());
+
+        const std::intptr_t lp1080 = static_cast<std::intptr_t>(1920u | (1080u << 16));
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, lp1080);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(adapter.canvasViewport().offsetX, 240.0f));
+        adapter.destroy();
+        host.shutdown(false);
+    }
 }
 
 void testShellCliAndHostPrepareSourceFromIso() {

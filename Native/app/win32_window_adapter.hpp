@@ -537,6 +537,12 @@ public:
     DisplayMode lastDisplayMode() const noexcept { return lastDisplayMode_; }
     std::int32_t lastAppliedWidth() const noexcept { return lastAppliedWidth_; }
     std::int32_t lastAppliedHeight() const noexcept { return lastAppliedHeight_; }
+    CanvasViewport640x480 canvasViewport() const noexcept {
+        return computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_);
+    }
+    HudScaleTransform hudScaleTransform() const noexcept {
+        return computeHudScaleTransform(lastAppliedWidth_, lastAppliedHeight_);
+    }
     std::int32_t lastAppliedRefreshHz() const noexcept { return lastAppliedRefreshHz_; }
     bool lastAppliedVsync() const noexcept { return lastAppliedVsync_; }
     std::int32_t savedWindowedWidth() const noexcept { return savedWindowedWidth_; }
