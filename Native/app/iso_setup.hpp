@@ -902,6 +902,7 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         // Locate /Setup/ prefix case-insensitively.
         constexpr std::string_view kSetupPrefix = "/setup/";
         bool foundAnySetupEntry = false;
+        bool foundNonCrackSetupEntry = false;
         std::vector<std::string> skippedDirPrefixes;
         for (const auto& e : iso.entries()) {
             if (e.path.size() < kSetupPrefix.size()) continue;
@@ -930,7 +931,15 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             if (insideSkippedDir) {
                 continue;
             }
-            if (detail::isCrackPath(relStr) || (opts.shouldSkip && opts.shouldSkip(relStr))) {
+            if (detail::isCrackPath(relStr)) {
+                if (e.isDirectory) {
+                    skippedDirPrefixes.push_back(relLower + "/");
+                }
+                ++res.filesSkipped;
+                continue;
+            }
+            foundNonCrackSetupEntry = true;
+            if (opts.shouldSkip && opts.shouldSkip(relStr)) {
                 if (e.isDirectory) {
                     skippedDirPrefixes.push_back(relLower + "/");
                 }
@@ -964,6 +973,10 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         }
         if (!foundAnySetupEntry) {
             res.error = "ISO image does not contain a /Setup/ game data directory.";
+            return res;
+        }
+        if (!foundNonCrackSetupEntry) {
+            res.error = "ISO /Setup/ directory contains no non-crack game data.";
             return res;
         }
     } else {

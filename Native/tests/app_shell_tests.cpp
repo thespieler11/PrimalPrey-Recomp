@@ -56850,6 +56850,67 @@ void testIsoSetupSyntheticIsoAndFolders() {
     }
     CHECK(!detectGameSource(badIso).valid);
 
+    // 9. ISO whose /Setup/ contains only /Crack/ entries fails cleanly
+    {
+        constexpr std::size_t kSec = 2048u;
+        constexpr std::uint32_t kTotalSectors = 24u;
+        std::vector<std::uint8_t> crackOnlyImg(kTotalSectors * kSec, 0u);
+        auto secPtr = [&](std::uint32_t lba) -> std::uint8_t* {
+            return crackOnlyImg.data() + static_cast<std::size_t>(lba) * kSec;
+        };
+        std::uint8_t* pvd = secPtr(16);
+        pvd[0] = 1u;
+        std::memcpy(&pvd[1], "CD001", 5);
+        pvd[6] = 1u;
+        std::memcpy(&pvd[40], "CRACK_ONLY", 10);
+        writeLe16Buf(&pvd[128], static_cast<std::uint16_t>(kSec));
+        pvd[156] = 34u;
+        writeBoth32Buf(&pvd[156 + 2], 18u);
+        writeBoth32Buf(&pvd[156 + 10], static_cast<std::uint32_t>(kSec));
+        pvd[156 + 25] = 0x02u;
+        pvd[156 + 32] = 1u;
+        std::uint8_t* term = secPtr(17);
+        term[0] = 255u;
+        std::memcpy(&term[1], "CD001", 5);
+        term[6] = 1u;
+
+        const std::string crackPayload = "NO_EXTRACT";
+        std::copy(crackPayload.begin(), crackPayload.end(), secPtr(21));
+
+        auto writeAsciiDir = [&](std::uint32_t selfLba, std::uint32_t parentLba,
+                                 const std::vector<std::tuple<std::uint32_t, std::uint32_t, bool, std::string>>& kids) {
+            std::vector<std::uint8_t> sec(kSec, 0u);
+            std::size_t cur = 0;
+            appendDirRecord(sec, cur, selfLba, static_cast<std::uint32_t>(kSec), true, {0x00u});
+            appendDirRecord(sec, cur, parentLba, static_cast<std::uint32_t>(kSec), true, {0x01u});
+            for (const auto& [lba, sz, isDir, name] : kids) {
+                std::vector<std::uint8_t> id(name.begin(), name.end());
+                appendDirRecord(sec, cur, lba, sz, isDir, id);
+            }
+            std::copy(sec.begin(), sec.end(), secPtr(selfLba));
+        };
+        writeAsciiDir(18, 18, {{19u, static_cast<std::uint32_t>(kSec), true, "SETUP"}});
+        writeAsciiDir(19, 18, {{20u, static_cast<std::uint32_t>(kSec), true, "CRACK"}});
+        writeAsciiDir(20, 19, {{21u, static_cast<std::uint32_t>(crackPayload.size()), false, "BAD.EXE;1"}});
+
+        const fs::path crackOnlyIso = baseTmp / "crack_only_setup.iso";
+        {
+            std::ofstream out(crackOnlyIso, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(crackOnlyImg.data()),
+                      static_cast<std::streamsize>(crackOnlyImg.size()));
+        }
+        SetupPrepareOptions crackOpts{};
+        crackOpts.sourcePath = crackOnlyIso;
+        crackOpts.destRoot = baseTmp / "out_crack_only";
+        const auto crackRes = prepareGameData(crackOpts);
+        CHECK(!crackRes.ok);
+        CHECK(crackRes.filesExtracted == 0u);
+        CHECK(crackRes.filesSkipped == 1u);
+        CHECK(crackRes.error.find("non-crack") != std::string::npos);
+        CHECK(!fs::exists(crackOpts.destRoot / "Crack"));
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 
