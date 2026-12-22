@@ -27914,6 +27914,35 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               coverScentHud->normalizedBaseStem == "cover_scent",
           "resolveHudOverlay resolves cover_scent to Equipment uprez cover_scent.png");
 
+    // Stock typo themal_optics (matching themal_optics.ssm) resolves when querying
+    // ThermalOptics / thermal_optics via resolveWeaponOrViewmodel and resolveMenuArt.
+    touch(equipDir / "thermal_optics.stx");
+    writeFakePng(equipDir / "themal_optics.png", 1024u, 1024u);
+    UprezTextureIndex themalTypoIdx;
+    themalTypoIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* themalWeapon =
+        themalTypoIdx.resolveWeaponOrViewmodel("ThermalOptics");
+    check(themalWeapon != nullptr && themalWeapon->isUprez() &&
+              themalWeapon->category == TextureVisualCategory::Equipment &&
+              themalWeapon->dimensions.width == 1024u &&
+              themalWeapon->dimensions.height == 1024u &&
+              themalWeapon->normalizedBaseStem == "themal_optics",
+          "resolveWeaponOrViewmodel resolves ThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+
+    const fs::path themalMenuRoot = tempRoot / "HomeThemalMenu";
+    touch(themalMenuRoot / "models" / "equipment" / "thermal_optics.stx");
+    writeFakePng(themalMenuRoot / "models" / "equipment" / "themal_optics.png", 1024u, 1024u);
+    UprezTextureIndex themalMenuIdx;
+    themalMenuIdx.buildFromDirectories(themalMenuRoot, {});
+    const UprezTextureEntry* themalMenu = themalMenuIdx.resolveMenuArt("ThermalOptics");
+    check(themalMenu != nullptr && themalMenu->isUprez() &&
+              themalMenu->category == TextureVisualCategory::Equipment &&
+              themalMenu->dimensions.width == 1024u &&
+              themalMenu->dimensions.height == 1024u &&
+              themalMenu->normalizedBaseStem == "themal_optics",
+          "resolveMenuArt resolves ThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+
     fs::remove_all(tempRoot, ec);
 }
 

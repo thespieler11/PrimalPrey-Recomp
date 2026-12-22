@@ -747,6 +747,14 @@ public:
                  detail::isBetterUprezCandidate(*canon, *best, cat))) {
                 best = canon;
             }
+            if (canonicalEquipStem == "thermal_optics") {
+                const UprezTextureEntry* typo = resolve("themal_optics", cat);
+                if (typo != nullptr &&
+                    (best == nullptr ||
+                     detail::isBetterUprezCandidate(*typo, *best, cat))) {
+                    best = typo;
+                }
+            }
             // ThermalOptics uses 0140-thermal.stx (OpticsOverlay) when no dedicated
             // Equipment thermal_optics texture is present in the index.
             if (canonicalEquipStem == "thermal_optics" &&
@@ -1133,6 +1141,7 @@ public:
             if (!canonicalEquipStem.empty()) {
                 considerByBaseStem(canonicalEquipStem);
                 if (canonicalEquipStem == "thermal_optics") {
+                    considerByBaseStem("themal_optics");
                     considerByBaseStem("thermal");
                 }
             }
