@@ -141,7 +141,12 @@ inline constexpr std::array<FloraAssetRule, 21> kStockFloraAssetRules = {{
 }};
 
 inline const FloraAssetRule* resolveFloraAssetRule(std::string_view stemOrPath) noexcept {
-    const std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    if (want == "lily_pad") {
+        want = "lilly_pad";
+    } else if (want == "lily_blossom") {
+        want = "lilly_blossom";
+    }
     for (const auto& rule : kStockFloraAssetRules) {
         if (detail::toLowerAscii(rule.stem) == want) {
             return &rule;

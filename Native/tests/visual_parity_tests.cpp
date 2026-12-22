@@ -28250,6 +28250,31 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               signGastoniaRes->normalizedBaseStem == "sign_gas",
           "resolveWorldTexture aliases sign_gastonia to uprez sign_gas.png");
 
+    // Verify lily_pad <-> lilly_pad and lily_blossom <-> lilly_blossom aquatic flora aliases.
+    check(resolveFloraAssetRule("lily_pad") != nullptr &&
+              resolveFloraAssetRule("lily_blossom") != nullptr &&
+              resolveTextureVisualRoute("lily_pad").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("lily_blossom").category == TextureVisualCategory::AquaticFlora,
+          "lily_pad and lily_blossom classify as AquaticFlora via surface_flora and texture_routing");
+    writeFakePng(trexPortraitHome / "lilly_pad.png", 512u, 512u);
+    touch(trexPortraitHome / "lilly_pad.stx");
+    writeFakePng(trexPortraitHome / "lilly_blossom.png", 512u, 512u);
+    touch(trexPortraitHome / "lilly_blossom.stx");
+    UprezTextureIndex floraAliasIdx;
+    floraAliasIdx.buildFromDirectories(trexPortraitHome);
+    const UprezTextureEntry* lilyPadRes = floraAliasIdx.resolveWorldTexture("lily_pad");
+    check(lilyPadRes != nullptr && lilyPadRes->isUprez() &&
+              lilyPadRes->category == TextureVisualCategory::AquaticFlora &&
+              lilyPadRes->dimensions.width == 512u && lilyPadRes->dimensions.height == 512u &&
+              lilyPadRes->normalizedBaseStem == "lilly_pad",
+          "resolveWorldTexture aliases lily_pad to uprez lilly_pad.png");
+    const UprezTextureEntry* lilyBlossomRes = floraAliasIdx.resolveWorldTexture("lily_blossom");
+    check(lilyBlossomRes != nullptr && lilyBlossomRes->isUprez() &&
+              lilyBlossomRes->category == TextureVisualCategory::AquaticFlora &&
+              lilyBlossomRes->dimensions.width == 512u && lilyBlossomRes->dimensions.height == 512u &&
+              lilyBlossomRes->normalizedBaseStem == "lilly_blossom",
+          "resolveWorldTexture aliases lily_blossom to uprez lilly_blossom.png");
+
     fs::remove_all(tempRoot, ec);
 }
 

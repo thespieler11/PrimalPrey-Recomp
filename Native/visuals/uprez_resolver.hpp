@@ -1334,6 +1334,14 @@ public:
             tryWorldAlias("footprint_utahraptor");
         } else if (baseStem == "footprint_utahraptor") {
             tryWorldAlias("footprint_utah");
+        } else if (baseStem == "lily_pad") {
+            tryWorldAlias("lilly_pad");
+        } else if (baseStem == "lilly_pad") {
+            tryWorldAlias("lily_pad");
+        } else if (baseStem == "lily_blossom") {
+            tryWorldAlias("lilly_blossom");
+        } else if (baseStem == "lilly_blossom") {
+            tryWorldAlias("lily_blossom");
         } else if (baseStem.rfind("trophy_sign_", 0u) == 0u ||
                    baseStem.rfind("sign_", 0u) == 0u) {
             const std::string_view signStem = resolveTrophySignTextureStem(baseStem);
