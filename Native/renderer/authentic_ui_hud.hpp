@@ -2394,7 +2394,9 @@ public:
                     int shown = 0;
                     for (const auto& p : uiFallback.primitives) {
                         if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                            p.itemIndex < 0 && !p.text.empty() && shown < 11 && cy < 406.0f) {
+                            p.itemIndex < 0 && !p.text.empty() &&
+                            p.itemId != "active_tooltip_text" &&
+                            shown < 11 && cy < 406.0f) {
                             drawText(fSmall, p.text.substr(0u, 60u), 320.0f, cy, true, 1.0f,
                                      0.94f, 0.92f, 0.86f, 1.0f);
                             cy += 20.0f;
@@ -2458,7 +2460,8 @@ public:
                 }
                 float lineY = 172.0f;
                 for (const auto& p : uiFallback.primitives) {
-                    if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty() && lineY < 410.0f) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text && !p.text.empty() &&
+                        p.itemId != "active_tooltip_text" && lineY < 410.0f) {
                         const bool isBtn = (p.focused || p.hovered);
                         drawText(isBtn ? fBody : fSmall,
                                  p.text.substr(0u, 62u),
