@@ -1384,26 +1384,58 @@ public:
             tryWorldAlias("footprint_iguanadon");
         } else if (baseStem == "footprint_iguanadon") {
             tryWorldAlias("footprint_iguanodon");
+        } else if (baseStem == "footprint_iguanodon_a") {
+            tryWorldAlias("footprint_iguanadon_a");
+        } else if (baseStem == "footprint_iguanadon_a") {
+            tryWorldAlias("footprint_iguanodon_a");
         } else if (baseStem == "footprint_styracosaurus") {
             tryWorldAlias("footprint_styrachosaurus");
         } else if (baseStem == "footprint_styrachosaurus") {
             tryWorldAlias("footprint_styracosaurus");
+        } else if (baseStem == "footprint_styracosaurus_a") {
+            tryWorldAlias("footprint_styrachosaurus_a");
+        } else if (baseStem == "footprint_styrachosaurus_a") {
+            tryWorldAlias("footprint_styracosaurus_a");
         } else if (baseStem == "footprint_t_rex") {
             tryWorldAlias("footprint_trex");
         } else if (baseStem == "footprint_trex") {
             tryWorldAlias("footprint_t_rex");
+        } else if (baseStem == "footprint_t_rex_a") {
+            tryWorldAlias("footprint_trex_a");
+        } else if (baseStem == "footprint_trex_a") {
+            tryWorldAlias("footprint_t_rex_a");
         } else if (baseStem == "footprint_utah") {
             tryWorldAlias("footprint_utahraptor");
         } else if (baseStem == "footprint_utahraptor") {
             tryWorldAlias("footprint_utah");
+            tryWorldAlias("footprint_raptor");
+        } else if (baseStem == "footprint_raptor") {
+            tryWorldAlias("footprint_utahraptor");
+            tryWorldAlias("footprint_utah");
+        } else if (baseStem == "footprint_utah_a") {
+            tryWorldAlias("footprint_utahraptor_a");
+        } else if (baseStem == "footprint_utahraptor_a") {
+            tryWorldAlias("footprint_utah_a");
+            tryWorldAlias("footprint_raptor_a");
+        } else if (baseStem == "footprint_raptor_a") {
+            tryWorldAlias("footprint_utahraptor_a");
+            tryWorldAlias("footprint_utah_a");
         } else if (baseStem == "lily_pad") {
             tryWorldAlias("lilly_pad");
         } else if (baseStem == "lilly_pad") {
             tryWorldAlias("lily_pad");
+        } else if (baseStem == "lily_pad_alpha") {
+            tryWorldAlias("lilly_pad_alpha");
+        } else if (baseStem == "lilly_pad_alpha") {
+            tryWorldAlias("lily_pad_alpha");
         } else if (baseStem == "lily_blossom") {
             tryWorldAlias("lilly_blossom");
         } else if (baseStem == "lilly_blossom") {
             tryWorldAlias("lily_blossom");
+        } else if (baseStem == "lily_blossom_alpha") {
+            tryWorldAlias("lilly_blossom_alpha");
+        } else if (baseStem == "lilly_blossom_alpha") {
+            tryWorldAlias("lily_blossom_alpha");
         } else if (baseStem == "time_portal") {
             tryWorldAlias("time portal");
         } else if (baseStem == "time portal") {

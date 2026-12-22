@@ -27844,6 +27844,75 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               kioskPedestal->normalizedBaseStem == "kiosk_pedestal",
           "resolveWorldTexture resolves kiosk_pedastal.stx to WorldProp uprez kiosk_pedestal.png");
 
+    // ISO footprint alpha masks, footprint_raptor alias, and lily alpha mask bridges.
+    const fs::path isoOverlayDir = homeDir / "2d art" / "Overlays";
+    touch(isoOverlayDir / "footprint_iguanodon_a.stx");
+    touch(isoOverlayDir / "footprint_styracosaurus_a.stx");
+    touch(isoOverlayDir / "footprint_t_rex_a.stx");
+    touch(isoOverlayDir / "footprint_utahraptor_a.stx");
+    writeFakePng(isoOverlayDir / "footprint_iguanadon_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_styrachosaurus_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_trex_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_raptor_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_raptor.png", 256u, 256u);
+    const fs::path isoTreesDir = homeDir / "models" / "trees" / "models";
+    touch(isoTreesDir / "lily_pad_alpha.stx");
+    touch(isoTreesDir / "lily_blossom_alpha.stx");
+    writeFakePng(isoTreesDir / "lilly_pad_alpha.png", 512u, 512u);
+    writeFakePng(isoTreesDir / "lilly_blossom_alpha.png", 512u, 512u);
+
+    UprezTextureIndex fpLilyIdx;
+    fpLilyIdx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* fpIguA = fpLilyIdx.resolveWorldTexture("footprint_iguanodon_a.stx");
+    check(fpIguA != nullptr && fpIguA->isUprez() &&
+              fpIguA->category == TextureVisualCategory::FootprintDecal &&
+              fpIguA->dimensions.width == 256u && fpIguA->dimensions.height == 256u &&
+              fpIguA->normalizedBaseStem == "footprint_iguanadon_a",
+          "resolveWorldTexture bridges footprint_iguanodon_a to uprez footprint_iguanadon_a.png");
+
+    const UprezTextureEntry* fpStyA = fpLilyIdx.resolveWorldTexture("footprint_styracosaurus_a.stx");
+    check(fpStyA != nullptr && fpStyA->isUprez() &&
+              fpStyA->category == TextureVisualCategory::FootprintDecal &&
+              fpStyA->dimensions.width == 256u && fpStyA->dimensions.height == 256u &&
+              fpStyA->normalizedBaseStem == "footprint_styrachosaurus_a",
+          "resolveWorldTexture bridges footprint_styracosaurus_a to uprez footprint_styrachosaurus_a.png");
+
+    const UprezTextureEntry* fpTrexA = fpLilyIdx.resolveWorldTexture("footprint_t_rex_a.stx");
+    check(fpTrexA != nullptr && fpTrexA->isUprez() &&
+              fpTrexA->category == TextureVisualCategory::FootprintDecal &&
+              fpTrexA->dimensions.width == 256u && fpTrexA->dimensions.height == 256u &&
+              fpTrexA->normalizedBaseStem == "footprint_trex_a",
+          "resolveWorldTexture bridges footprint_t_rex_a to uprez footprint_trex_a.png");
+
+    const UprezTextureEntry* fpUta = fpLilyIdx.resolveWorldTexture("footprint_utahraptor.stx");
+    check(fpUta != nullptr && fpUta->isUprez() &&
+              fpUta->category == TextureVisualCategory::FootprintDecal &&
+              fpUta->dimensions.width == 256u && fpUta->dimensions.height == 256u &&
+              fpUta->normalizedBaseStem == "footprint_raptor",
+          "resolveWorldTexture bridges footprint_utahraptor to uprez footprint_raptor.png");
+
+    const UprezTextureEntry* fpUtaA = fpLilyIdx.resolveWorldTexture("footprint_utahraptor_a.stx");
+    check(fpUtaA != nullptr && fpUtaA->isUprez() &&
+              fpUtaA->category == TextureVisualCategory::FootprintDecal &&
+              fpUtaA->dimensions.width == 256u && fpUtaA->dimensions.height == 256u &&
+              fpUtaA->normalizedBaseStem == "footprint_raptor_a",
+          "resolveWorldTexture bridges footprint_utahraptor_a to uprez footprint_raptor_a.png");
+
+    const UprezTextureEntry* lilyPadA = fpLilyIdx.resolveWorldTexture("lily_pad_alpha.stx");
+    check(lilyPadA != nullptr && lilyPadA->isUprez() &&
+              lilyPadA->category == TextureVisualCategory::AquaticFlora &&
+              lilyPadA->dimensions.width == 512u && lilyPadA->dimensions.height == 512u &&
+              lilyPadA->normalizedBaseStem == "lilly_pad_alpha",
+          "resolveWorldTexture bridges lily_pad_alpha to uprez lilly_pad_alpha.png");
+
+    const UprezTextureEntry* lilyBlossomA = fpLilyIdx.resolveWorldTexture("lily_blossom_alpha.stx");
+    check(lilyBlossomA != nullptr && lilyBlossomA->isUprez() &&
+              lilyBlossomA->category == TextureVisualCategory::AquaticFlora &&
+              lilyBlossomA->dimensions.width == 512u && lilyBlossomA->dimensions.height == 512u &&
+              lilyBlossomA->normalizedBaseStem == "lilly_blossom_alpha",
+          "resolveWorldTexture bridges lily_blossom_alpha to uprez lilly_blossom_alpha.png");
+
     // HUD callbox bar aliases (hud_bar_back / hud_bar_fill) and thermal_optics overlay alias.
     writeFakePng(crosshairDir / "bars_empty.png", 512u, 128u);
     writeFakePng(crosshairDir / "bars_full.png", 512u, 128u);
