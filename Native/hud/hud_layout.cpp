@@ -776,7 +776,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const double innerPad = 3.0 * uiScale;
     const double barH = stripH - innerPad * 2.0;
     const double barW = 92.0 * uiScale;
-    const double healthIconSize = barH * 0.85;
+    const double healthIconSize = barH * 0.68;
     const double healthIconGap = 4.0 * uiScale;
     // Original hud_icon_bullet/shell/tranq/battery art occupies the left half
     // of its 1:1 square cell (u ~ 0.05..0.42) while hud_icon_0..9 occupy the
@@ -826,12 +826,13 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.sprites.push_back(std::move(healthIconBg));
     }
 
-    // Left strip: red '+' cross on the far left.
+    // Left strip: red '+' cross on the far left, centered inside the dark green backing strip.
+    const double iconStripCenterY = stripY + innerPad + barH * 0.485;
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
     healthIcon.textureStem = "hud_icon_health";
     healthIcon.rect = {clampToFloat(healthIconX),
-                       clampToFloat(stripY + (stripH - healthIconSize) * 0.5),
+                       clampToFloat(iconStripCenterY - healthIconSize * 0.5),
                        clampToFloat(healthIconSize),
                        clampToFloat(healthIconSize)};
     healthIcon.tint = {255, 48, 48, 255};

@@ -685,12 +685,16 @@ void testHudReticleCompassAndLayout() {
             check(minDigitLeft > iconRect.right(),
                   "hud_ammo_digit sits cleanly to the right of hud_ammo_icon without overlap");
             bool foundLeftBg = false;
+            bool foundHealthIcon = false;
             bool foundRightBg = false;
-            HudRect leftBgRect{}, healthBarRect{}, rightBgRect{}, staminaBarRect{};
+            HudRect leftBgRect{}, healthIconRect{}, healthBarRect{}, rightBgRect{}, staminaBarRect{};
             for (const auto& sp : ammoLayout.sprites) {
                 if (sp.id == "hud_health_icon_bg" && sp.textureStem == "hud_icon_back" && sp.layer == 2) {
                     foundLeftBg = true;
                     leftBgRect = sp.rect;
+                } else if (sp.id == "hud_health_icon") {
+                    foundHealthIcon = true;
+                    healthIconRect = sp.rect;
                 } else if (sp.id == "hud_health_bar_bg") {
                     healthBarRect = sp.rect;
                 } else if (sp.id == "hud_ammo_strip_bg" && sp.textureStem == "hud_icon_back" && sp.layer == 2) {
@@ -702,6 +706,10 @@ void testHudReticleCompassAndLayout() {
             }
             check(foundLeftBg && near(leftBgRect.right(), healthBarRect.x, 1.0f),
                   "hud_health_icon_bg uses hud_icon_back and meets left health bar flush");
+            check(foundLeftBg && foundHealthIcon &&
+                      healthIconRect.y >= leftBgRect.y &&
+                      healthIconRect.bottom() <= leftBgRect.bottom(),
+                  "hud_health_icon fits vertically inside hud_health_icon_bg");
             check(foundRightBg && near(rightBgRect.x, staminaBarRect.right(), 1.0f) &&
                       rightBgRect.right() > iconRect.right(),
                   "hud_ammo_strip_bg uses hud_icon_back and meets right bar flush behind icon and digits");
