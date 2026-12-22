@@ -693,11 +693,14 @@ HRESULT MenuD3D11Rasterizer::initialize(ID3D11Device* device) noexcept {
         return hr;
     }
 
-    if (!assetCache_.hasInterfaceRoot()) {
-        const std::filesystem::path discovered = discoverInterfaceRoot();
-        if (!discovered.empty()) {
-            assetCache_.setInterfaceRoot(discovered);
+    try {
+        if (!assetCache_.hasInterfaceRoot()) {
+            std::filesystem::path discovered = discoverInterfaceRoot();
+            if (!discovered.empty()) {
+                assetCache_.setInterfaceRoot(std::move(discovered));
+            }
         }
+    } catch (...) {
     }
 
     const std::vector<std::uint8_t> atlasPixels = buildMenuAtlasRgba8();

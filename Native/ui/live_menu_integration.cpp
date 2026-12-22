@@ -688,13 +688,14 @@ void LiveMenuIntegration::syncRouterToScreen(ScreenId screen) {
 }
 
 bool LiveMenuIntegration::openProfileSelect() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::ProfileSelect);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(menu_.currentScreen());
     lastStatus_ = "Profile Select";
     syncNavigation();
@@ -720,13 +721,14 @@ bool LiveMenuIntegration::selectProfile(std::string_view hunterName) {
 }
 
 bool LiveMenuIntegration::openContractSelect() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::ContractSelect);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(menu_.currentScreen());
     lastStatus_ = "Mission Select";
     syncNavigation();
@@ -744,13 +746,14 @@ bool LiveMenuIntegration::selectContract(std::string_view contractObjectName) {
 }
 
 bool LiveMenuIntegration::openLoadoutStore() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::LoadoutStore);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(menu_.currentScreen());
     lastStatus_ = "Loadout / Shop";
     syncNavigation();
@@ -758,13 +761,14 @@ bool LiveMenuIntegration::openLoadoutStore() {
 }
 
 bool LiveMenuIntegration::openHuntBriefing() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().enterHuntBriefing();
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     pendingLaunch_ = menu_.buildLaunchDescriptor();
     syncRouterToScreen(ScreenId::HuntBriefing);
     lastStatus_ = "Hunt Briefing";
@@ -859,6 +863,9 @@ bool LiveMenuIntegration::closeSettings(bool applyChanges) {
     bool applied = false;
     if (applyChanges) {
         applied = applyWorkingSettings();
+        if (!applied) {
+            return false;
+        }
     }
     settingsOpen_ = false;
     if (settingsReturnToPause_) {
@@ -1000,6 +1007,12 @@ bool LiveMenuIntegration::applyWorkingSettings() {
     workingSettings_.resolutionHeight = clampInt(workingSettings_.resolutionHeight, 200, 16384);
     try {
         menu_.saveSettings(workingSettings_);
+        if (menu_.lastStatusMessage() != "Saved settings") {
+            lastStatus_ = menu_.lastStatusMessage().empty()
+                              ? "Failed to save settings"
+                              : menu_.lastStatusMessage();
+            return false;
+        }
         applySettingsToShell(workingSettings_);
         ++settingsApplyCount_;
         lastStatus_ = "Settings saved";
@@ -1011,13 +1024,14 @@ bool LiveMenuIntegration::applyWorkingSettings() {
 }
 
 bool LiveMenuIntegration::openTrophyRoom() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::TrophyRoom);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(ScreenId::TrophyRoom);
     lastStatus_ = "Trophy Room";
     syncNavigation();
@@ -1025,13 +1039,14 @@ bool LiveMenuIntegration::openTrophyRoom() {
 }
 
 bool LiveMenuIntegration::openDinopedia() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::Dinopedia);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(ScreenId::Dinopedia);
     lastStatus_ = "Dinopedia";
     syncNavigation();
@@ -1039,13 +1054,14 @@ bool LiveMenuIntegration::openDinopedia() {
 }
 
 bool LiveMenuIntegration::openCredits() {
-    pauseMenuOpen_ = false;
-    settingsOpen_ = false;
     const auto res = menu_.flow().transitionTo(ScreenId::Credits);
     if (!res.ok) {
         lastStatus_ = res.error;
         return false;
     }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    settingsReturnToPause_ = false;
     syncRouterToScreen(ScreenId::Credits);
     lastStatus_ = "Credits";
     syncNavigation();
@@ -2465,7 +2481,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
             }
         }
 
-        pushAuthText(dl, t, 268.0f, 304.0f, 320.0f, 18.0f,
+        pushAuthText(dl, t, 268.0f, 294.0f, 320.0f, 18.0f,
                      focusedRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "equip_detail_title", -1, 13.0f);
 
@@ -2474,7 +2490,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                 ? storeItem->description
                 : focusedRow->subtitle;
         const auto wrappedBody = wrapTextToWidth(detailBody, 316.0f, 8.0f);
-        float bodyY = 324.0f;
+        float bodyY = 314.0f;
         for (std::size_t li = 0; li < wrappedBody.size() && li < 3u; ++li) {
             pushAuthText(dl, t, 268.0f, bodyY, 320.0f, 14.0f,
                          wrappedBody[li], "font:f_12",
@@ -2494,32 +2510,47 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                 : (statusLine + "  -  " + focusedRow->value);
         }
         if (!statusLine.empty()) {
-            pushAuthText(dl, t, 268.0f, 368.0f, 320.0f, 16.0f,
+            pushAuthText(dl, t, 268.0f, 355.0f, 320.0f, 16.0f,
                          statusLine, "font:f_12",
                          focusedRow->locked ? UiColor{235, 180, 140, 255}
                                             : UiColor{195, 220, 170, 255},
                          false, true, "equip_detail_badge", -1, 11.0f);
         }
 
-        // Authentic green stat bar(s) (green_bar_bg 132x10 + green_bar 124x10).
+        // Authentic green stat bars (green_bar_bg 132x10 + green_bar 124x10).
         auto normBar = [](std::int64_t raw) -> float {
             if (raw <= 0) return 0.0f;
             if (raw <= 10) return static_cast<float>(raw) / 10.0f;
             return std::min(1.0f, static_cast<float>(raw) / 100.0f);
         };
-        float barFill = focusedRow->selected ? 1.0f : 0.65f;
         if (storeItem &&
             (storeItem->uiRangeBar > 0 || storeItem->uiStunBar > 0 || storeItem->uiAmmoBar > 0)) {
-            const float r = normBar(storeItem->uiRangeBar);
-            const float s = normBar(storeItem->uiStunBar);
-            const float a = normBar(storeItem->uiAmmoBar);
-            barFill = std::max(r, std::max(s, a));
+            struct StatBarSpec {
+                const char* label;
+                std::int64_t raw;
+            };
+            const StatBarSpec bars[3] = {
+                {"RANGE", storeItem->uiRangeBar},
+                {"STUN", storeItem->uiStunBar},
+                {"AMMO", storeItem->uiAmmoBar},
+            };
+            float barY = 374.0f;
+            for (const auto& bar : bars) {
+                const float fill = normBar(bar.raw);
+                pushAuthText(dl, t, 268.0f, barY - 1.0f, 52.0f, 12.0f,
+                             bar.label, "font:f_11",
+                             UiColor{205, 220, 185, 255}, false, true,
+                             "equip_bar_label", -1, 10.0f);
+                pushAuthImage(dl, t, 322.0f, barY, 132.0f, 10.0f,
+                              "choose_equipment:green_bar_bg", "equip_bar_bg");
+                if (fill > 0.0f) {
+                    pushAuthImageCropped(dl, t, 326.0f, barY, 124.0f * fill, 10.0f,
+                                         fill, 1.0f,
+                                         "choose_equipment:green_bar", "equip_bar_fill");
+                }
+                barY += 13.0f;
+            }
         }
-        pushAuthImage(dl, t, 268.0f, 392.0f, 132.0f, 10.0f,
-                      "choose_equipment:green_bar_bg", "equip_bar_bg");
-        pushAuthImageCropped(dl, t, 272.0f, 392.0f, 124.0f * barFill, 10.0f,
-                             barFill, 1.0f,
-                             "choose_equipment:green_bar", "equip_bar_fill");
     }
 
     int navIdx = static_cast<int>(visibleRows.size());
@@ -3010,11 +3041,11 @@ UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) 
             emitProfileSelectPrimitives(dl);
             break;
         case ScreenId::ContractSelect:
-            dl.title = "Choose Mission";
+            dl.title = std::string(kChooseMissionTitle);
             emitContractSelectPrimitives(dl);
             break;
         case ScreenId::LoadoutStore:
-            dl.title = "Loadout & Shop";
+            dl.title = std::string(kChooseWeaponsTitle);
             emitLoadoutStorePrimitives(dl);
             break;
         case ScreenId::HuntBriefing:

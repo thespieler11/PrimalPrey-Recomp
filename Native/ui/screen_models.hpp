@@ -105,8 +105,11 @@ inline std::string missionPreviewAssetKey(const ContractEntry& contract) {
     if (contract.isRandom) {
         return "mission_previews:random";
     }
+    if (contract.isTrophyHunt) {
+        return "mission_previews:trophy";
+    }
     if (contract.requiredBaseEpisode >= 1 && contract.requiredBaseEpisode <= 4 &&
-        contract.requiredSubEpisode >= 1 && contract.requiredSubEpisode <= 3) {
+        contract.requiredSubEpisode >= 1 && contract.requiredSubEpisode <= 6) {
         return "mission_previews:e" + std::to_string(contract.requiredBaseEpisode) +
                "_m" + std::to_string(contract.requiredSubEpisode);
     }
@@ -571,7 +574,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
     ScreenViewModel vm;
     vm.screenId = ScreenId::ContractSelect;
     vm.screenKey = std::string(screenName(ScreenId::ContractSelect));
-    vm.title = "Select Contract";
+    vm.title = std::string(kChooseMissionTitle);
 
     const auto& profile = flow.activeProfile();
     const auto& selected = flow.selectedContract();
@@ -612,7 +615,9 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         row.subtitle = (c.isRandom && mapName.empty())
                            ? std::string(kRandomHuntSubtitle)
                            : std::string(mapName);
-        row.value = std::to_string(c.rewardCredits) + " Credits";
+        row.value = (c.isRandom && c.rewardCredits <= 0)
+                        ? std::string{}
+                        : (std::to_string(c.rewardCredits) + " Credits");
         row.selected = (!selectedObjectName.empty() &&
                         pp::detail::hunt::iequalsAscii(selectedObjectName, objectName));
         row.previewAssetKey = missionPreviewAssetKey(c);
@@ -664,7 +669,7 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
     ScreenViewModel vm;
     vm.screenId = ScreenId::LoadoutStore;
     vm.screenKey = std::string(screenName(ScreenId::LoadoutStore));
-    vm.title = "Loadout & Store";
+    vm.title = std::string(kChooseWeaponsTitle);
 
     const auto& profile = flow.activeProfile();
     std::size_t equippedWeaponCount = 0u;

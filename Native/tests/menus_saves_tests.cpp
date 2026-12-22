@@ -523,6 +523,8 @@ void testProgressionTrophySortingAndScreenModels() {
     pp::require(flow.availableContracts(catalog, true).size() == 1u, "only Mission11 unlocked at 1.1");
     pp::require(!flow.selectContract(catalog, "Mission21", true).ok, "gated select rejects Mission21");
     const auto contractsVm = buildContractSelectView(flow, catalog, true);
+    pp::require(contractsVm.title == kChooseMissionTitle,
+                "contract select view uses authentic Choose Mission title");
     pp::require(contractsVm.findRow("Mission11") != nullptr &&
                     !contractsVm.findRow("Mission11")->locked &&
                     contractsVm.findRow("Mission21") != nullptr &&
@@ -540,6 +542,8 @@ void testProgressionTrophySortingAndScreenModels() {
 
     // Loadout store view: TrankProj affordable, PlasmaProj locked by credits
     const auto storeVm = buildLoadoutStoreView(flow, catalog);
+    pp::require(storeVm.title == kChooseWeaponsTitle,
+                "loadout store view uses authentic Choose Weapons title");
     pp::require(storeVm.findRow("TrankProj") != nullptr && !storeVm.findRow("TrankProj")->locked,
                 "TrankProj affordable in store view");
     pp::require(storeVm.findRow("PlasmaProj") != nullptr && storeVm.findRow("PlasmaProj")->locked,
@@ -5495,11 +5499,30 @@ void testLastMissionAndPreviewAssetKeys() {
         pp::require(missionPreviewAssetKey(randomContract) == "mission_previews:random",
                     "preview_keys: random contract");
 
+        ContractEntry trophyContract;
+        trophyContract.isTrophyHunt = true;
+        trophyContract.requiredBaseEpisode = 1;
+        trophyContract.requiredSubEpisode = 1;
+        pp::require(missionPreviewAssetKey(trophyContract) == "mission_previews:trophy",
+                    "preview_keys: trophy contract matches mission_previews trophy.JPG");
+
         ContractEntry epContract;
         epContract.requiredBaseEpisode = 3;
         epContract.requiredSubEpisode = 2;
         pp::require(missionPreviewAssetKey(epContract) == "mission_previews:e3_m2",
                     "preview_keys: episode contract");
+
+        ContractEntry epSub6Contract;
+        epSub6Contract.requiredBaseEpisode = 2;
+        epSub6Contract.requiredSubEpisode = 6;
+        pp::require(missionPreviewAssetKey(epSub6Contract) == "mission_previews:e2_m6",
+                    "preview_keys: sub-episode 6 contract matches mission_previews e#_m6.JPG");
+
+        ContractEntry invalidSubContract;
+        invalidSubContract.requiredBaseEpisode = 2;
+        invalidSubContract.requiredSubEpisode = 7;
+        pp::require(missionPreviewAssetKey(invalidSubContract).empty(),
+                    "preview_keys: out-of-range sub-episode returns empty");
 
         ContractEntry invalidContract;
         invalidContract.requiredBaseEpisode = 9;
@@ -5575,6 +5598,9 @@ void testViewModelAssetKeyWiringAndLastMissionController() {
     pp::require(contractVm.findRow("RandomMission") != nullptr &&
                     contractVm.findRow("RandomMission")->previewAssetKey == "mission_previews:random",
                 "vm_wiring: random contract previewAssetKey");
+    pp::require(contractVm.findRow("TrophyRex") != nullptr &&
+                    contractVm.findRow("TrophyRex")->previewAssetKey == "mission_previews:trophy",
+                "vm_wiring: trophy contract previewAssetKey");
 
     const auto loadoutVm = buildLoadoutStoreView(flow, catalog);
     pp::require(loadoutVm.creditsBadge == "CREDIT: $1500", "vm_wiring: loadout creditsBadge");
@@ -6635,12 +6661,23 @@ void testAuthenticUiTooltipsAndLabels() {
     pp::require(mainMenuUpsellAssetKey(4) == "main_menu:pp_upsell_for_e4", "upsell: ep 4");
     pp::require(mainMenuUpsellAssetKey(5).empty(), "upsell: ep 5 empty");
 
-    // Random hunt contract row falls back to kRandomHuntSubtitle when mapName is blank.
+    // Random hunt contract row falls back to kRandomHuntSubtitle when mapName is blank
+    // and omits "0 Credits" when rewardCredits <= 0 while preserving paid random rewards.
     catalog.contracts.push_back(randContract);
+    ContractEntry paidRandContract;
+    paidRandContract.objectName = "RandomPaid";
+    paidRandContract.isRandom = true;
+    paidRandContract.rewardCredits = 250;
+    catalog.contracts.push_back(paidRandContract);
     const auto randContractVm = buildContractSelectView(flow, catalog, false);
     const auto* randRow = randContractVm.findRow("Random1");
     pp::require(randRow && randRow->subtitle == kRandomHuntSubtitle,
                 "tip: random hunt subtitle fallback");
+    pp::require(randRow && randRow->value.empty(),
+                "tip: random hunt omits zero-credit reward label");
+    const auto* paidRandRow = randContractVm.findRow("RandomPaid");
+    pp::require(paidRandRow && paidRandRow->value == "250 Credits",
+                "tip: paid random hunt preserves reward label");
 
     // Tooltips on remaining screens: HuntBriefing, Loading, InHunt, Credits,
     // PostHuntSummary (empty + succeeded), TrophyRoom, Dinopedia, Settings.
@@ -19134,6 +19171,8 @@ void testLiveMenuEndToEndPlayableLoop() {
         }
         pp::require(sawMissionPreview,
                     "ContractSelect must emit authentic mission_preview ImageQuad");
+        pp::require(dl.title == kChooseMissionTitle,
+                    "ContractSelect draw list must use authentic Choose Mission title");
     }
     pp::require(live.activateItem("E1M1_TestHunt").handled,
                 "activating contract card via activateItem must select E1M1_TestHunt");
@@ -19155,6 +19194,8 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::LoadoutStore, "expected LoadoutStore screen");
+        pp::require(dl.title == kChooseWeaponsTitle,
+                    "LoadoutStore draw list must use authentic Choose Weapons title");
         bool sawEquipArt = false;
         for (const auto& p : dl.primitives) {
             if (p.kind == UiPrimitiveKind::ImageQuad &&
@@ -20338,6 +20379,15 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
     hr = rasterizer.initialize(device);
     pp::require(SUCCEEDED(hr) && rasterizer.isInitialized(),
                 "MenuD3D11Rasterizer::initialize must succeed");
+    {
+        const std::filesystem::path discovered = discoverInterfaceRoot();
+        pp::require(rasterizer.hasAuthenticAssets() == !discovered.empty(),
+                    "MenuD3D11Rasterizer::initialize must auto-discover authentic 2d art root when unset");
+        if (!discovered.empty()) {
+            pp::require(rasterizer.interfaceRoot() == discovered,
+                        "MenuD3D11Rasterizer::initialize must store discovered authentic root");
+        }
+    }
 
     auto renderToPixels = [&](const UiDrawList& dl) -> std::vector<std::uint8_t> {
         const FLOAT clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -21031,9 +21081,8 @@ void testMenusSavesHookDirectPlayAndSyncPhase() {
             "direct-play pause does not draw MainMenu overlay");
 
     hook.syncPhaseToMenu(pp::GameLoopPhase::Playing);
-    require(hook.desiredPhase() == pp::GameLoopPhase::Playing ||
-                hook.desiredPhase() == pp::GameLoopPhase::Menu,
-            "direct-play syncPhaseToMenu(Playing) clears direct-play pause");
+    require(hook.desiredPhase() == pp::GameLoopPhase::Playing,
+            "direct-play syncPhaseToMenu(Playing) returns desiredPhase Playing");
     ctx.phase = pp::GameLoopPhase::Playing;
     pp::FieldTickInput resumedInput{};
     resumedInput.focused = true;
@@ -21350,6 +21399,17 @@ void testMenusSavesHookOwningMode() {
         // Verify failed completeHuntFromFieldRuntime leaves PauseMenu/Settings overlays and router intact.
         require(menu->openPauseMenu() && menu->openSettings() && menu->isSettingsOpen(),
                 "opened PauseMenu -> Settings overlay before hunt completion");
+        require(!menu->openLoadoutStore() &&
+                    !menu->openHuntBriefing() &&
+                    !menu->openContractSelect() &&
+                    !menu->openProfileSelect() &&
+                    !menu->openTrophyRoom() &&
+                    !menu->openDinopedia() &&
+                    !menu->openCredits() &&
+                    menu->currentScreen() == pp::ui::ScreenId::InHunt &&
+                    menu->isSettingsOpen() &&
+                    menu->router().state() == pp::app::AppState::PauseMenu,
+                "failed open* transitions must not clear PauseMenu/Settings overlays or router");
         const auto prefsPath =
             hook.sandboxDir() / "profiles" / "EmptyFieldGuardHunter" / "DinoPrefs.txt";
         const auto prefsBakPath =
@@ -21410,8 +21470,18 @@ void testMenusSavesHookOwningMode() {
                     menu->isSettingsOpen() &&
                     menu->currentScreen() == pp::ui::ScreenId::MainMenu,
                 "failed beginHuntLoad must not clear Settings overlay");
+        // Failed apply_settings (e.g. config.cfg replaced by a directory inside sandbox)
+        // must keep Settings open and report settingsApplied == false with the error message.
+        const auto cfgPath = hook.sandboxDir() / "config.cfg";
+        std::filesystem::remove(cfgPath, ec);
+        std::filesystem::create_directories(cfgPath, ec);
+        const auto failedApply = menu->activateItem("apply_settings");
+        require(!failedApply.handled && !failedApply.settingsApplied &&
+                    menu->isSettingsOpen() && !failedApply.message.empty(),
+                "failed apply_settings must keep Settings open and report failure");
+        std::filesystem::remove_all(cfgPath, ec);
         require(menu->closeSettings(false) && !menu->isSettingsOpen(),
-                "closeSettings closes overlay after failed beginHuntLoad");
+                "closeSettings closes overlay after failed apply_settings");
         hook.onShutdown();
     }
 
@@ -21574,6 +21644,11 @@ void testBriefingLoadoutTabsAndContractSelection() {
         "  set map \"cretaceous11.zon\"\n"
         "  set random 1\n"
         "}\n"
+        "object Mission17:RandomMission\n{\n"
+        "  set name \"Random Mission\"\n"
+        "  set map \"cretaceous11.zon\"\n"
+        "  set random 1\n"
+        "}\n"
         "object ArtResearch:Mission\n{\n"
         "  set name \"Art Research\"\n"
         "  set map \"cretaceous12.zon\"\n"
@@ -21635,7 +21710,11 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::require(nextBtn != nullptr && trophyBtn->rect.x + trophyBtn->rect.w <= nextBtn->rect.x,
                     "ContractSelect Trophy Room button must not overlap NEXT button");
     }
-    pp::require(live.selectContract("RandomMission"), "selectContract RandomMission failed");
+    pp::require(catalog.findContract("RandomMission") == nullptr,
+                "CareerCatalog::build must skip abstract RandomMission template");
+    pp::require(catalog.findContract("Mission17") != nullptr,
+                "CareerCatalog::build must retain concrete Mission17 random contract");
+    pp::require(live.selectContract("Mission17"), "selectContract Mission17 failed");
     {
         const UiDrawList cDl = live.buildDrawList(1280.0f, 720.0f);
         const UiHitRegion* artHit = cDl.findHitById("ArtResearch");
@@ -21652,7 +21731,7 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::require(res.handled, "clicking ArtResearch row must be handled");
         pp::require(live.flow().selectedContract().has_value() &&
                         live.flow().selectedContract()->objectName == "ArtResearch",
-                    "clicking ArtResearch must select ArtResearch (not leave RandomMission)");
+                    "clicking ArtResearch must select ArtResearch (not leave Mission17)");
         pp::require(live.focusedIndex() == 1,
                     "focusedIndex must stay on ArtResearch after click");
         const UiDrawList afterDl = live.buildDrawList(1280.0f, 720.0f);
