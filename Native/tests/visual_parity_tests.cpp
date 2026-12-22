@@ -27767,6 +27767,40 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               kioskPedestal->normalizedBaseStem == "kiosk_pedestal",
           "resolveWorldTexture resolves kiosk_pedastal.stx to WorldProp uprez kiosk_pedestal.png");
 
+    // HUD callbox bar aliases (hud_bar_back / hud_bar_fill) and thermal_optics overlay alias.
+    writeFakePng(crosshairDir / "bars_empty.png", 512u, 128u);
+    writeFakePng(crosshairDir / "bars_full.png", 512u, 128u);
+    const fs::path overlaysDir = homeDir / "2d art" / "overlays";
+    touch(overlaysDir / "0140-thermal.stx");
+    writeFakePng(overlaysDir / "0140-thermal.png", 1024u, 1024u);
+
+    UprezTextureIndex hudAliasIdx;
+    hudAliasIdx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* barBack = hudAliasIdx.resolveHudOverlay("hud_bar_back");
+    check(barBack != nullptr && barBack->isUprez() &&
+              barBack->category == TextureVisualCategory::HudOverlay &&
+              barBack->dimensions.width == 512u &&
+              barBack->dimensions.height == 128u &&
+              barBack->normalizedBaseStem == "bars_empty",
+          "resolveHudOverlay resolves hud_bar_back to uprez bars_empty.png");
+
+    const UprezTextureEntry* barFill = hudAliasIdx.resolveHudOverlay("hud_bar_fill");
+    check(barFill != nullptr && barFill->isUprez() &&
+              barFill->category == TextureVisualCategory::HudOverlay &&
+              barFill->dimensions.width == 512u &&
+              barFill->dimensions.height == 128u &&
+              barFill->normalizedBaseStem == "bars_full",
+          "resolveHudOverlay resolves hud_bar_fill to uprez bars_full.png");
+
+    const UprezTextureEntry* thermalOverlay = hudAliasIdx.resolveHudOverlay("thermal_optics");
+    check(thermalOverlay != nullptr && thermalOverlay->isUprez() &&
+              thermalOverlay->category == TextureVisualCategory::OpticsOverlay &&
+              thermalOverlay->dimensions.width == 1024u &&
+              thermalOverlay->dimensions.height == 1024u &&
+              thermalOverlay->normalizedBaseStem == "thermal",
+          "resolveHudOverlay resolves thermal_optics to OpticsOverlay uprez 0140-thermal.png");
+
     fs::remove_all(tempRoot, ec);
 }
 

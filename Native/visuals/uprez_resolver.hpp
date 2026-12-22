@@ -864,8 +864,14 @@ public:
         const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
         const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
         const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
+        const std::string compact = detail::stripSeparatorsLower(baseStem);
+        const bool isThermalOpticsQuery =
+            (compact == "thermaloptics" || compact == "themaloptics" ||
+             compact == "thermal" || compact == "usethermal");
         TextureVisualCategory cat =
-            detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
+            isThermalOpticsQuery
+                ? TextureVisualCategory::OpticsOverlay
+                : detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
         if (cat != TextureVisualCategory::CrosshairOverlay &&
             cat != TextureVisualCategory::TsuOverlay &&
             cat != TextureVisualCategory::OpticsOverlay &&
@@ -885,7 +891,10 @@ public:
                 best = cand;
             }
         };
-        if (cat == TextureVisualCategory::CrosshairOverlay) {
+        if (cat == TextureVisualCategory::OpticsOverlay && isThermalOpticsQuery) {
+            tryAlias("thermal");
+            tryAlias("thermal_optics");
+        } else if (cat == TextureVisualCategory::CrosshairOverlay) {
             // Bridge hud_layout.cpp reticle stems with authentic ISO
             // /Setup/Home/models/weapons/crosshair/ color and alpha mask textures
             // (never aliasing RGB queries to grayscale *_a alpha masks).
@@ -921,16 +930,28 @@ public:
             } else if (baseStem == "bars_a") {
                 tryAlias("hud_bar_a");
                 tryAlias("hud_bars_a");
-            } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty") {
+            } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty" ||
+                       baseStem == "hud_bar_back" || baseStem == "hud_bars_back") {
                 tryAlias("bars_empty");
+                if (baseStem == "hud_bar_back" || baseStem == "hud_bars_back") {
+                    tryAlias("hud_bar_empty");
+                }
             } else if (baseStem == "bars_empty") {
                 tryAlias("hud_bar_empty");
                 tryAlias("hud_bars_empty");
-            } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full") {
+                tryAlias("hud_bar_back");
+                tryAlias("hud_bars_back");
+            } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full" ||
+                       baseStem == "hud_bar_fill" || baseStem == "hud_bars_fill") {
                 tryAlias("bars_full");
+                if (baseStem == "hud_bar_fill" || baseStem == "hud_bars_fill") {
+                    tryAlias("hud_bar_full");
+                }
             } else if (baseStem == "bars_full") {
                 tryAlias("hud_bar_full");
                 tryAlias("hud_bars_full");
+                tryAlias("hud_bar_fill");
+                tryAlias("hud_bars_fill");
             } else if (baseStem == "hud_bar_solid_a" || baseStem == "hud_bars_solid_a") {
                 tryAlias("bars_solid_a");
             } else if (baseStem == "bars_solid_a") {
