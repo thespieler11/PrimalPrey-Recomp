@@ -644,13 +644,19 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             : 1.0;
 
     // Bottom-center half-dial compass (hud_compass.stx / compass.jpg + compass_a.jpg).
-    // Tucked at the very bottom edge so the top semicircle and cardinal
-    // direction/arrow (e.g. N/E/S/W) sit centered between the left health strip
-    // and right ammo/status strip.
-    const double compassDiaD = 96.0 * uiScale;
+    // Proportions measured from Clint's original Primal Prey GUI screenshot
+    // (1024x768) and expressed in 640x480 units, scaled by uiScale:
+    //   compass diameter 123 px -> 76.9; compass center 20.5 px BELOW the
+    //   bottom edge -> +16.6 (smaller and lower than the old 96 / -3.84).
+    // The top semicircle and cardinal direction/arrow (e.g. N/E/S/W) sit
+    // centered between the left health strip and right ammo/status strip.
+    constexpr double kCompassDia640 = 76.9;
+    constexpr double kCompassCenterBelowBottom640 = 16.6;
+    const double compassDiaD = kCompassDia640 * uiScale;
     const double compassRadD = compassDiaD * 0.5;
     const double compassCx = static_cast<double>(w) * 0.5;
-    const double compassCy = static_cast<double>(h) - compassRadD * 0.08;
+    const double compassCy =
+        static_cast<double>(h) + kCompassCenterBelowBottom640 * uiScale;
     const double compassXD = compassCx - compassRadD;
     const double compassYD = compassCy - compassRadD;
     const double compassBlipRadius = compassDiaD * 0.36;
@@ -773,13 +779,25 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     //                     bars (curved left edge hugs the right side of the
     //                     compass) + yellow bullet icon + yellow numeric ammo
     //                     count on the far right.
-    const double stripH = 26.0 * uiScale;
-    const double stripY = static_cast<double>(h) - stripH;
-    const double innerPad = 3.0 * uiScale;
-    const double barH = stripH - innerPad * 2.0;
-    const double barW = 92.0 * uiScale;
+    // Health/ammo bar geometry from the same original screenshot (1024x768 ->
+    // 640x480): bars sprite rect 246.8x66.0 px, top 62 px above the bottom
+    // edge; left bar right edge 4.4 px left of center, right (mirrored) bar
+    // left edge 4.7 px right of center. The enlarged bars' curved inner
+    // tapers run concentric with the compass ring outer edge.
+    constexpr double kBarW640 = 154.25;
+    constexpr double kBarH640 = 41.28;
+    constexpr double kBarTopAboveBottom640 = 38.75;
+    constexpr double kLeftBarInnerFromCenter640 = 4.04;
+    constexpr double kRightBarInnerFromCenter640 = 4.69;
+    const double barW = kBarW640 * uiScale;
+    const double barH = kBarH640 * uiScale;
+    const double barTop =
+        static_cast<double>(h) - kBarTopAboveBottom640 * uiScale;
+    // strip band == bar rect (icons/digits are centered on the bar rect).
+    const double stripH = barH;
+    const double stripY = barTop;
     const double healthIconSize = barH * 0.68;
-    const double healthIconGap = 4.0 * uiScale;
+    const double healthIconGap = 6.0 * uiScale;
     // Original hud_icon_bullet/shell/tranq/battery art occupies the left half
     // of its 1:1 square cell (u ~ 0.05..0.42) while hud_icon_0..9 occupy the
     // right half (u ~ 0.48..0.90). Crop each to its occupied UV window and
@@ -788,19 +806,19 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     constexpr float kAmmoIconUvWidth = 0.44f;
     constexpr float kAmmoDigitUvOffsetU = 0.46f;
     constexpr float kAmmoDigitUvWidth = 0.48f;
-    const double ammoIconSize = barH * 0.90;
+    const double ammoIconSize = barH * 0.44;
     const double ammoIconW = ammoIconSize * static_cast<double>(kAmmoIconUvWidth);
-    const double digitH = barH * 0.88;
+    const double digitH = barH * 0.64;
     const double digitW = digitH * static_cast<double>(kAmmoDigitUvWidth);
     const double digitSpacing = 1.0 * uiScale;
     const double ammoGap = 3.0 * uiScale;
 
-    // Anchor left & right strips flush against the outer arc of the compass circle
-    // so the curved ends hug the ring without poking inside the half-dial.
-    const double leftBarRight = compassCx - compassRadD * 0.78;
+    // Anchor the left & right strips so their curved inner tapers follow the
+    // outer arc of the compass ring (concentric, original-game spacing).
+    const double leftBarRight = compassCx - kLeftBarInnerFromCenter640 * uiScale;
     const double leftBarX = leftBarRight - barW;
     const double healthIconX = leftBarX - healthIconGap - healthIconSize;
-    const double rightBarX = compassCx + compassRadD * 0.78;
+    const double rightBarX = compassCx + kRightBarInnerFromCenter640 * uiScale;
     const double rightBarRight = rightBarX + barW;
 
     const float healthFrac =
@@ -834,7 +852,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     constexpr double kBarStripTopFrac = 17.0 / 128.0;
     constexpr double kBarStripHeightFrac = 94.0 / 128.0;
     const double iconStripPadX = 4.0 * uiScale;
-    const double iconStripBgY = stripY + innerPad + barH * kBarStripTopFrac;
+    const double iconStripBgY = barTop + barH * kBarStripTopFrac;
     const double iconStripBgH = barH * kBarStripHeightFrac;
     {
         HudSpriteCommand healthIconBg;
@@ -866,7 +884,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     HudSpriteCommand healthBg;
     healthBg.id = "hud_health_bar_bg";
     healthBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
-    healthBg.rect = {clampToFloat(leftBarX), clampToFloat(stripY + innerPad),
+    healthBg.rect = {clampToFloat(leftBarX), clampToFloat(barTop),
                      clampToFloat(barW), clampToFloat(barH)};
     healthBg.tint = {40, 120, 50, 210};
     healthBg.layer = 2;
@@ -875,7 +893,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     HudSpriteCommand healthFill;
     healthFill.id = "hud_health_bar_fill";
     healthFill.textureStem = hudBarSpriteStem(HudBarState::Full, false);
-    healthFill.rect = {clampToFloat(leftBarX), clampToFloat(stripY + innerPad),
+    healthFill.rect = {clampToFloat(leftBarX), clampToFloat(barTop),
                        clampToFloat(barW * static_cast<double>(healthFrac)), clampToFloat(barH)};
     healthFill.uvOffsetU = 0.0f;
     healthFill.uvWidth = healthFrac;
@@ -889,7 +907,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     HudSpriteCommand staminaBg;
     staminaBg.id = "hud_stamina_bar_bg";
     staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
-    staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(stripY + innerPad),
+    staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
                       clampToFloat(barW), clampToFloat(barH)};
     staminaBg.flipX = true;
     // Tint gold bars_empty.jpg to dim dark green to match healthBg so drained
@@ -902,7 +920,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     staminaFill.id = "hud_stamina_bar_fill";
     staminaFill.textureStem = hudBarSpriteStem(
         staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
-    staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(stripY + innerPad),
+    staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
                         clampToFloat(barW * static_cast<double>(staminaFrac)), clampToFloat(barH)};
     // With flipX=true, u=1.0 (curved end) sits on the left edge hugging the
     // compass; cropping from [1 - staminaFrac, 1] keeps that curve anchored.

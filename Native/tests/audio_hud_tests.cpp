@@ -31,6 +31,7 @@
 #undef small
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -502,7 +503,9 @@ void testHudReticleCompassAndLayout() {
         if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
             sp.id == "hud_cover_scent") {
             // Verify authentic bottom-center cluster sits along the bottom edge.
-            if (sp.rect.bottom() > cfg.viewportHeight + 1.0f ||
+            // Original-game bars art (bars_a.jpg) extends slightly past the
+            // bottom edge (rect bottom ~2.5 * uiScale below it).
+            if (sp.rect.bottom() > cfg.viewportHeight + cfg.viewportHeight * 0.01f ||
                 sp.rect.y < cfg.viewportHeight * 0.75f) {
                 vitalsClearOfAnchors = false;
             }
@@ -548,8 +551,8 @@ void testHudReticleCompassAndLayout() {
         };
         const HudLayout lay640 = computeHudLayout(cfg640, scaleSnap);
         const HudLayout lay1280 = computeHudLayout(cfg1280, scaleSnap);
-        check(near(findW(lay640, "hud_compass_strip"), 96.0f) &&
-                  near(findW(lay1280, "hud_compass_strip"), 144.0f) &&
+        check(near(findW(lay640, "hud_compass_strip"), 76.9f, 0.05f) &&
+                  near(findW(lay1280, "hud_compass_strip"), 76.9f * 1.5f, 0.05f) &&
                   near(findW(lay640, "reticle_primary"), 32.0f) &&
                   near(findW(lay1280, "reticle_primary"), 48.0f) &&
                   near(findW(lay640, "compass_blip_dino_ahead"), 0.0f) &&
@@ -564,6 +567,95 @@ void testHudReticleCompassAndLayout() {
         check(near(findW(lay640Radar, "compass_blip_dino_ahead"), 8.0f) &&
                   near(findW(lay1280Radar, "compass_blip_dino_ahead"), 12.0f),
               "compass blips scale proportionally from 640x480 to 1280x720 when M radar tool is active");
+
+    // Original Primal Prey GUI proportions (Clint's 1024x768 reference
+    // screenshot, converted to 640x480 units): the smaller compass is lowered so
+    // its center sits below the bottom edge, and the enlarged health/ammo bars
+    // have their curved inner tapers follow the compass ring's outer arc.
+    {
+        struct Res { float w; float h; };
+        const Res resolutions[] = {{640.0f, 480.0f}, {1024.0f, 768.0f},
+                                   {1280.0f, 960.0f}, {1280.0f, 720.0f},
+                                   {1920.0f, 1080.0f}};
+        // bars_a.jpg (256x128) bottom edge of the opaque band (alpha > 50%)
+        // along the curved inner taper, texture columns 204..252 step 4.
+        const double taperBottom[13] = {107.0, 96.0, 86.0, 78.0, 72.0, 66.0, 60.0,
+                                        56.0, 53.0, 50.0, 47.0, 45.0, 44.0};
+        bool proportions = true;
+        bool curveHug = true;
+        bool mirrored = true;
+        for (const Res& r : resolutions) {
+            HudConfig rc = cfg;
+            rc.viewportWidth = r.w;
+            rc.viewportHeight = r.h;
+            const double s = std::clamp(std::min(static_cast<double>(r.w) / 640.0,
+                                                static_cast<double>(r.h) / 480.0),
+                                        0.75, 4.0);
+            const HudLayout rl = computeHudLayout(rc, snap);
+            const HudSpriteCommand* compass = nullptr;
+            const HudSpriteCommand* health = nullptr;
+            const HudSpriteCommand* ammo = nullptr;
+            for (const auto& sp : rl.sprites) {
+                if (sp.id == "hud_compass_strip") compass = &sp;
+                if (sp.id == "hud_health_bar_bg") health = &sp;
+                if (sp.id == "hud_stamina_bar_bg") ammo = &sp;
+            }
+            if (compass == nullptr || health == nullptr || ammo == nullptr) {
+                proportions = false;
+                continue;
+            }
+            const double cx = static_cast<double>(r.w) * 0.5;
+            const double dia = compass->rect.w;
+            const double cy = compass->rect.centerY();
+            const double tol = 0.05 * s + 0.05;
+            proportions = proportions &&
+                std::fabs(dia - 76.9 * s) <= tol &&
+                std::fabs(compass->rect.h - dia) <= tol &&
+                std::fabs((cy - r.h) - 16.6 * s) <= tol &&
+                std::fabs(health->rect.w - 154.25 * s) <= tol &&
+                std::fabs(health->rect.h - 41.28 * s) <= tol &&
+                std::fabs(ammo->rect.w - 154.25 * s) <= tol &&
+                std::fabs(ammo->rect.h - 41.28 * s) <= tol &&
+                std::fabs((r.h - health->rect.y) - 38.75 * s) <= tol &&
+                std::fabs((r.h - ammo->rect.y) - 38.75 * s) <= tol &&
+                std::fabs((cx - health->rect.right()) - 4.04 * s) <= tol &&
+                std::fabs((ammo->rect.x - cx) - 4.69 * s) <= tol &&
+                ammo->flipX;
+            // Compass is smaller and lower than the pre-fix 96 / -3.84 layout.
+            proportions = proportions && dia < 90.0 * s && cy > r.h;
+            // Curve hug: radial gap from the bar taper's lower edge to the
+            // compass ring outer edge, sampled along the taper.
+            const double ringR = dia * 110.5 / 256.0;
+            double leftGaps[13];
+            double rightGaps[13];
+            for (int i = 0; i < 13; ++i) {
+                const double c = 204.0 + 4.0 * i;
+                const double y = health->rect.y + taperBottom[i] / 128.0 * health->rect.h;
+                const double xl = health->rect.x + (c + 0.5) / 256.0 * health->rect.w;
+                const double xr = ammo->rect.x + (255.5 - c) / 256.0 * ammo->rect.w;
+                const double dxl = cx - xl;
+                const double dxr = xr - cx;
+                leftGaps[i] = std::sqrt(dxl * dxl + (cy - y) * (cy - y)) - ringR;
+                rightGaps[i] = std::sqrt(dxr * dxr + (cy - y) * (cy - y)) - ringR;
+            }
+            for (int i = 0; i < 13; ++i) {
+                // Positive gap: taper stays just outside the ring, never inside.
+                curveHug = curveHug && leftGaps[i] > 6.0 * s && leftGaps[i] < 10.0 * s &&
+                           rightGaps[i] > 6.0 * s && rightGaps[i] < 10.0 * s;
+                mirrored = mirrored && std::fabs(leftGaps[i] - rightGaps[i]) < 1.0 * s;
+            }
+            // The gap stays nearly constant along the inner half of the taper
+            // (concentric hug) instead of drifting apart.
+            curveHug = curveHug && std::fabs(leftGaps[12] - leftGaps[0]) < 1.5 * s &&
+                       std::fabs(rightGaps[12] - rightGaps[0]) < 1.5 * s;
+        }
+        check(proportions,
+              "compass and health/ammo bars match original Primal Prey GUI proportions at 640x480, 1024x768, 1280x960, 1280x720 and 1920x1080");
+        check(curveHug,
+              "health and ammo bar curved inner tapers hug the compass ring outer arc across resolutions");
+        check(mirrored,
+              "mirrored right ammo bar hugs the compass curve symmetrically with the left health bar");
+    }
         int compassLayer = -1;
         int blipLayer = -1;
         for (const auto& s : lay640Radar.sprites) {
@@ -2020,7 +2112,8 @@ void runCorpusTests(int argc, char** argv) {
                                 changedInRect(272u, 424u, 368u, 480u, &cmpRed, &cmpGreen, &cmpYellow);
                             std::size_t leftRed = 0u, leftGreen = 0u, leftYellow = 0u;
                             const std::size_t leftChanged =
-                                changedInRect(160u, 450u, 295u, 480u, &leftRed, &leftGreen, &leftYellow);
+                                // Left cluster now starts further left (enlarged original-size bars): red '+' ~x 128..156.
+                            changedInRect(110u, 440u, 295u, 480u, &leftRed, &leftGreen, &leftYellow);
                             std::size_t rightRed = 0u, rightGreen = 0u, rightYellow = 0u;
                             const std::size_t rightChanged =
                                 changedInRect(345u, 450u, 500u, 480u, &rightRed, &rightGreen, &rightYellow);
@@ -16183,7 +16276,9 @@ void testAudioHudGameLoopHook() {
                                     // Inside screens.scr hud_time region above the bottom-center left strip (y=430..448).
                                     for (UINT y = 430u; y < 448u; ++y) {
                                         const auto* row = base + static_cast<std::size_t>(y) * mlMap.RowPitch;
-                                        for (UINT x = 0u; x < 200u; ++x) {
+                                        // x < 115: left of the enlarged health '+' icon backing (x ~124+),
+                                        // so only callbox pixels can count here.
+                                        for (UINT x = 0u; x < 115u; ++x) {
                                             const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
                                             const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
                                             const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
@@ -19496,7 +19591,8 @@ void testAudioHudGameLoopHook() {
                                                     topRightChg = countBox(804u, 0u, 1024u, 220u);
                                                     botLeftChg = countBox(0u, 650u, 260u, 768u);
                                                     // At 1024x768 (uiScale=1.6), the right continuous hud_ammo_strip_bg ends near x=785.
-                                                    botRightChg = countBox(800u, 650u, 1024u, 768u);
+                                                    // Right ammo strip (bar + bullet + digit) now reaches ~x 815 at 1024x768 like the original GUI.
+                                                    botRightChg = countBox(850u, 650u, 1024u, 768u);
                                                     midRightChg = countBox(880u, 300u, 1000u, 460u);
                                                     warpContext->Unmap(stS.get(), 0u);
                                                 }
@@ -19553,7 +19649,7 @@ void testAudioHudGameLoopHook() {
                                                         return c;
                                                     };
                                                     scopeCenterChg = countBox(448u, 320u, 576u, 448u);
-                                                    scopeBotRightChg = countBox(760u, 650u, 1024u, 768u);
+                                                    scopeBotRightChg = countBox(850u, 650u, 1024u, 768u);
                                                     scopeMidRightChg = countBox(880u, 300u, 1000u, 460u);
                                                     warpContext->Unmap(stS.get(), 0u);
                                                 }
@@ -19600,7 +19696,7 @@ void testAudioHudGameLoopHook() {
                                                         return c;
                                                     };
                                                     binocCenterChg = countBox(448u, 320u, 576u, 448u);
-                                                    binocBotRightChg = countBox(760u, 650u, 1024u, 768u);
+                                                    binocBotRightChg = countBox(850u, 650u, 1024u, 768u);
                                                     binocMidRightChg = countBox(880u, 300u, 1000u, 460u);
                                                     warpContext->Unmap(stS.get(), 0u);
                                                 }
