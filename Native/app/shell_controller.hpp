@@ -372,6 +372,9 @@ public:
             }
             if (shell_.router().state() != stateNow) {
                 edgeTracker_.syncHeldFromRaw(rawInput, shell_.controls().bindings());
+                if (rawInput.focused) {
+                    shell_.controls().syncHeldFromRaw(rawInput);
+                }
             }
         }
 

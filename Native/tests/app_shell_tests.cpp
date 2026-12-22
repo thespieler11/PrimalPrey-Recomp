@@ -58996,6 +58996,65 @@ void testShellControllerHeldCancelAndHooksMenuRoutingMatrix() {
     }
 }
 
+void testShellControllerMenuResumeRelatchesControls() {
+    using namespace pp::app;
+
+    ShellController controller;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "e1_m3";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.title = "Menu Resume Control Latch";
+    controller.setCatalog({entry});
+
+    auto& binds = controller.shell().controls().bindings();
+    binds.bindKey(AppAction::Pause, AppKey::Tab, false);
+    binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+
+    CHECK(controller.selectCatalogContractByIndex(0));
+    CHECK(controller.activateMenuItemId("start_hunt"));
+    CHECK(controller.shell().router().completeLoad() == TransitionResult::Ok);
+    controller.syncAfterExternalTransition();
+    CHECK(controller.shell().router().state() == AppState::LiveHunt);
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // Enter PauseMenu via Tab (Pause binding, distinct from Escape Cancel).
+    RawFrameInput pauseKey{};
+    pauseKey.focused = true;
+    pauseKey.setKey(AppKey::Tab, true);
+    const auto paused = controller.advanceFrame(1.0 / 60.0, pauseKey, noopStep);
+    CHECK(paused.stateAfter == AppState::PauseMenu);
+
+    // Resume via mouse click on item 0 ("resume") while holding Tab (Pause) and
+    // R (Reload). Menu-driven PauseMenu -> LiveHunt must re-latch controls so
+    // the next frame in LiveHunt does NOT immediately re-pause via Tab.
+    RawFrameInput heldOnResume{};
+    heldOnResume.focused = true;
+    heldOnResume.setKey(AppKey::Tab, true);
+    heldOnResume.setKey(AppKey::R, true);
+    const auto resumed = controller.advanceFrame(1.0 / 60.0, heldOnResume, noopStep, 1.0f, 1.0f, 0, true);
+    CHECK(resumed.stateBefore == AppState::PauseMenu);
+    CHECK(resumed.stateAfter == AppState::LiveHunt);
+    CHECK(resumed.activatedItemId == "resume");
+
+    const auto nextLive = controller.advanceFrame(1.0 / 60.0, heldOnResume, noopStep);
+    CHECK(nextLive.stateBefore == AppState::LiveHunt);
+    CHECK(nextLive.stateAfter == AppState::LiveHunt);
+    CHECK(!nextLive.frame.input.pausePressed);
+    CHECK(!nextLive.frame.input.reloadPressed);
+
+    // Releasing and pressing R again triggers reload cleanly in LiveHunt.
+    RawFrameInput idle{};
+    idle.focused = true;
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    RawFrameInput reloadTap{};
+    reloadTap.focused = true;
+    reloadTap.setKey(AppKey::R, true);
+    const auto reloaded = controller.advanceFrame(1.0 / 60.0, reloadTap, noopStep);
+    CHECK(reloaded.stateAfter == AppState::LiveHunt);
+    CHECK(reloaded.frame.input.reloadPressed);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59475,6 +59534,7 @@ int main(int argc, char** argv) {
             testIsoSetupRejectsTrailingDotAndSpaceSegments();
             testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch();
             testShellControllerHeldCancelAndHooksMenuRoutingMatrix();
+            testShellControllerMenuResumeRelatchesControls();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
