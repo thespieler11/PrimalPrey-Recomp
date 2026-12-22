@@ -781,7 +781,8 @@ inline bool copyDirectoryTree(const std::filesystem::path& srcRoot,
                               std::size_t& filesOut,
                               std::size_t& skippedOut,
                               std::uint64_t& bytesOut,
-                              std::string& errorOut) {
+                              std::string& errorOut,
+                              bool* foundNonCrackFileOut = nullptr) {
     std::error_code ec;
     if (!std::filesystem::is_directory(srcRoot, ec) || ec) {
         errorOut = "Source directory is missing or unreadable.";
@@ -841,6 +842,9 @@ inline bool copyDirectoryTree(const std::filesystem::path& srcRoot,
             continue;
         }
         if (!entry.is_regular_file(typeEc) || typeEc) continue;
+        if (foundNonCrackFileOut != nullptr) {
+            *foundNonCrackFileOut = true;
+        }
         if (!copyFileChecked(entry.path(), dstRoot / rel, preserveExisting, dryRun,
                              filesOut, skippedOut, bytesOut, errorOut)) {
             return false;
@@ -980,11 +984,17 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             return res;
         }
     } else {
+        bool foundNonCrackFolderEntry = false;
         if (!detail::copyDirectoryTree(info.gameSubdir, opts.destRoot,
                                        opts.preserveExisting, opts.dryRun,
                                        opts.shouldSkip,
                                        res.filesExtracted, res.filesSkipped,
-                                       res.bytesExtracted, res.error)) {
+                                       res.bytesExtracted, res.error,
+                                       &foundNonCrackFolderEntry)) {
+            return res;
+        }
+        if (!foundNonCrackFolderEntry) {
+            res.error = "Source folder contains no non-crack game data.";
             return res;
         }
     }

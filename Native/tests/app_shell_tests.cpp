@@ -56973,6 +56973,28 @@ void testIsoSetupSyntheticIsoAndFolders() {
         CHECK(!fs::exists(emptyHomeOpts.destRoot / "HOME" / "CRACK"));
     }
 
+    // 11. Extracted ISO folder whose /Setup/Home/ contains only a nested Crack/ file
+    // must fail cleanly instead of succeeding with filesExtracted == 0.
+    {
+        const fs::path emptyFolder = baseTmp / "extracted_empty_home_crack";
+        fs::create_directories(emptyFolder / "Setup" / "Home" / "Crack", ec);
+        {
+            std::ofstream out(emptyFolder / "Setup" / "Home" / "Crack" / "bad.exe",
+                              std::ios::binary | std::ios::trunc);
+            out << "NO_COPY";
+        }
+        SetupPrepareOptions emptyFolderOpts{};
+        emptyFolderOpts.sourcePath = emptyFolder;
+        emptyFolderOpts.destRoot = baseTmp / "out_empty_folder_crack";
+        const auto emptyFolderRes = prepareGameData(emptyFolderOpts);
+        CHECK(!emptyFolderRes.ok);
+        CHECK(emptyFolderRes.detectedKind == SourceKind::ExtractedIsoFolder);
+        CHECK(emptyFolderRes.filesExtracted == 0u);
+        CHECK(emptyFolderRes.filesSkipped == 1u);
+        CHECK(emptyFolderRes.error.find("non-crack") != std::string::npos);
+        CHECK(!fs::exists(emptyFolderOpts.destRoot / "Home" / "Crack"));
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 
