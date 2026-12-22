@@ -3,6 +3,7 @@
 #include "app/game_state_router.hpp"
 #include "app/input_controls.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -234,10 +235,11 @@ public:
             reset();
             return out;
         }
+        const bool stickYFinite = raw.padConnected && std::isfinite(raw.moveStickY);
         const bool up = raw.hasKey(AppKey::Up) || raw.hasKey(AppKey::W) ||
-                        raw.hasPad(AppPadBtn::DPadUp) || (raw.padConnected && raw.moveStickY > 0.6f);
+                        raw.hasPad(AppPadBtn::DPadUp) || (stickYFinite && raw.moveStickY > 0.6f);
         const bool down = raw.hasKey(AppKey::Down) || raw.hasKey(AppKey::S) ||
-                          raw.hasPad(AppPadBtn::DPadDown) || (raw.padConnected && raw.moveStickY < -0.6f);
+                          raw.hasPad(AppPadBtn::DPadDown) || (stickYFinite && raw.moveStickY < -0.6f);
         const bool confirm = isActionActive(raw, bindings, AppAction::Confirm);
         const bool cancel = isActionActive(raw, bindings, AppAction::Cancel) ||
                             isActionActive(raw, bindings, AppAction::Pause);

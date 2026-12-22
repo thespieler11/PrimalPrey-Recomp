@@ -58613,6 +58613,58 @@ void testLiveGameHostAttachFieldResetsToggleAndAimLatches() {
     host.shutdown(false);
 }
 
+void testMenuNavEdgeTrackerNonFiniteStick() {
+    using namespace pp::app;
+
+    ActionBindingTable bindings;
+    MenuNavEdgeTracker tracker;
+
+    RawFrameInput infUp{};
+    infUp.focused = true;
+    infUp.padConnected = true;
+    infUp.moveStickY = std::numeric_limits<float>::infinity();
+    const MenuNavInput rInfUp = tracker.sample(infUp, bindings);
+    CHECK(!rInfUp.movePrevPressed);
+    CHECK(!rInfUp.moveNextPressed);
+
+    RawFrameInput infDown{};
+    infDown.focused = true;
+    infDown.padConnected = true;
+    infDown.moveStickY = -std::numeric_limits<float>::infinity();
+    const MenuNavInput rInfDown = tracker.sample(infDown, bindings);
+    CHECK(!rInfDown.movePrevPressed);
+    CHECK(!rInfDown.moveNextPressed);
+
+    RawFrameInput nanStick{};
+    nanStick.focused = true;
+    nanStick.padConnected = true;
+    nanStick.moveStickY = std::numeric_limits<float>::quiet_NaN();
+    const MenuNavInput rNan = tracker.sample(nanStick, bindings);
+    CHECK(!rNan.movePrevPressed);
+    CHECK(!rNan.moveNextPressed);
+
+    // Valid finite stick values still produce clean rising edges.
+    RawFrameInput validUp{};
+    validUp.focused = true;
+    validUp.padConnected = true;
+    validUp.moveStickY = 0.85f;
+    const MenuNavInput rValidUp = tracker.sample(validUp, bindings);
+    CHECK(rValidUp.movePrevPressed);
+    CHECK(!rValidUp.moveNextPressed);
+
+    // Held value does not re-trigger on the next frame.
+    const MenuNavInput rHeld = tracker.sample(validUp, bindings);
+    CHECK(!rHeld.movePrevPressed);
+
+    RawFrameInput validDown{};
+    validDown.focused = true;
+    validDown.padConnected = true;
+    validDown.moveStickY = -0.85f;
+    const MenuNavInput rValidDown = tracker.sample(validDown, bindings);
+    CHECK(!rValidDown.movePrevPressed);
+    CHECK(rValidDown.moveNextPressed);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59087,6 +59139,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterModalExitImplicitCursorSync();
             testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach();
             testLiveGameHostAttachFieldResetsToggleAndAimLatches();
+            testMenuNavEdgeTrackerNonFiniteStick();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
