@@ -245,12 +245,14 @@ public:
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
+                pendingResumeLatch_ = false;
                 suppressFireUntilRelease_ = false;
                 if (lastSeenPhase_ == GameLoopPhase::Playing && lastMenuInput_.mouseLeftDown) {
                     suppressMenuMouseRelease_ = true;
                 }
                 updateCursorClip(false, false);
             } else {
+                pendingResumeLatch_ = true;
                 suppressMenuMouseRelease_ = false;
                 if (lastMenuInput_.mouseLeftDown) {
                     suppressFireUntilRelease_ = true;
@@ -310,6 +312,9 @@ public:
     std::int32_t cursorY() const noexcept { return windowPump_.accumulator().cursorY(); }
     CanvasViewport640x480 canvasViewport() const noexcept {
         return computeCanvasViewport640x480(display_.width, display_.height);
+    }
+    HudScaleTransform hudScaleTransform() const noexcept {
+        return computeHudScaleTransform(display_.width, display_.height);
     }
     const ScreenButtonRect* hitTestScreenPoint(AuthenticScreen screen,
                                                std::int32_t clientX,
@@ -386,24 +391,43 @@ public:
     // Loads Interface\cursors\c_menu.bmp (11x19) from the given Home root,
     // scaled by the uniform 640x480 viewport scale factor (nearest-neighbor).
     bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
-        authenticCursorHomeRoot_ = homeRoot;
-        const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
         if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
             SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
         destroyWin32Cursor(authenticCursor_);
-        authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
-        authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-        if (authenticCursor_ == nullptr) {
+        authenticCursorScale_ = 1.0f;
+        authenticCursorHomeRoot_.clear();
+        if (homeRoot.empty()) {
+            if (!cursorHidden_ && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+            return false;
+        }
+        try {
+            const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
+            authenticCursor_ = loadAuthenticMenuCursor(homeRoot, targetScale);
+            if (authenticCursor_ == nullptr) {
+                if (!cursorHidden_ && GetCursor() == nullptr) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+                return false;
+            }
+            authenticCursorHomeRoot_ = homeRoot;
+            authenticCursorScale_ = targetScale;
+            if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
+                !quitRequested_) {
+                SetCursor(authenticCursor_);
+            }
+            return true;
+        } catch (...) {
+            destroyWin32Cursor(authenticCursor_);
+            authenticCursorScale_ = 1.0f;
             authenticCursorHomeRoot_.clear();
             if (!cursorHidden_ && GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
-        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
-                   !quitRequested_) {
-            SetCursor(authenticCursor_);
+            return false;
         }
-        return authenticCursor_ != nullptr;
     }
 
     bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }
@@ -445,6 +469,7 @@ public:
         }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
+        pendingResumeLatch_ = false;
         lastSeenPhase_ = ctx.phase;
         pauseTogglePending_ = false;
         fullscreenTogglePending_ = false;
@@ -567,6 +592,7 @@ public:
                     suppressMenuMouseRelease_ = false;
                 }
             }
+            pendingResumeLatch_ = false;
             suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
@@ -578,6 +604,7 @@ public:
                    !paused_) {
             externalPhaseSync = true;
             paused_ = true;
+            pendingResumeLatch_ = false;
             pauseTogglePending_ = false;
             suppressFireUntilRelease_ = false;
             controls_.releaseAll();
@@ -606,10 +633,11 @@ public:
                 }
             }
         } else if (ctx.phase == GameLoopPhase::Playing && !ctx.paused &&
-                   (paused_ || prevPhase != GameLoopPhase::Playing)) {
+                   (paused_ || prevPhase != GameLoopPhase::Playing || pendingResumeLatch_)) {
             externalPhaseSync = true;
-            const bool wasPaused = paused_;
+            const bool wasPaused = paused_ || pendingResumeLatch_;
             paused_ = false;
+            pendingResumeLatch_ = false;
             pauseTogglePending_ = false;
             suppressMenuMouseRelease_ = false;
             controls_.releaseAll();
@@ -708,6 +736,7 @@ public:
         if (effectiveFocused && (snap.pausePressed || sameFramePauseTap) &&
             (ctx.phase == GameLoopPhase::Playing || ctx.phase == GameLoopPhase::Paused)) {
             paused_ = !paused_;
+            pendingResumeLatch_ = false;
             pauseTogglePending_ = true;
             ctx.paused = paused_;
             if (paused_) {
@@ -820,6 +849,7 @@ public:
         hasFrameStart_ = false;
         effectiveFocused_ = false;
         modalLoopCursorReleased_ = false;
+        pendingResumeLatch_ = false;
         suppressFireUntilRelease_ = false;
         controls_.releaseAll();
         resetMenuInputState();
@@ -1182,6 +1212,7 @@ private:
     bool modalLoopCursorReleased_ = false;
     bool effectiveFocused_ = true;
     bool paused_ = false;
+    bool pendingResumeLatch_ = false;
     GameLoopPhase lastSeenPhase_ = GameLoopPhase::Menu;
     bool pauseTogglePending_ = false;
     bool fullscreenTogglePending_ = false;

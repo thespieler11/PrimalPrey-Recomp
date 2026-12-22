@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 #ifdef _WIN32
@@ -64,7 +65,6 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
-        modalLoopCursorReleased_ = false;
         const DisplayConfig clean = sanitizeDisplayConfig(
             host.host().driver().controller().shell().display());
         lastDisplayMode_ = clean.mode;
@@ -196,19 +196,7 @@ public:
                 lastDpi_ = nextDpi;
             }
         }
-        if (res.modalLoopEntered) {
-            modalLoopCursorReleased_ = true;
-#ifdef _WIN32
-            enforceActiveCursor();
-#endif
-        } else if (res.modalLoopExited) {
-            modalLoopCursorReleased_ = false;
-#ifdef _WIN32
-            enforceActiveCursor();
-#endif
-        }
-        if (res.closeRequested) {
-            modalLoopCursorReleased_ = false;
+        if (res.modalLoopEntered || res.modalLoopExited || res.closeRequested) {
 #ifdef _WIN32
             enforceActiveCursor();
 #endif
@@ -219,7 +207,6 @@ public:
 #endif
         }
         if (res.destroyReceived) {
-            modalLoopCursorReleased_ = false;
 #ifdef _WIN32
             if (attachedHost_ != nullptr) {
                 attachedHost_->unbindWin32Window();
@@ -394,7 +381,6 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
-        modalLoopCursorReleased_ = false;
 #ifdef _WIN32
         attachedHost_->setAuthenticMenuCursor(authenticCursor_);
 #endif
@@ -425,10 +411,6 @@ public:
 
     // Loads Interface\cursors\c_menu.bmp scaled to the uniform 640x480 viewport scale.
     bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
-        authenticCursorHomeRoot_ = homeRoot;
-        const float targetScale = std::clamp(
-            computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
-            1.0f, 8.0f);
         if (attachedHost_ != nullptr) {
             attachedHost_->setAuthenticMenuCursor(nullptr);
         }
@@ -436,20 +418,46 @@ public:
             SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
         destroyWin32Cursor(authenticCursor_);
-        authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
-        authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-        if (attachedHost_ != nullptr) {
-            attachedHost_->setAuthenticMenuCursor(authenticCursor_);
-        }
-        if (authenticCursor_ == nullptr) {
-            authenticCursorHomeRoot_.clear();
+        authenticCursorScale_ = 1.0f;
+        authenticCursorHomeRoot_.clear();
+        if (homeRoot.empty()) {
             if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
-        } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
-            SetCursor(authenticCursor_);
+            return false;
         }
-        return authenticCursor_ != nullptr;
+        try {
+            const float targetScale = std::clamp(
+                computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
+                1.0f, 8.0f);
+            authenticCursor_ = loadAuthenticMenuCursor(homeRoot, targetScale);
+            if (authenticCursor_ == nullptr) {
+                if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
+                return false;
+            }
+            authenticCursorHomeRoot_ = homeRoot;
+            authenticCursorScale_ = targetScale;
+            if (attachedHost_ != nullptr) {
+                attachedHost_->setAuthenticMenuCursor(authenticCursor_);
+            }
+            if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+                SetCursor(authenticCursor_);
+            }
+            return true;
+        } catch (...) {
+            destroyWin32Cursor(authenticCursor_);
+            authenticCursorScale_ = 1.0f;
+            authenticCursorHomeRoot_.clear();
+            if (attachedHost_ != nullptr) {
+                attachedHost_->setAuthenticMenuCursor(nullptr);
+            }
+            if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+            return false;
+        }
     }
 
     bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }
@@ -478,7 +486,7 @@ public:
     WindowCursorAction cursorAction() const noexcept {
         if (attachedHost_ == nullptr || attachedHost_->host().shouldQuit() ||
             attachedHost_->host().isMinimized() ||
-            modalLoopCursorReleased_ ||
+            attachedHost_->isModalLoopCursorReleased() ||
             !attachedHost_->host().windowPump().accumulator().isFocused()) {
             return WindowCursorAction::UseOsDefault;
         }
@@ -519,7 +527,6 @@ public:
         attachedHost_ = nullptr;
         hasAppliedDisplay_ = false;
         windowMaximized_ = false;
-        modalLoopCursorReleased_ = false;
         destroyed_ = true;
     }
 
@@ -537,6 +544,12 @@ public:
     DisplayMode lastDisplayMode() const noexcept { return lastDisplayMode_; }
     std::int32_t lastAppliedWidth() const noexcept { return lastAppliedWidth_; }
     std::int32_t lastAppliedHeight() const noexcept { return lastAppliedHeight_; }
+    CanvasViewport640x480 canvasViewport() const noexcept {
+        return computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_);
+    }
+    HudScaleTransform hudScaleTransform() const noexcept {
+        return computeHudScaleTransform(lastAppliedWidth_, lastAppliedHeight_);
+    }
     std::int32_t lastAppliedRefreshHz() const noexcept { return lastAppliedRefreshHz_; }
     bool lastAppliedVsync() const noexcept { return lastAppliedVsync_; }
     std::int32_t savedWindowedWidth() const noexcept { return savedWindowedWidth_; }
@@ -685,7 +698,6 @@ private:
     std::int32_t savedWindowedWidth_ = 1280;
     std::int32_t savedWindowedHeight_ = 720;
     bool windowMaximized_ = false;
-    bool modalLoopCursorReleased_ = false;
     std::int32_t lastDpi_ = kWin32DefaultDpi;
     std::size_t displayApplyCount_ = 0;
     bool hasAppliedDisplay_ = false;
@@ -709,6 +721,14 @@ inline LiveGameHostResult RunLiveGameHostWithWindow(
         fail.error = std::move(err);
         return fail;
     }
+    if (host.exitEarly()) {
+        LiveGameHostResult done{};
+        done.exitCode = 0;
+        done.started = false;
+        done.exitEarly = true;
+        done.startupSummary = host.host().hostSession().startup.message;
+        return done;
+    }
 
     Win32WindowAdapter adapter;
 #ifdef _WIN32
@@ -729,6 +749,12 @@ inline LiveGameHostResult RunLiveGameHostWithWindow(
 #else
     (void)windowConfig;
     adapter.attachHost(host);
+#endif
+
+#ifdef _WIN32
+    if (!host.homeDir().empty() && !adapter.hasAuthenticCursor()) {
+        adapter.loadAuthenticCursor(std::filesystem::u8path(host.homeDir()));
+    }
 #endif
 
     const std::size_t limit = config.maxFrames;

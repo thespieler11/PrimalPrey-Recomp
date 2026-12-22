@@ -338,8 +338,13 @@ public:
             settingsOpen_ = false;
             syncMenuForState(stateNow);
             syncCardsForState(stateNow);
-            // Prevent the same Pause key edge that entered PauseMenu from immediately cancelling out.
-            edgeTracker_.reset();
+            // Re-latch currently held keys so holding Escape/Enter across a state
+            // transition (e.g. LiveHunt -> PauseMenu) cannot immediately emit a
+            // spurious rising edge and cancel/confirm/unpause on the very next frame.
+            edgeTracker_.syncHeldFromRaw(rawInput, shell_.controls().bindings());
+            if (rawInput.focused) {
+                shell_.controls().syncHeldFromRaw(rawInput);
+            }
         } else if (stateNow == AppState::MainMenu ||
                    stateNow == AppState::ContractBriefing ||
                    stateNow == AppState::PauseMenu ||
@@ -363,6 +368,12 @@ public:
                 if (const MenuNavItem* item = menu_.selectedItem()) {
                     report.activatedItemId = item->id;
                     activateMenuItemId(item->id);
+                }
+            }
+            if (shell_.router().state() != stateNow) {
+                edgeTracker_.syncHeldFromRaw(rawInput, shell_.controls().bindings());
+                if (rawInput.focused) {
+                    shell_.controls().syncHeldFromRaw(rawInput);
                 }
             }
         }

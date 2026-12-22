@@ -130,6 +130,10 @@ inline std::string decodeUtf16Be(const std::uint8_t* data, std::size_t byteLen) 
                 continue;
             }
         }
+        if (w1 >= 0xD800u && w1 <= 0xDFFFu) {
+            out.push_back('?');
+            continue;
+        }
         appendUtf8(out, w1);
     }
     return out;
@@ -172,8 +176,12 @@ inline std::string stripIsoVersionSuffix(std::string name, bool isDir, bool isJo
 
 inline bool isSafePathSegment(std::string_view seg) noexcept {
     if (seg.empty() || seg == "." || seg == "..") return false;
+    // Windows silently strips trailing spaces and dots on file/dir creation,
+    // which can alias filenames or bypass isCrackPath (e.g. "Crack." / "Crack ").
+    if (seg.back() == ' ' || seg.back() == '.') return false;
     for (unsigned char c : seg) {
-        if (c < 0x20u || c == '/' || c == '\\' || c == ':' || c == '\0') {
+        if (c < 0x20u || c == '/' || c == '\\' || c == ':' || c == '\0' ||
+            c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
             return false;
         }
     }
@@ -241,15 +249,45 @@ inline bool findChildCaseInsensitive(const std::filesystem::path& dir,
 inline bool hasIsoMagicAtSector16(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in.is_open()) return false;
-    const std::uint64_t off =
-        static_cast<std::uint64_t>(kVolumeDescriptorStartSector) * kDefaultIsoBlockSize;
-    in.seekg(static_cast<std::streamoff>(off), std::ios::beg);
-    if (!in.good()) return false;
     std::array<char, 6> hdr{};
-    if (!in.read(hdr.data(), static_cast<std::streamsize>(hdr.size()))) return false;
-    const unsigned char type = static_cast<unsigned char>(hdr[0]);
-    if (type != 1u && type != 2u) return false;
-    return hdr[1] == 'C' && hdr[2] == 'D' && hdr[3] == '0' && hdr[4] == '0' && hdr[5] == '1';
+    for (std::uint32_t i = 0; i < kMaxVolumeDescriptors; ++i) {
+        const std::uint64_t off =
+            static_cast<std::uint64_t>(kVolumeDescriptorStartSector + i) * kDefaultIsoBlockSize;
+        in.seekg(static_cast<std::streamoff>(off), std::ios::beg);
+        if (!in.good()) return false;
+        if (!in.read(hdr.data(), static_cast<std::streamsize>(hdr.size()))) return false;
+        if (hdr[1] != 'C' || hdr[2] != 'D' || hdr[3] != '0' || hdr[4] != '0' || hdr[5] != '1') {
+            return false;
+        }
+        const unsigned char type = static_cast<unsigned char>(hdr[0]);
+        if (type == 1u) {
+            return true;
+        }
+        if (type == 2u) {
+            std::array<std::uint8_t, 3> esc{};
+            in.seekg(static_cast<std::streamoff>(off + 88u), std::ios::beg);
+            if (!in.good()) return false;
+            if (!in.read(reinterpret_cast<char*>(esc.data()), static_cast<std::streamsize>(esc.size()))) {
+                return false;
+            }
+            if (isJolietEscapeSequence(esc.data())) {
+                return true;
+            }
+        }
+        if (type == 255u) {
+            return false;
+        }
+    }
+    return false;
+}
+
+inline void stripTrailingSlashesKeepRoot(std::string& p) noexcept {
+    while (p.size() > 1u && p.back() == '/') {
+        if (p.size() == 3u && p[1] == ':' && std::isalpha(static_cast<unsigned char>(p[0]))) {
+            break;
+        }
+        p.pop_back();
+    }
 }
 
 inline bool pathIsEqualOrInside(const std::filesystem::path& candidate,
@@ -258,8 +296,10 @@ inline bool pathIsEqualOrInside(const std::filesystem::path& candidate,
     const auto cNorm = std::filesystem::weakly_canonical(candidate, ec1);
     const auto bNorm = std::filesystem::weakly_canonical(base, ec2);
     if (ec1 || ec2) return false;
-    const std::string cStr = toLowerCopy(cNorm.generic_u8string());
-    const std::string bStr = toLowerCopy(bNorm.generic_u8string());
+    std::string cStr = toLowerCopy(cNorm.generic_u8string());
+    std::string bStr = toLowerCopy(bNorm.generic_u8string());
+    stripTrailingSlashesKeepRoot(cStr);
+    stripTrailingSlashesKeepRoot(bStr);
     if (cStr == bStr) return true;
     if (cStr.size() > bStr.size() && cStr.compare(0, bStr.size(), bStr) == 0) {
         return bStr.back() == '/' || cStr[bStr.size()] == '/';
@@ -586,6 +626,10 @@ private:
                 return false;
             }
 
+            if (usedJoliet_ && (idLen % 2u) != 0u) {
+                setError(errorOut, "Malformed Joliet UTF-16BE directory identifier length.");
+                return false;
+            }
             std::string rawName = usedJoliet_
                                       ? detail::decodeUtf16Be(&rec[33], idLen)
                                       : detail::decodeLatin1(&rec[33], idLen);
@@ -658,13 +702,14 @@ inline GameSourceInfo detectGameSource(const std::filesystem::path& sourcePath) 
     }
     if (std::filesystem::is_regular_file(sourcePath, ec) && !ec) {
         const std::string ext = detail::toLowerCopy(sourcePath.extension().u8string());
-        if (ext == ".iso" || detail::hasIsoMagicAtSector16(sourcePath)) {
-            if (!detail::hasIsoMagicAtSector16(sourcePath)) {
-                info.error = "File has .iso extension but lacks ISO9660 CD001 header at sector 16.";
-                return info;
-            }
+        const bool hasIsoMagic = detail::hasIsoMagicAtSector16(sourcePath);
+        if (hasIsoMagic) {
             info.kind = SourceKind::IsoFile;
             info.valid = true;
+            return info;
+        }
+        if (ext == ".iso") {
+            info.error = "File has .iso extension but lacks a valid ISO9660 Primary/Joliet Volume Descriptor (CD001).";
             return info;
         }
         info.error = "Unsupported source file format (expected .iso or game folder).";
@@ -773,15 +818,20 @@ inline bool copyFileChecked(const std::filesystem::path& src,
     return true;
 }
 
-inline bool copyDirectoryTree(const std::filesystem::path& srcRoot,
-                              const std::filesystem::path& dstRoot,
-                              bool preserveExisting,
-                              bool dryRun,
+struct FolderEntryToCopy {
+    std::filesystem::path srcPath;
+    std::filesystem::path relPath;
+    bool isDir = false;
+};
+
+inline bool scanDirectoryTree(const std::filesystem::path& srcRoot,
                               const std::function<bool(std::string_view)>& shouldSkip,
-                              std::size_t& filesOut,
+                              std::vector<FolderEntryToCopy>& entriesOut,
                               std::size_t& skippedOut,
-                              std::uint64_t& bytesOut,
+                              bool& foundNonCrackFileOut,
                               std::string& errorOut) {
+    entriesOut.clear();
+    foundNonCrackFileOut = false;
     std::error_code ec;
     if (!std::filesystem::is_directory(srcRoot, ec) || ec) {
         errorOut = "Source directory is missing or unreadable.";
@@ -830,21 +880,11 @@ inline bool copyDirectoryTree(const std::filesystem::path& srcRoot,
             ++skippedOut;
             continue;
         }
-        if (isDir) {
-            if (!dryRun) {
-                std::filesystem::create_directories(dstRoot / rel, typeEc);
-                if (typeEc) {
-                    errorOut = "Failed to create destination directory.";
-                    return false;
-                }
-            }
-            continue;
+        if (!isDir) {
+            if (!entry.is_regular_file(typeEc) || typeEc) continue;
+            foundNonCrackFileOut = true;
         }
-        if (!entry.is_regular_file(typeEc) || typeEc) continue;
-        if (!copyFileChecked(entry.path(), dstRoot / rel, preserveExisting, dryRun,
-                             filesOut, skippedOut, bytesOut, errorOut)) {
-            return false;
-        }
+        entriesOut.push_back(FolderEntryToCopy{entry.path(), rel, isDir});
     }
     return true;
 }
@@ -857,6 +897,14 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         res.error = "Destination root path is empty.";
         return res;
     }
+    {
+        std::error_code destEc;
+        if (std::filesystem::exists(opts.destRoot, destEc) && !destEc &&
+            !std::filesystem::is_directory(opts.destRoot, destEc)) {
+            res.error = "Destination root exists and is not a directory.";
+            return res;
+        }
+    }
 
     const GameSourceInfo info = detectGameSource(opts.sourcePath);
     res.detectedKind = info.kind;
@@ -866,8 +914,9 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     }
 
     if (info.kind != SourceKind::IsoFile &&
-        detail::pathIsEqualOrInside(opts.destRoot, opts.sourcePath)) {
-        res.error = "Destination root must not equal or lie inside the source folder.";
+        (detail::pathIsEqualOrInside(opts.destRoot, opts.sourcePath) ||
+         detail::pathIsEqualOrInside(opts.sourcePath, opts.destRoot))) {
+        res.error = "Destination root and source folder must not overlap.";
         return res;
     }
     if (!opts.uprezOverlayDir.empty()) {
@@ -876,30 +925,27 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             res.error = "Uprez overlay path does not exist or is not a directory.";
             return res;
         }
-        if (detail::pathIsEqualOrInside(opts.destRoot, opts.uprezOverlayDir)) {
-            res.error = "Destination root must not equal or lie inside the uprez overlay folder.";
+        if (detail::pathIsEqualOrInside(opts.destRoot, opts.uprezOverlayDir) ||
+            detail::pathIsEqualOrInside(opts.uprezOverlayDir, opts.destRoot)) {
+            res.error = "Destination root and uprez overlay folder must not overlap.";
             return res;
         }
     }
 
-    if (!opts.dryRun) {
-        std::error_code ec;
-        std::filesystem::create_directories(opts.destRoot, ec);
-        if (ec) {
-            res.error = "Failed to create destination root directory.";
-            return res;
-        }
-    }
-
+    IsoImage iso;
     if (info.kind == SourceKind::IsoFile) {
-        IsoImage iso;
         if (!iso.open(opts.sourcePath, &res.error)) {
             return res;
         }
         res.volumeId = iso.volumeId();
         res.usedJoliet = iso.usesJoliet();
+    }
 
-        // Locate /Setup/ prefix case-insensitively.
+    std::vector<std::pair<const IsoEntry*, std::string>> isoEntriesToExtract;
+    std::vector<detail::FolderEntryToCopy> folderEntriesToCopy;
+    if (info.kind == SourceKind::IsoFile) {
+        // Pre-scan /Setup/ before creating destRoot so invalid, missing-/Setup/,
+        // or crack-only ISO images never leave behind an empty orphan directory.
         constexpr std::string_view kSetupPrefix = "/setup/";
         bool foundAnySetupEntry = false;
         bool foundNonCrackSetupEntry = false;
@@ -945,6 +991,60 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 ++res.filesSkipped;
                 continue;
             }
+            if (!e.isDirectory) {
+                foundNonCrackSetupEntry = true;
+            }
+            isoEntriesToExtract.emplace_back(&e, relStr);
+        }
+        if (!foundAnySetupEntry) {
+            res.error = "ISO image does not contain a /Setup/ game data directory.";
+            return res;
+        }
+        if (!foundNonCrackSetupEntry) {
+            res.error = "ISO /Setup/ directory contains no non-crack game data.";
+            return res;
+        }
+    } else {
+        // Pre-scan folder sources before creating destRoot so crack-only, empty,
+        // or unsafe-path folder sources never leave behind an empty orphan directory.
+        bool foundNonCrackFolderEntry = false;
+        if (!detail::scanDirectoryTree(info.gameSubdir, opts.shouldSkip,
+                                       folderEntriesToCopy, res.filesSkipped,
+                                       foundNonCrackFolderEntry, res.error)) {
+            return res;
+        }
+        if (!foundNonCrackFolderEntry) {
+            res.error = "Source folder contains no non-crack game data.";
+            return res;
+        }
+    }
+
+    // Pre-scan optional uprez overlay before creating destRoot or extracting base
+    // files so an unreadable/unsafe overlay never leaves partial state behind.
+    std::vector<detail::FolderEntryToCopy> overlayEntriesToCopy;
+    std::size_t overlaySkippedPreScan = 0;
+    if (!opts.uprezOverlayDir.empty()) {
+        bool overlayHasNonCrackFile = false;
+        if (!detail::scanDirectoryTree(opts.uprezOverlayDir, {},
+                                       overlayEntriesToCopy, overlaySkippedPreScan,
+                                       overlayHasNonCrackFile, res.error)) {
+            return res;
+        }
+        res.filesSkipped += overlaySkippedPreScan;
+    }
+
+    if (!opts.dryRun) {
+        std::error_code ec;
+        std::filesystem::create_directories(opts.destRoot, ec);
+        if (ec) {
+            res.error = "Failed to create destination root directory.";
+            return res;
+        }
+    }
+
+    if (info.kind == SourceKind::IsoFile) {
+        for (const auto& [entryPtr, relStr] : isoEntriesToExtract) {
+            const IsoEntry& e = *entryPtr;
             const std::filesystem::path dstPath = opts.destRoot / std::filesystem::u8path(relStr);
             if (e.isDirectory) {
                 if (!opts.dryRun) {
@@ -957,7 +1057,6 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 }
                 continue;
             }
-            foundNonCrackSetupEntry = true;
             std::error_code existsEc;
             if (opts.preserveExisting && std::filesystem::exists(dstPath, existsEc) && !existsEc) {
                 ++res.filesSkipped;
@@ -971,21 +1070,26 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             ++res.filesExtracted;
             res.bytesExtracted += e.sizeBytes;
         }
-        if (!foundAnySetupEntry) {
-            res.error = "ISO image does not contain a /Setup/ game data directory.";
-            return res;
-        }
-        if (!foundNonCrackSetupEntry) {
-            res.error = "ISO /Setup/ directory contains no non-crack game data.";
-            return res;
-        }
     } else {
-        if (!detail::copyDirectoryTree(info.gameSubdir, opts.destRoot,
-                                       opts.preserveExisting, opts.dryRun,
-                                       opts.shouldSkip,
-                                       res.filesExtracted, res.filesSkipped,
-                                       res.bytesExtracted, res.error)) {
-            return res;
+        for (const auto& fe : folderEntriesToCopy) {
+            const std::filesystem::path dstPath = opts.destRoot / fe.relPath;
+            if (fe.isDir) {
+                if (!opts.dryRun) {
+                    std::error_code typeEc;
+                    std::filesystem::create_directories(dstPath, typeEc);
+                    if (typeEc) {
+                        res.error = "Failed to create destination directory.";
+                        return res;
+                    }
+                }
+                continue;
+            }
+            if (!detail::copyFileChecked(fe.srcPath, dstPath,
+                                         opts.preserveExisting, opts.dryRun,
+                                         res.filesExtracted, res.filesSkipped,
+                                         res.bytesExtracted, res.error)) {
+                return res;
+            }
         }
     }
 
@@ -1009,16 +1113,46 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     if (!opts.uprezOverlayDir.empty()) {
         std::error_code ec;
         if (std::filesystem::is_directory(opts.uprezOverlayDir, ec) && !ec) {
-            auto applyOverlay = [&](const std::filesystem::path& srcDir,
-                                    const std::filesystem::path& dstDir) -> bool {
+            // Apply the pre-scanned overlay entries (validated before destRoot
+            // was created) so the overlay is never re-walked after extraction.
+            auto applyOverlay = [&](const std::filesystem::path& dstDir,
+                                    std::string_view stripPrefix) -> bool {
                 std::size_t overlayApplied = 0;
                 std::size_t overlaySkipped = 0;
                 std::uint64_t overlayBytes = 0;
-                if (!detail::copyDirectoryTree(srcDir, dstDir,
-                                               false, opts.dryRun, {},
-                                               overlayApplied, overlaySkipped,
-                                               overlayBytes, res.error)) {
-                    return false;
+                for (const auto& fe : overlayEntriesToCopy) {
+                    std::filesystem::path rel = fe.relPath;
+                    if (!stripPrefix.empty()) {
+                        const std::string relStr = fe.relPath.generic_u8string();
+                        const std::size_t slash = relStr.find('/');
+                        const std::string first =
+                            slash == std::string::npos ? relStr : relStr.substr(0, slash);
+                        if (!detail::iequalsAscii(first, stripPrefix)) {
+                            continue;
+                        }
+                        if (slash == std::string::npos) {
+                            continue;  // the jpeg/ or embedded/ container itself
+                        }
+                        rel = std::filesystem::path(relStr.substr(slash + 1));
+                    }
+                    const std::filesystem::path dstPath = dstDir / rel;
+                    if (fe.isDir) {
+                        if (!opts.dryRun) {
+                            std::error_code typeEc;
+                            std::filesystem::create_directories(dstPath, typeEc);
+                            if (typeEc) {
+                                res.error = "Failed to create destination directory.";
+                                return false;
+                            }
+                        }
+                        continue;
+                    }
+                    if (!detail::copyFileChecked(fe.srcPath, dstPath,
+                                                 false, opts.dryRun,
+                                                 overlayApplied, overlaySkipped,
+                                                 overlayBytes, res.error)) {
+                        return false;
+                    }
                 }
                 res.uprezFilesApplied += overlayApplied;
                 res.filesSkipped += overlaySkipped;
@@ -1041,22 +1175,22 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 detail::findChildCaseInsensitive(opts.uprezOverlayDir, "embedded", embeddedDir, true);
 
             if (hasHome) {
-                if (!applyOverlay(opts.uprezOverlayDir, opts.destRoot)) {
+                if (!applyOverlay(opts.destRoot, {})) {
                     return res;
                 }
             } else if (has2dArt || hasModels) {
-                if (!applyOverlay(opts.uprezOverlayDir, res.resolvedHomeDir)) {
+                if (!applyOverlay(res.resolvedHomeDir, {})) {
                     return res;
                 }
             } else if (hasJpeg || hasEmbedded) {
-                if (hasJpeg && !applyOverlay(jpegDir, res.resolvedHomeDir)) {
+                if (hasJpeg && !applyOverlay(res.resolvedHomeDir, jpegDir.filename().u8string())) {
                     return res;
                 }
-                if (hasEmbedded && !applyOverlay(embeddedDir, res.resolvedHomeDir)) {
+                if (hasEmbedded && !applyOverlay(res.resolvedHomeDir, embeddedDir.filename().u8string())) {
                     return res;
                 }
             } else {
-                if (!applyOverlay(opts.uprezOverlayDir, opts.destRoot)) {
+                if (!applyOverlay(opts.destRoot, {})) {
                     return res;
                 }
             }

@@ -28,10 +28,13 @@ struct ShellCliArgs {
     std::string settingsPath;
     std::string initialContractId;
     std::string sssPath;
+    std::string homePath;
     std::string prepareSourcePath;
     std::string dataDirPath;
     std::string uprezDirPath;
     bool prepareDryRun = false;
+    bool preparePreserveExisting = false;
+    bool startPlay = false;
     bool headless = false;
     bool showHelp = false;
 
@@ -276,6 +279,23 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
                 return args;
             }
             args.sssPath = std::string(trimmed);
+        } else if (token == "--home") {
+            const auto v = nextValue(token);
+            if (!v) return args;
+            const std::string_view trimmed = cli_detail::trimAscii(*v);
+            if (trimmed.empty()) {
+                args.ok = false;
+                args.error = "Empty value for --home";
+                return args;
+            }
+            args.homePath = std::string(trimmed);
+        } else if (token == "--play") {
+            if (hasInlineValue) {
+                args.ok = false;
+                args.error = "Unexpected value for " + std::string(token);
+                return args;
+            }
+            args.startPlay = true;
         } else if (token == "--prepare-source") {
             const auto v = nextValue(token);
             if (!v) return args;
@@ -313,6 +333,13 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
                 return args;
             }
             args.prepareDryRun = true;
+        } else if (token == "--prepare-preserve-existing") {
+            if (hasInlineValue) {
+                args.ok = false;
+                args.error = "Unexpected value for " + std::string(token);
+                return args;
+            }
+            args.preparePreserveExisting = true;
         } else {
             args.ok = false;
             args.error = "Unknown argument: " + std::string(token);
@@ -353,11 +380,14 @@ inline std::string formatShellCliUsage(const char* progName = "app_shell") {
            "  --settings <path>  Settings INI file path\n"
            "  --contract <id>    Initial contract ID\n"
            "  --sss <path>            Missions.sss path\n"
+           "  --home <path>           Game Home directory path\n"
+           "  --play                  Start directly into gameplay\n"
            "  --prepare-source <path> Prepare game data from .iso or folder and exit\n"
            "  --data-dir <path>       Destination data dir for --prepare-source\n"
            "  --uprez-dir <path>      Optional uprez overlay dir for --prepare-source\n"
-           "  --prepare-dry-run       Validate/count --prepare-source without writing files\n"
-           "  --headless              Run without creating a window\n"
+           "  --prepare-dry-run          Validate/count --prepare-source without writing files\n"
+           "  --prepare-preserve-existing Keep existing base files in --data-dir (still applies uprez)\n"
+           "  --headless                 Run without creating a window\n"
            "  --help, -h              Show this help text\n";
 }
 

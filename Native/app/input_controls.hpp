@@ -465,17 +465,19 @@ public:
             bindings_.get(AppAction::PrevWeapon).mouse == AppMouseBtn::WheelUp;
 
         if (raw.wheelNotches != 0) {
+            constexpr int span = kMaxWeaponSlot - kMinWeaponSlot + 1;
+            const int wrappedNotches = raw.wheelNotches % span;
             if (nextBoundWheelUp && raw.wheelNotches > 0) {
-                stepWeaponSlot(raw.wheelNotches);
+                stepWeaponSlot(wrappedNotches);
             } else if (nextBoundWheelDown && raw.wheelNotches < 0) {
-                stepWeaponSlot(-raw.wheelNotches);
+                stepWeaponSlot(-wrappedNotches);
             } else if (pressed[static_cast<std::size_t>(AppAction::NextWeapon)]) {
                 stepWeaponSlot(1);
             }
             if (prevBoundWheelDown && raw.wheelNotches < 0) {
-                stepWeaponSlot(raw.wheelNotches);
+                stepWeaponSlot(wrappedNotches);
             } else if (prevBoundWheelUp && raw.wheelNotches > 0) {
-                stepWeaponSlot(-raw.wheelNotches);
+                stepWeaponSlot(-wrappedNotches);
             } else if (pressed[static_cast<std::size_t>(AppAction::PrevWeapon)]) {
                 stepWeaponSlot(-1);
             }

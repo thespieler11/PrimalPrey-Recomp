@@ -25727,6 +25727,9 @@ void testShellControllerClearsPauseAndTrophyCardsOnExit() {
     CHECK(ctrl.activateMenuItemId("start_hunt"));
     CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
     ctrl.syncAfterExternalTransition();
+    RawFrameInput releaseIn{};
+    releaseIn.focused = true;
+    ctrl.advanceFrame(1.0 / 60.0, releaseIn, noop);
     ctrl.advanceFrame(1.0 / 60.0, in, noop);
     CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
     CHECK(ctrl.pauseSnapshot().contractId == "clear_cards");
@@ -34277,8 +34280,10 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
                       static_cast<std::streamsize>(bmp.size()));
         }
         CHECK(resolveAuthenticMenuCursorPath(tmpRoot) == primaryPath);
+        CHECK(resolveAuthenticMenuCursorPath({}).empty());
 
 #ifdef _WIN32
+        CHECK(loadAuthenticMenuCursor({}) == nullptr);
         hooks.onResize(1280u, 720u);
         CHECK(hooks.loadAuthenticCursor(tmpRoot));
         CHECK(hooks.hasAuthenticCursor());
@@ -56410,6 +56415,43 @@ void testLiveGameHostAuthenticMenuCursorReplacement() {
     (void)host.shutdown(false);
     destroyWin32Cursor(curA);
     destroyWin32Cursor(curB);
+
+    // 7. Empty homeRoot safely clears any loaded authentic cursor and returns false
+    //    on both Win32WindowAdapter and AppShellGameLoopHooks.
+    Win32WindowAdapter adapter{};
+    CHECK(!adapter.loadAuthenticCursor({}));
+    CHECK(!adapter.hasAuthenticCursor());
+    CHECK(approxEq(adapter.authenticCursorScale(), 1.0));
+
+    AppShellGameLoopHooks hooks{};
+    CHECK(!hooks.loadAuthenticCursor({}));
+    CHECK(!hooks.hasAuthenticCursor());
+    CHECK(approxEq(hooks.authenticCursorScale(), 1.0));
+
+    // 8. Verify premultiplied BGRA + 1bpp AND mask generation for cursor compositors:
+    //    keyed-out pixels zero RGB (no magenta halo) and set mask bit 1; opaque black
+    //    outline stays opaque with mask bit 0; semi-transparent pixels premultiply cleanly.
+    RgbaBitmap maskSrc{};
+    maskSrc.width = 2;
+    maskSrc.height = 2;
+    maskSrc.rgba = {
+        255, 0, 255, 0,     // (0,0) keyed-out magenta -> BGRA(0,0,0,0), mask=1
+        0, 0, 0, 255,       // (1,0) opaque black outline -> BGRA(0,0,0,255), mask=0
+        255, 128, 0, 128,   // (0,1) semi-transparent -> premultiplied BGRA, mask=0
+        10, 20, 30, 255     // (1,1) opaque color -> BGRA(30,20,10,255), mask=0
+    };
+    std::uint8_t bgra[2 * 2 * 4]{};
+    std::vector<std::uint8_t> maskBits;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(maskSrc, bgra, maskBits);
+    CHECK(bgra[0] == 0u && bgra[1] == 0u && bgra[2] == 0u && bgra[3] == 0u);
+    CHECK(bgra[4] == 0u && bgra[5] == 0u && bgra[6] == 0u && bgra[7] == 255u);
+    CHECK(bgra[8] == 0u && bgra[9] == 64u && bgra[10] == 128u && bgra[11] == 128u);
+    CHECK(bgra[12] == 30u && bgra[13] == 20u && bgra[14] == 10u && bgra[15] == 255u);
+    // 2px wide row pads to 2 bytes (16-bit aligned) per row in Win32 1bpp masks.
+    CHECK(maskBits.size() == 4u);
+    CHECK((maskBits[0] & 0x80u) != 0u); // (0,0) transparent
+    CHECK((maskBits[0] & 0x40u) == 0u); // (1,0) opaque
+    CHECK((maskBits[2] & 0xC0u) == 0u); // (0,1) and (1,1) opaque
 #endif
 }
 
@@ -56970,7 +57012,59 @@ void testIsoSetupSyntheticIsoAndFolders() {
         CHECK(emptyHomeRes.filesExtracted == 0u);
         CHECK(emptyHomeRes.filesSkipped == 1u);
         CHECK(emptyHomeRes.error.find("non-crack") != std::string::npos);
+        CHECK(!fs::exists(emptyHomeOpts.destRoot, ec));
         CHECK(!fs::exists(emptyHomeOpts.destRoot / "HOME" / "CRACK"));
+    }
+
+    // 11. Extracted ISO folder whose /Setup/Home/ contains only a nested Crack/ file
+    // must fail cleanly instead of succeeding with filesExtracted == 0.
+    {
+        const fs::path emptyFolder = baseTmp / "extracted_empty_home_crack";
+        fs::create_directories(emptyFolder / "Setup" / "Home" / "Crack", ec);
+        {
+            std::ofstream out(emptyFolder / "Setup" / "Home" / "Crack" / "bad.exe",
+                              std::ios::binary | std::ios::trunc);
+            out << "NO_COPY";
+        }
+        SetupPrepareOptions emptyFolderOpts{};
+        emptyFolderOpts.sourcePath = emptyFolder;
+        emptyFolderOpts.destRoot = baseTmp / "out_empty_folder_crack";
+        const auto emptyFolderRes = prepareGameData(emptyFolderOpts);
+        CHECK(!emptyFolderRes.ok);
+        CHECK(emptyFolderRes.detectedKind == SourceKind::ExtractedIsoFolder);
+        CHECK(emptyFolderRes.filesExtracted == 0u);
+        CHECK(emptyFolderRes.filesSkipped == 1u);
+        CHECK(emptyFolderRes.error.find("non-crack") != std::string::npos);
+        CHECK(!fs::exists(emptyFolderOpts.destRoot, ec));
+        CHECK(!fs::exists(emptyFolderOpts.destRoot / "Home", ec));
+        CHECK(!fs::exists(emptyFolderOpts.destRoot / "Home" / "Crack"));
+    }
+
+    // 12. Truncated/corrupt ISO with CD001 magic at sector 16 must fail without
+    // creating an empty orphan destRoot directory.
+    {
+        const fs::path badIso = baseTmp / "corrupt_cd001.iso";
+        {
+            std::vector<std::uint8_t> img(17u * 2048u, 0u);
+            img[16u * 2048u + 0u] = 1u;  // PVD type
+            img[16u * 2048u + 1u] = 'C';
+            img[16u * 2048u + 2u] = 'D';
+            img[16u * 2048u + 3u] = '0';
+            img[16u * 2048u + 4u] = '0';
+            img[16u * 2048u + 5u] = '1';
+            // Truncated right after sector 16 (no terminator VD at sector 17).
+            std::ofstream out(badIso, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        SetupPrepareOptions badIsoOpts{};
+        badIsoOpts.sourcePath = badIso;
+        badIsoOpts.destRoot = baseTmp / "out_should_not_exist_corrupt_iso";
+        const auto badIsoRes = prepareGameData(badIsoOpts);
+        CHECK(!badIsoRes.ok);
+        CHECK(badIsoRes.detectedKind == SourceKind::IsoFile);
+        CHECK(!fs::exists(badIsoOpts.destRoot, ec));
     }
 
     fs::remove_all(baseTmp, ec);
@@ -57059,18 +57153,195 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     CHECK(!insideRes.ok);
     CHECK(insideRes.error.find("uprez overlay") != std::string::npos);
 
+    // Reverse overlap: uprezOverlayDir inside destRoot must also be rejected so
+    // base extraction cannot overwrite overlay files before the overlay pass.
+    const fs::path nestedOverlayParent = baseTmp / "dest_with_nested_uprez";
+    const fs::path nestedOverlayDir = nestedOverlayParent / "uprez";
+    fs::create_directories(nestedOverlayDir / "Home", ec);
+    {
+        std::ofstream(nestedOverlayDir / "Home" / "hud.tga", std::ios::binary) << "NESTED";
+    }
+    SetupPrepareOptions nestedOverlayOpts = sameOpts;
+    nestedOverlayOpts.destRoot = nestedOverlayParent;
+    nestedOverlayOpts.uprezOverlayDir = nestedOverlayDir;
+    const auto nestedOverlayRes = prepareGameData(nestedOverlayOpts);
+    CHECK(!nestedOverlayRes.ok);
+    CHECK(nestedOverlayRes.error.find("uprez overlay") != std::string::npos);
+
+    // Reverse overlap: source folder nested inside destRoot must also be rejected.
+    SetupPrepareOptions parentDestOpts = sameOpts;
+    parentDestOpts.destRoot = baseTmp;
+    const auto parentDestRes = prepareGameData(parentDestOpts);
+    CHECK(!parentDestRes.ok);
+    CHECK(parentDestRes.error.find("source folder") != std::string::npos);
+
+    // Trailing-slash asymmetry must not bypass the overlap guard.
+    SetupPrepareOptions slashSrcOpts = sameOpts;
+    slashSrcOpts.sourcePath = fs::path(srcDir.generic_u8string() + "/");
+    slashSrcOpts.destRoot = srcDir;
+    const auto slashSrcRes = prepareGameData(slashSrcOpts);
+    CHECK(!slashSrcRes.ok);
+    CHECK(slashSrcRes.error.find("source folder") != std::string::npos);
+
+    SetupPrepareOptions slashDstOpts = sameOpts;
+    slashDstOpts.sourcePath = srcDir;
+    slashDstOpts.destRoot = fs::path(srcDir.generic_u8string() + "/");
+    const auto slashDstRes = prepareGameData(slashDstOpts);
+    CHECK(!slashDstRes.ok);
+    CHECK(slashDstRes.error.find("source folder") != std::string::npos);
+
     // Valid separate destRoot succeeds in dry-run.
     SetupPrepareOptions okOpts = sameOpts;
     okOpts.destRoot = baseTmp / "out";
     const auto okRes = prepareGameData(okOpts);
     CHECK(okRes.ok);
 
-    // Non-existent uprezOverlayDir must fail loudly instead of silently skipping.
+    // Non-existent uprezOverlayDir must fail loudly without creating destRoot.
     SetupPrepareOptions missingOverlayOpts = okOpts;
+    missingOverlayOpts.dryRun = false;
+    missingOverlayOpts.destRoot = baseTmp / "missing_overlay_out";
     missingOverlayOpts.uprezOverlayDir = baseTmp / "does_not_exist_uprez";
     const auto missingOverlayRes = prepareGameData(missingOverlayOpts);
     CHECK(!missingOverlayRes.ok);
     CHECK(missingOverlayRes.error.find("does not exist") != std::string::npos);
+    CHECK(!fs::exists(missingOverlayOpts.destRoot, ec));
+
+    // Bootable ISO9660 image with Boot Record (type 0) at sector 16 and PVD (type 1)
+    // at sector 17 must pass detectGameSource just like IsoImage::open.
+    {
+        const fs::path bootIsoPath = baseTmp / "boot_record_first.iso";
+        std::vector<std::uint8_t> img(19u * kDefaultIsoBlockSize, 0u);
+        auto writeVdHdr = [&](std::size_t sector, std::uint8_t type) {
+            std::uint8_t* p = img.data() + sector * kDefaultIsoBlockSize;
+            p[0] = type;
+            p[1] = 'C';
+            p[2] = 'D';
+            p[3] = '0';
+            p[4] = '0';
+            p[5] = '1';
+        };
+        writeVdHdr(16u, 0u);
+        writeVdHdr(17u, 1u);
+        writeVdHdr(18u, 255u);
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto bootInfo = detectGameSource(bootIsoPath);
+        CHECK(bootInfo.valid);
+        CHECK(bootInfo.kind == SourceKind::IsoFile);
+
+        // Boot Record without a following PVD/SVD must still be rejected.
+        writeVdHdr(17u, 255u);
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto noPvdInfo = detectGameSource(bootIsoPath);
+        CHECK(!noPvdInfo.valid);
+
+        // Non-Joliet SVD (type 2 without UCS-2 escape sequence) and no PVD must
+        // be rejected so detectGameSource matches IsoImage::open.
+        writeVdHdr(17u, 2u);
+        img[17u * kDefaultIsoBlockSize + 88u] = 0x00u;
+        img[17u * kDefaultIsoBlockSize + 89u] = 0x00u;
+        img[17u * kDefaultIsoBlockSize + 90u] = 0x00u;
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto nonJolietSvdInfo = detectGameSource(bootIsoPath);
+        CHECK(!nonJolietSvdInfo.valid);
+
+        // Joliet SVD (type 2 with UCS-2 Level 3 escape sequence 25 2F 45) passes.
+        img[17u * kDefaultIsoBlockSize + 88u] = 0x25u;
+        img[17u * kDefaultIsoBlockSize + 89u] = 0x2Fu;
+        img[17u * kDefaultIsoBlockSize + 90u] = 0x45u;
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto jolietSvdInfo = detectGameSource(bootIsoPath);
+        CHECK(jolietSvdInfo.valid);
+        CHECK(jolietSvdInfo.kind == SourceKind::IsoFile);
+
+        // Joliet directory entry with an odd UTF-16BE identifier length must be rejected.
+        auto writeLe16 = [&](std::size_t off, std::uint16_t v) {
+            img[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+            img[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        };
+        auto writeLe32 = [&](std::size_t off, std::uint32_t v) {
+            img[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+            img[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+            img[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+            img[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+        };
+        img.resize(20u * kDefaultIsoBlockSize, 0u);
+        const std::size_t svdOff = 17u * kDefaultIsoBlockSize;
+        writeLe16(svdOff + 128u, static_cast<std::uint16_t>(kDefaultIsoBlockSize));
+        img[svdOff + 156u] = 34u;
+        writeLe32(svdOff + 156u + 2u, 19u);
+        writeLe32(svdOff + 156u + 10u, kDefaultIsoBlockSize);
+        const std::size_t rootOff = 19u * kDefaultIsoBlockSize;
+        img[rootOff + 0u] = 36u; // recLen = 33 + 3 (odd idLen)
+        img[rootOff + 32u] = 3u; // odd UTF-16BE length
+        img[rootOff + 33u] = 0x00u;
+        img[rootOff + 34u] = 'A';
+        img[rootOff + 35u] = 0x00u;
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        IsoImage oddJolietIso;
+        std::string oddErr;
+        CHECK(!oddJolietIso.open(bootIsoPath, &oddErr));
+        CHECK(oddErr.find("UTF-16BE") != std::string::npos);
+
+        // Unpaired UTF-16BE surrogates must decode to '?' instead of invalid CESU-8 bytes.
+        const std::uint8_t badSurrogate[] = {
+            0xD8u, 0x00u, // unpaired high surrogate
+            0x00u, 'A',
+            0xDCu, 0x00u, // unpaired low surrogate
+            0x00u, 'B',
+        };
+        CHECK(pp::app::iso_setup::detail::decodeUtf16Be(badSurrogate, sizeof(badSurrogate)) == "?A?B");
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("?A?B"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad*name"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad<name>"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad\"name"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad|name"));
+        CHECK(pp::app::iso_setup::detail::isSafePathSegment("Dino.cat"));
+        const std::uint8_t validPair[] = {
+            0xD8u, 0x3Du, 0xDEu, 0x00u, // U+1F600
+        };
+        CHECK(pp::app::iso_setup::detail::decodeUtf16Be(validPair, sizeof(validPair)) ==
+              "\xF0\x9F\x98\x80");
+    }
+
+    // Overlay pre-scan skips /Crack/ subdirectories once while applying valid uprez files.
+    const fs::path crackOverlay = baseTmp / "crack_uprez";
+    fs::create_directories(crackOverlay / "Home", ec);
+    fs::create_directories(crackOverlay / "Crack", ec);
+    {
+        std::ofstream(crackOverlay / "Home" / "hud.tga", std::ios::binary) << "UPREZ2";
+        std::ofstream(crackOverlay / "Crack" / "nocd.exe", std::ios::binary) << "BAD";
+    }
+    const fs::path crackOverlayOut = baseTmp / "crack_overlay_out";
+    SetupPrepareOptions crackOverlayOpts{};
+    crackOverlayOpts.sourcePath = srcDir;
+    crackOverlayOpts.destRoot = crackOverlayOut;
+    crackOverlayOpts.uprezOverlayDir = crackOverlay;
+    const auto crackOverlayRes = prepareGameData(crackOverlayOpts);
+    CHECK(crackOverlayRes.ok);
+    CHECK(crackOverlayRes.filesExtracted == 1u);
+    CHECK(crackOverlayRes.uprezFilesApplied == 1u);
+    CHECK(crackOverlayRes.filesSkipped == 1u);
+    CHECK(!fs::exists(crackOverlayOut / "Crack", ec));
 
     // Read-only source files copied from an extracted ISO/folder must be writable in destRoot
     // so re-prepare and uprez overlay overwrites succeed without permission_denied.
@@ -57204,6 +57475,158 @@ void testHudScaleTransformAcrossResolutions() {
         CHECK(approxEq(t.clientWidth, 640.0f));
         CHECK(approxEq(t.clientHeight, 480.0f));
     }
+
+    // AppShellGameLoopHooks::hudScaleTransform() tracks active display size across resizes
+    // and fullscreen display-change events.
+    {
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.applyFramePacing = false;
+        cfg.enableCursorClip = false;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.display.width = 640;
+        cfg.display.height = 480;
+        AppShellGameLoopHooks hooks(cfg);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 320.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 480.0f));
+
+        hooks.onResize(1280, 720);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 720.0f));
+
+        hooks.onResize(1280, 960);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 2.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 960.0f));
+
+        hooks.toggleFullscreenBorderless();
+        const std::intptr_t lParam1080 =
+            static_cast<std::intptr_t>(1920u | (1080u << 16));
+        hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, lParam1080);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 960.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 1080.0f));
+    }
+
+    // AppShellWin32Host::hudScaleTransform() and LiveGameHost::hudScaleTransform() track
+    // initial display size and WM_SIZE resizes, and ignore minimize.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig lcfg{};
+        lcfg.headless = true;
+        lcfg.enableCursorClip = false;
+        lcfg.enableRawMouse = false;
+        lcfg.enableXInput = false;
+        lcfg.attachDefaultFlatField = false;
+        lcfg.cliArgs = {
+            "pp_test",
+            "--mode=windowed",
+            "--width=640",
+            "--height=480",
+            "--headless",
+        };
+        std::string err;
+        CHECK(host.startup(lcfg, &err));
+        CHECK(approxEq(host.host().hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(host.hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 480.0f));
+
+        const std::intptr_t lp720 = static_cast<std::intptr_t>(1280u | (720u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp720);
+        CHECK(approxEq(host.host().hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(host.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(host.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 720.0f));
+        CHECK(approxEq(host.host().canvasViewport().scale, 1.5f));
+        CHECK(host.canvasViewport().isPillarboxed());
+        CHECK(approxEq(host.canvasViewport().offsetX, 160.0f));
+
+        // Minimize must not collapse HUD scale or canvas viewport back to 640x480 / 1.0x.
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(approxEq(host.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 720.0f));
+        CHECK(approxEq(host.canvasViewport().scale, 1.5f));
+        CHECK(approxEq(host.canvasViewport().offsetX, 160.0f));
+
+        const std::intptr_t lp960 = static_cast<std::intptr_t>(1280u | (960u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp960);
+        CHECK(approxEq(host.hudScaleTransform().scale, 2.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 960.0f));
+        CHECK(!host.canvasViewport().isPillarboxed());
+        CHECK(approxEq(host.canvasViewport().scale, 2.0f));
+
+        const std::intptr_t lp1080 = static_cast<std::intptr_t>(1920u | (1080u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, lp1080);
+        CHECK(approxEq(host.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(host.hudScaleTransform().centerX, 960.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 1080.0f));
+        CHECK(host.canvasViewport().isPillarboxed());
+        CHECK(approxEq(host.canvasViewport().offsetX, 240.0f));
+
+        // WM_DISPLAYCHANGE alone does not overwrite AppShellWin32Host's client dimensions
+        // (WM_SIZE remains authoritative so prevClientWidth/prevClientHeight stay accurate).
+        const std::intptr_t lp1440 = static_cast<std::intptr_t>(2560u | (1440u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32u, lp1440);
+        CHECK(approxEq(host.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(host.canvasViewport().offsetX, 240.0f));
+        host.shutdown(false);
+    }
+
+    // Win32WindowAdapter::hudScaleTransform() and canvasViewport() track applyDisplayMode
+    // and WM_SIZE resizes, and ignore minimize.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig lcfg{};
+        lcfg.headless = true;
+        lcfg.enableCursorClip = false;
+        lcfg.enableRawMouse = false;
+        lcfg.enableXInput = false;
+        lcfg.attachDefaultFlatField = false;
+        lcfg.cliArgs = {
+            "pp_test",
+            "--mode=windowed",
+            "--width=640",
+            "--height=480",
+            "--headless",
+        };
+        std::string err;
+        CHECK(host.startup(lcfg, &err));
+        Win32WindowAdapter adapter;
+        adapter.attachHost(host);
+        DisplayConfig d640{};
+        d640.mode = DisplayMode::Windowed;
+        d640.width = 640;
+        d640.height = 480;
+        CHECK(adapter.applyDisplayMode(d640, false));
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(adapter.canvasViewport().scale, 1.0f));
+        CHECK(!adapter.canvasViewport().isPillarboxed());
+
+        const std::intptr_t lp720 = static_cast<std::intptr_t>(1280u | (720u << 16));
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp720);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(adapter.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(adapter.hudScaleTransform().bottomY, 720.0f));
+        CHECK(adapter.canvasViewport().isPillarboxed());
+        CHECK(approxEq(adapter.canvasViewport().offsetX, 160.0f));
+
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(adapter.hudScaleTransform().bottomY, 720.0f));
+
+        const std::intptr_t lp960 = static_cast<std::intptr_t>(1280u | (960u << 16));
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp960);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 2.0f));
+        CHECK(!adapter.canvasViewport().isPillarboxed());
+
+        const std::intptr_t lp1080 = static_cast<std::intptr_t>(1920u | (1080u << 16));
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, lp1080);
+        CHECK(approxEq(adapter.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(adapter.canvasViewport().offsetX, 240.0f));
+        adapter.destroy();
+        host.shutdown(false);
+    }
 }
 
 void testShellCliAndHostPrepareSourceFromIso() {
@@ -57237,6 +57660,8 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!parseShellCliArgs(3, bad3).ok);
         const char* bad4[] = {"app_shell", "--prepare-dry-run=true"};
         CHECK(!parseShellCliArgs(2, bad4).ok);
+        const char* bad5[] = {"app_shell", "--prepare-preserve-existing=true"};
+        CHECK(!parseShellCliArgs(2, bad5).ok);
     }
 
     // 3. Usage string mentions the new prepare flags
@@ -57245,6 +57670,7 @@ void testShellCliAndHostPrepareSourceFromIso() {
     CHECK(usage.find("--data-dir") != std::string::npos);
     CHECK(usage.find("--uprez-dir") != std::string::npos);
     CHECK(usage.find("--prepare-dry-run") != std::string::npos);
+    CHECK(usage.find("--prepare-preserve-existing") != std::string::npos);
 
     const fs::path baseTmp = fs::temp_directory_path() / "pp_cli_prepare_test";
     std::error_code ec;
@@ -57301,6 +57727,12 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!r3.ok);
         CHECK(r3.exitEarly);
         CHECK(r3.message.find("--prepare-source") != std::string::npos);
+
+        const char* argv4[] = {"pp_test", "--prepare-preserve-existing"};
+        const auto r4 = initializeShellHost(session, 2, argv4);
+        CHECK(!r4.ok);
+        CHECK(r4.exitEarly);
+        CHECK(r4.message.find("--prepare-source") != std::string::npos);
     }
 
     // 5. Dry-run succeeds without creating output directory
@@ -57423,7 +57855,1300 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!fs::exists(outDir / "embedded"));
     }
 
+    // 7. Missing --prepare-source fails early without creating destRoot
+    {
+        ShellHostSession session{};
+        const fs::path missingSrc = baseTmp / "does_not_exist.iso";
+        const fs::path outDir = baseTmp / "missing_src_out";
+        const std::string srcStr = missingSrc.generic_u8string();
+        const std::string outStr = outDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", outStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(!fs::exists(outDir, ec));
+    }
+
+    // 8. Extracted ISO folder through initializeShellHost excludes /Crack/ and resolves Home
+    {
+        const fs::path extIso = baseTmp / "extracted_iso";
+        fs::create_directories(extIso / "Setup" / "Home", ec);
+        fs::create_directories(extIso / "Setup" / "Crack", ec);
+        {
+            std::ofstream(extIso / "Setup" / "Dino.cat", std::ios::binary) << "EXT_CAT";
+            std::ofstream(extIso / "Setup" / "Home" / "readme.txt", std::ios::binary) << "EXT_HOME";
+            std::ofstream(extIso / "Setup" / "Crack" / "nocd.exe", std::ios::binary) << "BAD";
+        }
+        ShellHostSession session{};
+        const fs::path outDir = baseTmp / "ext_out";
+        const std::string srcStr = extIso.generic_u8string();
+        const std::string outStr = outDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", outStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "extracted_iso_folder");
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedUprezFilesApplied == 0u);
+        CHECK(readWholeTextFile(outDir / "Dino.cat") == "EXT_CAT");
+        CHECK(readWholeTextFile(outDir / "Home" / "readme.txt") == "EXT_HOME");
+        CHECK(!fs::exists(outDir / "Crack", ec));
+        CHECK(res.preparedHomeDir == (outDir / "Home").generic_u8string());
+    }
+
+    // 9. Installed folder through initializeShellHost reports installed_folder and resolves Home
+    {
+        const fs::path installed = baseTmp / "installed_src";
+        fs::create_directories(installed / "Home", ec);
+        {
+            std::ofstream(installed / "Dino.cat", std::ios::binary) << "INST_CAT";
+            std::ofstream(installed / "Home" / "hud.tga", std::ios::binary) << "INST_HUD";
+        }
+        ShellHostSession session{};
+        const fs::path outDir = baseTmp / "inst_out";
+        const std::string srcStr = installed.generic_u8string();
+        const std::string outStr = outDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", outStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "installed_folder");
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedHomeDir == (outDir / "Home").generic_u8string());
+    }
+
+    // 10. Existing regular file as --data-dir fails cleanly without clobbering it
+    {
+        const fs::path blockingFile = baseTmp / "blocking_file.txt";
+        {
+            std::ofstream(blockingFile, std::ios::binary) << "KEEP_ME";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string dstStr = blockingFile.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", dstStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(readWholeTextFile(blockingFile) == "KEEP_ME");
+    }
+
+    // 11. Dry-run with --uprez-dir counts both base ISO and overlay files without creating destRoot
+    {
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path dryUprezDest = baseTmp / "dry_uprez_out";
+        const std::string destStr = dryUprezDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-dry-run",
+        };
+        const auto res = initializeShellHost(session, 8, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "iso_file");
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("uprez=1") != std::string::npos);
+        CHECK(res.message.find("dry-run") != std::string::npos);
+        CHECK(!fs::exists(dryUprezDest, ec));
+    }
+
+    // 11b. --prepare-preserve-existing keeps existing base files while still applying uprez overlay
+    {
+        const fs::path preserveDest = baseTmp / "preserve_out";
+        fs::create_directories(preserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(preserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "EXISTING_BASE_CAT";
+            std::ofstream(preserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "OLD_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string destStr = preserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 8, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedFilesExtracted == 0u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("skipped=") != std::string::npos);
+        CHECK(readWholeTextFile(preserveDest / "Dino.cat") == "EXISTING_BASE_CAT");
+        CHECK(readWholeTextFile(preserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "CLI_UPREZ_ASSET");
+    }
+
+    // 11c. --prepare-preserve-existing on an extracted ISO folder skips existing files,
+    // copies missing files, and still applies the uprez overlay.
+    {
+        const fs::path extIso = baseTmp / "extracted_preserve_src";
+        fs::create_directories(extIso / "Setup" / "Home" / "2d art", ec);
+        {
+            std::ofstream(extIso / "Setup" / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "NEW_EXT_CAT";
+            std::ofstream(extIso / "Setup" / "new_only.txt", std::ios::binary | std::ios::trunc)
+                << "NEW_ONLY_DATA";
+            std::ofstream(extIso / "Setup" / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "STOCK_CROSSHAIR";
+        }
+        const fs::path folderPreserveDest = baseTmp / "folder_preserve_out";
+        fs::create_directories(folderPreserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(folderPreserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "KEEP_FOLDER_CAT";
+            std::ofstream(folderPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "OLD_FOLDER_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string srcStr = extIso.generic_u8string();
+        const std::string destStr = folderPreserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 8, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "extracted_iso_folder");
+        CHECK(res.preparedFilesExtracted == 1u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(readWholeTextFile(folderPreserveDest / "Dino.cat") == "KEEP_FOLDER_CAT");
+        CHECK(readWholeTextFile(folderPreserveDest / "new_only.txt") == "NEW_ONLY_DATA");
+        CHECK(readWholeTextFile(folderPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "CLI_UPREZ_ASSET");
+    }
+
+    // 11d. --prepare-dry-run + --prepare-preserve-existing combined counts skipped existing
+    // base files, missing base files, and uprez overlay without mutating disk.
+    {
+        const fs::path extIso = baseTmp / "extracted_dry_preserve_src";
+        fs::create_directories(extIso / "Setup" / "Home" / "2d art", ec);
+        {
+            std::ofstream(extIso / "Setup" / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "NEW_EXT_CAT";
+            std::ofstream(extIso / "Setup" / "dry_only.txt", std::ios::binary | std::ios::trunc)
+                << "DRY_ONLY_DATA";
+            std::ofstream(extIso / "Setup" / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "STOCK_CROSSHAIR";
+        }
+        const fs::path dryPreserveDest = baseTmp / "dry_preserve_out";
+        fs::create_directories(dryPreserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(dryPreserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "KEEP_UNTAMPERED_CAT";
+            std::ofstream(dryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "KEEP_UNTAMPERED_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string srcStr = extIso.generic_u8string();
+        const std::string destStr = dryPreserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-dry-run",
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 9, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "extracted_iso_folder");
+        CHECK(res.preparedFilesExtracted == 1u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("dry-run") != std::string::npos);
+        CHECK(!fs::exists(dryPreserveDest / "dry_only.txt", ec));
+        CHECK(readWholeTextFile(dryPreserveDest / "Dino.cat") == "KEEP_UNTAMPERED_CAT");
+        CHECK(readWholeTextFile(dryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "KEEP_UNTAMPERED_CROSSHAIR");
+    }
+
+    // 11e. --prepare-dry-run + --prepare-preserve-existing combined on an ISO source counts
+    // skipped existing base files and uprez overlay without mutating disk.
+    {
+        const fs::path isoDryPreserveDest = baseTmp / "iso_dry_preserve_out";
+        fs::create_directories(isoDryPreserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(isoDryPreserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "KEEP_ISO_CAT";
+            std::ofstream(isoDryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "KEEP_ISO_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string destStr = isoDryPreserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-dry-run",
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 9, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "iso_file");
+        CHECK(res.preparedFilesExtracted == 0u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("dry-run") != std::string::npos);
+        CHECK(readWholeTextFile(isoDryPreserveDest / "Dino.cat") == "KEEP_ISO_CAT");
+        CHECK(readWholeTextFile(isoDryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "KEEP_ISO_CROSSHAIR");
+    }
+
+    // 11f. --prepare-dry-run rejects a blocking regular file at --data-dir consistently
+    // with non-dry-run prepare.
+    {
+        const fs::path blockingFile = baseTmp / "dry_run_blocking_file";
+        {
+            std::ofstream(blockingFile, std::ios::binary | std::ios::trunc) << "NOT_A_DIR";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string destStr = blockingFile.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--prepare-dry-run",
+        };
+        const auto res = initializeShellHost(session, 6, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(res.message.find("not a directory") != std::string::npos);
+        CHECK(readWholeTextFile(blockingFile) == "NOT_A_DIR");
+    }
+
+    // 12. Missing --uprez-dir fails early without creating destRoot
+    {
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path outDir = baseTmp / "missing_uprez_out";
+        const std::string destStr = outDir.generic_u8string();
+        const std::string badUprezStr = (baseTmp / "no_such_uprez").generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", badUprezStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 7, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(!fs::exists(outDir, ec));
+    }
+
+    // 13. LiveGameHost, RunLiveGameHost, and RunLiveGameHostWithWindow honor exitEarly
+    // for --prepare-source and --help without initializing gameplay subsystems or looping.
+    {
+        const fs::path hostPrepDest = baseTmp / "live_host_prep_out";
+        LiveGameHostConfig lcfg{};
+        lcfg.headless = true;
+        lcfg.enableCursorClip = false;
+        lcfg.enableRawMouse = false;
+        lcfg.enableXInput = false;
+        lcfg.attachDefaultFlatField = true;
+        lcfg.maxFrames = 5;
+        lcfg.cliArgs = {
+            "pp_test",
+            "--prepare-source", isoPath.generic_u8string(),
+            "--data-dir", hostPrepDest.generic_u8string(),
+            "--uprez-dir", uprezDir.generic_u8string(),
+        };
+
+        LiveGameHost host;
+        std::string err;
+        CHECK(host.startup(lcfg, &err));
+        CHECK(err.empty());
+        CHECK(host.exitEarly());
+        CHECK(!host.isInitialized());
+        CHECK(host.fieldRuntime() == nullptr);
+        CHECK(host.host().hostSession().startup.preparedGameData);
+        CHECK(host.host().hostSession().startup.preparedFilesExtracted == 2u);
+        CHECK(host.host().hostSession().startup.preparedUprezFilesApplied == 1u);
+        CHECK(readWholeTextFile(hostPrepDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "CLI_UPREZ_ASSET");
+
+        const LiveGameHostResult runRes = RunLiveGameHost(lcfg);
+        CHECK(runRes.exitCode == 0);
+        CHECK(!runRes.started);
+        CHECK(runRes.exitEarly);
+        CHECK(runRes.framesExecuted == 0u);
+        CHECK(runRes.startupSummary.find("Prepared ") != std::string::npos);
+
+        const LiveGameHostResult winRes = RunLiveGameHostWithWindow(lcfg);
+        CHECK(winRes.exitCode == 0);
+        CHECK(!winRes.started);
+        CHECK(winRes.exitEarly);
+        CHECK(winRes.framesExecuted == 0u);
+        CHECK(winRes.startupSummary.find("Prepared ") != std::string::npos);
+
+        LiveGameHostConfig helpCfg{};
+        helpCfg.headless = true;
+        helpCfg.attachDefaultFlatField = true;
+        helpCfg.cliArgs = {"pp_test", "--help"};
+        const LiveGameHostResult helpRes = RunLiveGameHost(helpCfg);
+        CHECK(helpRes.exitCode == 0);
+        CHECK(!helpRes.started);
+        CHECK(helpRes.exitEarly);
+        CHECK(helpRes.framesExecuted == 0u);
+        CHECK(helpRes.startupSummary.find("--prepare-source") != std::string::npos);
+    }
+
+    // 14. RecompLauncher start args (--home <path> --play) are accepted by CLI,
+    // initializeShellHost, and LiveGameHost::startup; empty --home and --play=1 fail.
+    {
+        const fs::path spacedHome = baseTmp / "My Data" / "Home";
+        const std::string spacedHomeStr = spacedHome.generic_u8string();
+        const std::string paddedHome = "  " + spacedHomeStr + "  ";
+        const char* okArgv[] = {"pp_test", "--home", paddedHome.c_str(), "--play"};
+        const ShellCliArgs parsedOk = parseShellCliArgs(4, okArgv);
+        CHECK(parsedOk.ok);
+        CHECK(parsedOk.homePath == spacedHomeStr);
+        CHECK(parsedOk.startPlay);
+
+        const char* emptyHomeArgv[] = {"pp_test", "--home", "   "};
+        const ShellCliArgs parsedEmptyHome = parseShellCliArgs(3, emptyHomeArgv);
+        CHECK(!parsedEmptyHome.ok);
+        CHECK(parsedEmptyHome.error.find("--home") != std::string::npos);
+
+        const char* badPlayArgv[] = {"pp_test", "--play=1"};
+        const ShellCliArgs parsedBadPlay = parseShellCliArgs(2, badPlayArgv);
+        CHECK(!parsedBadPlay.ok);
+        CHECK(parsedBadPlay.error.find("--play") != std::string::npos);
+
+        ShellHostSession session{};
+        const auto hostRes = initializeShellHost(session, 4, okArgv);
+        CHECK(hostRes.ok);
+        CHECK(!hostRes.exitEarly);
+        CHECK(hostRes.homeDir == spacedHomeStr);
+        CHECK(hostRes.startPlay);
+
+        LiveGameHostConfig startCfg{};
+        startCfg.headless = true;
+        startCfg.enableCursorClip = false;
+        startCfg.enableRawMouse = false;
+        startCfg.enableXInput = false;
+        startCfg.attachDefaultFlatField = true;
+        startCfg.cliArgs = {"pp_test", "--home", spacedHomeStr, "--play"};
+        LiveGameHost startHost;
+        std::string err;
+        CHECK(startHost.startup(startCfg, &err));
+        CHECK(err.empty());
+        CHECK(!startHost.exitEarly());
+        CHECK(startHost.isInitialized());
+        CHECK(startHost.host().hostSession().startup.homeDir == spacedHomeStr);
+        CHECK(startHost.host().hostSession().startup.startPlay);
+        CHECK(startHost.host().homeDir() == spacedHomeStr);
+        CHECK(startHost.host().startPlay());
+        CHECK(startHost.homeDir() == spacedHomeStr);
+        CHECK(startHost.startPlay());
+        CHECK(hostRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(hostRes.startupSummary.find("home=" + spacedHomeStr) != std::string::npos);
+        CHECK(startHost.host().startupSummary().find("play=1") != std::string::npos);
+        CHECK(startHost.host().startupSummary().find("home=" + spacedHomeStr) != std::string::npos);
+        startHost.shutdown(false);
+
+        LiveGameHostConfig plainCfg = startCfg;
+        plainCfg.cliArgs = {"pp_test"};
+        err.clear();
+        CHECK(startHost.startup(plainCfg, &err));
+        CHECK(err.empty());
+        CHECK(startHost.homeDir().empty());
+        CHECK(!startHost.startPlay());
+        CHECK(startHost.host().homeDir().empty());
+        CHECK(!startHost.host().startPlay());
+        CHECK(startHost.host().startupSummary().find("play=1") == std::string::npos);
+        CHECK(startHost.host().startupSummary().find("home=") == std::string::npos);
+        startHost.shutdown(false);
+
+        // 15. RunLiveGameHostWithWindow with --home (containing magenta-keyed
+        // c_menu.bmp) and --play succeeds cleanly, auto-loads/destroys the
+        // authentic menu cursor without leaking errors, and records flags in
+        // startupSummary.
+        const fs::path cursorDir = spacedHome / "2d art" / "Interface" / "cursors";
+        fs::create_directories(cursorDir, ec);
+        {
+            const std::uint32_t w = 2u;
+            const std::uint32_t h = 2u;
+            const std::uint32_t rowStride = 8u; // 2*3 = 6 padded to 8
+            const std::uint32_t pixelBytes = rowStride * h;
+            const std::uint32_t fileSize = 54u + pixelBytes;
+            std::vector<std::uint8_t> bmp(fileSize, 0u);
+            bmp[0] = 'B';
+            bmp[1] = 'M';
+            bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+            bmp[10] = 54u;
+            bmp[14] = 40u;
+            bmp[18] = static_cast<std::uint8_t>(w);
+            bmp[22] = static_cast<std::uint8_t>(h);
+            bmp[26] = 1u;
+            bmp[28] = 24u;
+            // Bottom row: magenta (transparent), black (opaque outline)
+            bmp[54 + 0] = 255u; bmp[54 + 1] = 0u; bmp[54 + 2] = 255u;
+            bmp[54 + 3] = 0u;   bmp[54 + 4] = 0u; bmp[54 + 5] = 0u;
+            // Top row: white (opaque), magenta (transparent)
+            bmp[54 + 8] = 255u;  bmp[54 + 9] = 255u; bmp[54 + 10] = 255u;
+            bmp[54 + 11] = 255u; bmp[54 + 12] = 0u;  bmp[54 + 13] = 255u;
+            std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+            CHECK(out.good());
+        }
+        LiveGameHostConfig winStartCfg = startCfg;
+        winStartCfg.maxFrames = 1;
+        const LiveGameHostResult winStartRes = RunLiveGameHostWithWindow(winStartCfg);
+        CHECK(winStartRes.exitCode == 0);
+        CHECK(winStartRes.started);
+        CHECK(!winStartRes.exitEarly);
+        CHECK(winStartRes.framesExecuted == 1u);
+        CHECK(winStartRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(winStartRes.startupSummary.find("home=" + spacedHomeStr) != std::string::npos);
+
+        // 16. RunLiveGameHostWithWindow with a missing --home directory falls
+        // back gracefully to the OS cursor and still completes cleanly.
+        const std::string missingHomeStr = (baseTmp / "does_not_exist_home").generic_u8string();
+        LiveGameHostConfig missingHomeCfg = startCfg;
+        missingHomeCfg.maxFrames = 1;
+        missingHomeCfg.cliArgs = {"pp_test", "--home", missingHomeStr, "--play"};
+        const LiveGameHostResult missingHomeRes = RunLiveGameHostWithWindow(missingHomeCfg);
+        CHECK(missingHomeRes.exitCode == 0);
+        CHECK(missingHomeRes.started);
+        CHECK(!missingHomeRes.exitEarly);
+        CHECK(missingHomeRes.framesExecuted == 1u);
+        CHECK(missingHomeRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(missingHomeRes.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+
+        // 17. LiveGameHost::startup refreshes startupSummary after applying
+        // displayModeOverride / targetRefreshHz so logs match effective config.
+        LiveGameHost overrideHost;
+        LiveGameHostConfig overrideCfg = startCfg;
+        overrideCfg.cliArgs = {"pp_test", "--home", missingHomeStr, "--play", "--refresh", "60", "--mode", "windowed"};
+        overrideCfg.displayModeOverride = DisplayMode::BorderlessFullscreen;
+        overrideCfg.targetRefreshHz = 144;
+        std::string overrideErr;
+        CHECK(overrideHost.startup(overrideCfg, &overrideErr));
+        CHECK(overrideHost.host().startupSummary().find("@144Hz") != std::string::npos);
+        CHECK(overrideHost.host().startupSummary().find("mode=BorderlessFullscreen") != std::string::npos);
+        const std::string overrideSnapshot = overrideHost.host().formatFrameStatusSnapshot();
+        CHECK(overrideSnapshot.find("@144Hz") != std::string::npos);
+        CHECK(overrideSnapshot.find("mode=BorderlessFullscreen") != std::string::npos);
+        const LiveGameHostResult overrideRes = overrideHost.shutdown(false);
+        CHECK(overrideRes.startupSummary.find("@144Hz") != std::string::npos);
+        CHECK(overrideRes.startupSummary.find("mode=BorderlessFullscreen") != std::string::npos);
+        CHECK(overrideRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(overrideRes.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+
+        // 18. Early-exit catalog/contract failures still preserve homeDir,
+        // startPlay, and startupSummary flags for host diagnostics.
+        {
+            ShellHostSession errSession{};
+            const std::string missingSss = (baseTmp / "missing_Missions.sss").generic_u8string();
+            const char* argvSss[] = {
+                "pp_test", "--home", missingHomeStr.c_str(), "--play",
+                "--sss", missingSss.c_str(),
+            };
+            const auto errResSss = initializeShellHost(errSession, 6, argvSss);
+            CHECK(!errResSss.ok);
+            CHECK(errResSss.exitEarly);
+            CHECK(errResSss.homeDir == missingHomeStr);
+            CHECK(errResSss.startPlay);
+            CHECK(errResSss.startupSummary.find("play=1") != std::string::npos);
+            CHECK(errResSss.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+        }
+        {
+            ShellHostSession errSession{};
+            const char* argvContract[] = {
+                "pp_test", "--home", missingHomeStr.c_str(), "--play",
+                "--contract", "E1M1",
+            };
+            const auto errResContract = initializeShellHost(errSession, 6, argvContract);
+            CHECK(!errResContract.ok);
+            CHECK(errResContract.exitEarly);
+            CHECK(errResContract.homeDir == missingHomeStr);
+            CHECK(errResContract.startPlay);
+            CHECK(errResContract.startupSummary.find("play=1") != std::string::npos);
+            CHECK(errResContract.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+        }
+    }
+
     fs::remove_all(baseTmp, ec);
+}
+
+void testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload() {
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput ti{};
+    RawFrameInput raw{};
+    raw.focused = true;
+    hooks.setRawInputOverride(raw);
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+
+    // Host pauses via setPaused(true) while Escape and R are held.
+    raw.setKey(AppKey::Escape, true);
+    raw.setKey(AppKey::R, true);
+    hooks.setRawInputOverride(raw);
+    hooks.setPaused(true);
+    CHECK(hooks.paused());
+
+    // Host resumes via setPaused(false) while Escape and R remain held and phase
+    // stays Playing (so prevPhase == Playing). Must latch held keys rather than
+    // immediately re-pausing or firing a spurious reload edge on frame 1.
+    hooks.setPaused(false);
+    CHECK(!hooks.paused());
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(!ctx.paused);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.lastSnapshot().pausePressed);
+    CHECK(!hooks.lastSnapshot().reloadPressed);
+    CHECK(!ti.weapon.reloadHeld);
+
+    // Releasing and pressing Escape fresh must pause normally.
+    raw.setKey(AppKey::Escape, false);
+    raw.setKey(AppKey::R, false);
+    hooks.setRawInputOverride(raw);
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+
+    raw.setKey(AppKey::Escape, true);
+    hooks.setRawInputOverride(raw);
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(hooks.consumePauseToggle());
+
+    // Also verify resuming from Paused via setPaused(false) while Escape and R are held.
+    raw.setKey(AppKey::R, true);
+    hooks.setRawInputOverride(raw);
+    hooks.setPaused(false);
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.lastSnapshot().pausePressed);
+    CHECK(!hooks.lastSnapshot().reloadPressed);
+    CHECK(!ti.weapon.reloadHeld);
+
+    hooks.clearRawInputOverride();
+}
+
+void testWin32WindowAdapterModalExitImplicitCursorSync() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Enter a modal menu loop in MainMenu and resume stepping without WM_EXITMENULOOP.
+    adapter.routeMessage(win32_window_msg::kEnterMenuLoop, 0, 0);
+    CHECK(host.isModalLoopCursorReleased());
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+    host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(!host.isModalLoopCursorReleased());
+    CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+    // Enter LiveHunt, start WM_ENTERSIZEMOVE, and resume stepping without WM_EXITSIZEMOVE.
+    ContractSelection contract{};
+    contract.contractId = "m_adapter_implicit_modal_exit";
+    contract.title = "Adapter Implicit Modal Exit Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+    host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(host.isCursorHidden());
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+    adapter.routeMessage(win32_window_msg::kEnterSizeMove, 0, 0);
+    CHECK(host.isModalLoopCursorReleased());
+    CHECK(!host.isCursorHidden());
+    CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+
+    host.stepFrame(1.0 / 60.0, 0.001, nullptr, 0.0f);
+    CHECK(!host.isModalLoopCursorReleased());
+    CHECK(host.isCursorHidden());
+    CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+
+    host.shutdown(false);
+}
+
+void testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = false;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractSelection contract{};
+    contract.contractId = "m_carried_no_field";
+    contract.title = "Carried Input No Field Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+
+    // Step in LiveHunt before any FieldRuntime is attached with large look/reload/zoom inputs.
+    RawFrameInput stale{};
+    stale.focused = true;
+    stale.mouseDeltaX = 500.0f;
+    stale.mouseDeltaY = -200.0f;
+    stale.setKey(AppKey::R, true);
+    host.stepFrame(1.0 / 60.0, 0.001, &stale, 4.0f);
+    stale.setKey(AppKey::R, false);
+    stale.mouseDeltaX = 0.0f;
+    stale.mouseDeltaY = 0.0f;
+    host.stepFrame(1.0 / 60.0, 0.001, &stale, 0.0f);
+
+    // Attaching a flat synthetic field afterwards must NOT inherit the pre-attach camera spin.
+    CHECK(host.attachFlatSyntheticField({}, {}, &err));
+    const float initialYaw = host.zoneWalk()->controller().state().yaw;
+    const float initialPitch = host.zoneWalk()->controller().state().pitch;
+
+    RawFrameInput neutral{};
+    neutral.focused = true;
+    const LiveGameHostFrameResult step = host.stepFrame(1.0 / 60.0, 0.001, &neutral, 0.0f);
+    CHECK(step.fieldStepped);
+    CHECK(std::fabs(host.zoneWalk()->controller().state().yaw - initialYaw) < 1e-4f);
+    CHECK(std::fabs(host.zoneWalk()->controller().state().pitch - initialPitch) < 1e-4f);
+    CHECK(!step.fieldTick.sim.weapon.reloadStarted);
+
+    host.shutdown(false);
+}
+
+void testLiveGameHostAttachFieldResetsToggleAndAimLatches() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractSelection contract{};
+    contract.contractId = "m_attach_resets_latches";
+    contract.title = "Attach Field Resets Toggle And Aim Latches";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+
+    // First frame establishes toggle latches with neutral input.
+    RawFrameInput input{};
+    input.focused = true;
+    const LiveGameHostFrameResult f1 = host.stepFrame(1.0 / 60.0, 0.001, &input, 0.0f);
+    CHECK(f1.fieldStepped);
+    CHECK(!f1.callBoxTriggered);
+    CHECK(!f1.opticsScopeActive);
+
+    // Hold RMB (SecondaryAim) to engage scope on the first runtime.
+    input.setMouse(AppMouseBtn::Right, true);
+    const LiveGameHostFrameResult f2 = host.stepFrame(1.0 / 60.0, 0.001, &input, 0.0f);
+    CHECK(f2.fieldStepped);
+    CHECK(f2.opticsScopeActive);
+
+    // Flip equipment toggle (Q) in controls to desync against prior prevToggleEquip_,
+    // then immediately replace the field runtime. The new runtime must re-latch
+    // cleanly on frame 1 instead of firing a phantom binoculars toggle or callbox.
+    host.host().driver().controller().shell().controls().update(
+        [&]() {
+            RawFrameInput q{};
+            q.focused = true;
+            q.setKey(AppKey::Q, true);
+            return q;
+        }(),
+        1.0 / 60.0,
+        true);
+    const bool binocBefore = host.lastFrame().opticsBinocActive;
+
+    CHECK(host.attachFlatSyntheticField({}, {}, &err));
+
+    // Step with RMB still held: prevSecondaryAim_ was reset so scope engages cleanly
+    // and no phantom binoculars toggle or callbox trigger fires.
+    const LiveGameHostFrameResult f3 = host.stepFrame(1.0 / 60.0, 0.001, &input, 0.0f);
+    CHECK(f3.fieldStepped);
+    CHECK(f3.opticsScopeActive);
+    CHECK(f3.opticsBinocActive == binocBefore);
+    CHECK(!f3.callBoxTriggered);
+
+    host.shutdown(false);
+}
+
+void testMenuNavEdgeTrackerNonFiniteStick() {
+    using namespace pp::app;
+
+    ActionBindingTable bindings;
+    MenuNavEdgeTracker tracker;
+
+    RawFrameInput infUp{};
+    infUp.focused = true;
+    infUp.padConnected = true;
+    infUp.moveStickY = std::numeric_limits<float>::infinity();
+    const MenuNavInput rInfUp = tracker.sample(infUp, bindings);
+    CHECK(!rInfUp.movePrevPressed);
+    CHECK(!rInfUp.moveNextPressed);
+
+    RawFrameInput infDown{};
+    infDown.focused = true;
+    infDown.padConnected = true;
+    infDown.moveStickY = -std::numeric_limits<float>::infinity();
+    const MenuNavInput rInfDown = tracker.sample(infDown, bindings);
+    CHECK(!rInfDown.movePrevPressed);
+    CHECK(!rInfDown.moveNextPressed);
+
+    RawFrameInput nanStick{};
+    nanStick.focused = true;
+    nanStick.padConnected = true;
+    nanStick.moveStickY = std::numeric_limits<float>::quiet_NaN();
+    const MenuNavInput rNan = tracker.sample(nanStick, bindings);
+    CHECK(!rNan.movePrevPressed);
+    CHECK(!rNan.moveNextPressed);
+
+    // Valid finite stick values still produce clean rising edges.
+    RawFrameInput validUp{};
+    validUp.focused = true;
+    validUp.padConnected = true;
+    validUp.moveStickY = 0.85f;
+    const MenuNavInput rValidUp = tracker.sample(validUp, bindings);
+    CHECK(rValidUp.movePrevPressed);
+    CHECK(!rValidUp.moveNextPressed);
+
+    // Held value does not re-trigger on the next frame.
+    const MenuNavInput rHeld = tracker.sample(validUp, bindings);
+    CHECK(!rHeld.movePrevPressed);
+
+    RawFrameInput validDown{};
+    validDown.focused = true;
+    validDown.padConnected = true;
+    validDown.moveStickY = -0.85f;
+    const MenuNavInput rValidDown = tracker.sample(validDown, bindings);
+    CHECK(!rValidDown.movePrevPressed);
+    CHECK(rValidDown.moveNextPressed);
+}
+
+void testAppShellWin32HostSysKeyChordIsolation() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"PreyNative", "--headless"};
+    const ShellHostStartupResult startRes = host.startup(2, argv);
+    CHECK(startRes.ok);
+
+    const std::intptr_t altDownLParam = static_cast<std::intptr_t>(1u << 29);
+
+    // Alt+Enter is consumed without leaking AppKey::Enter.
+    const WindowPumpResult altEnterDown =
+        host.dispatchWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altDownLParam);
+    CHECK(altEnterDown.handled);
+    const WindowPumpResult altEnterUp =
+        host.dispatchWindowMessage(win32_msg::kSysKeyUp, 0x0Du /* VK_RETURN */, altDownLParam);
+    CHECK(altEnterUp.handled);
+    const RawFrameInput afterAltEnter = host.windowPump().consumeFrameInput();
+    CHECK(!afterAltEnter.hasKey(AppKey::Enter));
+
+    // Alt+Tab, Alt+Space, and Alt+Esc pass through (handled == false) without leaking keys.
+    const std::uintptr_t passThroughVks[] = {0x09u /* VK_TAB */, 0x20u /* VK_SPACE */, 0x1Bu /* VK_ESCAPE */};
+    const AppKey passThroughKeys[] = {AppKey::Tab, AppKey::Space, AppKey::Escape};
+    for (std::size_t i = 0; i < 3u; ++i) {
+        const WindowPumpResult sysDown =
+            host.dispatchWindowMessage(win32_msg::kSysKeyDown, passThroughVks[i], altDownLParam);
+        CHECK(!sysDown.handled);
+        const RawFrameInput afterDown = host.windowPump().consumeFrameInput();
+        CHECK(!afterDown.hasKey(passThroughKeys[i]));
+
+        const WindowPumpResult sysUp =
+            host.dispatchWindowMessage(win32_msg::kSysKeyUp, passThroughVks[i], altDownLParam);
+        CHECK(!sysUp.handled);
+        const RawFrameInput afterUp = host.windowPump().consumeFrameInput();
+        CHECK(!afterUp.hasKey(passThroughKeys[i]));
+    }
+
+    // Normal (non-Alt) Enter, Tab, Space, Escape still flow through to input state.
+    for (std::size_t i = 0; i < 3u; ++i) {
+        const WindowPumpResult kd =
+            host.dispatchWindowMessage(win32_msg::kKeyDown, passThroughVks[i], 0);
+        CHECK(kd.handled);
+        const RawFrameInput snap = host.windowPump().consumeFrameInput();
+        CHECK(snap.hasKey(passThroughKeys[i]));
+        const WindowPumpResult ku =
+            host.dispatchWindowMessage(win32_msg::kKeyUp, passThroughVks[i], 0);
+        CHECK(ku.handled);
+    }
+    const WindowPumpResult enterDown = host.dispatchWindowMessage(win32_msg::kKeyDown, 0x0Du, 0);
+    CHECK(enterDown.handled);
+    CHECK(host.windowPump().consumeFrameInput().hasKey(AppKey::Enter));
+    CHECK(host.dispatchWindowMessage(win32_msg::kKeyUp, 0x0Du, 0).handled);
+
+    host.shutdown(false);
+}
+
+void testIsoSetupRejectsTrailingDotAndSpaceSegments() {
+    namespace iso_detail = pp::app::iso_setup::detail;
+
+    CHECK(!iso_detail::isSafePathSegment("Crack."));
+    CHECK(!iso_detail::isSafePathSegment("Crack "));
+    CHECK(!iso_detail::isSafePathSegment("file."));
+    CHECK(!iso_detail::isSafePathSegment("file "));
+    CHECK(!iso_detail::isSafeRelativePath("Home/Crack./payload.dll"));
+    CHECK(!iso_detail::isSafeRelativePath("Home/subdir /file.txt"));
+    CHECK(iso_detail::isSafePathSegment("PrimalPrey.exe"));
+    CHECK(iso_detail::isSafePathSegment("c_menu.bmp"));
+    CHECK(iso_detail::isSafeRelativePath("Home/2d art/Interface/cursors/c_menu.bmp"));
+}
+
+void testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch() {
+    using namespace pp::app;
+
+    // 1. Direct MenuNavEdgeTracker::syncHeldFromRaw coverage:
+    //    keys held during sync do not emit rising edges until released and pressed again.
+    ActionBindingTable bindings;
+    MenuNavEdgeTracker tracker;
+    RawFrameInput held{};
+    held.focused = true;
+    held.setKey(AppKey::Up, true);
+    held.setKey(AppKey::Enter, true);
+    held.setKey(AppKey::Escape, true);
+    tracker.syncHeldFromRaw(held, bindings);
+
+    const MenuNavInput suppressed = tracker.sample(held, bindings);
+    CHECK(!suppressed.movePrevPressed);
+    CHECK(!suppressed.moveNextPressed);
+    CHECK(!suppressed.confirmPressed);
+    CHECK(!suppressed.cancelPressed);
+
+    // Unfocused sync resets state cleanly.
+    RawFrameInput unfocused = held;
+    unfocused.focused = false;
+    tracker.syncHeldFromRaw(unfocused, bindings);
+    const MenuNavInput afterRefocus = tracker.sample(held, bindings);
+    CHECK(afterRefocus.movePrevPressed);
+    CHECK(afterRefocus.confirmPressed);
+    CHECK(afterRefocus.cancelPressed);
+
+    // 2. ShellController transition latch: holding Enter when entering
+    //    ContractBriefing from MainMenu must NOT immediately fire start_hunt
+    //    on the very next frame (previously edgeTracker_.reset() cleared prevConfirm_).
+    ShellController controller;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "e1_m1";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.title = "Held Enter Regression";
+    controller.setCatalog({entry});
+    CHECK(controller.shell().router().state() == AppState::MainMenu);
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // Frame 1: press Enter on MainMenu ("select_contract") -> ContractBriefing.
+    RawFrameInput enterHeld{};
+    enterHeld.focused = true;
+    enterHeld.setKey(AppKey::Enter, true);
+    const auto r1 = controller.advanceFrame(1.0 / 60.0, enterHeld, noopStep);
+    CHECK(r1.stateBefore == AppState::MainMenu);
+    CHECK(r1.stateAfter == AppState::ContractBriefing);
+    CHECK(r1.stateChanged);
+
+    // Frame 2: keep holding the SAME Enter key -> must stay on ContractBriefing.
+    const auto r2 = controller.advanceFrame(1.0 / 60.0, enterHeld, noopStep);
+    CHECK(r2.stateBefore == AppState::ContractBriefing);
+    CHECK(r2.stateAfter == AppState::ContractBriefing);
+    CHECK(r2.activatedItemId.empty());
+
+    // Frame 3: release Enter -> still on ContractBriefing.
+    RawFrameInput idle{};
+    idle.focused = true;
+    const auto r3 = controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    CHECK(r3.stateAfter == AppState::ContractBriefing);
+
+    // Frame 4: a fresh Enter press starts loading cleanly.
+    const auto r4 = controller.advanceFrame(1.0 / 60.0, enterHeld, noopStep);
+    CHECK(r4.stateBefore == AppState::ContractBriefing);
+    CHECK(r4.stateAfter == AppState::Loading);
+    CHECK(r4.activatedItemId == "start_hunt");
+}
+
+void testShellControllerHeldCancelAndHooksMenuRoutingMatrix() {
+    using namespace pp;
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // 1. ShellController held-Escape latch across ContractBriefing -> MainMenu
+    //    and LiveHunt -> PauseMenu -> settingsOpen -> close -> resume.
+    ShellController controller;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "e1_m2";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.title = "Held Escape Regression";
+    controller.setCatalog({entry});
+    CHECK(controller.selectCatalogContractByIndex(0));
+    CHECK(controller.shell().router().state() == AppState::ContractBriefing);
+
+    RawFrameInput escHeld{};
+    escHeld.focused = true;
+    escHeld.setKey(AppKey::Escape, true);
+
+    RawFrameInput idle{};
+    idle.focused = true;
+
+    // Holding Escape on ContractBriefing returns to MainMenu without a second
+    // cancelled edge on the following frame.
+    const auto back1 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(back1.stateBefore == AppState::ContractBriefing);
+    CHECK(back1.stateAfter == AppState::MainMenu);
+    CHECK(back1.cancelled);
+
+    const auto back2 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(back2.stateAfter == AppState::MainMenu);
+    CHECK(!back2.cancelled);
+
+    // Release Escape, enter LiveHunt directly via briefing + load complete.
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    CHECK(controller.selectCatalogContractByIndex(0));
+    CHECK(controller.activateMenuItemId("start_hunt"));
+    CHECK(controller.shell().router().completeLoad() == TransitionResult::Ok);
+    controller.syncAfterExternalTransition();
+    CHECK(controller.shell().router().state() == AppState::LiveHunt);
+
+    // Escape in LiveHunt opens PauseMenu; keeping Escape held must NOT resume.
+    const auto p1 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(p1.stateBefore == AppState::LiveHunt);
+    CHECK(p1.stateAfter == AppState::PauseMenu);
+    const auto p2 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(p2.stateAfter == AppState::PauseMenu);
+
+    // Release Escape, open pause settings overlay, press & hold Escape:
+    // overlay closes on frame 1 and PauseMenu stays paused on frame 2.
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    CHECK(controller.activateMenuItemId("settings"));
+    CHECK(controller.isSettingsOpen());
+    const auto s1 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(s1.stateAfter == AppState::PauseMenu);
+    CHECK(!s1.settingsOpen);
+    CHECK(s1.pauseToggleSuppressed);
+    const auto s2 = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(s2.stateAfter == AppState::PauseMenu);
+
+    // Fresh Escape press resumes LiveHunt cleanly.
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    const auto res = controller.advanceFrame(1.0 / 60.0, escHeld, noopStep);
+    CHECK(res.stateBefore == AppState::PauseMenu);
+    CHECK(res.stateAfter == AppState::LiveHunt);
+
+    // 2. AppShellGameLoopHooks Menu-phase directional/confirm/cancel routing +
+    //    screens.scr hit-testing at both 1280x960 (2.0x) and 1280x720 (1.5x, pillarbox 160px).
+    auto makeLParam = [](std::int32_t x, std::int32_t y) noexcept -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+
+    const std::int32_t resolutions[2][2] = {{1280, 960}, {1280, 720}};
+    for (const auto& resPair : resolutions) {
+        const std::int32_t width = resPair[0];
+        const std::int32_t height = resPair[1];
+
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.display.width = width;
+        cfg.display.height = height;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.enableRawMouse = false;
+        cfg.enableXInput = false;
+        cfg.enableCursorClip = false;
+        cfg.applyFramePacing = false;
+
+        AppShellGameLoopHooks hooks(cfg);
+        GameLoopFrameContext ctx{};
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.focused = true;
+        ctx.viewportWidth = static_cast<std::uint32_t>(width);
+        ctx.viewportHeight = static_cast<std::uint32_t>(height);
+        ctx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(hooks.onInit(ctx));
+
+        const CanvasViewport640x480 vp = hooks.canvasViewport();
+        if (width == 1280 && height == 960) {
+            CHECK(std::fabs(vp.scale - 2.0f) < 0.001f);
+            CHECK(!vp.isPillarboxed());
+        } else {
+            CHECK(std::fabs(vp.scale - 1.5f) < 0.001f);
+            CHECK(vp.isPillarboxed());
+            CHECK(std::fabs(vp.offsetX - 160.0f) < 0.001f);
+        }
+
+        // Verify all 6 menu keys emit rising edges in GameLoopPhase::Menu.
+        FieldTickInput fieldIn{};
+        const AppKey menuKeys[6] = {
+            AppKey::Up, AppKey::Down, AppKey::Left, AppKey::Right, AppKey::Enter, AppKey::Escape
+        };
+        for (const AppKey k : menuKeys) {
+            RawFrameInput keyDown{};
+            keyDown.focused = true;
+            keyDown.setKey(k, true);
+            hooks.setRawInputOverride(keyDown);
+            hooks.onBeforeStep(ctx, fieldIn);
+            const MenuInputSnapshot& m = hooks.lastMenuInput();
+            CHECK(m.focused);
+            CHECK(m.upPressed == (k == AppKey::Up));
+            CHECK(m.downPressed == (k == AppKey::Down));
+            CHECK(m.leftPressed == (k == AppKey::Left));
+            CHECK(m.rightPressed == (k == AppKey::Right));
+            CHECK(m.confirmPressed == (k == AppKey::Enter));
+            CHECK(m.cancelPressed == (k == AppKey::Escape));
+
+            hooks.setRawInputOverride(idle);
+            hooks.onBeforeStep(ctx, fieldIn);
+        }
+        hooks.clearRawInputOverride();
+
+        // Check pillarbox margin rejection at 1280x720.
+        if (vp.isPillarboxed()) {
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(159, 360));
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().hasCursorPos);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0, makeLParam(1120, 360));
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().hasCursorPos);
+            CHECK(!hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+        }
+
+        // Authentic screens.scr navigation flow hit-testing:
+        // MainMenu::hunt -> CreateHunter::ok -> ChooseMission::next -> ChooseEquipment::hunt.
+        struct ScreenStep {
+            AuthenticScreen screen;
+            const char* buttonName;
+        };
+        const ScreenStep flow[4] = {
+            {AuthenticScreen::MainMenu, "hunt"},
+            {AuthenticScreen::CreateHunter, "ok"},
+            {AuthenticScreen::ChooseMission, "next"},
+            {AuthenticScreen::ChooseEquipment, "hunt"},
+        };
+        for (const auto& step : flow) {
+            const ScreenButtonRect* btn = findButtonByName(step.screen, step.buttonName);
+            CHECK(btn != nullptr);
+            if (btn == nullptr) {
+                continue;
+            }
+            const CanvasPoint c = vp.virtualToClient(
+                btn->rect.x + btn->rect.w * 0.5f,
+                btn->rect.y + btn->rect.h * 0.5f);
+            const std::int32_t cx = static_cast<std::int32_t>(std::lround(c.x));
+            const std::int32_t cy = static_cast<std::int32_t>(std::lround(c.y));
+            const std::intptr_t lp = makeLParam(cx, cy);
+            hooks.routeWindowMessage(win32_msg::kMouseMove, 0, lp);
+            hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, lp);
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(hooks.lastMenuInput().mouseLeftPressed);
+            const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(step.screen);
+            CHECK(hit != nullptr && hit->name == step.buttonName);
+
+            hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, lp);
+            hooks.onBeforeStep(ctx, fieldIn);
+            CHECK(hooks.lastMenuInput().mouseLeftReleased);
+        }
+    }
+}
+
+void testShellControllerMenuResumeRelatchesControls() {
+    using namespace pp::app;
+
+    ShellController controller;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "e1_m3";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.title = "Menu Resume Control Latch";
+    controller.setCatalog({entry});
+
+    auto& binds = controller.shell().controls().bindings();
+    binds.bindKey(AppAction::Pause, AppKey::Tab, false);
+    binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+
+    CHECK(controller.selectCatalogContractByIndex(0));
+    CHECK(controller.activateMenuItemId("start_hunt"));
+    CHECK(controller.shell().router().completeLoad() == TransitionResult::Ok);
+    controller.syncAfterExternalTransition();
+    CHECK(controller.shell().router().state() == AppState::LiveHunt);
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // Enter PauseMenu via Tab (Pause binding, distinct from Escape Cancel).
+    RawFrameInput pauseKey{};
+    pauseKey.focused = true;
+    pauseKey.setKey(AppKey::Tab, true);
+    const auto paused = controller.advanceFrame(1.0 / 60.0, pauseKey, noopStep);
+    CHECK(paused.stateAfter == AppState::PauseMenu);
+
+    // Resume via mouse click on item 0 ("resume") while holding Tab (Pause) and
+    // R (Reload). Menu-driven PauseMenu -> LiveHunt must re-latch controls so
+    // the next frame in LiveHunt does NOT immediately re-pause via Tab.
+    RawFrameInput heldOnResume{};
+    heldOnResume.focused = true;
+    heldOnResume.setKey(AppKey::Tab, true);
+    heldOnResume.setKey(AppKey::R, true);
+    const auto resumed = controller.advanceFrame(1.0 / 60.0, heldOnResume, noopStep, 1.0f, 1.0f, 0, true);
+    CHECK(resumed.stateBefore == AppState::PauseMenu);
+    CHECK(resumed.stateAfter == AppState::LiveHunt);
+    CHECK(resumed.activatedItemId == "resume");
+
+    const auto nextLive = controller.advanceFrame(1.0 / 60.0, heldOnResume, noopStep);
+    CHECK(nextLive.stateBefore == AppState::LiveHunt);
+    CHECK(nextLive.stateAfter == AppState::LiveHunt);
+    CHECK(!nextLive.frame.input.pausePressed);
+    CHECK(!nextLive.frame.input.reloadPressed);
+
+    // Releasing and pressing R again triggers reload cleanly in LiveHunt.
+    RawFrameInput idle{};
+    idle.focused = true;
+    (void)controller.advanceFrame(1.0 / 60.0, idle, noopStep);
+    RawFrameInput reloadTap{};
+    reloadTap.focused = true;
+    reloadTap.setKey(AppKey::R, true);
+    const auto reloaded = controller.advanceFrame(1.0 / 60.0, reloadTap, noopStep);
+    CHECK(reloaded.stateAfter == AppState::LiveHunt);
+    CHECK(reloaded.frame.input.reloadPressed);
+}
+
+void testControlsWheelNotchesIntMinWrap() {
+    using namespace pp::app;
+
+    ControlsState controls;
+    CHECK(controls.activeWeaponSlot() == 1);
+
+    // Default bindings: NextWeapon=WheelUp, PrevWeapon=WheelDown.
+    RawFrameInput raw{};
+    raw.focused = true;
+    raw.wheelNotches = (std::numeric_limits<std::int32_t>::min)();
+    raw.setMouse(AppMouseBtn::WheelDown, true);
+    const auto s1 = controls.update(raw, 1.0 / 60.0, true);
+    // -2147483648 % 6 == -2; slot 1 + (-2) wrapped in [1..6] == 5.
+    CHECK(s1.activeWeaponSlot == 5);
+
+    // Inverted wheel bindings exercise the negated branch without signed overflow UB.
+    controls.bindings().bindMouse(AppAction::NextWeapon, AppMouseBtn::WheelDown);
+    controls.bindings().bindMouse(AppAction::PrevWeapon, AppMouseBtn::WheelUp);
+    const auto s2 = controls.update(raw, 1.0 / 60.0, true);
+    // -(-2) == +2; slot 5 + 2 wrapped in [1..6] == 1.
+    CHECK(s2.activeWeaponSlot == 1);
 }
 
 int main(int argc, char** argv) {
@@ -57896,6 +59621,17 @@ int main(int argc, char** argv) {
             testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard();
             testHudScaleTransformAcrossResolutions();
             testShellCliAndHostPrepareSourceFromIso();
+            testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload();
+            testWin32WindowAdapterModalExitImplicitCursorSync();
+            testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach();
+            testLiveGameHostAttachFieldResetsToggleAndAimLatches();
+            testMenuNavEdgeTrackerNonFiniteStick();
+            testAppShellWin32HostSysKeyChordIsolation();
+            testIsoSetupRejectsTrailingDotAndSpaceSegments();
+            testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch();
+            testShellControllerHeldCancelAndHooksMenuRoutingMatrix();
+            testShellControllerMenuResumeRelatchesControls();
+            testControlsWheelNotchesIntMinWrap();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

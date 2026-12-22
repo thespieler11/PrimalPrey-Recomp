@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/authentic_ui_layout.hpp"
 #include "app/frame_limiter.hpp"
 #include "app/shell_host_entry.hpp"
 #include "app/shell_hud_bridge.hpp"
@@ -378,6 +379,12 @@ public:
     const std::string& startupSummary() const noexcept {
         return hostSession_.startup.startupSummary;
     }
+    const std::string& homeDir() const noexcept {
+        return hostSession_.startup.homeDir;
+    }
+    bool startPlay() const noexcept {
+        return hostSession_.startup.startPlay;
+    }
 
     ShellHudViewState buildOverlayViewState(
         PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
@@ -524,6 +531,22 @@ public:
             hostSession_.startup.effectiveFpsCap);
     }
 
+    CanvasViewport640x480 canvasViewport() const noexcept {
+        if (lastClientWidth_ > 0 && lastClientHeight_ > 0) {
+            return computeCanvasViewport640x480(lastClientWidth_, lastClientHeight_);
+        }
+        const DisplayConfig& d = driver_.controller().shell().display();
+        return computeCanvasViewport640x480(d.width, d.height);
+    }
+
+    HudScaleTransform hudScaleTransform() const noexcept {
+        if (lastClientWidth_ > 0 && lastClientHeight_ > 0) {
+            return computeHudScaleTransform(lastClientWidth_, lastClientHeight_);
+        }
+        const DisplayConfig& d = driver_.controller().shell().display();
+        return computeHudScaleTransform(d.width, d.height);
+    }
+
     bool applyWorkingSettings() noexcept {
         const bool changed = driver_.applySettings(
             &hostSession_.frameLimiter,
@@ -536,6 +559,23 @@ public:
     WindowPumpResult dispatchWindowMessage(std::uint32_t msg,
                                            std::uintptr_t wParam,
                                            std::intptr_t lParam) noexcept {
+        // Intercept Alt+Enter and pass through Alt+Tab / Alt+Space / Alt+Esc
+        // without leaking AppKey::Enter / Tab / Space / Escape into gameplay or
+        // menu input, matching AppShellGameLoopHooks and Win32WindowAdapter.
+        if ((msg == win32_msg::kSysKeyDown || msg == win32_msg::kSysKeyUp) &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            if (wParam == 0x0Du /* VK_RETURN */) {
+                WindowPumpResult res{};
+                res.handled = true;
+                return res;
+            }
+            if (wParam == 0x09u /* VK_TAB */ ||
+                wParam == 0x20u /* VK_SPACE */ ||
+                wParam == 0x1Bu /* VK_ESCAPE */) {
+                return WindowPumpResult{};
+            }
+        }
+
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
 
         if (res.closeRequested || res.destroyReceived) {

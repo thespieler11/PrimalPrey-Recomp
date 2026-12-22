@@ -122,6 +122,7 @@ struct LiveGameHostFrameResult {
 struct LiveGameHostResult {
     int exitCode = 0;
     bool started = false;
+    bool exitEarly = false;
     bool savedSettings = false;
     std::uint64_t framesExecuted = 0;
     AppState finalState = AppState::MainMenu;
@@ -276,6 +277,10 @@ public:
 
     AppShellWin32Host& host() noexcept { return host_; }
     const AppShellWin32Host& host() const noexcept { return host_; }
+    const std::string& homeDir() const noexcept { return host_.homeDir(); }
+    bool startPlay() const noexcept { return host_.startPlay(); }
+    CanvasViewport640x480 canvasViewport() const noexcept { return host_.canvasViewport(); }
+    HudScaleTransform hudScaleTransform() const noexcept { return host_.hudScaleTransform(); }
 
     FieldRuntime* fieldRuntime() noexcept { return fieldRuntime_.get(); }
     const FieldRuntime* fieldRuntime() const noexcept { return fieldRuntime_.get(); }
@@ -298,8 +303,10 @@ public:
     }
 
     bool isInitialized() const noexcept { return initialized_; }
+    bool exitEarly() const noexcept { return exitEarly_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
     bool isCursorHidden() const noexcept { return cursorHidden_; }
+    bool isModalLoopCursorReleased() const noexcept { return modalLoopCursorReleased_; }
     bool shouldQuit() const noexcept { return !initialized_ || host_.shouldQuit(); }
     std::uint64_t framesExecuted() const noexcept { return framesExecuted_; }
     const LiveGameHostConfig& config() const noexcept { return config_; }
@@ -351,6 +358,7 @@ private:
     bool modalLoopCursorReleased_ = false;
     bool prevAllowCustomCursor_ = false;
     bool initialized_ = false;
+    bool exitEarly_ = false;
     std::uint64_t framesExecuted_ = 0;
     std::string startupSummary_;
     std::vector<std::string> warnings_;

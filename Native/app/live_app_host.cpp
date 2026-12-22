@@ -240,6 +240,8 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     warnings_.clear();
     lastFrame_ = LiveGameHostFrameResult{};
     framesExecuted_ = 0;
+    exitEarly_ = false;
+    startupSummary_.clear();
     prevSecondaryAim_ = false;
     prevToggleEquip_ = false;
     prevToggleRadar_ = false;
@@ -287,6 +289,12 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
         }
         return false;
     }
+    if (startRes.exitEarly) {
+        exitEarly_ = true;
+        initialized_ = false;
+        startupSummary_ = startRes.message;
+        return true;
+    }
     startupSummary_ = host_.startupSummary();
 
     if (config_.displayModeOverride.has_value() || config_.targetRefreshHz.has_value()) {
@@ -299,6 +307,10 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
         }
         host_.driver().controller().shell().setDisplay(sanitizeDisplayConfig(disp));
         host_.syncFrameLimiterFromDisplay();
+        startupSummary_ = formatShellStartupSummary(
+            host_.hostSession().startup,
+            host_.driver().controller().shell().display());
+        host_.hostSession().startup.startupSummary = startupSummary_;
     }
 
     audioCueTracker_.setMaxHistory(config_.maxAudioCueHistory);
@@ -383,6 +395,11 @@ bool LiveGameHost::attachFieldRuntime(const ZoneWalkSampler& sampler,
 
         zoneWalk_ = std::make_unique<ZoneWalkSession>(std::move(session));
         fieldRuntime_ = std::make_unique<FieldRuntime>(std::move(rt));
+        prevSecondaryAim_ = false;
+        prevToggleEquip_ = false;
+        prevToggleRadar_ = false;
+        hasPrevToggleState_ = false;
+        clearCarriedInput();
         return true;
     } catch (const std::exception& e) {
         if (outError != nullptr) {
@@ -711,10 +728,6 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
                                 ? workElapsedSeconds
                                 : 0.0;
 
-    // Once the main loop resumes stepping, any Win32 modal loop has exited
-    // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
-    modalLoopCursorReleased_ = false;
-
     out.stateBefore = host_.driver().controller().shell().router().state();
 
     RawFrameInput combinedInput{};
@@ -767,7 +780,8 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
             }
         }
     }
-    if (combinedInput.focused &&
+    const bool canDriveField = fieldRuntime_ != nullptr && fieldRuntime_->hasSession() && zoneWalk_ != nullptr;
+    if (canDriveField && combinedInput.focused &&
         out.stateBefore == AppState::LiveHunt &&
         !host_.driver().controller().isSettingsOpen()) {
         const float nextCarryZoom = carriedZoomDelta_ + frameZoomDelta;
@@ -776,8 +790,6 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         clearCarriedInput();
     }
     const float effectiveZoomDelta = carriedZoomDelta_;
-
-    const bool canDriveField = fieldRuntime_ != nullptr && fieldRuntime_->hasSession() && zoneWalk_ != nullptr;
     float zoomFactor = 1.0f;
     float extSensScale = 1.0f;
     if (canDriveField) {
@@ -910,7 +922,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     out.hostReport.shouldQuit = host_.shouldQuit();
 
     out.stateAfter = out.hostReport.session.controller.stateAfter;
-    if (out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
+    if (!canDriveField || out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
         host_.driver().controller().isSettingsOpen()) {
         prevSecondaryAim_ = false;
         hasPrevToggleState_ = false;
@@ -1074,6 +1086,14 @@ LiveGameHostResult RunLiveGameHost(const LiveGameHostConfig& config) {
         fail.started = false;
         fail.error = std::move(err);
         return fail;
+    }
+    if (host.exitEarly()) {
+        LiveGameHostResult done{};
+        done.exitCode = 0;
+        done.started = false;
+        done.exitEarly = true;
+        done.startupSummary = host.host().hostSession().startup.message;
+        return done;
     }
 
     const std::size_t limit = config.maxFrames;
