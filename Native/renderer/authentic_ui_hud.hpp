@@ -2087,7 +2087,7 @@ public:
                     : "Mission Over";
                 drawText(fTitle, titleText, 320.0f, 114.0f, true, 0.85f);
                 drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
-                float lineY = 240.0f - 36.0f;
+                float lineY = 240.0f - 42.0f;
                 auto drawFittedDlgLine = [&](const std::string& text, float y) {
                     const std::string clipped = text.substr(0u, 38u);
                     const float w = fDlg.measureWidth(clipped);
@@ -2117,15 +2117,15 @@ public:
                             missionLabel = sc->displayName;
                         }
                         drawFittedDlgLine("Mission: " + missionLabel, lineY);
-                        lineY += 16.0f;
+                        lineY += 14.0f;
                     }
                     drawFittedDlgLine("Prize money: $" + std::to_string(outcome->prizeMoney), lineY);
-                    lineY += 16.0f;
+                    lineY += 14.0f;
                     drawFittedDlgLine("Elapsed: " + std::to_string(outcome->elapsedSeconds) + "s", lineY);
-                    lineY += 16.0f;
+                    lineY += 14.0f;
                     if (const auto& prof = menu.flow().activeProfile(); prof.has_value()) {
                         drawFittedDlgLine("Total earned: $" + std::to_string(prof->totalEarned), lineY);
-                        lineY += 16.0f;
+                        lineY += 14.0f;
                     }
                     if (outcome->trophy.has_value()) {
                         const auto& tr = *outcome->trophy;
