@@ -2481,6 +2481,11 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
             }
         }
 
+        if (!focusedRow->previewAssetKey.empty()) {
+            pushAuthImage(dl, t, 268.0f, 178.0f, 320.0f, 108.0f,
+                          focusedRow->previewAssetKey, "equip_detail_image");
+        }
+
         pushAuthText(dl, t, 268.0f, 294.0f, 320.0f, 18.0f,
                      focusedRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "equip_detail_title", -1, 13.0f);
@@ -2523,7 +2528,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
             if (raw <= 10) return static_cast<float>(raw) / 10.0f;
             return std::min(1.0f, static_cast<float>(raw) / 100.0f);
         };
-        if (storeItem &&
+        if (storeItem && storeItem->kind == StoreItem::Kind::Weapon &&
             (storeItem->uiRangeBar > 0 || storeItem->uiStunBar > 0 || storeItem->uiAmmoBar > 0)) {
             struct StatBarSpec {
                 const char* label;
@@ -2982,18 +2987,27 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
     const ScreenViewModel vm = menu_.buildCurrentView();
     const ScreenTransform640 t = computeScreenTransform640(dl.viewportW, dl.viewportH);
     // Exact screens.scr:credits layout ("credits:credits_bg" 572x296 at 33,152).
+    // credits:credits_bg already contains the baked-in credits text, so do not
+    // overlay vm.summaryLines on top of it, and right-align BACK clear of the
+    // bottom-left producer name on the baked bitmap.
     emitAuthShell640(dl, t, "credits:credits_bg", vm.title, 152.0f, 296.0f);
 
-    float ly = 180.0f;
-    for (const auto& line : vm.summaryLines) {
-        if (ly + 18.0f > 410.0f) break;
-        pushAuthText(dl, t, 48.0f, ly, 540.0f, 18.0f, line, "font:f_12",
-                     UiColor{235, 232, 218, 255}, true, true, "credits_line", -1, 12.0f);
-        ly += 20.0f;
+    const float btnW = 78.0f;
+    const float btnH = 21.0f;
+    float bx = 33.0f + 572.0f - btnW;
+    for (std::size_t i = vm.actions.size(); i > 0; --i) {
+        const auto& a = vm.actions[i - 1u];
+        const int navIdx = static_cast<int>(vm.rows.size() + i - 1u);
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        pushAuthTextButton(dl, t, bx, 425.0f, btnW, btnH,
+                           compactBottomRailLabel(a.id, a.label),
+                           a.id, navIdx, focused, hovered, a.enabled);
+        if (focused && !a.tooltip.empty()) {
+            dl.activeTooltip = a.tooltip;
+        }
+        bx -= (btnW + 8.0f);
     }
-
-    emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
-                       nav_.selectedIndex(), hoveredIndex_);
 }
 
 UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) const {
@@ -3006,7 +3020,8 @@ UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) 
     dl.settingsOpen = settingsOpen_;
     dl.statusLine = !lastStatus_.empty() ? lastStatus_ : menu_.lastStatusMessage();
 
-    if (menu_.flow().activeProfile().has_value()) {
+    if (menu_.currentScreen() != ScreenId::Credits &&
+        menu_.flow().activeProfile().has_value()) {
         dl.creditsBadge = formatCreditsBadge(menu_.flow().activeProfile()->credits);
     }
 

@@ -5492,6 +5492,24 @@ void testLastMissionAndPreviewAssetKeys() {
                         dinopediaPreviewAssetKey("").empty(),
                     "preview_keys: dinopediaPreviewAssetKey");
 
+        StoreItem itemWithBoth;
+        itemWithBoth.ssmName = "  ssm:trank_icon  ";
+        itemWithBoth.ssmSource = "models/weapons/trank.ssm";
+        pp::require(storeItemPreviewAssetKey(itemWithBoth) == "ssm:trank_icon",
+                    "preview_keys: storeItemPreviewAssetKey prefers ssmName");
+
+        StoreItem itemBarePrefix;
+        itemBarePrefix.ssmName = "SSM:   ";
+        itemBarePrefix.ssmSource = "  models/weapons/rifle.ssm  ";
+        pp::require(storeItemPreviewAssetKey(itemBarePrefix) == "models/weapons/rifle.ssm",
+                    "preview_keys: storeItemPreviewAssetKey skips bare ssm: prefix and falls back");
+
+        StoreItem itemEmpty;
+        itemEmpty.ssmName = "   ";
+        itemEmpty.ssmSource = "ssm:";
+        pp::require(storeItemPreviewAssetKey(itemEmpty).empty(),
+                    "preview_keys: storeItemPreviewAssetKey returns empty when unset");
+
         ContractEntry randomContract;
         randomContract.isRandom = true;
         randomContract.requiredBaseEpisode = 2;
@@ -6797,6 +6815,16 @@ void testRowTooltipsStoreStatsAndLoadLastHunterShortcut() {
     expensiveWeapon.subEpisode = 1;
     catalog.weapons = {cheapWeapon, expensiveWeapon};
 
+    StoreItem equipWithBars;
+    equipWithBars.kind = StoreItem::Kind::Equipment;
+    equipWithBars.id = "Scope";
+    equipWithBars.displayName = "Thermal Scope";
+    equipWithBars.price = 50;
+    equipWithBars.uiRangeBar = 4;
+    equipWithBars.uiStunBar = 2;
+    equipWithBars.uiAmmoBar = 1;
+    catalog.equipment = {equipWithBars};
+
     CareerFlow flow;
     HunterProfileState profile;
     profile.name = "Tester";
@@ -6829,6 +6857,10 @@ void testRowTooltipsStoreStatsAndLoadLastHunterShortcut() {
     pp::require(cannonRow != nullptr && cannonRow->locked &&
                     cannonRow->tooltip == kNeedMoreMoneyPrompt,
                 "rowtip: unaffordable Cannon gets kNeedMoreMoneyPrompt tooltip");
+
+    const auto* scopeRow = storeVm.findRow("Scope");
+    pp::require(scopeRow != nullptr && scopeRow->subtitle == "Equipment",
+                "rowtip: equipment omits weapon Range/Stun/Ammo stats subtitle");
 
     // Verify stats remain before " [Missing asset]" suffix.
     StoreAssetReport report;
@@ -19565,11 +19597,21 @@ void testLiveMenuEndToEndPlayableLoop() {
 
         pp::require(reloaded.openCredits(), "reloaded openCredits failed");
         const UiDrawList narrowCredits = reloaded.buildDrawList(640.0f, 480.0f);
+        pp::require(narrowCredits.creditsBadge.empty(),
+                    "Credits must omit creditsBadge over baked credits_bg");
+        for (const auto& p : narrowCredits.primitives) {
+            pp::require(p.text != "Primal Prey",
+                        "Credits must not draw 'Primal Prey' summary over baked credits_bg");
+        }
         for (const auto& h : narrowCredits.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
                             h.rect.y + h.rect.h <= 458.0f,
                         "Credits hit regions must fit cleanly above tooltip/footer at 640x480");
+            if (h.itemId == "back") {
+                pp::require(h.rect.x >= 400.0f,
+                            "Credits back button must be right-aligned clear of bottom-left producer name");
+            }
         }
         pp::require(reloaded.returnToMainMenu(), "reloaded returnToMainMenu from Credits failed");
 
