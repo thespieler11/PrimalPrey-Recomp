@@ -345,6 +345,10 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         return TextureVisualCategory::Equipment;
     }
     if (normRelStem.find("models/world models/trophy signs/") != std::string_view::npos) {
+        if (normBaseStem == "kiosk_pedestal" || normBaseStem == "kiosk_pedastal" ||
+            normBaseStem == "kiosk_screen") {
+            return TextureVisualCategory::WorldProp;
+        }
         return TextureVisualCategory::TrophySign;
     }
     if (normRelStem.find("models/world models/time portal/") != std::string_view::npos) {
@@ -805,13 +809,26 @@ public:
                     direct = canon;
                 }
             }
-            // Match ISO filename typo "models/weapons/raillgun.jpg" when querying railgun.
+            // Match ISO filename typo "models/weapons/raillgun.jpg" when querying railgun,
+            // and space variant "models/weapons/tranquilizer pistol.jpg" when querying tranquilizer_pistol.
             if (canonicalWeaponStem == "railgun" || unprefixed == "railgun") {
                 const UprezTextureEntry* typo = resolve("raillgun", cat);
                 if (typo != nullptr &&
                     (direct == nullptr ||
                      detail::isBetterUprezCandidate(*typo, *direct, cat))) {
                     direct = typo;
+                }
+            } else if (canonicalWeaponStem == "tranquilizer_pistol" ||
+                       unprefixed == "tranquilizer_pistol" ||
+                       unprefixed == "tranquilizer pistol") {
+                const std::string_view alt =
+                    (unprefixed == "tranquilizer pistol") ? std::string_view("tranquilizer_pistol")
+                                                          : std::string_view("tranquilizer pistol");
+                const UprezTextureEntry* variant = resolve(alt, cat);
+                if (variant != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*variant, *direct, cat))) {
+                    direct = variant;
                 }
             }
         } else if (cat == TextureVisualCategory::MuzzleFlash) {
@@ -1088,6 +1105,8 @@ public:
                 considerByBaseStem(canonicalWeaponStem);
                 if (canonicalWeaponStem == "railgun") {
                     considerByBaseStem("raillgun");
+                } else if (canonicalWeaponStem == "tranquilizer_pistol") {
+                    considerByBaseStem("tranquilizer pistol");
                 }
             }
         }
@@ -1101,13 +1120,33 @@ public:
         std::string_view stemOrRelPath,
         TextureVisualCategory preferredCategory = TextureVisualCategory::Unknown) const noexcept {
         TextureVisualCategory cat = preferredCategory;
+        const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
+        const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
         if (cat == TextureVisualCategory::Unknown) {
-            const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
-            const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
             const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
             cat = detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
         }
-        return resolve(stemOrRelPath, cat);
+        const UprezTextureEntry* best = resolve(stemOrRelPath, cat);
+        auto tryWorldAlias = [&](std::string_view alias) noexcept {
+            if (alias.empty() || alias == baseStem) {
+                return;
+            }
+            const UprezTextureEntry* cand = resolve(alias, cat);
+            if (cand != nullptr &&
+                (best == nullptr || detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                best = cand;
+            }
+        };
+        if (baseStem == "igneous_rock") {
+            tryWorldAlias("igneous rock");
+        } else if (baseStem == "igneous rock") {
+            tryWorldAlias("igneous_rock");
+        } else if (baseStem == "kiosk_pedastal") {
+            tryWorldAlias("kiosk_pedestal");
+        } else if (baseStem == "kiosk_pedestal") {
+            tryWorldAlias("kiosk_pedastal");
+        }
+        return best;
     }
 
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }

@@ -27718,6 +27718,55 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
                   TextureVisualCategory::CrosshairOverlay,
           "resolveTextureVisualRoute classifies crosshair alpha mask aliases as CrosshairOverlay");
 
+    // ISO space/typo variants: tranquilizer pistol, igneous rock, kiosk_pedestal/pedastal.
+    touch(weaponsDir / "tranquilizer_pistol.stx");
+    writeFakePng(weaponsDir / "tranquilizer pistol.png", 1024u, 1024u);
+    const fs::path groundDir = homeDir / "2d art" / "Ground textures";
+    touch(groundDir / "igneous_rock.stx");
+    writeFakePng(groundDir / "igneous rock.png", 1024u, 1024u);
+    const fs::path signsDir = homeDir / "models" / "world models" / "trophy signs";
+    touch(signsDir / "kiosk_pedastal.stx");
+    writeFakePng(signsDir / "kiosk_pedestal.png", 1024u, 1024u);
+
+    UprezTextureIndex variantIdx;
+    variantIdx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* tranqPistolWeapon =
+        variantIdx.resolveWeaponOrViewmodel("v_tranquilizer_pistol");
+    check(tranqPistolWeapon != nullptr && tranqPistolWeapon->isUprez() &&
+              tranqPistolWeapon->category == TextureVisualCategory::Weapon &&
+              tranqPistolWeapon->dimensions.width == 1024u &&
+              tranqPistolWeapon->dimensions.height == 1024u &&
+              tranqPistolWeapon->normalizedBaseStem == "tranquilizer pistol",
+          "resolveWeaponOrViewmodel resolves v_tranquilizer_pistol to uprez tranquilizer pistol.png");
+
+    const UprezTextureEntry* tranqPistolMenu =
+        variantIdx.resolveMenuArt("SDWTranq");
+    check(tranqPistolMenu != nullptr && tranqPistolMenu->isUprez() &&
+              tranqPistolMenu->category == TextureVisualCategory::Weapon &&
+              tranqPistolMenu->dimensions.width == 1024u &&
+              tranqPistolMenu->dimensions.height == 1024u &&
+              tranqPistolMenu->normalizedBaseStem == "tranquilizer pistol",
+          "resolveMenuArt resolves SDWTranq to uprez tranquilizer pistol.png");
+
+    const UprezTextureEntry* igneousRock =
+        variantIdx.resolveWorldTexture("igneous_rock.stx");
+    check(igneousRock != nullptr && igneousRock->isUprez() &&
+              igneousRock->category == TextureVisualCategory::Terrain &&
+              igneousRock->dimensions.width == 1024u &&
+              igneousRock->dimensions.height == 1024u &&
+              igneousRock->normalizedBaseStem == "igneous rock",
+          "resolveWorldTexture resolves igneous_rock.stx to uprez igneous rock.png");
+
+    const UprezTextureEntry* kioskPedestal =
+        variantIdx.resolveWorldTexture("kiosk_pedastal.stx");
+    check(kioskPedestal != nullptr && kioskPedestal->isUprez() &&
+              kioskPedestal->category == TextureVisualCategory::WorldProp &&
+              kioskPedestal->dimensions.width == 1024u &&
+              kioskPedestal->dimensions.height == 1024u &&
+              kioskPedestal->normalizedBaseStem == "kiosk_pedestal",
+          "resolveWorldTexture resolves kiosk_pedastal.stx to WorldProp uprez kiosk_pedestal.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
