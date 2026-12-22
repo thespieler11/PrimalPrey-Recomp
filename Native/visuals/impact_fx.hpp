@@ -732,6 +732,7 @@ inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
         eqLower(weaponOrProjectileName, "trank_pistol") ||
         eqLower(weaponOrProjectileName, "tranquilizerpistol") ||
         eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
+        eqLower(weaponOrProjectileName, "tranquilizer pistol") ||
         eqLower(weaponOrProjectileName, "tranqrifle") ||
         eqLower(weaponOrProjectileName, "trankrifle") ||
         eqLower(weaponOrProjectileName, "tranq_rifle") ||
@@ -913,6 +914,7 @@ inline constexpr std::string_view resolveMuzzleFlashTextureStem(
         eqLower(weaponOrProjectileName, "trank_pistol") ||
         eqLower(weaponOrProjectileName, "tranquilizerpistol") ||
         eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
+        eqLower(weaponOrProjectileName, "tranquilizer pistol") ||
         eqLower(weaponOrProjectileName, "tranqrifle") ||
         eqLower(weaponOrProjectileName, "trankrifle") ||
         eqLower(weaponOrProjectileName, "tranq_rifle") ||

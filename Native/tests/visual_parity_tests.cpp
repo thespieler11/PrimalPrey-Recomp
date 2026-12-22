@@ -27603,6 +27603,24 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               tranqPistolSpaceRoute.pass == VisualDrawPass::WorldOpaque &&
               tranqPistolSpaceRoute.materialStem == "bark",
           "tranquilizer pistol.jpg routes as Weapon");
+    const auto tranqPistolSpaceModelRoute =
+        resolveModelVisualRoute("models/weapons/tranquilizer pistol.SSM");
+    check(tranqPistolSpaceModelRoute.category == ModelVisualCategory::WeaponWorld &&
+              tranqPistolSpaceModelRoute.pass == VisualDrawPass::WorldOpaque &&
+              tranqPistolSpaceModelRoute.materialStem == "bark",
+          "tranquilizer pistol.SSM routes as WeaponWorld");
+    const auto tranqPistolSpaceVmRoute =
+        resolveModelVisualRoute("models/weapons/v_tranquilizer pistol.SSM");
+    check(tranqPistolSpaceVmRoute.category == ModelVisualCategory::WeaponViewmodel &&
+              tranqPistolSpaceVmRoute.isViewmodel &&
+              tranqPistolSpaceVmRoute.pass == VisualDrawPass::WorldOpaque &&
+              tranqPistolSpaceVmRoute.materialStem == "bark",
+          "v_tranquilizer pistol.SSM routes as WeaponViewmodel");
+    check(resolveMuzzleFlashTextureStem("tranquilizer pistol") == "flash_tranquilizer",
+          "tranquilizer pistol resolves flash_tranquilizer muzzle flash");
+    const auto tranqPistolFx = resolveSpecialWeaponFxAsset("tranquilizer pistol");
+    check(tranqPistolFx != nullptr && tranqPistolFx->modelStem == "dart",
+          "tranquilizer pistol resolves dart projectile FX");
     const auto campiRoute =
         resolveTextureVisualRoute("models/animals/campitisaurus.jpg");
     check(campiRoute.category == TextureVisualCategory::DinoSkin &&

@@ -101,7 +101,8 @@ inline bool isStockWeaponModelStem(std::string_view lowStem) noexcept {
     return lowStem == "railgun" || lowStem == "rifle" || lowStem == "shock_rod" ||
            lowStem == "shotgun" || lowStem == "shrink_ray" || lowStem == "sonic_gun" ||
            lowStem == "stasis_gun" || lowStem == "tranquilizer_pistol" ||
-           lowStem == "tranquilizer_rifle" || lowStem == "weapon";
+           lowStem == "tranquilizer pistol" || lowStem == "tranquilizer_rifle" ||
+           lowStem == "weapon";
 }
 
 inline bool isStockEquipmentModelStem(std::string_view lowStem) noexcept {
