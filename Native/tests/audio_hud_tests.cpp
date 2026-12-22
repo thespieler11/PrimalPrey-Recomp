@@ -816,6 +816,16 @@ void testHudReticleCompassAndLayout() {
             check(foundRightBg && near(rightBgRect.x, staminaBarRect.right(), 1.0f) &&
                       rightBgRect.right() > iconRect.right(),
                   "hud_ammo_strip_bg uses hud_icon_back and meets right bar flush behind icon and digits");
+            check(foundLeftBg && foundRightBg &&
+                      near(leftBgRect.y, rightBgRect.y, 0.05f) &&
+                      near(leftBgRect.h, rightBgRect.h, 0.05f) &&
+                      near(leftBgRect.y, healthBarRect.y + healthBarRect.h * (17.0f / 128.0f), 0.2f) &&
+                      near(leftBgRect.h, healthBarRect.h * (94.0f / 128.0f), 0.2f),
+                  "left and right strip backings match original bars_a.jpg opaque band [17..111)/128");
+            check(foundLeftBg && foundHealthIcon &&
+                      near((healthIconRect.y + healthIconRect.bottom()) * 0.5f,
+                           (leftBgRect.y + leftBgRect.bottom()) * 0.5f, 0.2f),
+                  "hud_health_icon is vertically centered in hud_health_icon_bg");
         }
     }
     {

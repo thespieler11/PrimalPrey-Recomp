@@ -828,22 +828,29 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
 
     // Left strip: dark green translucent backing behind the red '+' cross,
     // meeting the segmented health bar flush so the left HUD is one strip.
+    // Original bars_a.jpg (256x128) has its opaque green band at rows [17, 111)
+    // (top = 17/128, height = 94/128, center = 0.5). Match both backing strips
+    // to those exact ratios so top/bottom edges line up pixel-for-pixel.
+    constexpr double kBarStripTopFrac = 17.0 / 128.0;
+    constexpr double kBarStripHeightFrac = 94.0 / 128.0;
     const double iconStripPadX = 4.0 * uiScale;
+    const double iconStripBgY = stripY + innerPad + barH * kBarStripTopFrac;
+    const double iconStripBgH = barH * kBarStripHeightFrac;
     {
         HudSpriteCommand healthIconBg;
         healthIconBg.id = "hud_health_icon_bg";
         healthIconBg.textureStem = "hud_icon_back";
         healthIconBg.rect = {clampToFloat(healthIconX - iconStripPadX),
-                             clampToFloat(stripY + innerPad + barH * 0.13),
+                             clampToFloat(iconStripBgY),
                              clampToFloat(leftBarX - (healthIconX - iconStripPadX)),
-                             clampToFloat(barH * 0.71)};
+                             clampToFloat(iconStripBgH)};
         healthIconBg.tint = {255, 255, 255, 190};
         healthIconBg.layer = 2;
         layout.sprites.push_back(std::move(healthIconBg));
     }
 
     // Left strip: red '+' cross on the far left, centered inside the dark green backing strip.
-    const double iconStripCenterY = stripY + innerPad + barH * 0.485;
+    const double iconStripCenterY = iconStripBgY + iconStripBgH * 0.5;
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
     healthIcon.textureStem = "hud_icon_health";
@@ -968,9 +975,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         ammoStripBg.id = "hud_ammo_strip_bg";
         ammoStripBg.textureStem = "hud_icon_back";
         ammoStripBg.rect = {clampToFloat(rightBarRight),
-                            clampToFloat(stripY + innerPad + barH * 0.13),
+                            clampToFloat(iconStripBgY),
                             clampToFloat((static_cast<double>(ammoRight) + iconStripPadX) - rightBarRight),
-                            clampToFloat(barH * 0.71)};
+                            clampToFloat(iconStripBgH)};
         ammoStripBg.tint = {255, 255, 255, 190};
         ammoStripBg.layer = 2;
         layout.sprites.push_back(std::move(ammoStripBg));
