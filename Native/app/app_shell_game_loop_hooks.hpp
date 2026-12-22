@@ -311,6 +311,9 @@ public:
     CanvasViewport640x480 canvasViewport() const noexcept {
         return computeCanvasViewport640x480(display_.width, display_.height);
     }
+    HudScaleTransform hudScaleTransform() const noexcept {
+        return computeHudScaleTransform(display_.width, display_.height);
+    }
     const ScreenButtonRect* hitTestScreenPoint(AuthenticScreen screen,
                                                std::int32_t clientX,
                                                std::int32_t clientY) const noexcept {

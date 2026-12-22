@@ -57279,6 +57279,39 @@ void testHudScaleTransformAcrossResolutions() {
         CHECK(approxEq(t.clientWidth, 640.0f));
         CHECK(approxEq(t.clientHeight, 480.0f));
     }
+
+    // AppShellGameLoopHooks::hudScaleTransform() tracks active display size across resizes
+    // and fullscreen display-change events.
+    {
+        AppShellGameLoopHooksConfig cfg{};
+        cfg.applyFramePacing = false;
+        cfg.enableCursorClip = false;
+        cfg.display.mode = DisplayMode::Windowed;
+        cfg.display.width = 640;
+        cfg.display.height = 480;
+        AppShellGameLoopHooks hooks(cfg);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 320.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 480.0f));
+
+        hooks.onResize(1280, 720);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 720.0f));
+
+        hooks.onResize(1280, 960);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 2.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 960.0f));
+
+        hooks.toggleFullscreenBorderless();
+        const std::intptr_t lParam1080 =
+            static_cast<std::intptr_t>(1920u | (1080u << 16));
+        hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, lParam1080);
+        CHECK(approxEq(hooks.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(hooks.hudScaleTransform().centerX, 960.0f));
+        CHECK(approxEq(hooks.hudScaleTransform().bottomY, 1080.0f));
+    }
 }
 
 void testShellCliAndHostPrepareSourceFromIso() {
@@ -57590,6 +57623,54 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(res.message.find("skipped=") != std::string::npos);
         CHECK(readWholeTextFile(preserveDest / "Dino.cat") == "EXISTING_BASE_CAT");
         CHECK(readWholeTextFile(preserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "CLI_UPREZ_ASSET");
+    }
+
+    // 11c. --prepare-preserve-existing on an extracted ISO folder skips existing files,
+    // copies missing files, and still applies the uprez overlay.
+    {
+        const fs::path extIso = baseTmp / "extracted_preserve_src";
+        fs::create_directories(extIso / "Setup" / "Home" / "2d art", ec);
+        {
+            std::ofstream(extIso / "Setup" / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "NEW_EXT_CAT";
+            std::ofstream(extIso / "Setup" / "new_only.txt", std::ios::binary | std::ios::trunc)
+                << "NEW_ONLY_DATA";
+            std::ofstream(extIso / "Setup" / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "STOCK_CROSSHAIR";
+        }
+        const fs::path folderPreserveDest = baseTmp / "folder_preserve_out";
+        fs::create_directories(folderPreserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(folderPreserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "KEEP_FOLDER_CAT";
+            std::ofstream(folderPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "OLD_FOLDER_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string srcStr = extIso.generic_u8string();
+        const std::string destStr = folderPreserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 8, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "extracted_iso_folder");
+        CHECK(res.preparedFilesExtracted == 1u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(readWholeTextFile(folderPreserveDest / "Dino.cat") == "KEEP_FOLDER_CAT");
+        CHECK(readWholeTextFile(folderPreserveDest / "new_only.txt") == "NEW_ONLY_DATA");
+        CHECK(readWholeTextFile(folderPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
               "CLI_UPREZ_ASSET");
     }
 
