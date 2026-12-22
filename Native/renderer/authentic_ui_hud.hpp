@@ -1234,6 +1234,8 @@ public:
                 }
                 break;
             case pp::ui::ScreenId::Credits:
+                out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                break;
             case pp::ui::ScreenId::TrophyRoom:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
                 break;
@@ -2136,9 +2138,35 @@ public:
                             continue;
                         }
                         if (lineY < 405.0f) {
-                            drawText(fSmall, p.text.substr(0u, 42u), 48.0f, lineY, false, 1.0f,
-                                     0.92f, 0.90f, 0.84f, 1.0f);
-                            lineY += 18.0f;
+                            std::size_t pos = 0u;
+                            while (pos < p.text.size() && lineY < 405.0f) {
+                                while (pos < p.text.size() && p.text[pos] == ' ') {
+                                    ++pos;
+                                }
+                                if (pos >= p.text.size()) break;
+                                const float maxW = (lineY < 312.0f) ? 312.0f : 540.0f;
+                                std::size_t bestEnd = pos;
+                                std::size_t scan = pos;
+                                while (scan < p.text.size()) {
+                                    std::size_t wordEnd = p.text.find(' ', scan);
+                                    if (wordEnd == std::string::npos) wordEnd = p.text.size();
+                                    const std::string_view candidate(p.text.data() + pos, wordEnd - pos);
+                                    if (bestEnd > pos && fSmall.measureWidth(candidate) > maxW) {
+                                        break;
+                                    }
+                                    bestEnd = wordEnd;
+                                    if (wordEnd == p.text.size()) break;
+                                    scan = wordEnd + 1u;
+                                }
+                                if (bestEnd == pos) {
+                                    bestEnd = std::min(pos + 1u, p.text.size());
+                                }
+                                const std::string_view wrappedLine(p.text.data() + pos, bestEnd - pos);
+                                drawText(fSmall, wrappedLine, 48.0f, lineY, false, 1.0f,
+                                         0.92f, 0.90f, 0.84f, 1.0f);
+                                lineY += 16.0f;
+                                pos = bestEnd;
+                            }
                         }
                     }
                 }
@@ -2350,7 +2378,7 @@ public:
                         drawText(fSmall, "Clean-room C++ / Direct3D 11 Runtime", 320.0f, 248.0f, true);
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
+                drawBasicTextButton("BACK", 527.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
                 break;
             }
             case pp::ui::ScreenId::TrophyRoom: {

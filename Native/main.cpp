@@ -7335,7 +7335,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 // Credits.
                 if (menu->openCredits()) {
                     captureExtraMenuScreen("08d_credits.bmp", "Credits");
-                    clickVirt(50.0f, 435.0f);
+                    clickVirt(560.0f, 435.0f);
                     require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
                             "Credits BACK click did not return to MainMenu");
                 }
