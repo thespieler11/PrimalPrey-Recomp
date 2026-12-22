@@ -914,9 +914,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
                       clampToFloat(barW), clampToFloat(barH)};
     staminaBg.flipX = true;
-    // Tint gold bars_empty.jpg to dim dark green to match healthBg so drained
-    // outer-right segments read clearly as empty slots instead of bright amber.
-    staminaBg.tint = {40, 120, 50, 210};
+    // Preserve authentic yellow/gold bars_empty.jpg so spent magazine shots
+    // show as yellow segments while unspent magazine rounds show as green.
+    staminaBg.tint = {255, 255, 255, 255};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 

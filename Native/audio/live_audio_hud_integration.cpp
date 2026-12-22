@@ -985,6 +985,28 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         prevMissionStatus_ = tick.mission.status;
     }
 
+    if (tick.sim.animalClaimedThisTick) {
+        triggers.vortexClaim = true;
+        combatBannerText_ = tick.sim.extractionReady
+                                ? std::string("TROPHY PORTALED - RETURN TO SPAWN PORTAL")
+                                : std::string("TROPHY CLAIMED & PORTALED");
+        combatBannerRemainingSec_ = 4.0;
+    } else if (tick.sim.inspectingDownedAnimal && !missionOutcomeTriggered) {
+        const std::string sp = tick.sim.inspectedSpecies.empty()
+                                   ? std::string("DINOSAUR")
+                                   : tick.sim.inspectedSpecies;
+        const int wt = static_cast<int>(std::round(std::max(0.0f, tick.sim.inspectedWeightLbs)));
+        combatBannerText_ = sp + " | " +
+                            (tick.sim.inspectedWasTranq ? "TRANQUILIZED" : "KILLED") +
+                            (wt > 0 ? (" | " + std::to_string(wt) + " LBS") : "") +
+                            " | [E] CONFIRM & PORTAL";
+        combatBannerRemainingSec_ = 0.5;
+    } else if (tick.sim.extractionReady && !missionOutcomeTriggered && combatBannerRemainingSec_ <= 0.0) {
+        const int distM = static_cast<int>(std::round(std::max(0.0f, tick.sim.distanceToSpawnPortalMeters)));
+        combatBannerText_ = "RETURN TO SPAWN PORTAL TO EXTRACT (" + std::to_string(distM) + "m)";
+        combatBannerRemainingSec_ = 0.5;
+    }
+
     if (downedActor != nullptr) {
         if (!missionOutcomeTriggered) {
             const std::string label = formatActorLabel(downedActor);
@@ -1099,13 +1121,18 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 (tick.sim.shotHitAnimal &&
                  tick.sim.hitAnimalId != pp::kInvalidActorId &&
                  actor.actorId == tick.sim.hitAnimalId);
+            // Never trigger an animal reaction sound on a tick where a shot fired
+            // and missed all animals (e.g. hitting a tree or terrain).
+            const bool missedShotThisTick =
+                tick.sim.weapon.fired && !tick.sim.shotHitAnimal;
             const bool isVocalReaction =
-                actor.provokedThisTick ||
-                actor.wokeThisTick ||
-                (actor.behaviorChangedThisTick &&
-                 (actor.behavior == pp::WildlifeBehaviorState::Charge ||
-                  actor.behavior == pp::WildlifeBehaviorState::Alert ||
-                  actor.behavior == pp::WildlifeBehaviorState::Flee));
+                !missedShotThisTick &&
+                (actor.provokedThisTick ||
+                 actor.wokeThisTick ||
+                 (actor.behaviorChangedThisTick &&
+                  (actor.behavior == pp::WildlifeBehaviorState::Charge ||
+                   actor.behavior == pp::WildlifeBehaviorState::Alert ||
+                   actor.behavior == pp::WildlifeBehaviorState::Flee)));
             if (!actor.incapacitatedThisTick && !isHitTarget && !isVocalReaction) {
                 continue;
             }
@@ -1315,6 +1342,21 @@ void LiveAudioHudIntegration::reset() {
     }
     ambientLoopVoice_ = kInvalidVoice;
     ambientLoopGain_ = -1.0f;
+    if (activeBackend_) {
+        if (menuMusicVoice_ != kInvalidVoice) {
+            activeBackend_->stop(menuMusicVoice_);
+        }
+        if (loadingSfxVoice_ != kInvalidVoice) {
+            activeBackend_->stop(loadingSfxVoice_);
+        }
+    }
+    menuMusicVoice_ = kInvalidVoice;
+    menuMusicIntroStarted_ = false;
+    menuMusicLoopStarted_ = false;
+    menuMusicGain_ = -1.0f;
+    loadingSfxVoice_ = kInvalidVoice;
+    inMenuAudioPhase_ = false;
+    inLoadingAudioPhase_ = false;
     if (session_) {
         session_->reset();
     }
@@ -1330,6 +1372,154 @@ void LiveAudioHudIntegration::reset() {
     combatBannerRemainingSec_ = 0.0;
     reticleHitConfirmRemainingSec_ = 0.0;
     prevMissionStatus_ = pp::MissionStatus::Active;
+}
+
+bool LiveAudioHudIntegration::isMenuMusicPlaying() const noexcept {
+    return activeBackend_ != nullptr &&
+           menuMusicVoice_ != kInvalidVoice &&
+           activeBackend_->isPlaying(menuMusicVoice_);
+}
+
+bool LiveAudioHudIntegration::isLoadingSfxPlaying() const noexcept {
+    return activeBackend_ != nullptr &&
+           loadingSfxVoice_ != kInvalidVoice &&
+           activeBackend_->isPlaying(loadingSfxVoice_);
+}
+
+void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
+                                             bool inLoading,
+                                             bool musicEnabled,
+                                             float musicVolume01) {
+    if (!activeBackend_ || !session_) {
+        return;
+    }
+    SoundRuntime& sr = session_->sound();
+    const float clampedVol =
+        std::isfinite(musicVolume01) ? std::clamp(musicVolume01, 0.0f, 1.0f) : 1.0f;
+
+    auto stopMenuMusic = [&]() {
+        if (menuMusicVoice_ != kInvalidVoice) {
+            activeBackend_->stop(menuMusicVoice_);
+            menuMusicVoice_ = kInvalidVoice;
+        }
+        menuMusicIntroStarted_ = false;
+        menuMusicLoopStarted_ = false;
+        menuMusicGain_ = -1.0f;
+    };
+
+    auto stopLoadingSfx = [&]() {
+        if (loadingSfxVoice_ != kInvalidVoice) {
+            activeBackend_->stop(loadingSfxVoice_);
+            loadingSfxVoice_ = kInvalidVoice;
+        }
+    };
+
+    auto stopHuntLoops = [&]() {
+        if (ambientLoopVoice_ != kInvalidVoice) {
+            activeBackend_->stop(ambientLoopVoice_);
+            ambientLoopVoice_ = kInvalidVoice;
+            ambientLoopGain_ = -1.0f;
+        }
+        sr.stopWeather();
+        sr.stopCallBoxLoop();
+        sr.stopWeaponLoop();
+        sr.scheduler().clear();
+    };
+
+    if (inMenu) {
+        // Never allow loading/electrical SFX or hunt ambient loops on Main Menu.
+        stopLoadingSfx();
+        stopHuntLoops();
+        inLoadingAudioPhase_ = false;
+        inMenuAudioPhase_ = true;
+
+        const bool allowMusic = musicEnabled && sr.soundEnabled() && sr.buses().isMusicEnabled();
+        const float busGain = sr.buses().effectiveGain(AudioBus::Music);
+        const float targetGain =
+            allowMusic ? std::clamp(0.55f * clampedVol * (std::isfinite(busGain) ? busGain : 1.0f), 0.0f, 1.0f)
+                       : 0.0f;
+        if (!allowMusic || targetGain <= 0.0005f) {
+            stopMenuMusic();
+            return;
+        }
+
+        const bool playing = (menuMusicVoice_ != kInvalidVoice &&
+                              activeBackend_->isPlaying(menuMusicVoice_));
+        if (!playing) {
+            SpatialSoundParams p{};
+            p.positional = false;
+            p.baseGain = targetGain;
+            p.position = Vec3{0.0f, 0.0f, 0.0f};
+            ListenerState listener{};
+            if (!menuMusicIntroStarted_ && sr.bank().findClip("dynointro") != nullptr) {
+                p.loop = false;
+                const CuePlayResult res = playCueAt(
+                    *activeBackend_, sr.bank(), sr.cues(), kUiCueIntro, listener, p);
+                if (res.handle != kInvalidVoice) {
+                    menuMusicVoice_ = res.handle;
+                    menuMusicIntroStarted_ = true;
+                    menuMusicLoopStarted_ = false;
+                    menuMusicGain_ = targetGain;
+                    return;
+                }
+            }
+            if (sr.bank().findClip("dyno") != nullptr) {
+                p.loop = true;
+                const CuePlayResult res = playCueAt(
+                    *activeBackend_, sr.bank(), sr.cues(), kUiCueDyno, listener, p);
+                if (res.handle != kInvalidVoice) {
+                    menuMusicVoice_ = res.handle;
+                    menuMusicIntroStarted_ = true;
+                    menuMusicLoopStarted_ = true;
+                    menuMusicGain_ = targetGain;
+                }
+            }
+        } else {
+            activeBackend_->setVoicePaused(menuMusicVoice_, false);
+            if (std::fabs(targetGain - menuMusicGain_) > 0.005f) {
+                activeBackend_->setVoiceGain(menuMusicVoice_, targetGain);
+                menuMusicGain_ = targetGain;
+            }
+        }
+        return;
+    }
+
+    if (inLoading) {
+        // Stop menu music and play loading/portal transition sound ONLY during Loading.
+        stopMenuMusic();
+        stopHuntLoops();
+        const bool enteringLoading = !inLoadingAudioPhase_;
+        inMenuAudioPhase_ = false;
+        inLoadingAudioPhase_ = true;
+
+        if (enteringLoading && sr.soundEnabled()) {
+            SpatialSoundParams p{};
+            p.positional = false;
+            p.loop = false;
+            p.baseGain = 0.65f * clampedVol;
+            p.position = Vec3{0.0f, 0.0f, 0.0f};
+            p = sr.buses().applyBusGain(AudioBus::Ui, p);
+            ListenerState listener{};
+            CuePlayResult res = playCueAt(
+                *activeBackend_, sr.bank(), sr.cues(), kUiCueTransitionIn, listener, p);
+            if (res.handle == kInvalidVoice) {
+                res = playCueAt(
+                    *activeBackend_, sr.bank(), sr.cues(), kWorldCueVortex, listener, p);
+            }
+            loadingSfxVoice_ = res.handle;
+        }
+        return;
+    }
+
+    // Active hunt / summary: ensure menu music and loading SFX are stopped.
+    if (inMenuAudioPhase_ || menuMusicVoice_ != kInvalidVoice) {
+        stopMenuMusic();
+    }
+    if (inLoadingAudioPhase_ || loadingSfxVoice_ != kInvalidVoice) {
+        stopLoadingSfx();
+    }
+    inMenuAudioPhase_ = false;
+    inLoadingAudioPhase_ = false;
 }
 
 } // namespace pp::audio

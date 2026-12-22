@@ -336,6 +336,18 @@ struct CareerCatalog {
             cat.equipment.push_back(std::move(item));
         }
 
+        auto sortByPriceAsc = [](std::vector<StoreItem>& items) {
+            std::stable_sort(items.begin(), items.end(),
+                             [](const StoreItem& a, const StoreItem& b) {
+                                 if (a.price != b.price) return a.price < b.price;
+                                 if (a.baseEpisode != b.baseEpisode) return a.baseEpisode < b.baseEpisode;
+                                 if (a.subEpisode != b.subEpisode) return a.subEpisode < b.subEpisode;
+                                 return a.displayName < b.displayName;
+                             });
+        };
+        sortByPriceAsc(cat.weapons);
+        sortByPriceAsc(cat.equipment);
+
         return cat;
     }
 };

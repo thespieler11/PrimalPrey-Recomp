@@ -232,7 +232,10 @@ public:
     bool openSettings();
     bool closeSettings(bool applyChanges);
     bool adjustFov(int deltaDegrees);
+    bool cycleDisplayMode(int delta = 1);
     bool cycleResolution(int delta);
+    bool cycleFpsCap(int delta = 1);
+    void setNativeDesktopResolution(int width, int height) noexcept;
     bool adjustVolume(int deltaPercent);
     bool adjustSensitivity(int deltaPercent);
     bool toggleSetting(std::string_view settingKey);

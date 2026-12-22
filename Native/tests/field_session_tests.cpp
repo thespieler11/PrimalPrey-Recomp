@@ -947,6 +947,86 @@ void testDeterminismResetAndValidation() {
     FS_REQUIRE(std::isfinite(s2.animals()[0].agent.position.x));
 }
 
+
+void testDec22ClaimAndSpawnPortalLoop() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.inspectRangeMeters = 8.0f;
+    cfg.spawnPortalRadiusMeters = 8.0f;
+    cfg.hasSpawnPortalPosition = true;
+    cfg.spawnPortalPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    cfg.mission.missionId = "dec22_loop";
+    cfg.mission.missionName = "Dec22 Portal Loop";
+    cfg.mission.autoCompleteOnRequiredMet = false;
+    cfg.mission.deduplicationMode = pp::DeduplicationMode::OncePerActor;
+
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "tranq_iguanodon";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Iguanodon";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::SedatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+
+    cfg.weapon = makeTranqConfig(100.0f);
+    cfg.weapon.fireIntervalSeconds = 0.0f;
+
+    pp::FieldAnimalSpawn a1{};
+    a1.actorId = 501u;
+    a1.identity.speciesTag = "Iguanodon";
+    a1.identity.weight = 4200.0f;
+    a1.position = pp::Point{0.0f, 0.0f, 20.0f};
+    a1.species = makePreySpecies(20u);
+    a1.species.sleepDurationSeconds = 30.0f;
+    a1.species.canFlee = false;
+
+    pp::FieldSession session(cfg, {a1});
+    FS_REQUIRE(session.isValid());
+    session.placeAnimals(flatGround);
+
+    // 1. Tranq animal from spawn portal (0,0,0) -> MUST NOT auto-end mission
+    const pp::Bounds b = session.animals()[0].worldBounds;
+    const pp::Point center{
+        0.5f * (b.min.x + b.max.x),
+        0.5f * (b.min.y + b.max.y),
+        0.5f * (b.min.z + b.max.z),
+    };
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    in.player.aimDirection = unitDirectionTo(in.player.eyePosition, center);
+    in.weapon.fireHeld = true;
+    const auto rShot = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rShot.shotHitAnimal && rShot.wildlifeShotImpact.vital.transitionedToAsleep);
+    FS_REQUIRE(rShot.missionStatus == pp::MissionStatus::Active);
+    FS_REQUIRE(!rShot.extractionReady);
+
+    // 2. Walk up to downed animal -> inspect stats shown, mission STILL Active
+    in.weapon.fireHeld = false;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 18.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 18.0f};
+    const auto rInspect = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rInspect.inspectingDownedAnimal && rInspect.inspectedWasTranq);
+    FS_REQUIRE(rInspect.inspectedSpecies == "Iguanodon");
+    FS_REQUIRE(rInspect.missionStatus == pp::MissionStatus::Active);
+
+    // 3. Press confirmClaimPressed -> animal claimed & portaled away, extractionReady, mission STILL Active
+    in.confirmClaimPressed = true;
+    const auto rClaim = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rClaim.animalClaimedThisTick && rClaim.extractionReady);
+    FS_REQUIRE(rClaim.missionStatus == pp::MissionStatus::Active);
+    FS_REQUIRE(session.animals()[0].portaledAway);
+
+    // 4. Return to starting spawn portal at (0,0,0) -> mission completes!
+    in.confirmClaimPressed = false;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 1.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 1.0f};
+    const auto rExtract = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rExtract.extractedAtSpawnPortal);
+    FS_REQUIRE(rExtract.missionStatus == pp::MissionStatus::Succeeded);
+}
+
 } // namespace
 
 int main() {
@@ -957,6 +1037,7 @@ int main() {
         testFailedMissionScenarios();
         testOcclusionGunshotImpulseStealthAndWeaponGates();
         testDeterminismResetAndValidation();
+        testDec22ClaimAndSpawnPortalLoop();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << "\n";
         return 1;

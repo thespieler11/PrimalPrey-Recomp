@@ -402,6 +402,14 @@ struct FieldSessionConfig {
     bool includeDefeatedInShotTrace = false; // Forwarded to makeWildlifeShotTarget
     bool freezeSimulationOnMissionEnd = true; // Stops simulation updates once Succeeded or Failed
     bool failOnTargetsExhausted = false;     // Opt-in: fails with TargetsExhausted if unwinnable
+    // Authentic Primal Prey mission loop: downed animals are inspected and confirmed
+    // (portaled away) rather than auto-ending the mission, and the player must return
+    // to the starting spawn portal once objectives are claimed.
+    bool requireClaimAndExtract = false;
+    float inspectRangeMeters = 8.0f;
+    float spawnPortalRadiusMeters = 8.0f;
+    Point spawnPortalPosition{};
+    bool hasSpawnPortalPosition = false;
 };
 
 struct FieldAnimalSpawn {
@@ -441,6 +449,7 @@ struct FieldSessionInput {
     bool requestExtract = false;
     bool failExtractIfIncomplete = false;
     bool requestAbort = false;
+    bool confirmClaimPressed = false;
 };
 
 struct FieldPlayerState {
@@ -477,6 +486,10 @@ struct FieldAnimalState {
     Bounds worldBounds{};
     WildlifeStepResult lastStep{};
     std::uint64_t timesHit = 0u;
+    bool awaitingClaim = false;
+    bool claimed = false;
+    bool portaledAway = false;
+    TargetOutcome pendingOutcome = TargetOutcome::Defeated;
 };
 
 struct FieldAnimalStepInfo {
@@ -545,6 +558,16 @@ struct FieldSessionStepResult {
     std::size_t activeRailTrailCount = 0u;
     float crosshairRangeMeters = kCrosshairDefaultRange;
     bool crosshairRangeUpdateDue = false;
+    bool inspectingDownedAnimal = false;
+    ActorId inspectedAnimalId = kInvalidActorId;
+    std::string inspectedSpecies;
+    float inspectedWeightLbs = 0.0f;
+    bool inspectedWasTranq = false;
+    bool animalClaimedThisTick = false;
+    ActorId claimedAnimalId = kInvalidActorId;
+    bool extractionReady = false;
+    float distanceToSpawnPortalMeters = 0.0f;
+    bool extractedAtSpawnPortal = false;
     bool shotHitAnimal = false;
     std::size_t hitAnimalIndex = kInvalidShotTargetIndex;
     ActorId hitAnimalId = kInvalidActorId;
@@ -1394,22 +1417,36 @@ public:
                 // Submit mission events only on actual incapacitation transitions; FieldMissionTracker
                 // additionally deduplicates by ActorId (including wake-and-resedate & escalation).
                 if (impact.vital.transitionedToDefeated) {
-                    FieldTargetEvent ev{};
-                    ev.target = hitAnimal.identity;
-                    ev.outcome = TargetOutcome::Defeated;
-                    const auto evRes = tracker_.recordTargetEvent(ev);
-                    if (!result.objectiveEventSubmitted) {
-                        result.objectiveEvent = evRes;
-                        result.objectiveEventSubmitted = true;
+                    if (config_.requireClaimAndExtract) {
+                        if (!hitAnimal.claimed) {
+                            hitAnimal.awaitingClaim = true;
+                            hitAnimal.pendingOutcome = TargetOutcome::Defeated;
+                        }
+                    } else {
+                        FieldTargetEvent ev{};
+                        ev.target = hitAnimal.identity;
+                        ev.outcome = TargetOutcome::Defeated;
+                        const auto evRes = tracker_.recordTargetEvent(ev);
+                        if (!result.objectiveEventSubmitted) {
+                            result.objectiveEvent = evRes;
+                            result.objectiveEventSubmitted = true;
+                        }
                     }
                 } else if (impact.vital.transitionedToAsleep) {
-                    FieldTargetEvent ev{};
-                    ev.target = hitAnimal.identity;
-                    ev.outcome = TargetOutcome::Sedated;
-                    const auto evRes = tracker_.recordTargetEvent(ev);
-                    if (!result.objectiveEventSubmitted) {
-                        result.objectiveEvent = evRes;
-                        result.objectiveEventSubmitted = true;
+                    if (config_.requireClaimAndExtract) {
+                        if (!hitAnimal.claimed) {
+                            hitAnimal.awaitingClaim = true;
+                            hitAnimal.pendingOutcome = TargetOutcome::Sedated;
+                        }
+                    } else {
+                        FieldTargetEvent ev{};
+                        ev.target = hitAnimal.identity;
+                        ev.outcome = TargetOutcome::Sedated;
+                        const auto evRes = tracker_.recordTargetEvent(ev);
+                        if (!result.objectiveEventSubmitted) {
+                            result.objectiveEvent = evRes;
+                            result.objectiveEventSubmitted = true;
+                        }
                     }
                 }
             };
@@ -1458,9 +1495,13 @@ public:
         applyCoverScentToStimulus(stimulus,
                                   input.player.coverScentActive,
                                   config_.player.coverScentMultiplier);
-        stimulus.emittedLoudImpulse = result.weapon.fired && config_.player.gunshotAlertsWildlife;
+        const bool quietPneumaticWeapon =
+            (static_cast<WildlifeGunKind>(weaponConfig_.gunKind) == WildlifeGunKind::TranqPistol ||
+             static_cast<WildlifeGunKind>(weaponConfig_.gunKind) == WildlifeGunKind::TranqRifle);
+        stimulus.emittedLoudImpulse =
+            result.weapon.fired && config_.player.gunshotAlertsWildlife && !quietPneumaticWeapon;
         stimulus.impulsePosition = dfs::sanitizePoint(ray.origin);
-        stimulus.impulseNoise = result.weapon.fired
+        stimulus.impulseNoise = (result.weapon.fired && !quietPneumaticWeapon)
                                     ? dfs::safeNarrowF(dfs::sanitizeNonNegativeD(
                                           config_.player.gunshotImpulseNoise))
                                     : 0.0f;
@@ -1561,13 +1602,20 @@ public:
             }
 
             if (wStep.fellAsleep) {
-                FieldTargetEvent ev{};
-                ev.target = animal.identity;
-                ev.outcome = TargetOutcome::Sedated;
-                const TargetEventResult evRes = tracker_.recordTargetEvent(ev);
-                if (!result.objectiveEventSubmitted) {
-                    result.objectiveEvent = evRes;
-                    result.objectiveEventSubmitted = true;
+                if (config_.requireClaimAndExtract) {
+                    if (!animal.claimed) {
+                        animal.awaitingClaim = true;
+                        animal.pendingOutcome = TargetOutcome::Sedated;
+                    }
+                } else {
+                    FieldTargetEvent ev{};
+                    ev.target = animal.identity;
+                    ev.outcome = TargetOutcome::Sedated;
+                    const TargetEventResult evRes = tracker_.recordTargetEvent(ev);
+                    if (!result.objectiveEventSubmitted) {
+                        result.objectiveEvent = evRes;
+                        result.objectiveEventSubmitted = true;
+                    }
                 }
             }
 
@@ -1592,6 +1640,72 @@ public:
                 tracker_.failMission(
                     MissionFailureReason::TargetsExhausted,
                     "insufficient remaining wildlife to complete required objectives");
+            }
+        }
+
+        if (tracker_.status() == MissionStatus::Active && config_.requireClaimAndExtract) {
+            if (!spawnPortalInitialized_ && player_.present) {
+                spawnPortalPosition_ = config_.hasSpawnPortalPosition
+                                           ? config_.spawnPortalPosition
+                                           : player_.footPosition;
+                spawnPortalInitialized_ = true;
+            }
+            const float inspectRange = (std::isfinite(config_.inspectRangeMeters) && config_.inspectRangeMeters > 0.0f)
+                                           ? config_.inspectRangeMeters
+                                           : 8.0f;
+            std::size_t closestIdx = animals_.size();
+            float closestDistSq = inspectRange * inspectRange;
+            for (std::size_t i = 0u; i < animals_.size(); ++i) {
+                const FieldAnimalState& a = animals_[i];
+                if (!a.awaitingClaim || a.claimed || a.portaledAway) {
+                    continue;
+                }
+                const float dx = a.agent.position.x - player_.footPosition.x;
+                const float dz = a.agent.position.z - player_.footPosition.z;
+                const float dSq = dx * dx + dz * dz;
+                if (dSq <= closestDistSq) {
+                    closestDistSq = dSq;
+                    closestIdx = i;
+                }
+            }
+            if (closestIdx < animals_.size()) {
+                FieldAnimalState& a = animals_[closestIdx];
+                result.inspectingDownedAnimal = true;
+                result.inspectedAnimalId = a.agent.id;
+                result.inspectedSpecies = !a.identity.speciesTag.empty()
+                                              ? a.identity.speciesTag
+                                              : std::string("Dinosaur");
+                result.inspectedWeightLbs = a.identity.weight;
+                result.inspectedWasTranq = (a.pendingOutcome == TargetOutcome::Sedated);
+                if (input.confirmClaimPressed) {
+                    a.claimed = true;
+                    a.awaitingClaim = false;
+                    a.portaledAway = true;
+                    FieldTargetEvent ev{};
+                    ev.target = a.identity;
+                    ev.outcome = a.pendingOutcome;
+                    const TargetEventResult evRes = tracker_.recordTargetEvent(ev);
+                    result.objectiveEvent = evRes;
+                    result.objectiveEventSubmitted = true;
+                    result.animalClaimedThisTick = true;
+                    result.claimedAnimalId = a.agent.id;
+                    result.inspectingDownedAnimal = false;
+                }
+            }
+            result.extractionReady = tracker_.allRequiredCompleted();
+            if (spawnPortalInitialized_) {
+                const float pdx = player_.footPosition.x - spawnPortalPosition_.x;
+                const float pdz = player_.footPosition.z - spawnPortalPosition_.z;
+                const float dist = std::sqrt(pdx * pdx + pdz * pdz);
+                result.distanceToSpawnPortalMeters = dist;
+                const float portalRadius =
+                    (std::isfinite(config_.spawnPortalRadiusMeters) && config_.spawnPortalRadiusMeters > 0.0f)
+                        ? config_.spawnPortalRadiusMeters
+                        : 8.0f;
+                if (result.extractionReady && dist <= portalRadius) {
+                    tracker_.completeExtraction(false);
+                    result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Succeeded);
+                }
             }
         }
 
@@ -1840,6 +1954,8 @@ private:
     NightVisionItemState nightVisionItemState_{};
     bool weaponLoopSoundActive_ = false;
     const char* weaponLoopSoundName_ = nullptr;
+    Point spawnPortalPosition_{};
+    bool spawnPortalInitialized_ = false;
     std::vector<FieldRailTrailInstance> railTrails_;
     std::uint64_t nextRailTrailId_ = 1u;
     FieldMissionTracker tracker_;

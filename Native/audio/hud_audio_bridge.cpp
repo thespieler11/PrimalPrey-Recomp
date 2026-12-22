@@ -111,8 +111,8 @@ std::size_t bindWeaponSoundCues(AudioCueTable& cues, const AudioBank& bank) {
         {kWeaponCueSonicFire,       "ws-sonic-fire"},           // 0x005F4408
         {kWeaponCueStasisMine,      "ws-stasis-mine"},          // corpus companion
         {kWeaponCueStasisPowerup,   "ws-stasis-powerup"},       // 0x005F44D0
-        {kWeaponCueTrankFire,       "ws-trank-fire"},           // corpus companion
-        {kWeaponCueTrankFire,       "ws-trank_rifle-fire"},     // corpus variant
+        {kWeaponCueTrankFire,       "ws-trank-fire"},           // Tranq Pistol only
+        {kWeaponCueTrankRifleFire,  "ws-trank_rifle-fire"},     // Tranq Rifle only
         {kWeaponCueTrankLoad,       "ws-trank-load"},           // 0x005F4590 / 0x005F464C
         {kWeaponCueFoamgunLoad,     "ws-foamgun-load"},         // 0x005F3CCC (not in 118-file corpus)
     };
@@ -510,6 +510,9 @@ std::string_view weaponFireCueForName(std::string_view weaponName) noexcept {
     }
     if (containsCaseInsensitive(weaponName, "trank") ||
         containsCaseInsensitive(weaponName, "tranq")) {
+        if (containsCaseInsensitive(weaponName, "rifle")) {
+            return kWeaponCueTrankRifleFire;
+        }
         return kWeaponCueTrankFire;
     }
     if (containsCaseInsensitive(weaponName, "electron")) {

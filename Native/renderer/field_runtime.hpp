@@ -133,6 +133,7 @@ struct FieldTickInput {
     bool requestExtract = false;
     bool failExtractIfIncomplete = false;
     bool requestAbort = false;
+    bool confirmClaimPressed = false;
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell fallback species tuning defaults (bounds, HP, aggression, speeds, slope/water limits).
@@ -212,6 +213,7 @@ struct FieldActorSyncState {
     std::string speciesName;
     DinosaurSpecies species = DinosaurSpecies::Unknown;
     bool isFlyer = false;
+    bool portaledAway = false;
 
     Point initialPosition{0.0f, 0.0f, 0.0f};
     float initialYawRadians = 0.0f;
@@ -1475,6 +1477,7 @@ public:
         sessionIn.requestExtract = input.requestExtract;
         sessionIn.failExtractIfIncomplete = input.failExtractIfIncomplete;
         sessionIn.requestAbort = input.requestAbort;
+        sessionIn.confirmClaimPressed = input.confirmClaimPressed;
 
         ZoneTerrainRayOccluder occ{
             config_.enableTerrainShotOcclusion ? &walkSampler : nullptr,

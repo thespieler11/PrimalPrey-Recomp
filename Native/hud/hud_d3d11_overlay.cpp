@@ -260,11 +260,9 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             std::swap(q.uvMinX, q.uvMaxX);
         }
         q.rotationRad = std::isfinite(sp.rotationRad) ? sp.rotationRad : 0.0f;
-        // Right-side stamina strip uses a red/yellow/green segmented bar derived
-        // directly from the authentic full-resolution bars_full + bars_a artwork.
-        q.stem = (sp.id == "hud_stamina_bar_fill" && sp.textureStem == "hud_bar_full")
-                     ? "hud_stamina_bar_ryg"
-                     : sp.textureStem;
+        // Right-side ammo strip uses authentic bright green bars_full for unspent
+        // magazine rounds over authentic yellow/gold bars_empty for spent shots.
+        q.stem = sp.textureStem;
         fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, q.category);
         out.quads.push_back(std::move(q));

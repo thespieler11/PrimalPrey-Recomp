@@ -180,6 +180,26 @@ private:
     std::string backendStatus_;
     VoiceHandle ambientLoopVoice_ = kInvalidVoice;
     float ambientLoopGain_ = -1.0f;
+    VoiceHandle menuMusicVoice_ = kInvalidVoice;
+    bool menuMusicIntroStarted_ = false;
+    bool menuMusicLoopStarted_ = false;
+    float menuMusicGain_ = -1.0f;
+    VoiceHandle loadingSfxVoice_ = kInvalidVoice;
+    bool inMenuAudioPhase_ = false;
+    bool inLoadingAudioPhase_ = false;
+public:
+    // Synchronizes Main Menu theme music (dynointro -> dyno loop) and Loading
+    // transition SFX strictly to their respective phases so Main Menu plays
+    // theme music and NEVER plays loading/electrical SFX or hunt ambient loops.
+    void syncPhaseAudio(bool inMenu,
+                        bool inLoading,
+                        bool musicEnabled = true,
+                        float musicVolume01 = 1.0f);
+    VoiceHandle menuMusicVoice() const noexcept { return menuMusicVoice_; }
+    VoiceHandle loadingSfxVoice() const noexcept { return loadingSfxVoice_; }
+    bool isMenuMusicPlaying() const noexcept;
+    bool isLoadingSfxPlaying() const noexcept;
+private:
     bool prevHurtFlashActive_ = false;
     bool prevInputScopeActive_ = false;
     bool prevInputBinocActive_ = false;

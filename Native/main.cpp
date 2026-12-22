@@ -804,6 +804,14 @@ struct LiveGameApp {
     bool hasPlayMousePos = false;
     int lastPlayMouseX = 0;
     int lastPlayMouseY = 0;
+    bool prevClaimKeyDown = false;
+    bool appliedDisplayInitialized = false;
+    bool appliedBorderlessFullscreen = true;
+    int appliedResolutionW = 0;
+    int appliedResolutionH = 0;
+    bool appliedVsync = true;
+    int appliedFpsCap = 0;
+    HWND liveHwnd = nullptr;
     std::uint64_t rawMouseEventsThisFrame = 0u;
     std::uint32_t huntInputLogCount = 0u;
     Clock::time_point lastTime = Clock::now();
@@ -1309,6 +1317,10 @@ struct LiveGameApp {
                     try {
                         FieldRuntimeConfig liveFieldCfg{};
                         liveFieldCfg.session.player.emitFootstepAudioCues = true;
+                        if (!headless) {
+                            liveFieldCfg.session.requireClaimAndExtract = true;
+                            liveFieldCfg.session.mission.autoCompleteOnRequiredMet = false;
+                        }
                         liveFieldCfg.speciesTuning.emitFootstepAudioCues = true;
                         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
                         // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
@@ -3724,6 +3736,11 @@ struct LiveGameApp {
                 if (sample.actions.nightVisionTogglePressed) {
                     nightVisionActive = !nightVisionActive;
                 }
+                const bool claimKeyDown =
+                    (GetAsyncKeyState('E') & 0x8000) != 0 ||
+                    (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+                tickInput.confirmClaimPressed = claimKeyDown && !prevClaimKeyDown;
+                prevClaimKeyDown = claimKeyDown;
             }
         }
         if (stepper.phase() != GameLoopPhase::Playing) {
@@ -3737,10 +3754,21 @@ struct LiveGameApp {
             (activeMenu != nullptr &&
              (activeMenu->isPauseMenuOpen() || activeMenu->isSettingsOpen()));
         audioHudHook.setSuppressOverlay(menuOverlayActive);
-        audioHudHook.setAudioPaused(
-            stepper.phase() != GameLoopPhase::Playing ||
-            stepper.isPaused() ||
-            menuOverlayActive);
+        if (activeMenu != nullptr) {
+            const auto& ms = activeMenu->workingSettings();
+            audioHudHook.setMenuMusicSettings(
+                ms.interfaceMusicEnabled && ms.soundMusicEnabled,
+                static_cast<float>(std::clamp(ms.masterVolume, 0, 100)) * 0.01f);
+        }
+        const bool pauseAllAudio =
+        // NOTE: GameLoopStepper::setPaused(true) moves phase Playing -> Paused, so an
+        // in-hunt pause menu is phase Paused (never Playing && isPaused()).
+        // Main Menu (Menu) and Loading are intentionally excluded so menu music plays.
+        (stepper.phase() == GameLoopPhase::Paused ||
+         (menuOverlayActive && stepper.phase() != GameLoopPhase::Menu &&
+          stepper.phase() != GameLoopPhase::Loading)) ||
+        (stepper.phase() == GameLoopPhase::Summary);
+        audioHudHook.setAudioPaused(pauseAllAudio);
         audioHudHook.setBinocularsActive(binocularsActive);
         audioHudHook.setNightVisionActive(nightVisionActive);
         audioHudHook.setMuzzleFlashActive(
@@ -7641,15 +7669,26 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     require(RegisterClassExW(&wc) != 0, "window class registration failed");
 
-    RECT rect{0, 0, static_cast<LONG>(cli.width), static_cast<LONG>(cli.height)};
-    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    // Detect primary monitor native desktop resolution and default interactive
+    // mode to Borderless Fullscreen (WS_POPUP covering monitor cleanly).
+    const int nativeW = std::max(640, GetSystemMetrics(SM_CXSCREEN));
+    const int nativeH = std::max(480, GetSystemMetrics(SM_CYSCREEN));
+    const wchar_t* cmdLine = GetCommandLineW();
+    const bool startBorderless = (cmdLine == nullptr || std::wcsstr(cmdLine, L"--windowed") == nullptr);
+    const DWORD initStyle = startBorderless ? (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS) : WS_OVERLAPPEDWINDOW;
+    const int initW = startBorderless ? nativeW : static_cast<int>(cli.width);
+    const int initH = startBorderless ? nativeH : static_cast<int>(cli.height);
+    RECT rect{0, 0, static_cast<LONG>(initW), static_cast<LONG>(initH)};
+    if (!startBorderless) {
+        AdjustWindowRect(&rect, initStyle, FALSE);
+    }
     HWND hwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
         app.config.windowTitle.c_str(),
-        WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
+        initStyle,
+        startBorderless ? 0 : CW_USEDEFAULT,
+        startBorderless ? 0 : CW_USEDEFAULT,
         rect.right - rect.left,
         rect.bottom - rect.top,
         nullptr,
@@ -7657,13 +7696,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
         instance,
         &app);
     require(hwnd != nullptr, "window creation failed");
+    app.liveHwnd = hwnd;
 
-    if (!app.initGraphics(hwnd, cli.width, cli.height, false, !cli.noWarp)) {
+    if (!app.initGraphics(hwnd, static_cast<std::uint32_t>(initW), static_cast<std::uint32_t>(initH), false, !cli.noWarp)) {
         DestroyWindow(hwnd);
         app.shutdown();
         return 1;
     }
     SetWindowTextW(hwnd, L"Primal Prey");
+    if (auto* menuInit = app.menusSavesHook.menu()) {
+        menuInit->setNativeDesktopResolution(nativeW, nativeH);
+    }
+    app.appliedDisplayInitialized = true;
+    app.appliedBorderlessFullscreen = startBorderless;
+    app.appliedResolutionW = initW;
+    app.appliedResolutionH = initH;
 
     // Seed a default hunter profile in the sandbox so interactive players can click
     // straight through Main Menu -> Hunter -> Mission -> Live Hunt without typing a name.
@@ -7698,6 +7745,48 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
         }
         if (!app.running || app.stepper.quitRequested()) {
             break;
+        }
+        if (auto* activeMenu = app.menusSavesHook.menu(); activeMenu != nullptr && app.liveHwnd != nullptr) {
+            const auto& s = activeMenu->workingSettings();
+            app.config.syncInterval = s.vsyncEnabled ? 1u : 0u;
+            app.appliedVsync = s.vsyncEnabled;
+            app.appliedFpsCap = s.fpsCap;
+            if (!app.appliedDisplayInitialized ||
+                s.borderlessFullscreen != app.appliedBorderlessFullscreen ||
+                s.resolutionWidth != app.appliedResolutionW ||
+                s.resolutionHeight != app.appliedResolutionH) {
+                app.appliedDisplayInitialized = true;
+                app.appliedBorderlessFullscreen = s.borderlessFullscreen;
+                app.appliedResolutionW = s.resolutionWidth;
+                app.appliedResolutionH = s.resolutionHeight;
+                HMONITOR mon = MonitorFromWindow(app.liveHwnd, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                GetMonitorInfoW(mon, &mi);
+                const int monX = mi.rcMonitor.left;
+                const int monY = mi.rcMonitor.top;
+                const int monW = std::max(640, static_cast<int>(mi.rcMonitor.right - mi.rcMonitor.left));
+                const int monH = std::max(480, static_cast<int>(mi.rcMonitor.bottom - mi.rcMonitor.top));
+                if (s.borderlessFullscreen) {
+                    SetWindowLongPtrW(app.liveHwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS);
+                    SetWindowPos(app.liveHwnd, HWND_TOP, monX, monY, monW, monH,
+                                 SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+                    app.handleResize(static_cast<std::uint32_t>(monW), static_cast<std::uint32_t>(monH));
+                } else {
+                    const int winW = std::clamp(s.resolutionWidth, 640, 7680);
+                    const int winH = std::clamp(s.resolutionHeight, 480, 4320);
+                    RECT wr{0, 0, winW, winH};
+                    AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
+                    const int fullW = wr.right - wr.left;
+                    const int fullH = wr.bottom - wr.top;
+                    const int posX = monX + std::max(0, (monW - fullW) / 2);
+                    const int posY = monY + std::max(0, (monH - fullH) / 2);
+                    SetWindowLongPtrW(app.liveHwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+                    SetWindowPos(app.liveHwnd, HWND_TOP, posX, posY, fullW, fullH,
+                                 SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+                    app.handleResize(static_cast<std::uint32_t>(winW), static_cast<std::uint32_t>(winH));
+                }
+            }
         }
         const auto now = Clock::now();
         const double rawDt = chrono::duration<double>(now - app.lastTime).count();

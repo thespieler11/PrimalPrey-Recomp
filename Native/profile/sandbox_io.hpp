@@ -2399,6 +2399,24 @@ struct GameConfig {
     void setResolutionHeight(std::int32_t height) {
         upsertSetInt(script, "res_height", height, false);
     }
+    std::optional<std::int32_t> borderlessFullscreen() const {
+        return getLastSetInt(script, "vid_borderless");
+    }
+    void setBorderlessFullscreen(bool enabled) {
+        upsertSetInt(script, "vid_borderless", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> vsyncEnabled() const {
+        return getLastSetInt(script, "vid_vsync");
+    }
+    void setVsyncEnabled(bool enabled) {
+        upsertSetInt(script, "vid_vsync", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> fpsCap() const {
+        return getLastSetInt(script, "vid_fpscap");
+    }
+    void setFpsCap(std::int32_t cap) {
+        upsertSetInt(script, "vid_fpscap", cap, false);
+    }
     std::optional<std::int32_t> masterVolume() const {
         return getLastSetInt(script, "snd_volume");
     }

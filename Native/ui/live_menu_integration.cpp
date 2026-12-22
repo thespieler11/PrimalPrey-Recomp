@@ -538,7 +538,10 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
 
     if (settingsOpen_) {
         return {
+            {"display_mode", "Display Mode", true},
             {"resolution", "Resolution", true},
+            {"toggle_vsync", "VSync", true},
+            {"fps_cap", "FPS Cap", true},
             {"fov_slider", "Field of View", true},
             {"volume_slider", "Master Volume", true},
             {"sensitivity_slider", "Mouse Sensitivity", true},
@@ -885,13 +888,30 @@ struct ResolutionPreset {
     int height;
 };
 
-constexpr std::array<ResolutionPreset, 5> kResolutionPresets{{
+// Modern 16:9 and 21:9 ultrawide resolutions (+ classic 640x480).
+constexpr std::array<ResolutionPreset, 10> kResolutionPresets{{
     {640, 480},
-    {1280, 720},
-    {1600, 900},
-    {1920, 1080},
-    {2560, 1440},
+    {1280, 720},   // 16:9
+    {1600, 900},   // 16:9
+    {1920, 1080},  // 16:9
+    {2560, 1080},  // 21:9 Ultrawide
+    {2560, 1440},  // 16:9
+    {3440, 1440},  // 21:9 Ultrawide
+    {3840, 1600},  // 21:9 Ultrawide
+    {3840, 2160},  // 16:9 4K
+    {5120, 2160},  // 21:9 5K2K Ultrawide
 }};
+
+constexpr std::array<int, 6> kFpsCapPresets{{0, 60, 120, 144, 165, 240}};
+
+std::string resolutionAspectTag(int w, int h) {
+    if (w <= 0 || h <= 0) return {};
+    const double ar = static_cast<double>(w) / static_cast<double>(h);
+    if (ar >= 2.2) return " (21:9)";
+    if (ar >= 1.7) return " (16:9)";
+    if (ar >= 1.55) return " (16:10)";
+    return " (4:3)";
+}
 } // namespace
 
 bool LiveMenuIntegration::adjustFov(int deltaDegrees) {
@@ -900,8 +920,15 @@ bool LiveMenuIntegration::adjustFov(int deltaDegrees) {
     return true;
 }
 
+bool LiveMenuIntegration::cycleDisplayMode(int /*delta*/) {
+    workingSettings_.borderlessFullscreen = !workingSettings_.borderlessFullscreen;
+    lastStatus_ = std::string("Display Mode: ") +
+                  (workingSettings_.borderlessFullscreen ? "Borderless Fullscreen" : "Windowed");
+    return true;
+}
+
 bool LiveMenuIntegration::cycleResolution(int delta) {
-    int currentIdx = 1; // default 1280x720
+    int currentIdx = 3; // default 1920x1080
     for (std::size_t i = 0; i < kResolutionPresets.size(); ++i) {
         if (kResolutionPresets[i].width == workingSettings_.resolutionWidth &&
             kResolutionPresets[i].height == workingSettings_.resolutionHeight) {
@@ -914,8 +941,35 @@ bool LiveMenuIntegration::cycleResolution(int delta) {
     workingSettings_.resolutionWidth = kResolutionPresets[static_cast<std::size_t>(nextIdx)].width;
     workingSettings_.resolutionHeight = kResolutionPresets[static_cast<std::size_t>(nextIdx)].height;
     lastStatus_ = "Resolution: " + std::to_string(workingSettings_.resolutionWidth) + "x" +
-                  std::to_string(workingSettings_.resolutionHeight);
+                  std::to_string(workingSettings_.resolutionHeight) +
+                  resolutionAspectTag(workingSettings_.resolutionWidth, workingSettings_.resolutionHeight);
     return true;
+}
+
+bool LiveMenuIntegration::cycleFpsCap(int delta) {
+    int currentIdx = 0;
+    for (std::size_t i = 0; i < kFpsCapPresets.size(); ++i) {
+        if (kFpsCapPresets[i] == workingSettings_.fpsCap) {
+            currentIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    const int n = static_cast<int>(kFpsCapPresets.size());
+    const int nextIdx = ((currentIdx + delta) % n + n) % n;
+    workingSettings_.fpsCap = kFpsCapPresets[static_cast<std::size_t>(nextIdx)];
+    lastStatus_ = "FPS Cap: " +
+                  (workingSettings_.fpsCap <= 0 ? std::string("Uncapped")
+                                                : std::to_string(workingSettings_.fpsCap) + " FPS");
+    return true;
+}
+
+void LiveMenuIntegration::setNativeDesktopResolution(int width, int height) noexcept {
+    if (width < 320 || height < 200) return;
+    if (workingSettings_.resolutionWidth == 1920 && workingSettings_.resolutionHeight == 1080) {
+        workingSettings_.resolutionWidth = width;
+        workingSettings_.resolutionHeight = height;
+    }
+    applySettingsToShell(workingSettings_);
 }
 
 bool LiveMenuIntegration::adjustVolume(int deltaPercent) {
@@ -932,6 +986,11 @@ bool LiveMenuIntegration::adjustSensitivity(int deltaPercent) {
 }
 
 bool LiveMenuIntegration::toggleSetting(std::string_view settingKey) {
+    if (settingKey == "toggle_vsync") {
+        workingSettings_.vsyncEnabled = !workingSettings_.vsyncEnabled;
+        lastStatus_ = std::string("VSync: ") + (workingSettings_.vsyncEnabled ? "ON" : "OFF");
+        return true;
+    }
     if (settingKey == "toggle_inverty") {
         workingSettings_.invertMouseY = !workingSettings_.invertMouseY;
         lastStatus_ = std::string("Invert Mouse Y: ") +
@@ -982,6 +1041,13 @@ bool LiveMenuIntegration::toggleSetting(std::string_view settingKey) {
 void LiveMenuIntegration::applySettingsToShell(const SettingsSnapshot& s) noexcept {
     if (shell_ == nullptr) return;
     auto disp = shell_->display();
+    disp.mode = s.borderlessFullscreen
+                    ? pp::app::DisplayMode::BorderlessFullscreen
+                    : pp::app::DisplayMode::Windowed;
+    disp.vsync = s.vsyncEnabled;
+    if (s.fpsCap > 0) {
+        disp.refreshHz = static_cast<int>(s.fpsCap);
+    }
     disp.verticalFovDegrees = static_cast<float>(clampInt(s.fov, 60, 120));
     if (s.resolutionWidth >= 320 && s.resolutionHeight >= 200) {
         disp.width = clampInt(s.resolutionWidth, 320, 16384);
@@ -1375,8 +1441,18 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
 
     // Settings overlay
     if (settingsOpen_) {
+        if (itemId == "display_mode") {
+            out.handled = cycleDisplayMode(1);
+            out.message = lastStatus_;
+            return out;
+        }
         if (itemId == "resolution") {
             out.handled = cycleResolution(1);
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "fps_cap") {
+            out.handled = cycleFpsCap(1);
             out.message = lastStatus_;
             return out;
         }
@@ -1518,8 +1594,11 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
             return out;
         }
         if (screen == ScreenId::ContractSelect) {
-            out.handled = selectContract(itemId);
-            out.stateChanged = out.handled;
+            if (selectContract(itemId)) {
+                (void)openLoadoutStore();
+                out.handled = true;
+                out.stateChanged = true;
+            }
             out.message = lastStatus_;
             return out;
         }
@@ -1898,9 +1977,22 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
 }
 
 std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const {
+    if (id == "display_mode") {
+        return std::string("Display Mode: ") +
+               (workingSettings_.borderlessFullscreen ? "Borderless Fullscreen" : "Windowed");
+    }
     if (id == "resolution") {
         return "Resolution: " + std::to_string(workingSettings_.resolutionWidth) + "x" +
-               std::to_string(workingSettings_.resolutionHeight);
+               std::to_string(workingSettings_.resolutionHeight) +
+               resolutionAspectTag(workingSettings_.resolutionWidth, workingSettings_.resolutionHeight);
+    }
+    if (id == "toggle_vsync") {
+        return std::string("VSync: ") + (workingSettings_.vsyncEnabled ? "ON" : "OFF");
+    }
+    if (id == "fps_cap") {
+        return std::string("FPS Cap: ") +
+               (workingSettings_.fpsCap <= 0 ? std::string("Uncapped")
+                                             : std::to_string(workingSettings_.fpsCap) + " FPS");
     }
     if (id == "fov_slider") return "Field of View: " + std::to_string(workingSettings_.fov) + " deg";
     if (id == "volume_slider") {
@@ -1925,7 +2017,16 @@ std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const
 }
 
 std::string LiveMenuIntegration::buildSettingsRowTooltip(std::string_view id) const {
-    if (id == "resolution") return "Cycle display resolution preset (Left/Right or click).";
+    if (id == "display_mode") {
+        return workingSettings_.borderlessFullscreen
+            ? "Borderless Fullscreen (fills monitor without borders)."
+            : "Windowed mode at selected resolution.";
+    }
+    if (id == "resolution") return "Cycle 16:9 and 21:9 ultrawide display resolution presets (Left/Right or click).";
+    if (id == "toggle_vsync") {
+        return workingSettings_.vsyncEnabled ? "VSync enabled." : "VSync disabled.";
+    }
+    if (id == "fps_cap") return "Cycle frame rate limit (Uncapped, 60, 120, 144, 165, 240 FPS).";
     if (id == "fov_slider") return "Adjust vertical field of view (60-120 deg).";
     if (id == "volume_slider") return "Adjust master audio volume (0-100%).";
     if (id == "sensitivity_slider") return "Adjust mouse look sensitivity (20-300%).";
@@ -2366,17 +2467,45 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
             pushAuthImage(dl, t, 235.0f, 190.0f, 155.0f, 104.0f,
                           previewRow->previewAssetKey, "mission_preview");
         }
-        pushAuthText(dl, t, 235.0f, 302.0f, 355.0f, 20.0f,
+        pushAuthText(dl, t, 235.0f, 300.0f, 360.0f, 20.0f,
                      previewRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "mission_preview_title", -1, 13.0f);
-        pushAuthText(dl, t, 235.0f, 326.0f, 355.0f, 18.0f,
-                     previewRow->subtitle, "font:f_12",
+        const std::string subLine = !previewRow->subtitle.empty()
+            ? ("Zone: " + previewRow->subtitle)
+            : std::string("Zone: Cretaceous");
+        pushAuthText(dl, t, 235.0f, 322.0f, 360.0f, 16.0f,
+                     subLine, "font:f_12",
                      UiColor{225, 225, 215, 255}, false, true, "mission_preview_sub", -1, 11.0f);
         if (!previewRow->value.empty()) {
-            pushAuthText(dl, t, 235.0f, 348.0f, 355.0f, 18.0f,
-                         previewRow->value, "font:f_12",
-                         UiColor{195, 220, 170, 255}, false, true, "mission_preview_val", -1, 11.0f);
+            pushAuthText(dl, t, 235.0f, 340.0f, 360.0f, 16.0f,
+                         "Reward: " + previewRow->value, "font:f_12",
+                         UiColor{195, 230, 170, 255}, false, true, "mission_preview_val", -1, 11.0f);
         }
+        std::string objText;
+        for (const auto& c : catalog_.contracts) {
+            if (pp::detail::hunt::iequalsAscii(c.objectName, previewRow->id)) {
+                if (!c.description.empty()) {
+                    objText = c.description;
+                }
+                break;
+            }
+        }
+        if (objText.empty() && !previewRow->tooltip.empty()) {
+            objText = previewRow->tooltip;
+        }
+        if (!objText.empty()) {
+            const auto wrapped = wrapTextToWidth(objText, 355.0f, 8.0f);
+            float oy = 360.0f;
+            for (std::size_t li = 0; li < wrapped.size() && li < 3u; ++li) {
+                pushAuthText(dl, t, 235.0f, oy, 360.0f, 14.0f,
+                             wrapped[li], "font:f_11",
+                             UiColor{220, 225, 210, 255}, false, true, "mission_preview_desc", -1, 10.0f);
+                oy += 13.0f;
+            }
+        }
+        pushAuthText(dl, t, 235.0f, 404.0f, 360.0f, 14.0f,
+                     "Click mission to proceed to Loadout", "font:f_11",
+                     UiColor{190, 215, 165, 255}, false, true, "mission_click_hint", -1, 10.0f);
     } else {
         pushAuthText(dl, t, 235.0f, 210.0f, 340.0f, 24.0f,
                      "No contracts available.", "font:f_12",
@@ -2409,11 +2538,23 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     // Exact screens.scr:chooseequipment layout
     emitAuthShell640(dl, t, "choose_equipment:pp_02_choose_bg", vm.title, 152.0f, 294.0f);
 
-    // Weapon / Equipment tab headers per screens.scr:chooseequipment (38, 154) and (105, 154).
+    // Weapon / Items tab headers per screens.scr:chooseequipment (38, 154) and (105, 154).
     const bool weaponsActive = (loadoutTab_ == LoadoutTab::Weapons);
     pushAuthImage(dl, t, 38.0f, 154.0f, 67.0f, 21.0f, "choose_equipment:wep_weap_hi", "tab_weapons");
-    pushHitRegion(dl, rect640(t, 38.0f, 154.0f, 67.0f, 21.0f), "tab_weapons", -1, true);
+    if (!weaponsActive && !dl.primitives.empty()) {
+        dl.primitives.back().color = UiColor{155, 155, 155, 145};
+    }
     pushAuthImage(dl, t, 105.0f, 154.0f, 99.0f, 21.0f, "choose_equipment:wep_equip_hi", "tab_equipment");
+    if (weaponsActive && !dl.primitives.empty()) {
+        dl.primitives.back().color = UiColor{155, 155, 155, 145};
+    }
+    pushAuthText(dl, t, 38.0f, 155.0f, 67.0f, 19.0f, "WEAPONS", "font:f_11",
+                 weaponsActive ? UiColor{255, 245, 185, 255} : UiColor{175, 185, 170, 255},
+                 true, true, "tab_weapons", -1, 10.0f);
+    pushHitRegion(dl, rect640(t, 38.0f, 154.0f, 67.0f, 21.0f), "tab_weapons", -1, true);
+    pushAuthText(dl, t, 105.0f, 155.0f, 99.0f, 19.0f, "ITEMS", "font:f_11",
+                 !weaponsActive ? UiColor{255, 245, 185, 255} : UiColor{175, 185, 170, 255},
+                 true, true, "tab_equipment", -1, 10.0f);
     pushHitRegion(dl, rect640(t, 105.0f, 154.0f, 99.0f, 21.0f), "tab_equipment", -1, true);
     pushRect(dl,
              weaponsActive ? rect640(t, 38.0f, 174.0f, 67.0f, 2.0f)
@@ -2566,7 +2707,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         if (a.id == "back" || a.id == "contracts") {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, navIdx, focused, hovered, a.enabled);
         } else if (a.id == "hunt" || a.id == "briefing" || a.id == "continue" || a.id == "launch_hunt") {
-            pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, "HUNT", a.id, navIdx, focused, hovered, a.enabled);
+            pushAuthTextButton(dl, t, 495.0f, 425.0f, 110.0f, 21.0f, "START HUNT", a.id, navIdx, focused, hovered, a.enabled);
         } else if (a.id == "buy" || a.id == "buy_weapon" || a.id == "buy_equipment") {
             pushAuthTextButton(dl, t, 508.0f, 387.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
         } else {

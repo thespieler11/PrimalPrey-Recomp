@@ -1208,8 +1208,11 @@ struct SettingsSnapshot {
     std::int32_t systemProfile = 0;
     bool gameProjectilesEnabled = true;
     // Live loop / host settings persisted in sandbox config.cfg.
-    std::int32_t resolutionWidth = 1280;
-    std::int32_t resolutionHeight = 720;
+    bool borderlessFullscreen = true;    // true = Borderless Fullscreen, false = Windowed
+    std::int32_t resolutionWidth = 1920;
+    std::int32_t resolutionHeight = 1080;
+    bool vsyncEnabled = true;
+    std::int32_t fpsCap = 0;             // 0 = Uncapped, else 60/120/144/165/240
     std::int32_t masterVolume = 100;     // [0..100] percent
     std::int32_t mouseSensitivity = 100; // [20..300] percent
     bool invertMouseY = false;

@@ -2190,7 +2190,7 @@ void runCorpusTests(int argc, char** argv) {
                                 if (q.stem == "hud_bar_empty" && q.x > 320.0f) {
                                     rightBarBgFlipped = (q.uvMinX > q.uvMaxX);
                                 }
-                                if (q.stem == "hud_stamina_bar_ryg") {
+                                if (q.stem == "hud_bar_full" && q.x > 320.0f) {
                                     rightBarFillFlipped = (q.uvMinX > q.uvMaxX);
                                 }
                             }
@@ -2249,13 +2249,12 @@ void runCorpusTests(int argc, char** argv) {
                                   "priority-A bottom-center compass renders green half-dial pixels");
                             check(leftChanged > 200u && leftRed > 10u && leftGreen > 100u,
                                   "priority-A left strip renders red '+' cross and bright green health bars");
-                            check(rightChanged > 200u && rightRed > 20u && rightYellow > 20u && rightGreen > 20u,
-                                  "priority-A right strip renders red/yellow/green stamina bar and yellow ammo pixels");
+                            check(rightChanged > 200u && rightYellow > 10u && rightGreen > 100u,
+                                  "priority-A right strip renders green unspent ammo bar and yellow ammo icon pixels");
                             check(rightBarBgFlipped && rightBarFillFlipped,
                                   "priority-A right bar bg and fill quads are horizontally mirrored (uvMinX > uvMaxX)");
-                            check(barRedCount > 10u && barYellowCount > 10u && barGreenCount > 10u &&
-                                      avgRedX < avgYellowX && avgYellowX < avgGreenX,
-                                  "priority-A right bar pixel order is red (compass) -> yellow -> green (bullet)");
+                            check(barGreenCount > 100u,
+                                  "priority-A full right ammo bar renders bright green unspent segments");
 
                             std::cout << "HUD_PRIORITY_A_WARP loaded=" << loadedAuthentic
                                       << " quads=" << overlay.lastSubmittedQuadCount()
@@ -2319,9 +2318,8 @@ void runCorpusTests(int argc, char** argv) {
                                           << ") yellow=" << hYellow << "(avgX=" << hAvgYellowX
                                           << ") outerGreen=" << hOuterGreen
                                           << " outerYellow=" << hOuterYellow << "\n";
-                                check(hRed > 10u && hYellow > 10u && hAvgRedX < hAvgYellowX &&
-                                          hOuterGreen == 0u && hOuterYellow == 0u,
-                                      "priority-A 50% stamina drains outer-right green/yellow to dim empty slots while keeping red hugging compass");
+                                check(hOuterYellow > 10u && hOuterGreen == 0u,
+                                      "priority-A 50% magazine shows yellow spent shots on outer-right and green unspent rounds hugging compass");
                             }
                         }
                     }
@@ -2457,8 +2455,8 @@ void runCorpusTests(int argc, char** argv) {
                                     check(ret2 > 60u && retG2 > 20u &&
                                               cmp2 > 200u && cmpG2 > 40u &&
                                               l2 > 400u && lR2 > 20u && lG2 > 200u &&
-                                              r2 > 400u && rR2 > 40u && rY2 > 40u && rG2 > 40u,
-                                          "priority-A 1280x720 scaled HUD renders reticle, compass, health and stamina strips cleanly");
+                                              r2 > 400u && rY2 > 10u && rG2 > 100u,
+                                          "priority-A 1280x720 scaled HUD renders reticle, compass, health and green/yellow ammo strips cleanly");
                                 }
                             }
                         }
@@ -2714,8 +2712,11 @@ void testHudAudioBridge() {
     check(wBound == 21, "bindWeaponSoundCues binds all 21 authentic corpus weapon stems");
     const auto tf1 = playCueAt(mixer, weaponBank, weaponCues, kWeaponCueTrankFire, ListenerState{}, {});
     const auto tf2 = playCueAt(mixer, weaponBank, weaponCues, kWeaponCueTrankFire, ListenerState{}, {});
-    check(tf1.ok() && tf1.stem == "ws-trank-fire" && tf2.ok() && tf2.stem == "ws-trank_rifle-fire",
-          "weapon:trank:fire cycles between ws-trank-fire and ws-trank_rifle-fire");
+    const auto tr1 = playCueAt(mixer, weaponBank, weaponCues, kWeaponCueTrankRifleFire, ListenerState{}, {});
+    const auto tr2 = playCueAt(mixer, weaponBank, weaponCues, kWeaponCueTrankRifleFire, ListenerState{}, {});
+    check(tf1.ok() && tf1.stem == "ws-trank-fire" && tf2.ok() && tf2.stem == "ws-trank-fire" &&
+              tr1.ok() && tr1.stem == "ws-trank_rifle-fire" && tr2.ok() && tr2.stem == "ws-trank_rifle-fire",
+          "weapon:trank:fire strictly plays ws-trank-fire and weapon:trank_rifle:fire strictly plays ws-trank_rifle-fire");
 
     // Per-weapon fire/reload cue mapping (including Tranq Rifle precedence over Rifle).
     check(weaponFireCueForName("Railgun") == kWeaponCueRailgunFire &&
@@ -2723,7 +2724,7 @@ void testHudAudioBridge() {
               weaponFireCueForName("Shotgun") == kWeaponCueShotgunFire &&
               weaponFireCueForName("Shrink Ray") == kWeaponCueShrinkrayFire &&
               weaponFireCueForName("Sonic Cannon") == kWeaponCueSonicFire &&
-              weaponFireCueForName("Tranq Rifle") == kWeaponCueTrankFire &&
+              weaponFireCueForName("Tranq Rifle") == kWeaponCueTrankRifleFire && weaponFireCueForName("Tranq Pistol") == kWeaponCueTrankFire &&
               weaponFireCueForName("SDWTranqR") == kWeaponCueTrankFire &&
               weaponFireCueForName("ElectronRod") == kWeaponCueElectronRodFire &&
               weaponFireCueForName("Stasis Mine") == kWeaponCueStasisMine &&
@@ -2833,8 +2834,8 @@ void testHudAudioBridge() {
 
         wSnap.weapon.ammoInMag = 3;
         auto trankFireEv = wDisp.diff(wSnap);
-        check(trankFireEv.size() == 1 && trankFireEv[0].cueId == kWeaponCueTrankFire,
-              "HudAudioDispatcher emits weapon:trank:fire for Tranq Rifle");
+        check(trankFireEv.size() == 1 && trankFireEv[0].cueId == kWeaponCueTrankRifleFire,
+              "HudAudioDispatcher emits weapon:trank_rifle:fire for Tranq Rifle");
 
         HudAudioTriggers aliveTriggers{};
         aliveTriggers.quicksand = true;
@@ -13911,9 +13912,8 @@ void testHudD3D11OverlayWarp() {
                               << " red=" << nRed << "@" << avgRed << " yellow=" << nYellow << "@" << avgYellow
                               << " green=" << nGreen << "@" << avgGreen
                               << " edgeLitLeft=" << leftLit << " edgeLitRight=" << rightLit << std::endl;
-                    check(nRed > 10u && nYellow > 10u && nGreen > 10u &&
-                              avgRed < avgYellow && avgYellow < avgGreen,
-                          "right-hand HUD bar pixel order is red (compass) -> yellow -> green (bullet)");
+                    check(nGreen > 100u && nRed == 0u,
+                          "right-hand HUD full ammo bar renders authentic bright green unspent segments");
                     check(leftLit < rightLit,
                           "right-hand HUD bar curved taper is on the compass side (left edge shorter than right edge)");
                 } else {
@@ -14224,9 +14224,9 @@ void testHudD3D11OverlayWarp() {
                 rygFrame.mergedSprites.push_back(sp);
                 const auto rygDl = pp::hud::buildHudOverlayDrawList(rygFrame, static_cast<float>(kW), static_cast<float>(kH));
                 check(rygDl.quads.size() == 1u &&
-                          rygDl.quads[0].stem == "hud_stamina_bar_ryg" &&
+                          rygDl.quads[0].stem == "hud_bar_full" &&
                           rygDl.quads[0].uvMinX > rygDl.quads[0].uvMaxX,
-                      "buildHudOverlayDrawList maps flipped hud_stamina_bar_fill to hud_stamina_bar_ryg");
+                      "buildHudOverlayDrawList preserves authentic green hud_bar_full for flipped hud_stamina_bar_fill");
                 context->ClearRenderTargetView(rtv640.get(), kBgFloat);
                 const HRESULT hrRyg = overlay.draw(prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), rygDl);
                 check(SUCCEEDED(hrRyg) && overlay.lastTexturedQuadCount() == 1u,
@@ -14248,8 +14248,8 @@ void testHudD3D11OverlayWarp() {
                     }
                     context->Unmap(stage640.get(), 0u);
                 }
-                check(redLeft > 20u && yellowMid > 20u && greenRight > 20u,
-                      "hud_stamina_bar_ryg renders red-left, yellow-mid, green-right segments over WARP framebuffer");
+                check(greenRight > 20u && redLeft == 0u,
+                      "hud_stamina_bar_fill renders authentic green unspent ammo segments over WARP framebuffer");
             }
             const std::size_t barEmptyStxChanged = verifySpritePixels(
                 "hud_bar_empty", 0.0f, 370.0f, 200.0f, 20.0f, pp::hud::HudOverlayCategory::AmmoCounter, 100u);
@@ -22857,6 +22857,81 @@ int main(int argc, char** argv) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
         return 1;
     }
+    // Dec 22 playtest regression tests:
+    // 1. Main Menu plays authentic theme music (dynointro/dyno) and NEVER plays loading SFX;
+    //    Loading plays transition SFX and stops menu music; Playing stops both.
+    {
+        auto makeClip = [](std::string id, pp::audio::AudioCueCategory cat) {
+            pp::audio::AudioClip c{};
+            c.stem = std::move(id);
+            c.category = cat;
+            c.sampleRate = 22050u;
+            c.channels = 1u;
+            c.pcm.assign(2205u, static_cast<std::int16_t>(4000));
+            return c;
+        };
+        pp::audio::LiveAudioHudConfig phaseCfg{};
+        phaseCfg.useWasapiIfAvailable = false;
+        pp::audio::LiveAudioHudIntegration phaseBridge(phaseCfg);
+        auto& bank = phaseBridge.session().sound().bank();
+        auto& cues = phaseBridge.session().sound().cues();
+        bank.addClip(makeClip("dynointro", pp::audio::AudioCueCategory::AmbientLoop));
+        bank.addClip(makeClip("dyno", pp::audio::AudioCueCategory::AmbientLoop));
+        bank.addClip(makeClip("transition-in", pp::audio::AudioCueCategory::UiClick));
+        cues.bind(pp::audio::kUiCueIntro, "dynointro");
+        cues.bind(pp::audio::kUiCueDyno, "dyno");
+        cues.bind(pp::audio::kUiCueTransitionIn, "transition-in");
+
+        phaseBridge.syncPhaseAudio(true, false, true, 0.8f);
+        check(phaseBridge.isMenuMusicPlaying() && !phaseBridge.isLoadingSfxPlaying(),
+              "Dec22: Main Menu plays theme music and never plays electrical loading SFX");
+
+        phaseBridge.syncPhaseAudio(false, true, true, 0.8f);
+        check(!phaseBridge.isMenuMusicPlaying() && phaseBridge.isLoadingSfxPlaying(),
+              "Dec22: Loading stops menu music and plays loading transition SFX");
+
+        phaseBridge.syncPhaseAudio(false, false, true, 0.8f);
+        check(!phaseBridge.isMenuMusicPlaying() && !phaseBridge.isLoadingSfxPlaying(),
+              "Dec22: Entering hunt stops menu music and loading SFX");
+    }
+
+    // 2. Shooting a tree / missing all animals must NEVER trigger an animal reaction sound.
+    {
+        auto makeClip = [](std::string id, pp::audio::AudioCueCategory cat) {
+            pp::audio::AudioClip c{};
+            c.stem = std::move(id);
+            c.category = cat;
+            c.sampleRate = 22050u;
+            c.channels = 1u;
+            c.pcm.assign(2205u, static_cast<std::int16_t>(4000));
+            return c;
+        };
+        pp::audio::LiveAudioHudConfig missCfg{};
+        missCfg.useWasapiIfAvailable = false;
+        missCfg.enableAmbientLoop = false;
+        pp::audio::LiveAudioHudIntegration missBridge(missCfg);
+        auto& bank = missBridge.session().sound().bank();
+        auto& cues = missBridge.session().sound().cues();
+        bank.addClip(makeClip("as-utahraptor-roar", pp::audio::AudioCueCategory::DinoVocal));
+        cues.bind("dino:utahraptor:alert", "as-utahraptor-roar");
+
+        pp::FieldTickResult tick{};
+        tick.mission.status = pp::MissionStatus::Active;
+        tick.sim.playerHealth = 100.0f;
+        tick.sim.weapon.fired = true;
+        tick.sim.shotHitAnimal = false;
+        pp::FieldActorSyncState dino{};
+        dino.actorId = 42u;
+        dino.speciesName = "Utahraptor";
+        dino.behaviorChangedThisTick = true;
+        dino.behavior = pp::WildlifeBehaviorState::Alert;
+        pp::audio::LiveAudioHudFrameInputs in{};
+        in.dtSec = 1.0 / 60.0;
+        const auto res = missBridge.updateFromFieldTick(tick, std::vector<pp::FieldActorSyncState>{dino}, in);
+        check(res.fieldSoundEvents.empty(),
+              "Dec22: Missing all animals (e.g. shooting a tree) never triggers animal reaction audio");
+    }
+
     std::cout << "AUDIO_HUD_TESTS passed\n";
     return 0;
 }

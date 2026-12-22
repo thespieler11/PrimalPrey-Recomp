@@ -867,6 +867,9 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
                                    false);
                     continue;
                 }
+                if (p.itemId == "equip_detail_image") {
+                    continue;
+                }
                 appendFallbackPrimitive(p);
                 continue;
             } else if (p.kind == UiPrimitiveKind::Text && !p.text.empty()) {

@@ -1092,7 +1092,17 @@ public:
             (void)audioHud_->backend().setAllVoicesPaused(paused);
         }
     }
+    void setMenuMusicSettings(bool enabled, float volume01) noexcept {
+        menuMusicEnabled_ = enabled;
+        menuMusicVolume_ = std::isfinite(volume01) ? std::clamp(volume01, 0.0f, 1.0f) : 1.0f;
+    }
     bool isAudioPaused() const noexcept { return audioPaused_; }
+    bool isMenuMusicPlaying() const noexcept {
+        return initialized_ && audioHud_ && audioHud_->isMenuMusicPlaying();
+    }
+    bool isLoadingSfxPlaying() const noexcept {
+        return initialized_ && audioHud_ && audioHud_->isLoadingSfxPlaying();
+    }
     void resetForHuntTransition() {
         audioPaused_ = false;
         muzzleFlashIntensity_ = 0.0f;
@@ -1279,11 +1289,27 @@ public:
             !binocularsActive_;
         in.binocularsActive = binocularsActive_;
         in.nightVisionActive = nightVisionActive_;
-        if (ctx.lastTick) {
+        const bool inMenu = (ctx.phase == GameLoopPhase::Menu);
+        const bool inLoading = (ctx.phase == GameLoopPhase::Loading);
+        audioHud_->syncPhaseAudio(inMenu, inLoading, menuMusicEnabled_, menuMusicVolume_);
+        if (ctx.lastTick && !inMenu && !inLoading) {
             const std::vector<FieldActorSyncState> emptyActors;
             const auto& actors = ctx.field ? ctx.field->actors() : emptyActors;
             lastResult_ = audioHud_->updateFromFieldTick(*ctx.lastTick, actors, in);
             audioCuesDispatched_ += lastResult_.fieldSoundEvents.size();
+            // Weapon fire/reload/no-ammo cues are dispatched by the HUD snapshot-diff
+            // path (AudioHudSession::step -> sessionStep.soundEvents), not by
+            // FieldSession audioCues, so count successful session sound events too.
+            for (const auto& sessionEv : lastResult_.sessionStep.soundEvents) {
+                if (sessionEv.ok()) {
+                    ++audioCuesDispatched_;
+                }
+            }
+            for (const auto& callBoxEv : lastResult_.sessionStep.callBoxSoundEvents) {
+                if (callBoxEv.ok()) {
+                    ++audioCuesDispatched_;
+                }
+            }
             overlayQuadsEmitted_ += lastResult_.overlay.quads.size();
             hasResult_ = true;
             ++framesStepped_;
@@ -1513,6 +1539,8 @@ private:
     bool renderTextGlyphs_ = true;
     bool suppressOverlay_ = false;
     bool audioPaused_ = false;
+    bool menuMusicEnabled_ = true;
+    float menuMusicVolume_ = 1.0f;
     std::filesystem::path audioDir_;
     std::filesystem::path scriptsDir_;
     std::filesystem::path stxDir_;

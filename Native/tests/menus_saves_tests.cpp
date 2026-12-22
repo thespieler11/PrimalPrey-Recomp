@@ -6015,6 +6015,79 @@ void testTrophyRoomSexSummaryAndOverview() {
                 "trso: corrupt backup overview returns nullopt");
 }
 
+
+void testDec22PlaytestSpecs() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1. CareerCatalog::buildFromScripts orders weapons cheapest-to-most-expensive
+    //    (#1 Tranq Pistol $0, #2 Shotgun $500, ..., last 2mm Rail Gun $20,000)
+    pp::MissionScript msDec22{};
+    pp::ProjectileScript psDec22{};
+    auto addW = [&](const char* id, const char* name, int price) {
+        pp::ProjectileSpec w{};
+        w.id = id;
+        w.ui.hasUiMetadata = true;
+        w.ui.displayName = name;
+        w.ui.price = price;
+        w.ui.baseEpisode = 1;
+        w.ui.subEpisode = 1;
+        psDec22.projectiles.push_back(std::move(w));
+    };
+    addW("RailProj", "2mm Rail Gun", 20000);
+    addW("ShotgunProj", "Shotgun", 500);
+    addW("SniperProj", "Sniper Rifle", 14000);
+    addW("TrankProj", "Tranq Pistol", 0);
+    const CareerCatalog sortedCat = CareerCatalog::build(msDec22, psDec22, pp::EquipmentScript{});
+    pp::require(sortedCat.weapons.size() == 4u, "4 weapons built");
+    for (std::size_t i = 1u; i < sortedCat.weapons.size(); ++i) {
+        pp::require(sortedCat.weapons[i - 1u].price <= sortedCat.weapons[i].price,
+                    "weapons sorted cheapest-to-most-expensive");
+    }
+    pp::require(sortedCat.weapons[0].price == 0 && sortedCat.weapons[0].displayName == "Tranq Pistol",
+                "cheapest weapon #1 is Tranq Pistol ($0)");
+    pp::require(sortedCat.weapons[1].price == 500 && sortedCat.weapons[1].displayName == "Shotgun",
+                "second weapon #2 is Shotgun ($500)");
+    pp::require(sortedCat.weapons.back().price == 20000 && sortedCat.weapons.back().displayName == "2mm Rail Gun",
+                "most expensive weapon (last) is 2mm Rail Gun ($20,000)");
+    const CareerCatalog catalog = MenusSavesGameLoopHook::makeDefaultSyntheticCatalog();
+
+    // 2. Mission Select clicking a mission immediately advances to LoadoutStore, and Loadout has Items tab + START HUNT
+    ScopedTempDir tmp("pp_dec22_menu_test");
+    SandboxProfileStore store(SandboxRoot::fromPath(tmp.dir));
+    LiveMenuIntegration menu(store, catalog);
+    pp::require(menu.createAndSelectProfile("Dec22Hunter"), "create profile");
+    pp::require(menu.openContractSelect(), "open MissionSelect");
+    pp::require(menu.currentScreen() == ScreenId::ContractSelect, "on ContractSelect");
+    pp::require(!catalog.contracts.empty(), "catalog has contracts");
+    pp::require(menu.activateItem(catalog.contracts.front().objectName).handled, "click first contract");
+    pp::require(menu.currentScreen() == ScreenId::LoadoutStore,
+                "clicking a mission in Mission Select immediately opens LoadoutStore");
+    const UiDrawList loadoutDl = menu.buildDrawList(1280.0f, 720.0f);
+    const bool hasWeaponsTab = (loadoutDl.findHitById("tab_weapons") != nullptr);
+    const bool hasItemsTab = (loadoutDl.findHitById("tab_equipment") != nullptr);
+    bool hasStartHunt = false;
+    for (const auto& p : loadoutDl.primitives) {
+        if (p.kind == UiPrimitiveKind::Text && p.text == "START HUNT") hasStartHunt = true;
+    }
+    pp::require(hasWeaponsTab && hasItemsTab && hasStartHunt,
+                "LoadoutStore has Weapons tab, Items tab, and START HUNT button");
+
+    // 3. Settings supports Borderless Fullscreen + 16:9 & 21:9 ultrawide resolutions + VSync + FPS cap
+    pp::require(menu.openSettings(), "open Settings");
+    const auto& s = menu.workingSettings();
+    pp::require(s.borderlessFullscreen, "default display mode is Borderless Fullscreen");
+    bool saw16x9 = false;
+    bool saw21x9 = false;
+    for (int i = 0; i < 16; ++i) {
+        const auto cur = menu.workingSettings();
+        if (cur.resolutionWidth == 1920 && cur.resolutionHeight == 1080) saw16x9 = true;
+        if (cur.resolutionWidth == 3440 && cur.resolutionHeight == 1440) saw21x9 = true;
+        (void)menu.cycleResolution(1);
+    }
+    pp::require(saw16x9 && saw21x9, "Settings cycles through standard 16:9 and 21:9 ultrawide resolutions");
+}
+
 } // namespace
 
 static void testLoadoutEquipmentCapEnforcement() {
@@ -20730,25 +20803,15 @@ void testBriefingWordWrapAndContractThumbnailsAndNoFlicker() {
                 "selecting a contract must keep phase in Menu");
     hook.onRenderOverlay(ctx);
     pp::require(hook.hasDrawList() &&
-                    hook.lastDrawList().screenId == ScreenId::ContractSelect &&
+                    hook.lastDrawList().screenId == ScreenId::LoadoutStore &&
                     !hook.lastDrawList().primitives.empty(),
-                "ContractSelect click frame must not flicker/drop menu overlay");
-    bool keptSelectAfterClick = false;
-    for (const auto& p : hook.lastDrawList().primitives) {
-        if (p.itemId == targetId && p.kind == UiPrimitiveKind::ImageQuad &&
-            p.assetKey == "choose_mission:mission_select") {
-            keptSelectAfterClick = true;
-            break;
-        }
-    }
-    pp::require(keptSelectAfterClick,
-                "clicking a contract row must render authentic choose_mission:mission_select highlight");
+                "ContractSelect click frame must immediately open LoadoutStore without flicker/drop");
     hook.onBeforeStep(ctx, tickInput);
     hook.onRenderOverlay(ctx);
     pp::require(hook.hasDrawList() &&
-                    hook.lastDrawList().screenId == ScreenId::ContractSelect &&
+                    hook.lastDrawList().screenId == ScreenId::LoadoutStore &&
                     !hook.lastDrawList().primitives.empty(),
-                "ContractSelect post-click frame must keep menu overlay");
+                "LoadoutStore post-click frame must keep menu overlay");
 
     // 3. Hunt Briefing wraps long mission description into multiple non-overlapping lines.
     pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
@@ -20904,10 +20967,12 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
             "sensitivity_slider hit region exists");
     require(settingsDl.findHitById("toggle_inverty") != nullptr, "toggle_inverty hit region exists");
 
+    const int prevResW = integration.workingSettings().resolutionWidth;
+    const int prevResH = integration.workingSettings().resolutionHeight;
     require(integration.activateItem("resolution").handled, "cycle resolution");
-    require(integration.workingSettings().resolutionWidth == 1600 &&
-                integration.workingSettings().resolutionHeight == 900,
-            "resolution cycled from 1280x720 to 1600x900");
+    require(integration.workingSettings().resolutionWidth != prevResW ||
+                integration.workingSettings().resolutionHeight != prevResH,
+            "resolution cycled to next 16:9/21:9 preset");
     require(integration.adjustVolume(-35), "adjustVolume(-35)");
     require(integration.workingSettings().masterVolume == 65, "volume is 65");
     require(integration.adjustSensitivity(50), "adjustSensitivity(+50)");
@@ -20921,13 +20986,15 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
     pp::FieldTickInput dummyInput{};
     hook.onBeforeStep(ctx, dummyInput);
     require(settingsCallbackFired, "onSettingsApplied callback fired");
-    require(callbackSettings.resolutionWidth == 1600 && callbackSettings.resolutionHeight == 900,
+    const int expectedResW = integration.workingSettings().resolutionWidth;
+    const int expectedResH = integration.workingSettings().resolutionHeight;
+    require(callbackSettings.resolutionWidth == expectedResW && callbackSettings.resolutionHeight == expectedResH,
             "callback resolution matched");
     require(callbackSettings.masterVolume == 65, "callback volume matched");
     require(callbackSettings.mouseSensitivity == 150, "callback sensitivity matched");
     require(callbackSettings.invertMouseY, "callback invertMouseY matched");
-    require(integration.shell().display().width == 1600 &&
-                integration.shell().display().height == 900,
+    require(integration.shell().display().width == expectedResW &&
+                integration.shell().display().height == expectedResH,
             "AppShell display resolution updated live");
     require(std::fabs(integration.shell().display().verticalFovDegrees - 100.0f) < 0.01f,
             "AppShell vertical FOV updated live");
@@ -21025,7 +21092,7 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
     // Reload strictly from a fresh SandboxProfileStore instance.
     pp::profile::SandboxProfileStore freshStore(sandbox);
     const auto reloadedSettings = pp::profile::toSettingsSnapshot(freshStore.loadConfig());
-    require(reloadedSettings.resolutionWidth == 1600 && reloadedSettings.resolutionHeight == 900,
+    require(reloadedSettings.resolutionWidth == expectedResW && reloadedSettings.resolutionHeight == expectedResH,
             "persisted resolution reloaded");
     require(reloadedSettings.masterVolume == 65, "persisted masterVolume reloaded");
     require(reloadedSettings.mouseSensitivity == 150, "persisted mouseSensitivity reloaded");
@@ -21774,8 +21841,14 @@ void testBriefingLoadoutTabsAndContractSelection() {
         pp::require(live.flow().selectedContract().has_value() &&
                         live.flow().selectedContract()->objectName == "ArtResearch",
                     "clicking ArtResearch must select ArtResearch (not leave Mission17)");
-        pp::require(live.focusedIndex() == 1,
-                    "focusedIndex must stay on ArtResearch after click");
+        pp::require(live.currentScreen() == ScreenId::LoadoutStore,
+                    "clicking ArtResearch must immediately open LoadoutStore");
+        pp::require(live.openContractSelect(), "re-open ContractSelect to verify preview");
+        LiveMenuInputEvent hoverArt{};
+        hoverArt.hasMousePos = true;
+        hoverArt.mouseX = artHit->rect.x + artHit->rect.w * 0.5f;
+        hoverArt.mouseY = artHit->rect.y + artHit->rect.h * 0.5f;
+        (void)live.handleInput(hoverArt);
         const UiDrawList afterDl = live.buildDrawList(1280.0f, 720.0f);
         bool previewMatches = false;
         for (const auto& p : afterDl.primitives) {
@@ -21958,6 +22031,7 @@ void testBriefingLoadoutTabsAndContractSelection() {
                     "confirming focused Change Loadout must open LoadoutStore");
     }
 }
+
 
 int main(int argc, char** argv) {
     try {
@@ -22151,6 +22225,7 @@ int main(int argc, char** argv) {
         testMenusSavesHookOwningMode();
         testNoOverlappingButtonHitRegions();
         testBriefingLoadoutTabsAndContractSelection();
+        testDec22PlaytestSpecs();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -61,6 +61,7 @@ inline constexpr std::string_view kWeaponCueSonicFire = "weapon:sonic:fire";
 inline constexpr std::string_view kWeaponCueStasisMine = "weapon:stasis:mine";
 inline constexpr std::string_view kWeaponCueStasisPowerup = "weapon:stasis:powerup";
 inline constexpr std::string_view kWeaponCueTrankFire = "weapon:trank:fire";
+inline constexpr std::string_view kWeaponCueTrankRifleFire = "weapon:trank_rifle:fire";
 inline constexpr std::string_view kWeaponCueTrankLoad = "weapon:trank:load";
 inline constexpr std::string_view kWeaponCueFoamgunLoad = "weapon:foamgun:load";
 
