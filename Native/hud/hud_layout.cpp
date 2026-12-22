@@ -777,8 +777,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const double healthIconSize = barH * 0.85;
     const double healthIconGap = 4.0 * uiScale;
     const double ammoIconSize = barH * 0.90;
-    const double digitW = 11.0 * uiScale;
     const double digitH = barH * 0.88;
+    const double digitW = digitH;
     const double digitSpacing = 1.0 * uiScale;
     const double ammoGap = 4.0 * uiScale;
 
