@@ -252,7 +252,7 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         q.color.g = clamp01(q.color.g * q.spriteTint.g);
         q.color.b = clamp01(q.color.b * q.spriteTint.b);
         q.color.a = clamp01(q.color.a * q.spriteTint.a);
-        if (std::isfinite(sp.uvOffsetU) && std::isfinite(sp.uvWidth) && sp.uvWidth > 0.0f) {
+        if (std::isfinite(sp.uvOffsetU) && std::isfinite(sp.uvWidth) && sp.uvWidth != 0.0f) {
             q.uvMinX = sp.uvOffsetU;
             q.uvMaxX = sp.uvOffsetU + sp.uvWidth;
         }

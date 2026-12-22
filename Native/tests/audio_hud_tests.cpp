@@ -482,11 +482,20 @@ void testHudReticleCompassAndLayout() {
             check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, sp.fillFraction),
                   "hud_health_bar_fill crops uvWidth proportionally to fillFraction");
         }
+        if (sp.id == "hud_stamina_bar_bg") {
+            check(near(sp.uvOffsetU, 1.0f) && near(sp.uvWidth, -1.0f),
+                  "hud_stamina_bar_bg is mirrored horizontally so taper hugs right curve of compass");
+        }
         if (sp.id == "hud_stamina_bar_fill") {
             check(sp.textureStem == "hud_bar_full",
                   "hud_stamina_bar_fill uses hud_bar_full when stamina > 0");
-            check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, sp.fillFraction),
-                  "hud_stamina_bar_fill crops uvWidth proportionally to fillFraction");
+            check(near(sp.uvOffsetU, sp.fillFraction) && near(sp.uvWidth, -sp.fillFraction),
+                  "hud_stamina_bar_fill mirrors uvWidth proportionally to fillFraction");
+        }
+        if (sp.id == "hud_status_seg_red" || sp.id == "hud_status_seg_yellow" ||
+            sp.id == "hud_status_seg_green") {
+            check(sp.uvWidth < 0.0f && near(-sp.uvWidth, sp.fillFraction),
+                  "hud_status_seg_* uses mirrored negative uvWidth matching fillFraction");
         }
         if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
             sp.id == "hud_cover_scent") {
@@ -12857,6 +12866,80 @@ void testHudD3D11OverlayWarp() {
             const std::size_t hudChanged = countChangedPixels(kBgU8);
             check(hudChanged > 500u,
                   "Authentic HUD overlay actually changed pixels on 640x480 WARP background");
+            // Right-hand HUD bar mirror check (Clint 3:36 PM CT): the right bar beside the
+            // bottom-center compass must be horizontally mirrored so its curved taper hugs
+            // the right edge of the compass, with red (compass) -> yellow -> green (bullet).
+            {
+                bool rightBarBgMirrored = false;
+                bool rightBarFillMirrored = false;
+                float rbX0 = 1e9f, rbX1 = -1e9f, rbY0 = 1e9f, rbY1 = -1e9f;
+                for (const pp::hud::HudOverlayQuad& q : frame640.overlay.quads) {
+                    if (q.x <= static_cast<float>(kW) * 0.5f) continue;
+                    if (q.stem == "hud_bar_empty") {
+                        rightBarBgMirrored = (q.uvMinX > q.uvMaxX);
+                        rbX0 = std::min(rbX0, q.x);
+                        rbX1 = std::max(rbX1, q.x + q.width);
+                        rbY0 = std::min(rbY0, q.y);
+                        rbY1 = std::max(rbY1, q.y + q.height);
+                    }
+                    if (q.stem == "hud_bar_full") {
+                        rightBarFillMirrored = rightBarFillMirrored || (q.uvMinX > q.uvMaxX);
+                    }
+                }
+                check(rightBarBgMirrored && rightBarFillMirrored,
+                      "right-hand HUD bar bg and fill quads are horizontally mirrored (uvMinX > uvMaxX)");
+                context->CopyResource(stage640.get(), rt640.get());
+                D3D11_MAPPED_SUBRESOURCE mm{};
+                if (rbX1 > rbX0 && SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &mm))) {
+                    const UINT x0 = static_cast<UINT>(std::max(0.0f, rbX0));
+                    const UINT x1 = static_cast<UINT>(std::min(static_cast<float>(kW), rbX1));
+                    const UINT y0 = static_cast<UINT>(std::max(0.0f, rbY0));
+                    const UINT y1 = static_cast<UINT>(std::min(static_cast<float>(kH), rbY1));
+                    double sumRed = 0.0, sumYellow = 0.0, sumGreen = 0.0;
+                    std::size_t nRed = 0u, nYellow = 0u, nGreen = 0u;
+                    std::vector<std::size_t> litCols;
+                    for (UINT x = x0; x < x1; ++x) {
+                        std::size_t lit = 0u;
+                        for (UINT y = y0; y < y1; ++y) {
+                            const auto* px = static_cast<const std::uint8_t*>(mm.pData) + y * mm.RowPitch + x * 4u;
+                            const int r = static_cast<int>(px[0]);
+                            const int g = static_cast<int>(px[1]);
+                            const int b = static_cast<int>(px[2]);
+                            const bool red = r > 120 && g < 100 && b < 100;
+                            const bool yellow = r > 140 && g > 120 && b < 110 && std::abs(r - g) < 110;
+                            const bool green = g > 110 && r < 110 && b < 110;
+                            if (red) { sumRed += x; ++nRed; }
+                            else if (yellow) { sumYellow += x; ++nYellow; }
+                            else if (green) { sumGreen += x; ++nGreen; }
+                            if (red || yellow || green) ++lit;
+                        }
+                        litCols.push_back(lit);
+                    }
+                    context->Unmap(stage640.get(), 0u);
+                    const double avgRed = nRed ? sumRed / nRed : 0.0;
+                    const double avgYellow = nYellow ? sumYellow / nYellow : 0.0;
+                    const double avgGreen = nGreen ? sumGreen / nGreen : 0.0;
+                    std::size_t leftLit = 0u, rightLit = 0u;
+                    const std::size_t edge = std::max<std::size_t>(1u, litCols.size() / 6u);
+                    for (std::size_t i = 0u; i < edge && i < litCols.size(); ++i) {
+                        leftLit += litCols[i];
+                        rightLit += litCols[litCols.size() - 1u - i];
+                    }
+                    std::cout << "HUD_RIGHT_BAR_MIRROR rect=" << x0 << "," << y0 << "-" << x1 << "," << y1
+                              << " bgMirrored=" << rightBarBgMirrored << " fillMirrored=" << rightBarFillMirrored
+                              << " red=" << nRed << "@" << avgRed << " yellow=" << nYellow << "@" << avgYellow
+                              << " green=" << nGreen << "@" << avgGreen
+                              << " edgeLitLeft=" << leftLit << " edgeLitRight=" << rightLit << std::endl;
+                    check(nRed > 10u && nYellow > 10u && nGreen > 10u &&
+                              avgRed < avgYellow && avgYellow < avgGreen,
+                          "right-hand HUD bar pixel order is red (compass) -> yellow -> green (bullet)");
+                    check(leftLit < rightLit,
+                          "right-hand HUD bar curved taper is on the compass side (left edge shorter than right edge)");
+                } else {
+                    check(false, "right-hand HUD bar rect found and 640x480 staging mapped for mirror check");
+                }
+            }
+
 
             // Authentic crosshair sprite quad submitted directly via ProductionD3D11Submitter.
             pp::hud::HudOverlayDrawList singleCrosshair{};

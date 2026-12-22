@@ -811,28 +811,35 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthFill.layer = 3;
     layout.sprites.push_back(std::move(healthFill));
 
+    // Horizontally mirror the right-hand bar symmetrically to the left-hand health bar
+    // (uvOffsetU 1 -> 0) so the curved taper hugs the RIGHT curve of the bottom-center
+    // compass and the full-height flat segments sit on the outer right beside the bullet icon.
     HudSpriteCommand staminaBg;
     staminaBg.id = "hud_stamina_bar_bg";
     staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
     staminaBg.rect = {clampToFloat(rightStripX), clampToFloat(stripY),
                       clampToFloat(statusBarW), clampToFloat(stripH)};
+    staminaBg.uvOffsetU = 1.0f;
+    staminaBg.uvWidth = -1.0f;
     staminaBg.tint = {32, 128, 32, 200};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 
-    // Keep hud_stamina_bar_fill ID with exact proportional uvWidth/fillFraction while
-    // tinting the authentic segmented bar red (low) / yellow (mid) / green (high) and
-    // layering red-left / yellow-mid / green-right segments when stamina fills them.
+    // Keep hud_stamina_bar_fill ID with exact proportional |uvWidth|/fillFraction,
+    // mirrored horizontally and outer-anchored beside the bullet icon so draining
+    // pulls back toward the outer right symmetrically to the left-hand health bar,
+    // while layering red (left/compass) -> yellow (mid) -> green (right/bullet).
     {
         const double segFill = static_cast<double>(staminaFrac);
+        const double fillLeftX = rightStripX + statusBarW * (1.0 - segFill);
         HudSpriteCommand staminaFill;
         staminaFill.id = "hud_stamina_bar_fill";
         staminaFill.textureStem = hudBarSpriteStem(
             staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
-        staminaFill.rect = {clampToFloat(rightStripX), clampToFloat(stripY),
+        staminaFill.rect = {clampToFloat(fillLeftX), clampToFloat(stripY),
                             clampToFloat(statusBarW * segFill), clampToFloat(stripH)};
-        staminaFill.uvOffsetU = 0.0f;
-        staminaFill.uvWidth = staminaFrac;
+        staminaFill.uvOffsetU = staminaFrac;
+        staminaFill.uvWidth = -staminaFrac;
         staminaFill.fillFraction = staminaFrac;
         staminaFill.tint = (staminaFrac < 0.34f)
                                ? HudColorRgba{255, 64, 64, 255}
@@ -842,27 +849,31 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         staminaFill.layer = 3;
         layout.sprites.push_back(std::move(staminaFill));
 
-        // Authentic tri-color overlay segments matching red (left) -> yellow (mid) -> green (right).
+        // Authentic tri-color overlay segments matching red (left/compass) -> yellow (mid)
+        // -> green (right/bullet), sampled with mirrored UVs (u = 1 - t).
         if (staminaFrac > 0.0f) {
-            struct SegDef { float u0; float u1; HudColorRgba color; const char* id; };
+            struct SegDef { float t0; float t1; HudColorRgba color; const char* id; };
             static constexpr std::array<SegDef, 3> kSegs = {{
                 {0.0f, 0.333f, {255, 64, 64, 255}, "hud_status_seg_red"},
                 {0.333f, 0.667f, {255, 220, 48, 255}, "hud_status_seg_yellow"},
                 {0.667f, 1.0f, {80, 255, 80, 255}, "hud_status_seg_green"},
             }};
+            const float activeStart = 1.0f - staminaFrac;
             for (const auto& sg : kSegs) {
-                if (staminaFrac <= sg.u0) break;
-                const float activeEnd = std::min(staminaFrac, sg.u1);
-                const float segSpan = activeEnd - sg.u0;
+                if (sg.t1 <= activeStart) continue;
+                const float clipStart = std::max(sg.t0, activeStart);
+                const float clipEnd = sg.t1;
+                const float segSpan = clipEnd - clipStart;
+                if (segSpan <= 0.0f) continue;
                 HudSpriteCommand segCmd;
                 segCmd.id = sg.id;
                 segCmd.textureStem = hudBarSpriteStem(HudBarState::Full, false);
-                segCmd.rect = {clampToFloat(rightStripX + statusBarW * static_cast<double>(sg.u0)),
+                segCmd.rect = {clampToFloat(rightStripX + statusBarW * static_cast<double>(clipStart)),
                                clampToFloat(stripY),
                                clampToFloat(statusBarW * static_cast<double>(segSpan)),
                                clampToFloat(stripH)};
-                segCmd.uvOffsetU = sg.u0;
-                segCmd.uvWidth = segSpan;
+                segCmd.uvOffsetU = 1.0f - clipStart;
+                segCmd.uvWidth = -segSpan;
                 segCmd.fillFraction = segSpan;
                 segCmd.tint = sg.color;
                 segCmd.layer = 4;
