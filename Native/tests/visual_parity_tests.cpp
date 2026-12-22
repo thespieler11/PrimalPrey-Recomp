@@ -28469,6 +28469,37 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               glassMaskRes->dimensions.width == 256u && glassMaskRes->dimensions.height == 256u,
           "resolveWorldTexture resolves ISO particle and ground alpha masks at uprez dimensions");
 
+    // ISO flora/aquatic *_alpha masks, skybox *_side textures, and detail texture mips.
+    check(resolveTextureVisualRoute("araucaria_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("araucaria_alpha").pass == VisualDrawPass::WorldAlphaTest &&
+              resolveTextureVisualRoute("araucaria_alpha").isAlphaMask &&
+              resolveTextureVisualRoute("conifer_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("cycad_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("equisite_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("metasequoia_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("sabal_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("todite_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("coral_red_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("coral_fan_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("coral_cluster_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("lilly_pad_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("lilly_pad_alpha").pass == VisualDrawPass::Water &&
+              resolveTextureVisualRoute("lilly_blossom_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("seaweed01_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("seaweed02_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("seaweed02_alpha").isAlphaMask,
+          "ISO flora and aquatic *_alpha masks classify accurately");
+    check(resolveTextureVisualRoute("dawn2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("day2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("dusk2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("night_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("night2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("bark1").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("bark4").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("ground1").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("ground4").category == TextureVisualCategory::Terrain,
+          "ISO skybox *_side faces and detail texture mips classify accurately");
+
     fs::remove_all(tempRoot, ec);
 }
 

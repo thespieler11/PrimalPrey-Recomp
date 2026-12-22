@@ -150,6 +150,12 @@ inline bool isStockSkyboxFaceStem(std::string_view lowStem) noexcept {
                 return true;
             }
         }
+        constexpr std::string_view kSideSuffix = "_side";
+        if (lowStem.size() == base.size() + kSideSuffix.size() &&
+            lowStem.substr(0, base.size()) == base &&
+            lowStem.substr(base.size()) == kSideSuffix) {
+            return true;
+        }
     }
     return false;
 }
@@ -453,14 +459,19 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::DinoSkin, pass, mat, hasAlphaSuffix, false, false};
     }
 
-    // 14. Flora & aquatic flora (0193..0213)
-    if (const FloraAssetRule* flora = resolveFloraAssetRule(low)) {
+    // 14. Flora & aquatic flora (0193..0213 + ISO *_alpha masks)
+    const bool hasFloraAlphaSuffix = (low.size() > 6u && low.substr(low.size() - 6u) == "_alpha");
+    const FloraAssetRule* flora = resolveFloraAssetRule(low);
+    if (flora == nullptr && hasFloraAlphaSuffix) {
+        flora = resolveFloraAssetRule(std::string_view(low).substr(0u, low.size() - 6u));
+    }
+    if (flora != nullptr) {
         const bool isAquatic = (flora->renderClass == FloraRenderClass::UnderwaterCoral ||
                                 flora->renderClass == FloraRenderClass::FloatingWaterPlant ||
                                 flora->renderClass == FloraRenderClass::UnderwaterSeaweed);
         const std::string_view mat = floraMaterialTagStem(flora->renderClass);
         VisualDrawPass pass = VisualDrawPass::WorldOpaque;
-        bool alphaMask = false;
+        bool alphaMask = hasFloraAlphaSuffix;
         if (flora->renderClass == FloraRenderClass::FloatingWaterPlant) {
             pass = VisualDrawPass::Water;
             alphaMask = true;
@@ -514,9 +525,13 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
 
-    // 18. Terrain & gallery architecture (0001..0029 + ISO space/underscore/spelling/mask variants)
+    // 18. Terrain & gallery architecture (0001..0029 + ISO detail mips & mask variants)
     if (low == "basic_weave_alpha" || low == "glass_fence_a" || low == "transparent_mask") {
         return {TextureVisualCategory::Terrain, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
+    }
+    if (low == "bark1" || low == "bark2" || low == "bark3" || low == "bark4" ||
+        low == "ground1" || low == "ground2" || low == "ground3" || low == "ground4") {
+        return {TextureVisualCategory::Terrain, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
     if (const TerrainSurfaceRule* terrain = resolveTerrainSurfaceRule(low)) {
         const bool isGlassOrClear = (low == "glass_fence" || low == "transparent");
