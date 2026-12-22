@@ -203,6 +203,36 @@ inline std::string dinopediaPreviewAssetKey(std::string_view speciesId) {
     return "dino_pedia_previews:" + toLowerKey(trimmed);
 }
 
+// Preview asset key for Choose Equipment INFORMATION panel: prefers ssmName
+// (e.g. "ssm:trank_icon") and falls back to ssmSource (e.g.
+// "models/weapons/trank.ssm"), skipping empty or bare "ssm:" prefixes.
+inline std::string storeItemPreviewAssetKey(const StoreItem& item) {
+    auto pick = [](std::string_view raw) -> std::string {
+        const std::string_view trimmed = trimAscii(raw);
+        if (trimmed.empty()) {
+            return {};
+        }
+        std::string_view payload = trimmed;
+        if (payload.size() >= 4 &&
+            (payload[0] == 's' || payload[0] == 'S') &&
+            (payload[1] == 's' || payload[1] == 'S') &&
+            (payload[2] == 'm' || payload[2] == 'M') &&
+            payload[3] == ':') {
+            payload.remove_prefix(4);
+            payload = trimAscii(payload);
+        }
+        if (payload.empty()) {
+            return {};
+        }
+        return std::string(trimmed);
+    };
+    std::string key = pick(item.ssmName);
+    if (!key.empty()) {
+        return key;
+    }
+    return pick(item.ssmSource);
+}
+
 // Authentic mission-select star icon keys from _local_disasm/strings_gameplay.txt:
 //   0x005F7ADC / 0x005F8784  "choose_mission:big_star_hi"
 //   0x005F7AF8 / 0x005F867C  "choose_mission:big_star_lo"
@@ -701,6 +731,7 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         const std::string_view displayName = trimAscii(item.displayName);
         row.id.assign(itemId);
         row.title = !displayName.empty() ? std::string(displayName) : std::string(itemId);
+        row.previewAssetKey = storeItemPreviewAssetKey(item);
         row.subtitle = (item.kind == StoreItem::Kind::Weapon) ? "Weapon" : "Equipment";
         if (item.kind == StoreItem::Kind::Weapon) {
             const std::string stats = formatStoreItemStats(item);

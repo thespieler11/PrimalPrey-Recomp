@@ -2481,6 +2481,11 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
             }
         }
 
+        if (!focusedRow->previewAssetKey.empty()) {
+            pushAuthImage(dl, t, 268.0f, 178.0f, 320.0f, 108.0f,
+                          focusedRow->previewAssetKey, "equip_detail_image");
+        }
+
         pushAuthText(dl, t, 268.0f, 294.0f, 320.0f, 18.0f,
                      focusedRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "equip_detail_title", -1, 13.0f);

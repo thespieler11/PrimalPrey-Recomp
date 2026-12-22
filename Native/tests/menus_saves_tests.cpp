@@ -5492,6 +5492,24 @@ void testLastMissionAndPreviewAssetKeys() {
                         dinopediaPreviewAssetKey("").empty(),
                     "preview_keys: dinopediaPreviewAssetKey");
 
+        StoreItem itemWithBoth;
+        itemWithBoth.ssmName = "  ssm:trank_icon  ";
+        itemWithBoth.ssmSource = "models/weapons/trank.ssm";
+        pp::require(storeItemPreviewAssetKey(itemWithBoth) == "ssm:trank_icon",
+                    "preview_keys: storeItemPreviewAssetKey prefers ssmName");
+
+        StoreItem itemBarePrefix;
+        itemBarePrefix.ssmName = "SSM:   ";
+        itemBarePrefix.ssmSource = "  models/weapons/rifle.ssm  ";
+        pp::require(storeItemPreviewAssetKey(itemBarePrefix) == "models/weapons/rifle.ssm",
+                    "preview_keys: storeItemPreviewAssetKey skips bare ssm: prefix and falls back");
+
+        StoreItem itemEmpty;
+        itemEmpty.ssmName = "   ";
+        itemEmpty.ssmSource = "ssm:";
+        pp::require(storeItemPreviewAssetKey(itemEmpty).empty(),
+                    "preview_keys: storeItemPreviewAssetKey returns empty when unset");
+
         ContractEntry randomContract;
         randomContract.isRandom = true;
         randomContract.requiredBaseEpisode = 2;
