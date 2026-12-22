@@ -36,6 +36,8 @@ struct ShellHostStartupResult {
     std::size_t preparedUprezFilesApplied = 0;
     std::string preparedSourceKind;
     std::string preparedHomeDir;
+    std::string homeDir;
+    bool startPlay = false;
     std::size_t settingsMalformedLines = 0;
     std::size_t settingsIgnoredKeys = 0;
     std::string settingsWarning;
@@ -228,6 +230,8 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         result.selectedInitialContract = true;
     }
 
+    result.homeDir = session.cli.homePath;
+    result.startPlay = session.cli.startPlay;
     result.startupSummary = formatShellStartupSummary(result, session.controller.shell().display());
     session.startup = result;
     return result;

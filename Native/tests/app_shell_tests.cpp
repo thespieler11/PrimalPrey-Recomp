@@ -57982,6 +57982,53 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(helpRes.startupSummary.find("--prepare-source") != std::string::npos);
     }
 
+    // 14. RecompLauncher start args (--home <path> --play) are accepted by CLI,
+    // initializeShellHost, and LiveGameHost::startup; empty --home and --play=1 fail.
+    {
+        const fs::path spacedHome = baseTmp / "My Data" / "Home";
+        const std::string spacedHomeStr = spacedHome.generic_u8string();
+        const std::string paddedHome = "  " + spacedHomeStr + "  ";
+        const char* okArgv[] = {"pp_test", "--home", paddedHome.c_str(), "--play"};
+        const ShellCliArgs parsedOk = parseShellCliArgs(4, okArgv);
+        CHECK(parsedOk.ok);
+        CHECK(parsedOk.homePath == spacedHomeStr);
+        CHECK(parsedOk.startPlay);
+
+        const char* emptyHomeArgv[] = {"pp_test", "--home", "   "};
+        const ShellCliArgs parsedEmptyHome = parseShellCliArgs(3, emptyHomeArgv);
+        CHECK(!parsedEmptyHome.ok);
+        CHECK(parsedEmptyHome.error.find("--home") != std::string::npos);
+
+        const char* badPlayArgv[] = {"pp_test", "--play=1"};
+        const ShellCliArgs parsedBadPlay = parseShellCliArgs(2, badPlayArgv);
+        CHECK(!parsedBadPlay.ok);
+        CHECK(parsedBadPlay.error.find("--play") != std::string::npos);
+
+        ShellHostSession session{};
+        const auto hostRes = initializeShellHost(session, 4, okArgv);
+        CHECK(hostRes.ok);
+        CHECK(!hostRes.exitEarly);
+        CHECK(hostRes.homeDir == spacedHomeStr);
+        CHECK(hostRes.startPlay);
+
+        LiveGameHostConfig startCfg{};
+        startCfg.headless = true;
+        startCfg.enableCursorClip = false;
+        startCfg.enableRawMouse = false;
+        startCfg.enableXInput = false;
+        startCfg.attachDefaultFlatField = true;
+        startCfg.cliArgs = {"pp_test", "--home", spacedHomeStr, "--play"};
+        LiveGameHost startHost;
+        std::string err;
+        CHECK(startHost.startup(startCfg, &err));
+        CHECK(err.empty());
+        CHECK(!startHost.exitEarly());
+        CHECK(startHost.isInitialized());
+        CHECK(startHost.host().hostSession().startup.homeDir == spacedHomeStr);
+        CHECK(startHost.host().hostSession().startup.startPlay);
+        startHost.shutdown(false);
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 
