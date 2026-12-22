@@ -28293,8 +28293,23 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     check(classifyWorldPropStem("egg") == WorldPropCategory::NestOrEggs &&
               classifyWorldPropStem("iguanadon_eggs") == WorldPropCategory::NestOrEggs &&
               classifyWorldPropStem("styrachosaurus_eggs") == WorldPropCategory::NestOrEggs &&
-              classifyWorldPropStem("kiosk_pedestal") == WorldPropCategory::TrophyGallery,
-          "classifyWorldPropStem bridges ISO egg/kiosk_pedestal spelling aliases");
+              classifyWorldPropStem("kiosk_pedestal") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("kiosk pedastal") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("kiosk pedestal") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("kiosk screen") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("fallen log") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("haystack rock") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("haystack rock arch") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("skeletal remains") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("skeletal remains mask") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("skeletal_remains_mask") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("dragonfly_wings_a") == WorldPropCategory::AmbientFauna,
+          "classifyWorldPropStem bridges ISO egg/kiosk/prop/mask/space aliases");
+    check(resolveDinoSkinPrefix("utah") != nullptr &&
+              resolveDinoSkinPrefix("utah")->species == "utahraptor" &&
+              resolveTrophySignTextureStem("sign_utah") == "sign_uta" &&
+              resolveTrophySignTextureStem("trophy_sign_utah") == "sign_uta",
+          "resolveDinoSkinPrefix and resolveTrophySignTextureStem bridge utah alias");
     check(resolveWeaponTextureStem("raillgun") == "railgun" &&
               resolveWeaponTextureStem("tranquilizer pistol") == "tranquilizer_pistol" &&
               resolveWeaponTextureStem("tranquilizer rifle") == "tranquilizer_rifle",

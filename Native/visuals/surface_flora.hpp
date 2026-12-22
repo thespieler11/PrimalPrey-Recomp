@@ -365,7 +365,7 @@ inline const DinoSkinPrefixEntry* resolveDinoSkinPrefix(std::string_view species
     if (low == "trex" || low == "tyrannosaurus" || low == "tyrannosaurus_rex") {
         return &kStockDinoSkinPrefixes[5];
     }
-    if (low == "raptor") {
+    if (low == "raptor" || low == "utah") {
         return &kStockDinoSkinPrefixes[8];
     }
     for (const auto& entry : kStockDinoSkinPrefixes) {
@@ -563,12 +563,15 @@ enum class WorldPropCategory : std::uint8_t {
 
 inline WorldPropCategory classifyWorldPropStem(std::string_view stemOrPath) noexcept {
     const std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
-    if (low == "dragonfly_body" || low == "dragonfly_wings" || low == "dragonfly" ||
-        low == "fish" || low == "fish_a") {
+    if (low == "dragonfly_body" || low == "dragonfly_wings" || low == "dragonfly_wings_a" ||
+        low == "dragonfly" || low == "fish" || low == "fish_a") {
         return WorldPropCategory::AmbientFauna;
     }
-    if (low == "fallen_log" || low == "haystack_rock" || low == "haystack_rock_arch" ||
-        low == "skeletal_remains") {
+    if (low == "fallen_log" || low == "fallen log" ||
+        low == "haystack_rock" || low == "haystack rock" ||
+        low == "haystack_rock_arch" || low == "haystack rock arch" ||
+        low == "skeletal_remains" || low == "skeletal remains" ||
+        low == "skeletal_remains_mask" || low == "skeletal remains mask") {
         return WorldPropCategory::TerrainProp;
     }
     if (low == "nest" || low == "egg" || low == "eggs" || low == "gastonia_eggs" ||
@@ -580,8 +583,10 @@ inline WorldPropCategory classifyWorldPropStem(std::string_view stemOrPath) noex
     if (low == "time_portal" || low == "time portal" || low == "portal_temp") {
         return WorldPropCategory::TimePortal;
     }
-    if (low == "kiosk_pedastal" || low == "kiosk_pedestal" ||
-        low == "kiosk_screen" || low.rfind("sign_", 0) == 0 ||
+    if (low == "kiosk_pedastal" || low == "kiosk pedastal" ||
+        low == "kiosk_pedestal" || low == "kiosk pedestal" ||
+        low == "kiosk_screen" || low == "kiosk screen" ||
+        low.rfind("sign_", 0) == 0 ||
         low.rfind("trophy_sign_", 0) == 0) {
         return WorldPropCategory::TrophyGallery;
     }
