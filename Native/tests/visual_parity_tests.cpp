@@ -28839,6 +28839,31 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               fillEntry->dimensions.width == 512u && fillEntry->dimensions.height == 128u,
           "resolveHudOverlay bridges hud_bar_fill to uprez hud_bars_fill.png");
 
+    // Runtime HUD/optics overlay stems emitted by Native/hud/.
+    const TextureVisualRoute hurtRoute = resolveTextureVisualRoute("hud_hurt_flash");
+    const TextureVisualRoute nvgRoute = resolveTextureVisualRoute("night_vision_overlay");
+    check(hurtRoute.category == TextureVisualCategory::HudOverlay &&
+              hurtRoute.pass == VisualDrawPass::Overlay && hurtRoute.isHudOrOverlay,
+          "hud_hurt_flash classifies as HudOverlay on Overlay pass");
+    check(nvgRoute.category == TextureVisualCategory::OpticsOverlay &&
+              nvgRoute.pass == VisualDrawPass::Overlay && nvgRoute.isHudOrOverlay,
+          "night_vision_overlay classifies as OpticsOverlay on Overlay pass");
+    const fs::path hudRuntimeHome = tempRoot / "iso_hud_runtime_home";
+    writeFakePng(hudRuntimeHome / "models" / "weapons" / "crosshair" / "hud_hurt_flash.png", 1024u, 768u);
+    writeFakePng(hudRuntimeHome / "models" / "equipment" / "night_vision_overlay.png", 1024u, 768u);
+    UprezTextureIndex hudRuntimeIdx;
+    hudRuntimeIdx.buildFromDirectories(hudRuntimeHome);
+    const UprezTextureEntry* hurtEntry = hudRuntimeIdx.resolveHudOverlay("hud_hurt_flash");
+    const UprezTextureEntry* nvgEntry = hudRuntimeIdx.resolveHudOverlay("night_vision_overlay");
+    check(hurtEntry != nullptr && hurtEntry->isUprez() &&
+              hurtEntry->category == TextureVisualCategory::HudOverlay &&
+              hurtEntry->dimensions.width == 1024u && hurtEntry->dimensions.height == 768u,
+          "resolveHudOverlay resolves hud_hurt_flash to full uprez PNG dimensions");
+    check(nvgEntry != nullptr && nvgEntry->isUprez() &&
+              nvgEntry->category == TextureVisualCategory::OpticsOverlay &&
+              nvgEntry->dimensions.width == 1024u && nvgEntry->dimensions.height == 768u,
+          "resolveHudOverlay resolves night_vision_overlay to full uprez PNG dimensions");
+
     fs::remove_all(tempRoot, ec);
 }
 

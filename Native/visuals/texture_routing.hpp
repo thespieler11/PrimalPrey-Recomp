@@ -315,7 +315,8 @@ inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
         lowStem.rfind("bar_right_", 0) == 0 ||
         lowStem.rfind("bar_left_", 0) == 0 ||
         lowStem == "hud_compass" || lowStem == "hud_compass_a" ||
-        lowStem == "hud_compass_ring" || lowStem == "hud_compass_indicators") {
+        lowStem == "hud_compass_ring" || lowStem == "hud_compass_indicators" ||
+        lowStem == "hud_hurt_flash") {
         return true;
     }
     // Authentic ISO /Setup/Home/models/weapons/crosshair/ HUD sprite stems
@@ -431,8 +432,8 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::EquipmentFx, VisualDrawPass::WorldAlphaBlend, "no_fog", true, true, false};
     }
 
-    // 10. Optics overlay ramp (0140-thermal.stx)
-    if (low == "thermal") {
+    // 10. Optics overlay ramp (0140-thermal.stx) & runtime NVG overlay
+    if (low == "thermal" || low == "night_vision_overlay") {
         return {TextureVisualCategory::OpticsOverlay, VisualDrawPass::Overlay, "no_fog", true, true, true};
     }
 

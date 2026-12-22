@@ -315,7 +315,7 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         if (normBaseStem == "generic_flare" || normBaseStem == "generic_shadow") {
             return TextureVisualCategory::GenericOverlay;
         }
-        if (normBaseStem == "thermal") {
+        if (normBaseStem == "thermal" || normBaseStem == "night_vision_overlay") {
             return TextureVisualCategory::OpticsOverlay;
         }
         return TextureVisualCategory::ImpactDecal;
@@ -353,7 +353,7 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
             normBaseStem == "stasis_effect_ring") {
             return TextureVisualCategory::EquipmentFx;
         }
-        if (normBaseStem == "thermal") {
+        if (normBaseStem == "thermal" || normBaseStem == "night_vision_overlay") {
             return TextureVisualCategory::OpticsOverlay;
         }
         return TextureVisualCategory::Equipment;
