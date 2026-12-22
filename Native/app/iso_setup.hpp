@@ -176,6 +176,9 @@ inline std::string stripIsoVersionSuffix(std::string name, bool isDir, bool isJo
 
 inline bool isSafePathSegment(std::string_view seg) noexcept {
     if (seg.empty() || seg == "." || seg == "..") return false;
+    // Windows silently strips trailing spaces and dots on file/dir creation,
+    // which can alias filenames or bypass isCrackPath (e.g. "Crack." / "Crack ").
+    if (seg.back() == ' ' || seg.back() == '.') return false;
     for (unsigned char c : seg) {
         if (c < 0x20u || c == '/' || c == '\\' || c == ':' || c == '\0' ||
             c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {

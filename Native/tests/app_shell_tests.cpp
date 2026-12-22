@@ -58721,6 +58721,20 @@ void testAppShellWin32HostSysKeyChordIsolation() {
     host.shutdown(false);
 }
 
+void testIsoSetupRejectsTrailingDotAndSpaceSegments() {
+    namespace iso_detail = pp::app::iso_setup::detail;
+
+    CHECK(!iso_detail::isSafePathSegment("Crack."));
+    CHECK(!iso_detail::isSafePathSegment("Crack "));
+    CHECK(!iso_detail::isSafePathSegment("file."));
+    CHECK(!iso_detail::isSafePathSegment("file "));
+    CHECK(!iso_detail::isSafeRelativePath("Home/Crack./payload.dll"));
+    CHECK(!iso_detail::isSafeRelativePath("Home/subdir /file.txt"));
+    CHECK(iso_detail::isSafePathSegment("PrimalPrey.exe"));
+    CHECK(iso_detail::isSafePathSegment("c_menu.bmp"));
+    CHECK(iso_detail::isSafeRelativePath("Home/2d art/Interface/cursors/c_menu.bmp"));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59197,6 +59211,7 @@ int main(int argc, char** argv) {
             testLiveGameHostAttachFieldResetsToggleAndAimLatches();
             testMenuNavEdgeTrackerNonFiniteStick();
             testAppShellWin32HostSysKeyChordIsolation();
+            testIsoSetupRejectsTrailingDotAndSpaceSegments();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
