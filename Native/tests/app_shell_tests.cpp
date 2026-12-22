@@ -57350,6 +57350,79 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!fs::exists(outDir / "Crack"));
     }
 
+    // 6b. Direct Home-content uprez layout (2d art/ and models/ at root, no Home/ wrapper)
+    {
+        const fs::path directUprez = baseTmp / "uprez_direct";
+        fs::create_directories(directUprez / "2d art", ec);
+        fs::create_directories(directUprez / "models" / "weapons", ec);
+        {
+            std::ofstream f(directUprez / "2d art" / "forest.jpg", std::ios::binary);
+            f << "DIRECT_2D_UPREZ";
+        }
+        {
+            std::ofstream f(directUprez / "models" / "weapons" / "rifle.jpg", std::ios::binary);
+            f << "DIRECT_MODEL_UPREZ";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path outDir = baseTmp / "real_out_direct";
+        const std::string outStr = outDir.generic_u8string();
+        const std::string uprezStr = directUprez.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", outStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 7, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedUprezFilesApplied == 2u);
+        CHECK(readWholeTextFile(outDir / "Home" / "2d art" / "forest.jpg") == "DIRECT_2D_UPREZ");
+        CHECK(readWholeTextFile(outDir / "Home" / "models" / "weapons" / "rifle.jpg") == "DIRECT_MODEL_UPREZ");
+        CHECK(!fs::exists(outDir / "2d art"));
+        CHECK(!fs::exists(outDir / "models"));
+    }
+
+    // 6c. Topaz pack root layout (jpeg/ + embedded/ under uprez root)
+    {
+        const fs::path packUprez = baseTmp / "uprez_pack";
+        fs::create_directories(packUprez / "jpeg" / "2d art", ec);
+        fs::create_directories(packUprez / "embedded" / "2d art", ec);
+        fs::create_directories(packUprez / "embedded" / "models", ec);
+        {
+            std::ofstream f(packUprez / "jpeg" / "2d art" / "shared.bin", std::ios::binary);
+            f << "FROM_JPEG";
+        }
+        {
+            std::ofstream f(packUprez / "embedded" / "2d art" / "shared.bin", std::ios::binary);
+            f << "FROM_EMBEDDED";
+        }
+        {
+            std::ofstream f(packUprez / "embedded" / "models" / "hud_compass.png", std::ios::binary);
+            f << "EMBEDDED_PNG";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path outDir = baseTmp / "real_out_pack";
+        const std::string outStr = outDir.generic_u8string();
+        const std::string uprezStr = packUprez.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", outStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 7, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedUprezFilesApplied == 3u);
+        CHECK(readWholeTextFile(outDir / "Home" / "2d art" / "shared.bin") == "FROM_EMBEDDED");
+        CHECK(readWholeTextFile(outDir / "Home" / "models" / "hud_compass.png") == "EMBEDDED_PNG");
+        CHECK(!fs::exists(outDir / "jpeg"));
+        CHECK(!fs::exists(outDir / "embedded"));
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 

@@ -989,24 +989,6 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         }
     }
 
-    // Apply optional uprez asset overlay AFTER base extraction so Clint's
-    // full-resolution uprez assets override stock textures/art cleanly.
-    if (!opts.uprezOverlayDir.empty()) {
-        std::error_code ec;
-        if (std::filesystem::is_directory(opts.uprezOverlayDir, ec) && !ec) {
-            std::size_t overlaySkipped = 0;
-            std::uint64_t overlayBytes = 0;
-            if (!detail::copyDirectoryTree(opts.uprezOverlayDir, opts.destRoot,
-                                           false, opts.dryRun, {},
-                                           res.uprezFilesApplied, overlaySkipped,
-                                           overlayBytes, res.error)) {
-                return res;
-            }
-            res.filesSkipped += overlaySkipped;
-            res.bytesExtracted += overlayBytes;
-        }
-    }
-
     res.resolvedGameRoot = opts.destRoot;
     std::filesystem::path resolvedHome;
     if (!opts.dryRun &&
@@ -1015,6 +997,72 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     } else {
         res.resolvedHomeDir = opts.destRoot / "Home";
     }
+
+    // Apply optional uprez asset overlay AFTER base extraction so Clint's
+    // full-resolution uprez assets override stock textures/art cleanly.
+    // Supported layouts for uprezOverlayDir:
+    //   1. Wrapped in Home/ (copied into destRoot).
+    //   2. Direct Home contents containing 2d art/ or models/ (copied into resolvedHomeDir).
+    //   3. Topaz pack root containing jpeg/ and/or embedded/ (copied into resolvedHomeDir,
+    //      jpeg first then embedded so embedded PNGs take precedence).
+    //   4. Otherwise copied directly into destRoot.
+    if (!opts.uprezOverlayDir.empty()) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(opts.uprezOverlayDir, ec) && !ec) {
+            auto applyOverlay = [&](const std::filesystem::path& srcDir,
+                                    const std::filesystem::path& dstDir) -> bool {
+                std::size_t overlayApplied = 0;
+                std::size_t overlaySkipped = 0;
+                std::uint64_t overlayBytes = 0;
+                if (!detail::copyDirectoryTree(srcDir, dstDir,
+                                               false, opts.dryRun, {},
+                                               overlayApplied, overlaySkipped,
+                                               overlayBytes, res.error)) {
+                    return false;
+                }
+                res.uprezFilesApplied += overlayApplied;
+                res.filesSkipped += overlaySkipped;
+                res.bytesExtracted += overlayBytes;
+                return true;
+            };
+
+            std::filesystem::path childPath;
+            std::filesystem::path jpegDir;
+            std::filesystem::path embeddedDir;
+            const bool hasHome =
+                detail::findChildCaseInsensitive(opts.uprezOverlayDir, "Home", childPath, true);
+            const bool has2dArt =
+                detail::findChildCaseInsensitive(opts.uprezOverlayDir, "2d art", childPath, true);
+            const bool hasModels =
+                detail::findChildCaseInsensitive(opts.uprezOverlayDir, "models", childPath, true);
+            const bool hasJpeg =
+                detail::findChildCaseInsensitive(opts.uprezOverlayDir, "jpeg", jpegDir, true);
+            const bool hasEmbedded =
+                detail::findChildCaseInsensitive(opts.uprezOverlayDir, "embedded", embeddedDir, true);
+
+            if (hasHome) {
+                if (!applyOverlay(opts.uprezOverlayDir, opts.destRoot)) {
+                    return res;
+                }
+            } else if (has2dArt || hasModels) {
+                if (!applyOverlay(opts.uprezOverlayDir, res.resolvedHomeDir)) {
+                    return res;
+                }
+            } else if (hasJpeg || hasEmbedded) {
+                if (hasJpeg && !applyOverlay(jpegDir, res.resolvedHomeDir)) {
+                    return res;
+                }
+                if (hasEmbedded && !applyOverlay(embeddedDir, res.resolvedHomeDir)) {
+                    return res;
+                }
+            } else {
+                if (!applyOverlay(opts.uprezOverlayDir, opts.destRoot)) {
+                    return res;
+                }
+            }
+        }
+    }
+
     res.ok = true;
     return res;
 }
