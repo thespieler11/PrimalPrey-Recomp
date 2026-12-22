@@ -27943,6 +27943,28 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               themalMenu->normalizedBaseStem == "themal_optics",
           "resolveMenuArt resolves ThermalOptics to uprez themal_optics.png over thermal_optics.stx");
 
+    const UprezTextureEntry* themalHud = themalMenuIdx.resolveHudOverlay("ThermalOptics");
+    check(themalHud != nullptr && themalHud->isUprez() &&
+              themalHud->category == TextureVisualCategory::Equipment &&
+              themalHud->dimensions.width == 1024u &&
+              themalHud->dimensions.height == 1024u &&
+              themalHud->normalizedBaseStem == "themal_optics",
+          "resolveHudOverlay resolves ThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+    const UprezTextureEntry* themalHudSde = themalMenuIdx.resolveHudOverlay("SDEThermalOptics");
+    check(themalHudSde != nullptr && themalHudSde->isUprez() &&
+              themalHudSde->category == TextureVisualCategory::Equipment &&
+              themalHudSde->dimensions.width == 1024u &&
+              themalHudSde->dimensions.height == 1024u &&
+              themalHudSde->normalizedBaseStem == "themal_optics",
+          "resolveHudOverlay resolves SDEThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+    const UprezTextureEntry* themalHudCmd = themalMenuIdx.resolveHudOverlay("usethermal");
+    check(themalHudCmd != nullptr && themalHudCmd->isUprez() &&
+              themalHudCmd->category == TextureVisualCategory::Equipment &&
+              themalHudCmd->dimensions.width == 1024u &&
+              themalHudCmd->dimensions.height == 1024u &&
+              themalHudCmd->normalizedBaseStem == "themal_optics",
+          "resolveHudOverlay resolves usethermal to uprez themal_optics.png over thermal_optics.stx");
+
     fs::remove_all(tempRoot, ec);
 }
 

@@ -879,8 +879,7 @@ public:
         const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
         const std::string compact = detail::stripSeparatorsLower(baseStem);
         const bool isThermalOpticsQuery =
-            (compact == "thermaloptics" || compact == "themaloptics" ||
-             compact == "thermal" || compact == "usethermal");
+            (detail::canonicalEquipmentStemForCompact(compact) == "thermal_optics");
         TextureVisualCategory cat =
             isThermalOpticsQuery
                 ? TextureVisualCategory::OpticsOverlay
@@ -917,6 +916,23 @@ public:
         if (cat == TextureVisualCategory::OpticsOverlay && isThermalOpticsQuery) {
             tryAlias("thermal");
             tryAlias("thermal_optics");
+            tryAlias("themal_optics");
+            // Fall back to Equipment category (e.g. models/equipment/themal_optics.png)
+            // when no uprez OpticsOverlay texture exists.
+            if (best == nullptr || !best->isUprez()) {
+                auto tryEquipFallback = [&](std::string_view alias) noexcept {
+                    const UprezTextureEntry* cand =
+                        resolve(alias, TextureVisualCategory::Equipment);
+                    if (cand != nullptr &&
+                        (best == nullptr || (!best->isUprez() && cand->isUprez()) ||
+                         detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                        best = cand;
+                    }
+                };
+                tryEquipFallback("thermal_optics");
+                tryEquipFallback("themal_optics");
+                tryEquipFallback("thermal");
+            }
         } else if (cat == TextureVisualCategory::CrosshairOverlay) {
             // Bridge hud_layout.cpp reticle stems with authentic ISO
             // /Setup/Home/models/weapons/crosshair/ color and alpha mask textures
