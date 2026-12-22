@@ -321,6 +321,8 @@ struct FieldTickResult {
     std::uint32_t ammoInMagazine = 0u;
     std::uint32_t magazineCapacity = 0u;
     std::uint32_t reserveAmmo = 0u;
+    std::int32_t equipmentMode = kEquipmentModeDiscrete;
+    float chargeValue = 0.0f;
     bool reloading = false;
     float reloadProgress = 0.0f;
     bool walkFrozen = false;
@@ -1499,6 +1501,8 @@ public:
         out.ammoInMagazine = ws.ammoInMagazine;
         out.magazineCapacity = wc.magazineCapacity;
         out.reserveAmmo = ws.reserveAmmo;
+        out.equipmentMode = wc.equipmentMode;
+        out.chargeValue = ws.chargeValue;
         out.reloading = ws.reloading;
         out.reloadProgress = fieldWeaponReloadProgress(ws, wc);
         return out;

@@ -12479,6 +12479,41 @@ void testLiveAudioHudIntegration() {
         const auto noCapSnap = pp::audio::buildHudSnapshotFromFieldTick(tickNoCap, actors, in1);
         check(near(noCapSnap.vitals.stamina, 0.0f) && near(noCapSnap.vitals.maxStamina, 1.0f),
               "live bridge avoids zero maxStamina when magazineCapacity and ammo are 0");
+
+        pp::FieldTickResult tickChargeFull = tick1;
+        tickChargeFull.equipmentMode = 0;
+        tickChargeFull.ammoInMagazine = 0u;
+        tickChargeFull.magazineCapacity = 0u;
+        tickChargeFull.chargeValue = 1.0f;
+        const auto chargeFullSnap = pp::audio::buildHudSnapshotFromFieldTick(tickChargeFull, actors, in1);
+        check(chargeFullSnap.weapon.ammoInMag == 10 && chargeFullSnap.weapon.maxMag == 10 &&
+                  near(chargeFullSnap.vitals.stamina, 10.0f) &&
+                  near(chargeFullSnap.vitals.maxStamina, 10.0f),
+              "live bridge scales full charge weapon to 10/10 for ammo counter and right-hand bar");
+
+        pp::FieldTickResult tickChargePartial = tickChargeFull;
+        tickChargePartial.chargeValue = 0.35f;
+        const auto chargePartialSnap = pp::audio::buildHudSnapshotFromFieldTick(tickChargePartial, actors, in1);
+        check(chargePartialSnap.weapon.ammoInMag == 3 && chargePartialSnap.weapon.maxMag == 10 &&
+                  near(chargePartialSnap.vitals.stamina, 3.0f) &&
+                  near(chargePartialSnap.vitals.maxStamina, 10.0f),
+              "live bridge truncates partial charge weapon (0.35 -> 3/10) for HUD counter and bar");
+
+        pp::FieldTickResult tickChargeEmpty = tickChargeFull;
+        tickChargeEmpty.chargeValue = 0.0f;
+        const auto chargeEmptySnap = pp::audio::buildHudSnapshotFromFieldTick(tickChargeEmpty, actors, in1);
+        check(chargeEmptySnap.weapon.ammoInMag == 0 && chargeEmptySnap.weapon.maxMag == 10 &&
+                  near(chargeEmptySnap.vitals.stamina, 0.0f) &&
+                  near(chargeEmptySnap.vitals.maxStamina, 10.0f),
+              "live bridge empties charge weapon HUD counter and bar at 0.0 charge");
+
+        pp::FieldTickResult tickChargeNan = tickChargeFull;
+        tickChargeNan.chargeValue = std::numeric_limits<float>::quiet_NaN();
+        const auto chargeNanSnap = pp::audio::buildHudSnapshotFromFieldTick(tickChargeNan, actors, in1);
+        check(chargeNanSnap.weapon.ammoInMag == 0 && chargeNanSnap.weapon.maxMag == 10 &&
+                  near(chargeNanSnap.vitals.stamina, 0.0f) &&
+                  near(chargeNanSnap.vitals.maxStamina, 10.0f),
+              "live bridge handles non-finite charge value safely as 0/10");
     }
     check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
     check(r1.overlay.radarVisible, "live bridge emits radar/TSU overlay quads");

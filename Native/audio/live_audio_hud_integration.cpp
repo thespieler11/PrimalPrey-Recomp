@@ -2,6 +2,7 @@
 
 #include "audio/hud_audio_bridge.hpp"
 #include "core/audio_router.hpp"
+#include "core/field_weapon.hpp"
 #include "core/ground_walk.hpp"
 
 #include <algorithm>
@@ -151,10 +152,27 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
         snap.reticleColor = pp::hud::ReticleColor::Neutral;
     }
 
+    const bool discreteMode = (tick.equipmentMode == pp::kEquipmentModeDiscrete);
+    const std::int32_t chargeDisplayCount =
+        discreteMode
+            ? 0
+            : std::max(0, pp::getEquipmentDisplayCount(
+                              tick.equipmentMode,
+                              static_cast<std::int32_t>(tick.ammoInMagazine),
+                              tick.chargeValue));
+    const std::int32_t chargeDisplayMax =
+        discreteMode
+            ? 0
+            : std::max(1, pp::getEquipmentMaxAmmoDisplay(
+                              tick.equipmentMode,
+                              static_cast<std::int32_t>(tick.magazineCapacity)));
+
     snap.weapon.name = inputs.weaponName.empty() ? std::string("rifle") : inputs.weaponName;
     snap.weapon.ammoIcon = inputs.ammoIcon;
-    snap.weapon.ammoInMag = static_cast<int>(tick.ammoInMagazine);
-    snap.weapon.maxMag = static_cast<int>(tick.magazineCapacity);
+    snap.weapon.ammoInMag = discreteMode ? static_cast<int>(tick.ammoInMagazine)
+                                         : static_cast<int>(chargeDisplayCount);
+    snap.weapon.maxMag = discreteMode ? static_cast<int>(tick.magazineCapacity)
+                                      : static_cast<int>(chargeDisplayMax);
     snap.weapon.ammoReserve = static_cast<int>(tick.reserveAmmo);
     snap.weapon.reloading = tick.reloading;
     snap.weapon.reloadProgress = tick.reloadProgress;
@@ -166,7 +184,12 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
     // Right-hand segmented bar mirrors SDECrosshair::vtable[4] (0x0044010A,
     // bar_right_10..bar_right_100): bound to active weapon ammo/charge
     // ([this+0xa4] vs [this+0xbc]), draining from right to left toward the compass.
-    if (tick.magazineCapacity > 0u) {
+    // Charge/energy weapons (equipmentMode != kEquipmentModeDiscrete) scale chargeValue
+    // by 10.0f against max 10 per vtable[6] (0x0045F194) and vtable[2] (0x004611EF).
+    if (!discreteMode) {
+        snap.vitals.stamina = static_cast<float>(std::min(chargeDisplayCount, chargeDisplayMax));
+        snap.vitals.maxStamina = static_cast<float>(chargeDisplayMax);
+    } else if (tick.magazineCapacity > 0u) {
         snap.vitals.stamina = static_cast<float>(
             std::min(tick.ammoInMagazine, tick.magazineCapacity));
         snap.vitals.maxStamina = static_cast<float>(tick.magazineCapacity);
