@@ -296,7 +296,7 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         if (normBaseStem.find("footprint_") == 0u) {
             return TextureVisualCategory::FootprintDecal;
         }
-        if (normBaseStem == "ripple") {
+        if (normBaseStem == "ripple" || normBaseStem == "ripple_mask") {
             return TextureVisualCategory::WaterRipple;
         }
         if (normBaseStem == "generic_flare" || normBaseStem == "generic_shadow") {

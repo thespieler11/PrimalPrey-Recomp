@@ -28319,6 +28319,7 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     writeFakePng(extraAliasHome / "models" / "props" / "kiosk pedastal.png", 256u, 512u);
     fs::create_directories(extraAliasHome / "2d art" / "Overlays", ec);
     writeFakePng(extraAliasHome / "2d art" / "Overlays" / "bullet hole ground_mask.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Overlays" / "ripple_mask.png", 256u, 256u);
     UprezTextureIndex extraAliasIdx;
     extraAliasIdx.buildFromDirectories(extraAliasHome);
     const UprezTextureEntry* tranqRifleVm = extraAliasIdx.resolveWeaponOrViewmodel("v_tranquilizer_rifle");
@@ -28399,6 +28400,12 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               bulletMaskRes->dimensions.width == 256u && bulletMaskRes->dimensions.height == 256u &&
               bulletMaskRes->normalizedBaseStem == "bullet hole ground_mask",
           "resolveWorldTexture bridges bullet_hole_ground_mask to uprez bullet hole ground_mask.png");
+    const UprezTextureEntry* rippleMaskRes = extraAliasIdx.resolveWorldTexture("ripple_mask");
+    check(rippleMaskRes != nullptr && rippleMaskRes->isUprez() &&
+              rippleMaskRes->category == TextureVisualCategory::WaterRipple &&
+              rippleMaskRes->dimensions.width == 256u && rippleMaskRes->dimensions.height == 256u &&
+              rippleMaskRes->normalizedBaseStem == "ripple_mask",
+          "resolveWorldTexture classifies 2d art/Overlays/ripple_mask.png as WaterRipple at uprez dimensions");
     check(resolveTextureVisualRoute("blood_mask").category == TextureVisualCategory::ImpactDecal &&
               resolveTextureVisualRoute("bullet_entry_wound_mask").category == TextureVisualCategory::ImpactDecal &&
               resolveTextureVisualRoute("bullet hole ground_mask").category == TextureVisualCategory::ImpactDecal &&
