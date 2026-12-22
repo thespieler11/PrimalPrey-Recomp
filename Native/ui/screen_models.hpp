@@ -615,7 +615,9 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         row.subtitle = (c.isRandom && mapName.empty())
                            ? std::string(kRandomHuntSubtitle)
                            : std::string(mapName);
-        row.value = std::to_string(c.rewardCredits) + " Credits";
+        row.value = (c.isRandom && c.rewardCredits <= 0)
+                        ? std::string{}
+                        : (std::to_string(c.rewardCredits) + " Credits");
         row.selected = (!selectedObjectName.empty() &&
                         pp::detail::hunt::iequalsAscii(selectedObjectName, objectName));
         row.previewAssetKey = missionPreviewAssetKey(c);

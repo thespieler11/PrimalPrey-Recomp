@@ -6661,12 +6661,23 @@ void testAuthenticUiTooltipsAndLabels() {
     pp::require(mainMenuUpsellAssetKey(4) == "main_menu:pp_upsell_for_e4", "upsell: ep 4");
     pp::require(mainMenuUpsellAssetKey(5).empty(), "upsell: ep 5 empty");
 
-    // Random hunt contract row falls back to kRandomHuntSubtitle when mapName is blank.
+    // Random hunt contract row falls back to kRandomHuntSubtitle when mapName is blank
+    // and omits "0 Credits" when rewardCredits <= 0 while preserving paid random rewards.
     catalog.contracts.push_back(randContract);
+    ContractEntry paidRandContract;
+    paidRandContract.objectName = "RandomPaid";
+    paidRandContract.isRandom = true;
+    paidRandContract.rewardCredits = 250;
+    catalog.contracts.push_back(paidRandContract);
     const auto randContractVm = buildContractSelectView(flow, catalog, false);
     const auto* randRow = randContractVm.findRow("Random1");
     pp::require(randRow && randRow->subtitle == kRandomHuntSubtitle,
                 "tip: random hunt subtitle fallback");
+    pp::require(randRow && randRow->value.empty(),
+                "tip: random hunt omits zero-credit reward label");
+    const auto* paidRandRow = randContractVm.findRow("RandomPaid");
+    pp::require(paidRandRow && paidRandRow->value == "250 Credits",
+                "tip: paid random hunt preserves reward label");
 
     // Tooltips on remaining screens: HuntBriefing, Loading, InHunt, Credits,
     // PostHuntSummary (empty + succeeded), TrophyRoom, Dinopedia, Settings.
