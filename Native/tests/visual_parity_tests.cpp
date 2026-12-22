@@ -27662,6 +27662,39 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               TextureVisualCategory::HudOverlay,
           "resolveTextureVisualRoute classifies bars_solid_empty as HudOverlay");
 
+    // Crosshair alpha mask aliases resolve to flat Topaz uprez masks with full dimensions.
+    writeFakePng(flatTopazDir / "crosshair_a.png", 256u, 256u);
+    writeFakePng(flatTopazDir / "crosshair_cross_a.png", 256u, 256u);
+    touch(crosshairDir / "crosshair_reticle_green_a.stx");
+    touch(crosshairDir / "crosshair_reticle_cross_a.stx");
+    flatHudIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* reticleGreenAlpha =
+        flatHudIdx.resolveHudOverlay("crosshair_reticle_green_a");
+    check(reticleGreenAlpha != nullptr && reticleGreenAlpha->isUprez() &&
+              reticleGreenAlpha->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleGreenAlpha->dimensions.width == 256u &&
+              reticleGreenAlpha->dimensions.height == 256u &&
+              reticleGreenAlpha->normalizedBaseStem == "crosshair_a",
+          "resolveHudOverlay resolves crosshair_reticle_green_a to flat uprez crosshair_a.png");
+
+    const UprezTextureEntry* reticleCrossAlpha =
+        flatHudIdx.resolveHudOverlay("crosshair_reticle_cross_a");
+    check(reticleCrossAlpha != nullptr && reticleCrossAlpha->isUprez() &&
+              reticleCrossAlpha->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleCrossAlpha->dimensions.width == 512u &&
+              reticleCrossAlpha->dimensions.height == 512u &&
+              reticleCrossAlpha->normalizedBaseStem == "crosshair_cross_a",
+          "resolveHudOverlay resolves crosshair_reticle_cross_a to higher-res uprez crosshair_cross_a.png");
+
+    check(resolveTextureVisualRoute("crosshair_reticle_green_a").category ==
+                  TextureVisualCategory::CrosshairOverlay &&
+              resolveTextureVisualRoute("crosshair_reticle_cross_a").category ==
+                  TextureVisualCategory::CrosshairOverlay &&
+              resolveTextureVisualRoute("crosshair_green_a").category ==
+                  TextureVisualCategory::CrosshairOverlay,
+          "resolveTextureVisualRoute classifies crosshair alpha mask aliases as CrosshairOverlay");
+
     fs::remove_all(tempRoot, ec);
 }
 

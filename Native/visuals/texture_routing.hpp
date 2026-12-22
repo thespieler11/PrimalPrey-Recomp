@@ -374,7 +374,10 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     if (const CrosshairTextureRule* ch = resolveCrosshairTextureRule(low)) {
         return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, ch->materialTagStem, true, true, true};
     }
-    if (low == "crosshair_a" || low == "crosshair_cross_a") {
+    if (low == "crosshair_a" || low == "crosshair_cross_a" ||
+        low == "crosshair_green_a" || low == "crosshair_red_a" ||
+        low == "crosshair_reticle_green_a" || low == "crosshair_reticle_red_a" ||
+        low == "crosshair_reticle_cross_a") {
         return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, "crosshair", true, true, true};
     }
 

@@ -857,8 +857,8 @@ public:
         };
         if (cat == TextureVisualCategory::CrosshairOverlay) {
             // Bridge hud_layout.cpp reticle stems with authentic ISO
-            // /Setup/Home/models/weapons/crosshair/ color textures (never aliasing
-            // RGB queries to grayscale *_a alpha masks).
+            // /Setup/Home/models/weapons/crosshair/ color and alpha mask textures
+            // (never aliasing RGB queries to grayscale *_a alpha masks).
             if (baseStem == "crosshair_reticle_green") {
                 tryAlias("crosshair_green");
             } else if (baseStem == "crosshair_green") {
@@ -867,6 +867,15 @@ public:
                 tryAlias("crosshair_red");
             } else if (baseStem == "crosshair_red") {
                 tryAlias("crosshair_reticle_red");
+            } else if (baseStem == "crosshair_reticle_cross_a") {
+                tryAlias("crosshair_cross_a");
+            } else if (baseStem == "crosshair_cross_a") {
+                tryAlias("crosshair_reticle_cross_a");
+            } else if (baseStem == "crosshair_green_a" ||
+                       baseStem == "crosshair_red_a" ||
+                       baseStem == "crosshair_reticle_green_a" ||
+                       baseStem == "crosshair_reticle_red_a") {
+                tryAlias("crosshair_a");
             }
         } else if (cat == TextureVisualCategory::HudOverlay) {
             if (baseStem == "hud_compass") {
