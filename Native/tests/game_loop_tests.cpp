@@ -251,6 +251,14 @@ void testCliParser() {
     GL_REQUIRE(prep.prepareSource == L"Primal-Prey-V100.iso");
     GL_REQUIRE(prep.dataDir == L"prepared");
     GL_REQUIRE(prep.uprezDir == L"uprez");
+
+    auto play = pp::parseGameLoopCli({L"--game-dir", L"game_root", L"--play"});
+    GL_REQUIRE(play.mode == pp::GameLoopMode::Interactive);
+    GL_REQUIRE(play.gameDir == L"game_root");
+
+    auto playHome = pp::parseGameLoopCli({L"--home", L"game_root/Home", L"--play"});
+    GL_REQUIRE(playHome.mode == pp::GameLoopMode::Interactive);
+    GL_REQUIRE(playHome.homeOverride == L"game_root/Home");
 }
 
 void testHookOrderAndLiveStepper() {

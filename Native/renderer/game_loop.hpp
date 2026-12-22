@@ -80,6 +80,7 @@ struct GameLoopConfig {
 struct GameLoopCliOptions {
     GameLoopMode mode = GameLoopMode::Interactive;
     std::wstring homeOverride;
+    std::wstring gameDir;
     std::wstring zoneName = L"cretaceous13.zon";
     std::wstring missionName;
     std::wstring smokeCaptureDir;
@@ -117,6 +118,14 @@ inline GameLoopCliOptions parseGameLoopCli(const std::vector<std::wstring>& args
             }
         } else if (arg == L"--home" && i + 1u < args.size()) {
             out.homeOverride = args[++i];
+        } else if (arg == L"--game-dir" && i + 1u < args.size()) {
+            out.gameDir = args[++i];
+        } else if (arg == L"--play") {
+            if (out.mode != GameLoopMode::Verify &&
+                out.mode != GameLoopMode::Headless &&
+                out.mode != GameLoopMode::PrepareSource) {
+                out.mode = GameLoopMode::Interactive;
+            }
         } else if (arg == L"--zone" && i + 1u < args.size()) {
             out.zoneName = args[++i];
         } else if (arg == L"--mission" && i + 1u < args.size()) {

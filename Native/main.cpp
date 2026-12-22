@@ -169,11 +169,26 @@ std::vector<std::wstring> splitCommandLineArgs() {
     return args;
 }
 
-fs::path locateHomeDirectory(const std::wstring& overridePath) {
+fs::path locateHomeDirectory(const std::wstring& overridePath,
+                            const std::wstring& gameDir = {}) {
     if (!overridePath.empty()) {
         fs::path candidate(overridePath);
         require(fs::is_directory(candidate), "Specified --home directory missing");
         return candidate;
+    }
+    if (!gameDir.empty()) {
+        fs::path base(gameDir);
+        require(fs::is_directory(base), "Specified --game-dir directory missing");
+        if (fs::is_directory(base / "Home")) {
+            return base / "Home";
+        }
+        if (fs::is_directory(base / "Setup" / "Home")) {
+            return base / "Setup" / "Home";
+        }
+        if (fs::is_directory(base / "2d art") || fs::is_directory(base / "maps")) {
+            return base;
+        }
+        require(false, "Specified --game-dir does not contain a Home directory");
     }
     wchar_t path[32768];
     GetModuleFileNameW(nullptr, path, 32768);
@@ -5437,7 +5452,7 @@ std::size_t countPixelDiff(const std::vector<std::uint8_t>& a,
 
 int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& cli) {
     LiveGameApp app;
-    const fs::path homePath = locateHomeDirectory(cli.homeOverride);
+    const fs::path homePath = locateHomeDirectory(cli.homeOverride, cli.gameDir);
     if (!app.initWorld(homePath, cli.zoneName, cli.missionName, cli.huntSeed)) {
         return 1;
     }
