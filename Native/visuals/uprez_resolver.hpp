@@ -1018,6 +1018,7 @@ public:
             }
             return e.category == TextureVisualCategory::Unknown ||
                    e.category == TextureVisualCategory::HudOverlay ||
+                   e.category == TextureVisualCategory::OpticsOverlay ||
                    e.category == TextureVisualCategory::Weapon ||
                    e.category == TextureVisualCategory::Equipment;
         };
@@ -1028,10 +1029,12 @@ public:
             const bool curMenuDir = detail::isMenuOrInterfaceRelPath(current.normalizedRelStem);
             const bool candModelAsset =
                 !candMenuDir && (cand.category == TextureVisualCategory::Weapon ||
-                                 cand.category == TextureVisualCategory::Equipment);
+                                 cand.category == TextureVisualCategory::Equipment ||
+                                 cand.category == TextureVisualCategory::OpticsOverlay);
             const bool curModelAsset =
                 !curMenuDir && (current.category == TextureVisualCategory::Weapon ||
-                                current.category == TextureVisualCategory::Equipment);
+                                current.category == TextureVisualCategory::Equipment ||
+                                current.category == TextureVisualCategory::OpticsOverlay);
             if (candModelAsset != curModelAsset) {
                 return !candModelAsset;
             }
@@ -1119,6 +1122,9 @@ public:
                 detail::canonicalEquipmentStemForCompact(compact);
             if (!canonicalEquipStem.empty()) {
                 considerByBaseStem(canonicalEquipStem);
+                if (canonicalEquipStem == "thermal_optics") {
+                    considerByBaseStem("thermal");
+                }
             }
             std::string_view canonicalWeaponStem = resolveWeaponTextureStem(baseStem);
             if (canonicalWeaponStem.empty()) {

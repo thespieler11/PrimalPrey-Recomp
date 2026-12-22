@@ -27853,6 +27853,33 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               iconBack->normalizedBaseStem == "icon_back",
           "resolveHudOverlay resolves hud_icon_back to flat uprez icon_back.png");
 
+    // resolveMenuArt fallback for ThermalOptics -> OpticsOverlay thermal.png,
+    // and preference for dedicated 2d/ menu art when present.
+    const UprezTextureEntry* thermalMenuFallback = tsuKeyIdx.resolveMenuArt("ThermalOptics");
+    check(thermalMenuFallback != nullptr && thermalMenuFallback->isUprez() &&
+              thermalMenuFallback->category == TextureVisualCategory::OpticsOverlay &&
+              thermalMenuFallback->dimensions.width == 1024u &&
+              thermalMenuFallback->dimensions.height == 1024u &&
+              thermalMenuFallback->normalizedBaseStem == "thermal",
+          "resolveMenuArt falls back to OpticsOverlay uprez 0140-thermal.png for ThermalOptics");
+
+    const UprezTextureEntry* thermalMenuLower = tsuKeyIdx.resolveMenuArt("thermal_optics");
+    check(thermalMenuLower != nullptr && thermalMenuLower->isUprez() &&
+              thermalMenuLower->category == TextureVisualCategory::OpticsOverlay &&
+              thermalMenuLower->normalizedBaseStem == "thermal",
+          "resolveMenuArt falls back to OpticsOverlay uprez 0140-thermal.png for thermal_optics");
+
+    const fs::path menu2dDir = homeDir / "2d";
+    writeFakePng(menu2dDir / "thermal_optics.png", 512u, 512u);
+    UprezTextureIndex thermalMenuIdx;
+    thermalMenuIdx.buildFromDirectories(homeDir, flatTopazDir);
+    const UprezTextureEntry* thermalMenuPreferred = thermalMenuIdx.resolveMenuArt("ThermalOptics");
+    check(thermalMenuPreferred != nullptr && thermalMenuPreferred->isUprez() &&
+              thermalMenuPreferred->dimensions.width == 512u &&
+              thermalMenuPreferred->dimensions.height == 512u &&
+              thermalMenuPreferred->normalizedRelStem == "2d/thermal_optics",
+          "resolveMenuArt prefers dedicated 2d/thermal_optics.png over OpticsOverlay fallback");
+
     fs::remove_all(tempRoot, ec);
 }
 
