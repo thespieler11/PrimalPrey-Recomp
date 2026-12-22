@@ -89,8 +89,11 @@ class TimingTests(unittest.TestCase):
     def test_native_retry_plans(self):
         if FIXTURE is None:
             self.skipTest("Use CTest to supply the native fixture")
-        root = Path(tempfile.mkdtemp(prefix="timed retries ", dir=Path.cwd()))
-        first, second = create(), create(True)
+        tmp = tempfile.TemporaryDirectory(prefix="timed retries ")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        first = create(False, root / "first")
+        second = create(True, root / "second")
         timeout(first)
         for i, j in ((2, 4), (4, 3)):
             (second.parent / f"pad-{i}/input.csv").write_bytes(
@@ -127,7 +130,9 @@ class TimingTests(unittest.TestCase):
     def test_both_loops(self):
         if FIXTURE is None:
             self.skipTest("Use CTest to supply the native fixture")
-        root = Path(tempfile.mkdtemp(prefix="timed recordings ", dir=Path.cwd()))
+        tmp = tempfile.TemporaryDirectory(prefix="timed recordings ")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
         x, s = root / "slot", root / "sdl"
         subprocess.run([FIXTURE, x, s], check=True)
         self.check_offline_pair(x, s)

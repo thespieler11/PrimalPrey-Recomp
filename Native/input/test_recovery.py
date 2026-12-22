@@ -46,15 +46,16 @@ class RecoveryTests(unittest.TestCase):
         for source in ("XInput_live", "SDL_live"):
             for release in ("", "10", "20"):
                 rows = fixture(source, release)
-                path = Path(tempfile.mkdtemp(prefix="synthetic recovery ", dir=Path.cwd())) / "recovery.csv"
-                with path.open("w", newline="") as stream:
-                    writer = csv.DictWriter(stream, fieldnames=COLUMNS)
-                    writer.writeheader()
-                    writer.writerows(rows)
-                review(path, "absent")
-                for result in ("seen", "unobserved"):
-                    with self.assertRaises(ValueError):
-                        review(path, result)
+                with tempfile.TemporaryDirectory(prefix="synthetic recovery ") as tmp:
+                    path = Path(tmp) / "recovery.csv"
+                    with path.open("w", newline="") as stream:
+                        writer = csv.DictWriter(stream, fieldnames=COLUMNS)
+                        writer.writeheader()
+                        writer.writerows(rows)
+                    review(path, "absent")
+                    for result in ("seen", "unobserved"):
+                        with self.assertRaises(ValueError):
+                            review(path, result)
 
     def test_analog_during_pause(self):
         rows = fixture("XInput_live", "")

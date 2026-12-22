@@ -20,8 +20,10 @@ def save(path, rows):
         fields.writerows(rows)
 
 
-def create(sdl=False):
-    root = Path(tempfile.mkdtemp(prefix="retry test ", dir=Path.cwd()))
+def create(sdl=False, root=None):
+    if root is None:
+        root = Path(tempfile.mkdtemp(prefix="retry test "))
+    root.mkdir(parents=True, exist_ok=True)
     sheet = fixture(root, sdl)
     entries = load_sheet(sheet)
     entries[-1].update(run="", keyboard="unobserved", routing="unobserved")
@@ -46,8 +48,13 @@ def timeout(path):
 
 
 class RetryTests(unittest.TestCase):
+    def _create(self, sdl=False):
+        tmp = tempfile.TemporaryDirectory(prefix="retry test ")
+        self.addCleanup(tmp.cleanup)
+        return create(sdl, Path(tmp.name))
+
     def test_cues_checked_before_planning_or_starting_recovery(self):
-        path = create()
+        path = self._create()
         ready = path.parent / "pad-0/pick.ready"
         ready.write_bytes(b"XInput_live,start,10000\n")
         with self.assertRaisesRegex(ValueError, "select .*mismatch"):
@@ -65,7 +72,7 @@ class RetryTests(unittest.TestCase):
         self.assertTrue(prepare(path, "xinput").is_file())
 
     def test_timeout_and_complete_joint_review(self):
-        first, second = create(), create(True)
+        first, second = self._create(), self._create(True)
         timeout(first)
         # A sampled pair in the wrong order precedes the timeout.
         pair = first.parent / "pad-2/input.csv"
@@ -101,7 +108,7 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(original, {p: p.read_bytes() for p in original})
 
     def test_gesture_subset(self):
-        path = create(True)
+        path = self._create(True)
         with self.assertRaisesRegex(ValueError, "no eligible"):
             prepare(path, "sdl")
         pair = path.parent / "pad-4/input.csv"
@@ -123,7 +130,7 @@ class RetryTests(unittest.TestCase):
         self.assertTrue(all(r["routing"] == "unobserved" for r in result if r["keyboard"] == "unobserved"))
 
     def test_stopped_recording_cannot_be_reused(self):
-        path = create()
+        path = self._create()
         for marker in ("stop.txt", "pick.timeout"):
             flag = path.parent / "pad-2" / marker
             flag.write_text("fixture")
@@ -139,7 +146,7 @@ class RetryTests(unittest.TestCase):
         self.assertFalse(list(path.parent.glob("retry-*.csv")))
 
     def test_mixed_capture_cannot_be_retained_or_retried(self):
-        path = create()
+        path = self._create()
         timeout(path)
         for run in ("pad-2", "pad-3"):  # retained and timed out
             for name in ("buttons.partial", "recovery.partial", "buttons.csv", "recovery.csv"):
@@ -151,7 +158,7 @@ class RetryTests(unittest.TestCase):
         self.assertFalse(list(path.parent.glob("retry-*.csv")))
 
     def test_block_unsafe_or_incomplete_attempts(self):
-        path = create()
+        path = self._create()
         timeout(path)
         initial = path.read_text()
         for old, bad in [("absent", "seen"), ("controller", "duplicate"), ("controller", "changed"),

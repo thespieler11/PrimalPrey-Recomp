@@ -68,8 +68,13 @@ def fixture(parent, sdl=False):
 
 
 class ReviewTests(unittest.TestCase):
+    def _tempdir(self, prefix):
+        tmp = tempfile.TemporaryDirectory(prefix=prefix)
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
     def test_conflicting_recording_files_never_pass_review(self):
-        sheet = fixture(Path(tempfile.mkdtemp(prefix="mixed captures ", dir=Path.cwd())))
+        sheet = fixture(self._tempdir("mixed captures "))
         paths = {trial: sheet.parent / f"pad-{i}/input.csv" for i, trial in enumerate(STEPS)}
         pair = paths["together"]
         recovery_run = sheet.parent / "pad-8/recovery.csv"
@@ -101,8 +106,8 @@ class ReviewTests(unittest.TestCase):
             review(sheet)
 
     def test_series_cues_match_both_sheets_before_reporting(self):
-        first = fixture(Path(tempfile.mkdtemp(prefix="cue x ", dir=Path.cwd())))
-        second = fixture(Path(tempfile.mkdtemp(prefix="cue s ", dir=Path.cwd())), True)
+        first = fixture(self._tempdir("cue x "))
+        second = fixture(self._tempdir("cue s "), True)
         for index, trial in enumerate(ALL_TRIALS):
             marker = second.parent / f"pad-{index}/pick.ready"
             marker.write_bytes(f"SDL_live,{trial},10000\n".encode("ascii"))
@@ -140,7 +145,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_windows_sets(self):
         for sdl in (False, True):
-            parent = Path(tempfile.mkdtemp(prefix="synthetic trials ", dir=Path.cwd()))
+            parent = self._tempdir("synthetic trials ")
             path = fixture(parent, sdl)
             self.assertEqual(review(path), ("SDL_live", "sdl_2") if sdl else ("XInput_live", "slot_1"))
             content = path.read_text()
@@ -169,7 +174,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_both_backends(self):
         def sheet(sdl):
-            return fixture(Path(tempfile.mkdtemp(prefix="backend ", dir=Path.cwd())), sdl)
+            return fixture(self._tempdir("backend "), sdl)
         first, second = sheet(False), sheet(True)
         out = io.StringIO()
         with redirect_stdout(out):
@@ -189,8 +194,8 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
 
     def test_each_observation_stops_both_sheets_before_reading_runs(self):
-        first = fixture(Path(tempfile.mkdtemp(prefix="observations x ", dir=Path.cwd())))
-        second = fixture(Path(tempfile.mkdtemp(prefix="observations s ", dir=Path.cwd())), True)
+        first = fixture(self._tempdir("observations x "))
+        second = fixture(self._tempdir("observations s "), True)
         for path in (first, second):
             original = path.read_text()
             for i, trial in enumerate((*ALL_TRIALS, "recovery")):
@@ -211,8 +216,8 @@ class ReviewTests(unittest.TestCase):
             path.write_text(original)
 
     def test_routing_observations(self):
-        first = fixture(Path(tempfile.mkdtemp(prefix="mode ", dir=Path.cwd())))
-        second = fixture(Path(tempfile.mkdtemp(prefix="mode ", dir=Path.cwd())), True)
+        first = fixture(self._tempdir("mode "))
+        second = fixture(self._tempdir("mode "), True)
         content = second.read_text()
         first.write_text(TEMPLATE.read_text())  # unfinished cannot hide a stop on the other sheet
         for value, why in (("changed", "mode changed"), ("duplicate", "duplicate input")):
@@ -233,8 +238,8 @@ class ReviewTests(unittest.TestCase):
             review(second)
 
     def test_all_recording_failures_without_partial_pass(self):
-        first = fixture(Path(tempfile.mkdtemp(prefix="retry ", dir=Path.cwd())))
-        second = fixture(Path(tempfile.mkdtemp(prefix="retry ", dir=Path.cwd())), True)
+        first = fixture(self._tempdir("retry "))
+        second = fixture(self._tempdir("retry "), True)
         original = first.read_text()
         first.write_text(original.replace("pad-0", "pad-999"))
         # Two gestures in the wrong order on one sheet plus an incomplete
@@ -259,8 +264,8 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(b.read_bytes(), a_bytes)
 
     def test_partial_diagnosis_never_passes_or_hides_popups(self):
-        first = fixture(Path(tempfile.mkdtemp(prefix="partial x ", dir=Path.cwd())))
-        second = fixture(Path(tempfile.mkdtemp(prefix="partial s ", dir=Path.cwd())), True)
+        first = fixture(self._tempdir("partial x "))
+        second = fixture(self._tempdir("partial s "), True)
         complete = first.parent / "pad-8/recovery.csv"
         partial = complete.with_suffix(".partial")
         partial.write_bytes(complete.read_bytes())  # even if the whole sequence is there
@@ -280,14 +285,14 @@ class ReviewTests(unittest.TestCase):
             review(first)
 
     def test_preflight_expected_backend(self):
-        first = fixture(Path(tempfile.mkdtemp(prefix="backend check ", dir=Path.cwd())))
+        first = fixture(self._tempdir("backend check "))
         first.write_text(first.read_text().replace("pad-8,absent,controller", ",unobserved,unobserved"))
         self.assertEqual(review(first, before_recovery=True, expect="xinput"), ("XInput_live", "slot_1"))
         with self.assertRaisesRegex(ValueError, "expected SDL_live"):
             review(first, before_recovery=True, expect="sdl")
 
     def test_recovery_contract(self):
-        parent = Path(tempfile.mkdtemp(prefix="synthetic recovery set ", dir=Path.cwd()))
+        parent = self._tempdir("synthetic recovery set ")
         path = fixture(parent)
         filled = path.read_text()
         path.write_text(filled.replace("pad-8,absent,controller", ",unobserved,unobserved"))

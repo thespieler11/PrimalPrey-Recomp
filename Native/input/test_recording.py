@@ -22,52 +22,58 @@ def read(path):
 
 
 class RecordingTests(unittest.TestCase):
+    def _tempdir(self, prefix):
+        tmp = tempfile.TemporaryDirectory(prefix=prefix)
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
     def test_integrated_recovery(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
-        parent = Path(tempfile.mkdtemp(prefix="recovery ", dir=Path.cwd()))
-        result = subprocess.run([MONITOR, "--virtual", "--recover", parent],
-                                check=True, capture_output=True)
-        self.assertEqual(result.stdout, b"")
-        path, = parent.glob("pad-*/recovery.csv")
-        rows = read_capture(path)
-        self.assertEqual(len(rows), 246)
-        devices, duration = check_sequence(rows, "SDL_virtual")
-        self.assertNotEqual(*devices)
-        self.assertEqual(duration, 1_280_000)
-        for row in rows[40:105]:
-            self.assertEqual(row["paused"], "1")
-            self.assertAlmostEqual(float(row["lx"]), .125, delta=.0001)
-            self.assertAlmostEqual(float(row["ry"]), -.0625, delta=.0001)
-            self.assertAlmostEqual(float(row["lt"]), .0625, delta=.0001)
-        for keyboard, message in [("absent", "live host"), ("seen", "stop testing"),
-                                  ("unobserved", "explicit keyboard")]:
-            with self.assertRaisesRegex(ValueError, message):
-                review(path, keyboard)
-        for step, key, bad in [
-            (10, "lt", "0"), (40, "rt", "1"), (50, "ly", "1"), (120, "rx", ".17"),
-            (15, "frame", "1"), (40, "paused", "0"), (45, "frame", "1"),
-            (49, "elapsed_us", "0"), (50, "pressed_hex", "200"),
-            (60, "buttons_hex", "0"), (65, "buttons_hex", "31"),
-            (100, "held_hex", "800"), (110, "page", "2"), (120, "paused", "1"),
-            (130, "device_id", "33"), (141, "frame", "1"), (170, "buttons_hex", "1"),
-            (230, "pressed_hex", "200"), (230, "buttons_hex", "1"),
-            (180, "frame", "1"), (201, "motion", "1"), (220, "pressed_hex", "0"),
-        ]:
-            with self.subTest(step=step, key=key), self.assertRaises(ValueError):
-                changed = rows.copy()
-                changed[step] = dict(rows[step], **{key: bad})
-                check_sequence(changed, "SDL_virtual")
-        with self.assertRaisesRegex(ValueError, "half a second"):
-            check_sequence(rows[:-1], "SDL_virtual")
-        with self.assertRaisesRegex(ValueError, "one second"):
-            check_sequence([dict(row, elapsed_us=str(i * 10000)) for i, row in enumerate(rows)],
-                           "SDL_virtual")
+        with tempfile.TemporaryDirectory(prefix="recovery ") as tmp:
+            parent = Path(tmp)
+            result = subprocess.run([MONITOR, "--virtual", "--recover", parent],
+                                    check=True, capture_output=True)
+            self.assertEqual(result.stdout, b"")
+            path, = parent.glob("pad-*/recovery.csv")
+            rows = read_capture(path)
+            self.assertEqual(len(rows), 246)
+            devices, duration = check_sequence(rows, "SDL_virtual")
+            self.assertNotEqual(*devices)
+            self.assertEqual(duration, 1_280_000)
+            for row in rows[40:105]:
+                self.assertEqual(row["paused"], "1")
+                self.assertAlmostEqual(float(row["lx"]), .125, delta=.0001)
+                self.assertAlmostEqual(float(row["ry"]), -.0625, delta=.0001)
+                self.assertAlmostEqual(float(row["lt"]), .0625, delta=.0001)
+            for keyboard, message in [("absent", "live host"), ("seen", "stop testing"),
+                                      ("unobserved", "explicit keyboard")]:
+                with self.assertRaisesRegex(ValueError, message):
+                    review(path, keyboard)
+            for step, key, bad in [
+                (10, "lt", "0"), (40, "rt", "1"), (50, "ly", "1"), (120, "rx", ".17"),
+                (15, "frame", "1"), (40, "paused", "0"), (45, "frame", "1"),
+                (49, "elapsed_us", "0"), (50, "pressed_hex", "200"),
+                (60, "buttons_hex", "0"), (65, "buttons_hex", "31"),
+                (100, "held_hex", "800"), (110, "page", "2"), (120, "paused", "1"),
+                (130, "device_id", "33"), (141, "frame", "1"), (170, "buttons_hex", "1"),
+                (230, "pressed_hex", "200"), (230, "buttons_hex", "1"),
+                (180, "frame", "1"), (201, "motion", "1"), (220, "pressed_hex", "0"),
+            ]:
+                with self.subTest(step=step, key=key), self.assertRaises(ValueError):
+                    changed = rows.copy()
+                    changed[step] = dict(rows[step], **{key: bad})
+                    check_sequence(changed, "SDL_virtual")
+            with self.assertRaisesRegex(ValueError, "half a second"):
+                check_sequence(rows[:-1], "SDL_virtual")
+            with self.assertRaisesRegex(ValueError, "one second"):
+                check_sequence([dict(row, elapsed_us=str(i * 10000)) for i, row in enumerate(rows)],
+                               "SDL_virtual")
 
     def test_buttons(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
-        parent = Path(tempfile.mkdtemp(prefix="button sweep ", dir=Path.cwd()))
+        parent = self._tempdir("button sweep ")
         result = subprocess.run([MONITOR, "--virtual", "--buttons", parent], capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         path, = parent.glob("pad-*/buttons.csv")
@@ -114,7 +120,7 @@ class RecordingTests(unittest.TestCase):
     def test_series(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
-        directory = Path(tempfile.mkdtemp(prefix="virtual series ", dir=Path.cwd())) / "new folder"
+        directory = self._tempdir("virtual series ") / "new folder"
         command = [MONITOR, "--virtual", "--series", directory]
         for extra in (["pick"], ["select"], ["0"]):
             self.assertEqual(subprocess.run(command + extra, capture_output=True).returncode, 1)
@@ -148,7 +154,7 @@ class RecordingTests(unittest.TestCase):
     def test_retry(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
-        directory = Path(tempfile.mkdtemp(prefix="virtual retry ", dir=Path.cwd())) / "series"
+        directory = self._tempdir("virtual retry ") / "series"
         subprocess.run([MONITOR, "--virtual", "--series", directory], check=True, capture_output=True)
         original = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
         rows = read(directory / "trials.csv")
@@ -211,7 +217,7 @@ class RecordingTests(unittest.TestCase):
     def test_eight_patterns(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
-        parent = Path(tempfile.mkdtemp(prefix="virtual trials ", dir=Path.cwd()))
+        parent = self._tempdir("virtual trials ")
         for trial in ALL_TRIALS:
             with self.subTest(trial=trial):
                 folder = parent / trial
@@ -237,7 +243,7 @@ class RecordingTests(unittest.TestCase):
     def test_two_pad_selection(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
-        parent = Path(tempfile.mkdtemp(prefix="virtual pick ", dir=Path.cwd()))
+        parent = self._tempdir("virtual pick ")
         result = subprocess.run([MONITOR, "--virtual", "--record", parent, "pick"],
                                 check=True, capture_output=True)
         self.assertEqual(result.stdout, b"")
@@ -265,7 +271,7 @@ class RecordingTests(unittest.TestCase):
     def test_recording(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
-        parent = Path(tempfile.mkdtemp(prefix="pad test ", dir=Path.cwd()))
+        parent = self._tempdir("pad test ")
         before = {}
         for _ in range(2):
             result = subprocess.run([MONITOR, "--virtual", "--record", parent],
