@@ -352,7 +352,8 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         }
         return TextureVisualCategory::TrophySign;
     }
-    if (normRelStem.find("models/world models/time portal/") != std::string_view::npos) {
+    if (normRelStem.find("models/world models/time portal/") != std::string_view::npos ||
+        normRelStem.find("models/world models/nest/") != std::string_view::npos) {
         return TextureVisualCategory::WorldProp;
     }
     if (!rawFileStem.empty()) {
@@ -384,6 +385,9 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         return TextureVisualCategory::HudOverlay;
     }
     if (normRelStem.find("models/weapons/") != std::string_view::npos) {
+        if (normBaseStem == "railgun_projectile" || normBaseStem == "raillgun_projectile") {
+            return TextureVisualCategory::ProjectileFx;
+        }
         return TextureVisualCategory::Weapon;
     }
     return TextureVisualCategory::Unknown;
@@ -792,6 +796,9 @@ public:
         } else if (hasViewmodelPrefix &&
                    detail::isViewmodelRoutableNonWeaponCategory(unprefixedCat)) {
             cat = unprefixedCat;
+        } else if (baseCat == TextureVisualCategory::Unknown &&
+                   (baseStem == "railgun_projectile" || baseStem == "raillgun_projectile")) {
+            cat = TextureVisualCategory::ProjectileFx;
         } else if (baseCat == TextureVisualCategory::Unknown) {
             const std::string relStem =
                 detail::normalizeRelativeTextureStem(weaponOrViewmodelStemOrPath);
@@ -855,6 +862,23 @@ public:
                 }
             } else if (baseStem == "flash_tranqulizer") {
                 const UprezTextureEntry* canon = resolve("flash_tranquilizer", cat);
+                if (canon != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*canon, *direct, cat))) {
+                    direct = canon;
+                }
+            }
+        } else if (cat == TextureVisualCategory::ProjectileFx) {
+            // Match ISO filename typo "models/weapons/raillgun_projectile.jpg".
+            if (baseStem == "railgun_projectile") {
+                const UprezTextureEntry* typo = resolve("raillgun_projectile", cat);
+                if (typo != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*typo, *direct, cat))) {
+                    direct = typo;
+                }
+            } else if (baseStem == "raillgun_projectile") {
+                const UprezTextureEntry* canon = resolve("railgun_projectile", cat);
                 if (canon != nullptr &&
                     (direct == nullptr ||
                      detail::isBetterUprezCandidate(*canon, *direct, cat))) {
@@ -1186,6 +1210,20 @@ public:
                     considerByBaseStem("tranquilizer pistol");
                 }
             }
+            // Bridge ISO Dinopedia portrait name variants/spellings.
+            if (baseStem == "utahraptor") {
+                considerByBaseStem("utah");
+            } else if (baseStem == "utah") {
+                considerByBaseStem("utahraptor");
+            } else if (baseStem == "iguanodon") {
+                considerByBaseStem("iguanadon");
+            } else if (baseStem == "iguanadon") {
+                considerByBaseStem("iguanodon");
+            } else if (baseStem == "styracosaurus") {
+                considerByBaseStem("styrachosaurus");
+            } else if (baseStem == "styrachosaurus") {
+                considerByBaseStem("styracosaurus");
+            }
         }
         return best;
     }
@@ -1218,10 +1256,38 @@ public:
             tryWorldAlias("igneous rock");
         } else if (baseStem == "igneous rock") {
             tryWorldAlias("igneous_rock");
+        } else if (baseStem == "igneous_rock2") {
+            tryWorldAlias("igneous rock2");
+        } else if (baseStem == "igneous rock2") {
+            tryWorldAlias("igneous_rock2");
         } else if (baseStem == "kiosk_pedastal") {
             tryWorldAlias("kiosk_pedestal");
         } else if (baseStem == "kiosk_pedestal") {
             tryWorldAlias("kiosk_pedastal");
+        } else if (baseStem == "pedistal") {
+            tryWorldAlias("pedestal");
+        } else if (baseStem == "pedestal") {
+            tryWorldAlias("pedistal");
+        } else if (baseStem == "eggs") {
+            tryWorldAlias("egg");
+        } else if (baseStem == "egg") {
+            tryWorldAlias("eggs");
+        } else if (baseStem == "bullet_hole_ground") {
+            tryWorldAlias("bullet hole ground");
+        } else if (baseStem == "bullet hole ground") {
+            tryWorldAlias("bullet_hole_ground");
+        } else if (baseStem == "bullet_hole_general") {
+            tryWorldAlias("bullet hole general");
+        } else if (baseStem == "bullet hole general") {
+            tryWorldAlias("bullet_hole_general");
+        } else if (baseStem == "iguanodon_eggs") {
+            tryWorldAlias("iguanadon_eggs");
+        } else if (baseStem == "iguanadon_eggs") {
+            tryWorldAlias("iguanodon_eggs");
+        } else if (baseStem == "styracosaurus_eggs") {
+            tryWorldAlias("styrachosaurus_eggs");
+        } else if (baseStem == "styrachosaurus_eggs") {
+            tryWorldAlias("styracosaurus_eggs");
         }
         return best;
     }

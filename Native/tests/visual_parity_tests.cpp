@@ -28075,6 +28075,76 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               mappingHud->normalizedBaseStem == "tsu",
           "resolveHudOverlay resolves MappingDevice to Equipment uprez tsu");
 
+    // ISO filename/typo/variant aliases across world props, terrain, decals,
+    // projectile FX, and Dinopedia menu portraits.
+    const fs::path isoAliasHome = tempRoot / "iso_alias_home";
+    touch(isoAliasHome / "models" / "world models" / "nest" / "eggs.stx");
+    writeFakePng(isoAliasHome / "models" / "world models" / "nest" / "egg.png", 512u, 512u);
+    touch(isoAliasHome / "models" / "world models" / "nest" / "Iguanodon_eggs.stx");
+    writeFakePng(isoAliasHome / "models" / "world models" / "nest" / "iguanadon_eggs.png", 512u, 512u);
+    touch(isoAliasHome / "models" / "world models" / "nest" / "Styracosaurus_eggs.stx");
+    writeFakePng(isoAliasHome / "models" / "world models" / "nest" / "styrachosaurus_eggs.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "2d art" / "Ground textures" / "pedistal.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "2d art" / "Ground textures" / "igneous rock2.png", 1024u, 1024u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "bullet hole ground.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "bullet hole ground.png", 512u, 512u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "bullet hole general.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "bullet hole general.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "models" / "weapons" / "raillgun_projectile.png", 256u, 256u);
+    writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "utah.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "iguanadon.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "styrachosaurus.png", 512u, 512u);
+    UprezTextureIndex isoAliasIdx;
+    isoAliasIdx.buildFromDirectories(isoAliasHome);
+    const UprezTextureEntry* eggsRes = isoAliasIdx.resolveWorldTexture("eggs.stx");
+    check(eggsRes != nullptr && eggsRes->isUprez() && eggsRes->category == TextureVisualCategory::WorldProp &&
+              eggsRes->dimensions.width == 512u && eggsRes->dimensions.height == 512u &&
+              eggsRes->normalizedBaseStem == "egg",
+          "resolveWorldTexture aliases eggs.stx to uprez egg.png");
+    const UprezTextureEntry* iguEggsRes = isoAliasIdx.resolveWorldTexture("Iguanodon_eggs.stx");
+    check(iguEggsRes != nullptr && iguEggsRes->isUprez() &&
+              iguEggsRes->normalizedBaseStem == "iguanadon_eggs",
+          "resolveWorldTexture aliases Iguanodon_eggs.stx to uprez iguanadon_eggs.png");
+    const UprezTextureEntry* styEggsRes = isoAliasIdx.resolveWorldTexture("Styracosaurus_eggs.stx");
+    check(styEggsRes != nullptr && styEggsRes->isUprez() &&
+              styEggsRes->normalizedBaseStem == "styrachosaurus_eggs",
+          "resolveWorldTexture aliases Styracosaurus_eggs.stx to uprez styrachosaurus_eggs.png");
+    const UprezTextureEntry* pedestalRes = isoAliasIdx.resolveWorldTexture("pedestal");
+    check(pedestalRes != nullptr && pedestalRes->isUprez() &&
+              pedestalRes->normalizedBaseStem == "pedistal",
+          "resolveWorldTexture aliases pedestal to uprez pedistal.png");
+    const UprezTextureEntry* rock2Res = isoAliasIdx.resolveWorldTexture("igneous_rock2");
+    check(rock2Res != nullptr && rock2Res->isUprez() &&
+              rock2Res->dimensions.width == 1024u && rock2Res->dimensions.height == 1024u &&
+              rock2Res->normalizedBaseStem == "igneous rock2",
+          "resolveWorldTexture aliases igneous_rock2 to uprez igneous rock2.png");
+    const UprezTextureEntry* bhGroundRes = isoAliasIdx.resolveWorldTexture("bullet_hole_ground");
+    check(bhGroundRes != nullptr && bhGroundRes->isUprez() &&
+              bhGroundRes->normalizedBaseStem == "bullet hole ground",
+          "resolveWorldTexture aliases bullet_hole_ground to uprez bullet hole ground.png");
+    const UprezTextureEntry* bhGenRes = isoAliasIdx.resolveWorldTexture("bullet_hole_general");
+    check(bhGenRes != nullptr && bhGenRes->isUprez() &&
+              bhGenRes->normalizedBaseStem == "bullet hole general",
+          "resolveWorldTexture aliases bullet_hole_general to uprez bullet hole general.png");
+    const UprezTextureEntry* railProjRes = isoAliasIdx.resolveWeaponOrViewmodel("railgun_projectile");
+    check(railProjRes != nullptr && railProjRes->isUprez() &&
+              railProjRes->category == TextureVisualCategory::ProjectileFx &&
+              railProjRes->dimensions.width == 256u && railProjRes->dimensions.height == 256u &&
+              railProjRes->normalizedBaseStem == "raillgun_projectile",
+          "resolveWeaponOrViewmodel aliases railgun_projectile to ProjectileFx uprez raillgun_projectile.png");
+    const UprezTextureEntry* utahMenuRes = isoAliasIdx.resolveMenuArt("utahraptor");
+    check(utahMenuRes != nullptr && utahMenuRes->isUprez() &&
+              utahMenuRes->normalizedBaseStem == "utah",
+          "resolveMenuArt aliases utahraptor to Dinopedia uprez utah.png");
+    const UprezTextureEntry* iguMenuRes = isoAliasIdx.resolveMenuArt("iguanodon");
+    check(iguMenuRes != nullptr && iguMenuRes->isUprez() &&
+              iguMenuRes->normalizedBaseStem == "iguanadon",
+          "resolveMenuArt aliases iguanodon to Dinopedia uprez iguanadon.png");
+    const UprezTextureEntry* styMenuRes = isoAliasIdx.resolveMenuArt("styracosaurus");
+    check(styMenuRes != nullptr && styMenuRes->isUprez() &&
+              styMenuRes->normalizedBaseStem == "styrachosaurus",
+          "resolveMenuArt aliases styracosaurus to Dinopedia uprez styrachosaurus.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
