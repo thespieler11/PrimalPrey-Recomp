@@ -886,6 +886,15 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         }
     }
 
+    IsoImage iso;
+    if (info.kind == SourceKind::IsoFile) {
+        if (!iso.open(opts.sourcePath, &res.error)) {
+            return res;
+        }
+        res.volumeId = iso.volumeId();
+        res.usedJoliet = iso.usesJoliet();
+    }
+
     if (!opts.dryRun) {
         std::error_code ec;
         std::filesystem::create_directories(opts.destRoot, ec);
@@ -896,13 +905,6 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     }
 
     if (info.kind == SourceKind::IsoFile) {
-        IsoImage iso;
-        if (!iso.open(opts.sourcePath, &res.error)) {
-            return res;
-        }
-        res.volumeId = iso.volumeId();
-        res.usedJoliet = iso.usesJoliet();
-
         // Locate /Setup/ prefix case-insensitively.
         constexpr std::string_view kSetupPrefix = "/setup/";
         bool foundAnySetupEntry = false;

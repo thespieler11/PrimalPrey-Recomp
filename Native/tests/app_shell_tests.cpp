@@ -56995,6 +56995,33 @@ void testIsoSetupSyntheticIsoAndFolders() {
         CHECK(!fs::exists(emptyFolderOpts.destRoot / "Home" / "Crack"));
     }
 
+    // 12. Truncated/corrupt ISO with CD001 magic at sector 16 must fail without
+    // creating an empty orphan destRoot directory.
+    {
+        const fs::path badIso = baseTmp / "corrupt_cd001.iso";
+        {
+            std::vector<std::uint8_t> img(17u * 2048u, 0u);
+            img[16u * 2048u + 0u] = 1u;  // PVD type
+            img[16u * 2048u + 1u] = 'C';
+            img[16u * 2048u + 2u] = 'D';
+            img[16u * 2048u + 3u] = '0';
+            img[16u * 2048u + 4u] = '0';
+            img[16u * 2048u + 5u] = '1';
+            // Truncated right after sector 16 (no terminator VD at sector 17).
+            std::ofstream out(badIso, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        SetupPrepareOptions badIsoOpts{};
+        badIsoOpts.sourcePath = badIso;
+        badIsoOpts.destRoot = baseTmp / "out_should_not_exist_corrupt_iso";
+        const auto badIsoRes = prepareGameData(badIsoOpts);
+        CHECK(!badIsoRes.ok);
+        CHECK(badIsoRes.detectedKind == SourceKind::IsoFile);
+        CHECK(!fs::exists(badIsoOpts.destRoot, ec));
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 
