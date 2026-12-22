@@ -679,13 +679,14 @@ inline GameSourceInfo detectGameSource(const std::filesystem::path& sourcePath) 
     }
     if (std::filesystem::is_regular_file(sourcePath, ec) && !ec) {
         const std::string ext = detail::toLowerCopy(sourcePath.extension().u8string());
-        if (ext == ".iso" || detail::hasIsoMagicAtSector16(sourcePath)) {
-            if (!detail::hasIsoMagicAtSector16(sourcePath)) {
-                info.error = "File has .iso extension but lacks ISO9660 CD001 header at sector 16.";
-                return info;
-            }
+        const bool hasIsoMagic = detail::hasIsoMagicAtSector16(sourcePath);
+        if (hasIsoMagic) {
             info.kind = SourceKind::IsoFile;
             info.valid = true;
+            return info;
+        }
+        if (ext == ".iso") {
+            info.error = "File has .iso extension but lacks a valid ISO9660 Primary/Supplementary Volume Descriptor (CD001).";
             return info;
         }
         info.error = "Unsupported source file format (expected .iso or game folder).";
