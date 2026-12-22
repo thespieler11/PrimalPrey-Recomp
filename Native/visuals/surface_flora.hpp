@@ -141,7 +141,12 @@ inline constexpr std::array<FloraAssetRule, 21> kStockFloraAssetRules = {{
 }};
 
 inline const FloraAssetRule* resolveFloraAssetRule(std::string_view stemOrPath) noexcept {
-    const std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    if (want == "lily_pad") {
+        want = "lilly_pad";
+    } else if (want == "lily_blossom") {
+        want = "lilly_blossom";
+    }
     for (const auto& rule : kStockFloraAssetRules) {
         if (detail::toLowerAscii(rule.stem) == want) {
             return &rule;
@@ -227,7 +232,16 @@ inline constexpr std::array<TerrainSurfaceRule, 29> kStockTerrainSurfaceRules = 
 }};
 
 inline const TerrainSurfaceRule* resolveTerrainSurfaceRule(std::string_view stemOrPath) noexcept {
-    const std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    std::string want = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    if (want == "igneous rock") {
+        want = "igneous_rock";
+    } else if (want == "igneous_rock2") {
+        want = "igneous rock2";
+    } else if (want == "kiosk_pedastal") {
+        want = "kiosk_pedestal";
+    } else if (want == "pedestal") {
+        want = "pedistal";
+    }
     for (const auto& rule : kStockTerrainSurfaceRules) {
         if (detail::toLowerAscii(rule.stem) == want) {
             return &rule;
@@ -351,7 +365,7 @@ inline const DinoSkinPrefixEntry* resolveDinoSkinPrefix(std::string_view species
     if (low == "trex" || low == "tyrannosaurus" || low == "tyrannosaurus_rex") {
         return &kStockDinoSkinPrefixes[5];
     }
-    if (low == "raptor") {
+    if (low == "raptor" || low == "utah") {
         return &kStockDinoSkinPrefixes[8];
     }
     for (const auto& entry : kStockDinoSkinPrefixes) {
@@ -410,7 +424,7 @@ inline std::string_view resolveDinoSkinTextureStem(std::string_view speciesOrAli
             case DinoSkinVariant::Corpse:
                 if (part == DinoSkinPart::Primary)   return "gas_c_body";
                 if (part == DinoSkinPart::Secondary) return "gas_c_shell";
-                return {};
+                return "gas_c_shell_a";
         }
     } else if (p == "igu") {
         switch (effectiveVariant) {
@@ -421,7 +435,7 @@ inline std::string_view resolveDinoSkinTextureStem(std::string_view speciesOrAli
             case DinoSkinVariant::Holo:
                 return (part == DinoSkinPart::Alpha) ? std::string_view{} : "igu_h";
             case DinoSkinVariant::Corpse:
-                return (part == DinoSkinPart::Alpha) ? std::string_view{} : "igu_c";
+                return (part == DinoSkinPart::Alpha) ? "igu_c_a" : "igu_c";
         }
     } else if (p == "lam") {
         switch (effectiveVariant) {
@@ -528,7 +542,7 @@ inline std::string_view resolveDinoSkinTextureStem(std::string_view speciesOrAli
             case DinoSkinVariant::Corpse:
                 if (part == DinoSkinPart::Primary)   return "uta_c_body";
                 if (part == DinoSkinPart::Secondary) return "uta_c_head";
-                return {};
+                return "uta_c_head_a";
         }
     }
     return {};
@@ -549,23 +563,30 @@ enum class WorldPropCategory : std::uint8_t {
 
 inline WorldPropCategory classifyWorldPropStem(std::string_view stemOrPath) noexcept {
     const std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
-    if (low == "dragonfly_body" || low == "dragonfly_wings" || low == "dragonfly" ||
-        low == "fish" || low == "fish_a") {
+    if (low == "dragonfly_body" || low == "dragonfly_wings" || low == "dragonfly_wings_a" ||
+        low == "dragonfly" || low == "fish" || low == "fish_a") {
         return WorldPropCategory::AmbientFauna;
     }
-    if (low == "fallen_log" || low == "haystack_rock" || low == "haystack_rock_arch" ||
-        low == "skeletal_remains") {
+    if (low == "fallen_log" || low == "fallen log" ||
+        low == "haystack_rock" || low == "haystack rock" ||
+        low == "haystack_rock_arch" || low == "haystack rock arch" ||
+        low == "skeletal_remains" || low == "skeletal remains" ||
+        low == "skeletal_remains_mask" || low == "skeletal remains mask") {
         return WorldPropCategory::TerrainProp;
     }
-    if (low == "nest" || low == "eggs" || low == "gastonia_eggs" ||
-        low == "iguanodon_eggs" || low == "lambeosaurus_eggs" ||
-        low == "styracosaurus_eggs" || low == "triceratops_eggs") {
+    if (low == "nest" || low == "egg" || low == "eggs" || low == "gastonia_eggs" ||
+        low == "iguanodon_eggs" || low == "iguanadon_eggs" ||
+        low == "lambeosaurus_eggs" || low == "styracosaurus_eggs" ||
+        low == "styrachosaurus_eggs" || low == "triceratops_eggs") {
         return WorldPropCategory::NestOrEggs;
     }
     if (low == "time_portal" || low == "time portal" || low == "portal_temp") {
         return WorldPropCategory::TimePortal;
     }
-    if (low == "kiosk_pedastal" || low == "kiosk_screen" || low.rfind("sign_", 0) == 0 ||
+    if (low == "kiosk_pedastal" || low == "kiosk pedastal" ||
+        low == "kiosk_pedestal" || low == "kiosk pedestal" ||
+        low == "kiosk_screen" || low == "kiosk screen" ||
+        low.rfind("sign_", 0) == 0 ||
         low.rfind("trophy_sign_", 0) == 0) {
         return WorldPropCategory::TrophyGallery;
     }
@@ -601,7 +622,7 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
             return stem;
         }
     }
-    if (low == "rail" || low == "sdwrail" || low == "railproj" ||
+    if (low == "rail" || low == "raillgun" || low == "sdwrail" || low == "railproj" ||
         low == "railtrail" || low == "rail_trail") {
         return "railgun";
     }
@@ -633,13 +654,13 @@ inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) n
     if (low == "tranq" || low == "trank" || low == "tranquilizer" ||
         low == "tranq_pistol" || low == "tranqpistol" ||
         low == "trank_pistol" || low == "trankpistol" ||
-        low == "tranquilizerpistol" ||
+        low == "tranquilizer pistol" || low == "tranquilizerpistol" ||
         low == "sdwtranq" || low == "trankproj") {
         return "tranquilizer_pistol";
     }
     if (low == "tranq_rifle" || low == "tranqrifle" ||
         low == "trank_rifle" || low == "trankrifle" ||
-        low == "tranquilizerrifle" ||
+        low == "tranquilizer rifle" || low == "tranquilizerrifle" ||
         low == "sdwtranqr" || low == "trankrifleproj") {
         return "tranquilizer_rifle";
     }

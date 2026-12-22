@@ -150,12 +150,18 @@ inline bool isStockSkyboxFaceStem(std::string_view lowStem) noexcept {
                 return true;
             }
         }
+        constexpr std::string_view kSideSuffix = "_side";
+        if (lowStem.size() == base.size() + kSideSuffix.size() &&
+            lowStem.substr(0, base.size()) == base &&
+            lowStem.substr(base.size()) == kSideSuffix) {
+            return true;
+        }
     }
     return false;
 }
 
 inline bool isStockDinoSkinStem(std::string_view lowStem) noexcept {
-    if (lowStem == "stys_c_a") {
+    if (lowStem == "stys_c_a" || lowStem == "campitisaurus") {
         return true;
     }
     for (const auto& entry : kStockDinoSkinPrefixes) {
@@ -201,6 +207,11 @@ inline bool isStockParticleStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockImpactDecalStem(std::string_view lowStem) noexcept {
+    if (lowStem == "bullet_hole_ground" || lowStem == "bullet_hole_general" ||
+        lowStem == "blood_mask" || lowStem == "bullet_entry_wound_mask" ||
+        lowStem == "bullet hole ground_mask" || lowStem == "bullet_hole_ground_mask") {
+        return true;
+    }
     for (std::string_view stem : kStockImpactDecalTextureStems) {
         if (eqLowerAscii(lowStem, stem)) {
             return true;
@@ -210,8 +221,18 @@ inline bool isStockImpactDecalStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockFootprintStem(std::string_view lowStem) noexcept {
+    std::string_view base = lowStem;
+    if (base.size() > 2u && base.substr(base.size() - 2u) == "_a") {
+        base.remove_suffix(2u);
+    }
+    if (base == "footprint_iguanodon" || base == "footprint_styracosaurus" ||
+        base == "footprint_t_rex" || base == "footprint_utah" ||
+        base == "footprint_raptor" || base == "footprint_hunter" ||
+        base == "footprint_black") {
+        return true;
+    }
     for (std::string_view stem : kStockFootprintTextureStems) {
-        if (eqLowerAscii(lowStem, stem)) {
+        if (eqLowerAscii(base, stem)) {
             return true;
         }
     }
@@ -243,7 +264,8 @@ inline bool isStockRailTrailStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockWeaponStem(std::string_view lowStem) noexcept {
-    if (lowStem == "raillgun") {
+    if (lowStem == "raillgun" || lowStem == "tranquilizer pistol" ||
+        lowStem == "tranquilizer rifle") {
         return true;
     }
     for (std::string_view stem : kStockWeaponTextureStems) {
@@ -261,12 +283,17 @@ inline bool isStockCelestialStem(std::string_view lowStem) noexcept {
 inline bool isStockTsuOverlayStem(std::string_view lowStem) noexcept {
     return lowStem == "tsu_blip_dino" || lowStem == "tsu_blip_goal" ||
            lowStem == "tsu_blip_item" || lowStem == "tsu_blip_player" ||
-           lowStem == "tsu_compass" || lowStem == "tsu_key" || lowStem == "tsu_map";
+           lowStem == "tsu_compass" || lowStem == "tsu_compass_a" ||
+           lowStem == "tsu_key" || lowStem == "tsu_key_a" ||
+           lowStem == "tsu_map" || lowStem == "tsu_map_a" ||
+           lowStem.rfind("tsu_blip_", 0u) == 0u ||
+           lowStem.rfind("tsu_key_", 0u) == 0u;
 }
 
 inline bool isStockProjectileFxStem(std::string_view lowStem) noexcept {
     return lowStem == "dart" || lowStem == "shock_arc" || lowStem == "shrink_arc" ||
-           lowStem == "sonic_projectile" || lowStem == "stasis_projectile";
+           lowStem == "sonic_projectile" || lowStem == "stasis_projectile" ||
+           lowStem == "railgun_projectile" || lowStem == "raillgun_projectile";
 }
 
 inline bool isStockHudDigitIconStem(std::string_view lowStem) noexcept {
@@ -285,7 +312,12 @@ inline bool isStockHudDigitIconStem(std::string_view lowStem) noexcept {
 inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
     if (lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_bars_", 0) == 0 ||
         lowStem.rfind("hud_icon_", 0) == 0 ||
-        lowStem == "hud_compass" || lowStem == "hud_compass_a") {
+        lowStem.rfind("reticle_", 0) == 0 ||
+        lowStem.rfind("bar_right_", 0) == 0 ||
+        lowStem.rfind("bar_left_", 0) == 0 ||
+        lowStem == "hud_compass" || lowStem == "hud_compass_a" ||
+        lowStem == "hud_compass_ring" || lowStem == "hud_compass_indicators" ||
+        lowStem == "hud_hurt_flash") {
         return true;
     }
     // Authentic ISO /Setup/Home/models/weapons/crosshair/ HUD sprite stems
@@ -293,16 +325,22 @@ inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
     if (lowStem == "compass" || lowStem == "compass_a" ||
         lowStem == "bars_a" || lowStem == "bars_empty" || lowStem == "bars_full" ||
         lowStem == "bars_unavailable" ||
-        lowStem == "bars_solid_a" || lowStem == "bars_solid_full" ||
-        lowStem == "bars_solid_unavailable" || lowStem == "bar_solid_empty" ||
-        lowStem == "bars_solid_empty" ||
+        lowStem == "bars_solid_a" || lowStem == "bar_solid_a" ||
+        lowStem == "bars_solid_full" || lowStem == "bar_solid_full" ||
+        lowStem == "bars_solid_unavailable" || lowStem == "bar_solid_unavailable" ||
+        lowStem == "bar_solid_empty" || lowStem == "bars_solid_empty" ||
         lowStem == "icon_back" || lowStem == "icon_back_a" ||
         lowStem == "icon_red" || lowStem == "icon_yellow" ||
         lowStem == "icon_health" || lowStem == "icon_health_a" ||
         lowStem == "icon_bullet" || lowStem == "icon_bullet_a" ||
         lowStem == "icon_shell" || lowStem == "icon_shell_a" ||
         lowStem == "icon_tranq" || lowStem == "icon_tranq_a" ||
-        lowStem == "icon_battery" || lowStem == "icon_battery_a") {
+        lowStem == "icon_battery" || lowStem == "icon_battery_a" ||
+        // Legacy ISO /Setup/Home/models/weapons/crosshair/bak_crosshair/ sprites.
+        lowStem == "bar_a" || lowStem == "bar_empty" || lowStem == "bar_full" ||
+        lowStem == "bar_outline" || lowStem == "bar_unavailable" ||
+        lowStem == "bars_outline" ||
+        lowStem == "compass_ring" || lowStem == "compass_indicators") {
         return true;
     }
     return isStockHudDigitIconStem(lowStem);
@@ -334,10 +372,10 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     // 3. Particle sprites (0047..0054, incl. 0047-Blood, 0048-Dirt, 0054-Water)
     // Checked before water-surface / terrain / decal rules to disambiguate duplicate archive stems.
     // alpha.sss explicitly sets TXT-RSFog="No" plus alpha-blending/no-zwrite/two-sided state.
-    if (archiveIndex == 54) {
+    if (archiveIndex == 54 || low == "water_a") {
         return {TextureVisualCategory::Particle, VisualDrawPass::Water, "alpha", true, true, false};
     }
-    if (archiveIndex == 47 || archiveIndex == 48 ||
+    if (archiveIndex == 47 || archiveIndex == 48 || low == "blood_a" || low == "dirt_a" ||
         (archiveIndex < 0 && (low == "electron" || low == "rail" || low == "rain01" ||
                               low == "shrink" || low == "sonic"))) {
         return {TextureVisualCategory::Particle, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
@@ -350,7 +388,7 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     if (classifyWaterSurfaceStem(low) != WaterSurfaceKind::None) {
         return {TextureVisualCategory::WaterSurface, VisualDrawPass::Water, "alpha", true, true, false};
     }
-    if (low == kStockWaterRippleTextureStem) {
+    if (low == kStockWaterRippleTextureStem || low == "ripple_mask") {
         return {TextureVisualCategory::WaterRipple, VisualDrawPass::Water, "alpha", true, true, false};
     }
 
@@ -374,7 +412,12 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     if (const CrosshairTextureRule* ch = resolveCrosshairTextureRule(low)) {
         return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, ch->materialTagStem, true, true, true};
     }
-    if (low == "crosshair_a" || low == "crosshair_cross_a") {
+    if (low == "crosshair_a" || low == "crosshair_cross" ||
+        low == "crosshair_cross_a" ||
+        low == "crosshair_green_a" || low == "crosshair_red_a" ||
+        low == "crosshair_reticle_green_a" || low == "crosshair_reticle_red_a" ||
+        low == "crosshair_reticle_cross_a" ||
+        low == "crosshair_binoculars" || low == "crosshair_scope") {
         return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, "crosshair", true, true, true};
     }
 
@@ -391,8 +434,8 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::EquipmentFx, VisualDrawPass::WorldAlphaBlend, "no_fog", true, true, false};
     }
 
-    // 10. Optics overlay ramp (0140-thermal.stx)
-    if (low == "thermal") {
+    // 10. Optics overlay ramp (0140-thermal.stx) & runtime NVG overlay
+    if (low == "thermal" || low == "night_vision_overlay") {
         return {TextureVisualCategory::OpticsOverlay, VisualDrawPass::Overlay, "no_fog", true, true, true};
     }
 
@@ -426,14 +469,19 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::DinoSkin, pass, mat, hasAlphaSuffix, false, false};
     }
 
-    // 14. Flora & aquatic flora (0193..0213)
-    if (const FloraAssetRule* flora = resolveFloraAssetRule(low)) {
+    // 14. Flora & aquatic flora (0193..0213 + ISO *_alpha masks)
+    const bool hasFloraAlphaSuffix = (low.size() > 6u && low.substr(low.size() - 6u) == "_alpha");
+    const FloraAssetRule* flora = resolveFloraAssetRule(low);
+    if (flora == nullptr && hasFloraAlphaSuffix) {
+        flora = resolveFloraAssetRule(std::string_view(low).substr(0u, low.size() - 6u));
+    }
+    if (flora != nullptr) {
         const bool isAquatic = (flora->renderClass == FloraRenderClass::UnderwaterCoral ||
                                 flora->renderClass == FloraRenderClass::FloatingWaterPlant ||
                                 flora->renderClass == FloraRenderClass::UnderwaterSeaweed);
         const std::string_view mat = floraMaterialTagStem(flora->renderClass);
         VisualDrawPass pass = VisualDrawPass::WorldOpaque;
-        bool alphaMask = false;
+        bool alphaMask = hasFloraAlphaSuffix;
         if (flora->renderClass == FloraRenderClass::FloatingWaterPlant) {
             pass = VisualDrawPass::Water;
             alphaMask = true;
@@ -451,34 +499,50 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
                 pass, mat, alphaMask, (mat == "alpha"), false};
     }
 
-    // 15. Trophy signs (0299..0307)
-    if (low.rfind("sign_", 0) == 0) {
+    // 15. Trophy signs (0299..0307, incl. trophy_sign_* alias from surface_flora.hpp)
+    if (low.rfind("sign_", 0) == 0 || low.rfind("trophy_sign_", 0) == 0) {
         return {TextureVisualCategory::TrophySign, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
 
-    // 16. Ambient fauna (0097..0100)
-    if (low == "dragonfly_body" || low == "dragonfly_wings" || low == "fish" || low == "fish_a") {
-        const bool isAlpha = (low == "dragonfly_wings" || hasAlphaSuffix);
+    // 16. Ambient fauna (0097..0100 + ISO dragonfly_wings_a mask)
+    if (low == "dragonfly_body" || low == "dragonfly_wings" ||
+        low == "dragonfly_wings_a" || low == "fish" || low == "fish_a") {
+        const bool isAlpha = (low == "dragonfly_wings" || low == "dragonfly_wings_a" || hasAlphaSuffix);
         return {TextureVisualCategory::AmbientFauna,
                 isAlpha ? VisualDrawPass::WorldAlphaTest : VisualDrawPass::WorldOpaque,
                 isAlpha ? "branches" : "bark", isAlpha, false, false};
     }
 
     // 17. World props (0285..0298; 0209-Mollusk_shell is routed above via surface_flora.hpp)
-    if (low == "time_portal") {
+    if (low == "time_portal" || low == "time portal" || low == "portal_temp") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldAlphaBlend, "no_fog", true, true, false};
     }
-    if (low == "kiosk_screen") {
+    if (low == "kiosk_screen" || low == "kiosk screen") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "no_fog", false, true, false};
     }
-    if (low == "fallen_log" || low == "haystack_rock" ||
-        low == "haystack_rock_arch" || low == "nest" || low == "skeletal_remains" ||
-        low == "kiosk_pedastal" || low == "eggs" ||
+    if (low == "skeletal_remains_mask" || low == "skeletal remains mask") {
+        return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldAlphaTest, "branches", true, false, false};
+    }
+    if (low == "fallen_log" || low == "fallen log" ||
+        low == "haystack_rock" || low == "haystack rock" ||
+        low == "haystack_rock_arch" || low == "haystack rock arch" ||
+        low == "nest" ||
+        low == "skeletal_remains" || low == "skeletal remains" ||
+        low == "kiosk_pedastal" || low == "kiosk pedastal" ||
+        low == "kiosk_pedestal" || low == "kiosk pedestal" ||
+        low == "egg" || low == "eggs" ||
         (low.size() > 5u && low.substr(low.size() - 5u) == "_eggs")) {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
 
-    // 18. Terrain & gallery architecture (0001..0029)
+    // 18. Terrain & gallery architecture (0001..0029 + ISO detail mips & mask variants)
+    if (low == "basic_weave_alpha" || low == "glass_fence_a" || low == "transparent_mask") {
+        return {TextureVisualCategory::Terrain, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
+    }
+    if (low == "bark1" || low == "bark2" || low == "bark3" || low == "bark4" ||
+        low == "ground1" || low == "ground2" || low == "ground3" || low == "ground4") {
+        return {TextureVisualCategory::Terrain, VisualDrawPass::WorldOpaque, "bark", false, false, false};
+    }
     if (const TerrainSurfaceRule* terrain = resolveTerrainSurfaceRule(low)) {
         const bool isGlassOrClear = (low == "glass_fence" || low == "transparent");
         const bool isLava = (low == "lava");

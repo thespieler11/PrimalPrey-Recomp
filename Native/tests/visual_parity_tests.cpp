@@ -16024,8 +16024,12 @@ void testSurfaceFloraEndToEndPipelineSynthetic() {
           "gas female alpha");
     check(resolveDinoSkinTextureStem("gastonia", DinoSkinVariant::Corpse, DinoSkinPart::Secondary) == "gas_c_shell",
           "gas corpse secondary");
+    check(resolveDinoSkinTextureStem("gastonia", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "gas_c_shell_a",
+          "gas corpse alpha matches ISO gas_c_shell_a");
     check(resolveDinoSkinTextureStem("iguanadon", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "igu_c",
           "igu alias corpse primary");
+    check(resolveDinoSkinTextureStem("iguanadon", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "igu_c_a",
+          "igu alias corpse alpha matches ISO igu_c_a");
     check(resolveDinoSkinTextureStem("lambeosaurus", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "lam_c_head_a",
           "lam corpse alpha");
     check(resolveDinoSkinTextureStem("quetzalcoatlus", DinoSkinVariant::Holo, DinoSkinPart::Secondary) == "que_h_wings",
@@ -16042,6 +16046,8 @@ void testSurfaceFloraEndToEndPipelineSynthetic() {
           "tro holo primary");
     check(resolveDinoSkinTextureStem("raptor", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "uta_c_body",
           "raptor alias corpse primary");
+    check(resolveDinoSkinTextureStem("raptor", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "uta_c_head_a",
+          "raptor alias corpse alpha matches ISO uta_c_head_a");
     check(resolveDinoSkinTextureStem("unknown_dino", DinoSkinVariant::Male, DinoSkinPart::Primary).empty(),
           "unknown dino returns empty skin stem");
 
@@ -27388,6 +27394,38 @@ static void testAuthenticIsoHudRoutingAndUprez() {
     check(hookedCompass != nullptr && hookedCompass->path == compass->path,
           "LiveVisualsHook::resolveHudOverlay forwards to UprezTextureIndex");
 
+    // Verify texture_routing.hpp classifies tsu_key_* and tsu_blip_* variants
+    // consistently with uprez_resolver.hpp.
+    const TextureVisualRoute tsuKeyA = resolveTextureVisualRoute("tsu_key_a");
+    check(tsuKeyA.category == TextureVisualCategory::TsuOverlay &&
+              tsuKeyA.pass == VisualDrawPass::Overlay &&
+              tsuKeyA.materialStem == "tsu",
+          "resolveTextureVisualRoute classifies tsu_key_a as TsuOverlay");
+    const TextureVisualRoute tsuBlipAlt = resolveTextureVisualRoute("tsu_blip_target");
+    check(tsuBlipAlt.category == TextureVisualCategory::TsuOverlay &&
+              tsuBlipAlt.pass == VisualDrawPass::Overlay &&
+              tsuBlipAlt.materialStem == "tsu",
+          "resolveTextureVisualRoute classifies tsu_blip_* variants as TsuOverlay");
+
+    // Verify texture_routing.hpp classifies SDECrosshair reticle_* and bar_left/right_*
+    // HUD stems consistently with uprez_resolver.hpp.
+    const TextureVisualRoute reticleGreen = resolveTextureVisualRoute("reticle_green");
+    check(reticleGreen.category == TextureVisualCategory::HudOverlay &&
+              reticleGreen.pass == VisualDrawPass::Overlay &&
+              reticleGreen.materialStem == "no_fog" &&
+              reticleGreen.isHudOrOverlay,
+          "resolveTextureVisualRoute classifies reticle_green as HudOverlay");
+    const TextureVisualRoute barRight10 = resolveTextureVisualRoute("bar_right_10");
+    check(barRight10.category == TextureVisualCategory::HudOverlay &&
+              barRight10.pass == VisualDrawPass::Overlay &&
+              barRight10.isHudOrOverlay,
+          "resolveTextureVisualRoute classifies bar_right_10 as HudOverlay");
+    const TextureVisualRoute barLeft10 = resolveTextureVisualRoute("bar_left_10");
+    check(barLeft10.category == TextureVisualCategory::HudOverlay &&
+              barLeft10.pass == VisualDrawPass::Overlay &&
+              barLeft10.isHudOrOverlay,
+          "resolveTextureVisualRoute classifies bar_left_10 as HudOverlay");
+
     fs::remove_all(tempRoot, ec);
 }
 
@@ -27460,6 +27498,10 @@ void testMenuArtUprezResolutionSynthetic() {
     writeFakePng(homeDir / "2d" / "e2_m3.png", 320u, 240u);
     writeFakePng(topazDir / "e2_m3.png", 1280u, 960u);
 
+    // ISO weapon typo ("raillgun") and canonical class aliases for Choose Equipment.
+    touch(homeDir / "models" / "weapons" / "railgun.stx");
+    writeFakePng(topazDir / "models" / "weapons" / "raillgun.png", 2048u, 1024u);
+
     UprezTextureIndex idx;
     idx.buildFromDirectories(homeDir, topazDir);
 
@@ -27509,6 +27551,25 @@ void testMenuArtUprezResolutionSynthetic() {
               equipCallBox->dimensions.height == 1024u,
           "resolveMenuArt falls back to full-res Equipment uprez for v_call_box");
 
+    const UprezTextureEntry* equipCallBoxAlias = idx.resolveMenuArt("CallBox");
+    check(equipCallBoxAlias != nullptr && equipCallBoxAlias->path == equipCallBox->path,
+          "resolveMenuArt resolves CallBox class alias to full-res call_box uprez");
+
+    const UprezTextureEntry* equipRifleAlias = idx.resolveMenuArt("SDWRifle");
+    check(equipRifleAlias != nullptr && equipRifleAlias->path == equipRifle->path,
+          "resolveMenuArt resolves SDWRifle class alias to dedicated 2d/rifle portrait");
+
+    const UprezTextureEntry* equipRail = idx.resolveMenuArt("v_railgun");
+    check(equipRail != nullptr && equipRail->isUprez() &&
+              equipRail->category == TextureVisualCategory::Weapon &&
+              equipRail->dimensions.width == 2048u &&
+              equipRail->dimensions.height == 1024u,
+          "resolveMenuArt resolves v_railgun to full-res ISO typo raillgun.png over .stx");
+
+    const UprezTextureEntry* equipRailAlias = idx.resolveMenuArt("SDWRail");
+    check(equipRailAlias != nullptr && equipRailAlias->path == equipRail->path,
+          "resolveMenuArt resolves SDWRail class alias to full-res raillgun.png");
+
     const UprezTextureEntry* optionsBg = idx.resolveMenuArt("options_bg");
     check(optionsBg != nullptr && optionsBg->isUprez() &&
               optionsBg->dimensions.width == 1920u &&
@@ -27542,6 +27603,51 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
         resolveTextureVisualRoute("models/weapons/flash_tranqulizer.jpg");
     check(tranqTypoRoute.category == TextureVisualCategory::MuzzleFlash,
           "flash_tranqulizer.jpg routes as MuzzleFlash");
+    const auto tranqPistolSpaceRoute =
+        resolveTextureVisualRoute("models/weapons/tranquilizer pistol.jpg");
+    check(tranqPistolSpaceRoute.category == TextureVisualCategory::Weapon &&
+              tranqPistolSpaceRoute.pass == VisualDrawPass::WorldOpaque &&
+              tranqPistolSpaceRoute.materialStem == "bark",
+          "tranquilizer pistol.jpg routes as Weapon");
+    const auto tranqPistolSpaceModelRoute =
+        resolveModelVisualRoute("models/weapons/tranquilizer pistol.SSM");
+    check(tranqPistolSpaceModelRoute.category == ModelVisualCategory::WeaponWorld &&
+              tranqPistolSpaceModelRoute.pass == VisualDrawPass::WorldOpaque &&
+              tranqPistolSpaceModelRoute.materialStem == "bark",
+          "tranquilizer pistol.SSM routes as WeaponWorld");
+    const auto tranqPistolSpaceVmRoute =
+        resolveModelVisualRoute("models/weapons/v_tranquilizer pistol.SSM");
+    check(tranqPistolSpaceVmRoute.category == ModelVisualCategory::WeaponViewmodel &&
+              tranqPistolSpaceVmRoute.isViewmodel &&
+              tranqPistolSpaceVmRoute.pass == VisualDrawPass::WorldOpaque &&
+              tranqPistolSpaceVmRoute.materialStem == "bark",
+          "v_tranquilizer pistol.SSM routes as WeaponViewmodel");
+    check(resolveMuzzleFlashTextureStem("tranquilizer pistol") == "flash_tranquilizer",
+          "tranquilizer pistol resolves flash_tranquilizer muzzle flash");
+    const auto tranqPistolFx = resolveSpecialWeaponFxAsset("tranquilizer pistol");
+    check(tranqPistolFx != nullptr && tranqPistolFx->modelStem == "dart",
+          "tranquilizer pistol resolves dart projectile FX");
+    const auto campiRoute =
+        resolveTextureVisualRoute("models/animals/campitisaurus.jpg");
+    check(campiRoute.category == TextureVisualCategory::DinoSkin &&
+              campiRoute.pass == VisualDrawPass::WorldOpaque &&
+              campiRoute.materialStem == "bark",
+          "campitisaurus.jpg routes as DinoSkin");
+    for (std::string_view hudStem : {
+             "models/weapons/crosshair/bak_crosshair/bar_empty.jpg",
+             "models/weapons/crosshair/bak_crosshair/bar_full.jpg",
+             "models/weapons/crosshair/bak_crosshair/bar_outline.jpg",
+             "models/weapons/crosshair/bak_crosshair/bar_unavailable.jpg",
+             "models/weapons/crosshair/bak_crosshair/compass_ring.jpg",
+             "models/weapons/crosshair/bak_crosshair/compass_indicators.jpg",
+         }) {
+        const auto r = resolveTextureVisualRoute(hudStem);
+        check(r.category == TextureVisualCategory::HudOverlay &&
+                  r.pass == VisualDrawPass::Overlay &&
+                  r.materialStem == "no_fog" &&
+                  r.isAlphaMask,
+              "ISO bak_crosshair HUD sprite routes as HudOverlay");
+    }
 
     std::error_code ec;
     const fs::path tempRoot = fs::temp_directory_path(ec) / "pp_weapon_iso_typo_uprez_test";
@@ -27661,6 +27767,1221 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     check(resolveTextureVisualRoute("bars_solid_empty").category ==
               TextureVisualCategory::HudOverlay,
           "resolveTextureVisualRoute classifies bars_solid_empty as HudOverlay");
+
+    // Crosshair alpha mask aliases resolve to flat Topaz uprez masks with full dimensions.
+    writeFakePng(flatTopazDir / "crosshair_a.png", 256u, 256u);
+    writeFakePng(flatTopazDir / "crosshair_cross_a.png", 256u, 256u);
+    touch(crosshairDir / "crosshair_reticle_green_a.stx");
+    touch(crosshairDir / "crosshair_reticle_cross_a.stx");
+    flatHudIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* reticleGreenAlpha =
+        flatHudIdx.resolveHudOverlay("crosshair_reticle_green_a");
+    check(reticleGreenAlpha != nullptr && reticleGreenAlpha->isUprez() &&
+              reticleGreenAlpha->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleGreenAlpha->dimensions.width == 256u &&
+              reticleGreenAlpha->dimensions.height == 256u &&
+              reticleGreenAlpha->normalizedBaseStem == "crosshair_a",
+          "resolveHudOverlay resolves crosshair_reticle_green_a to flat uprez crosshair_a.png");
+
+    const UprezTextureEntry* reticleCrossAlpha =
+        flatHudIdx.resolveHudOverlay("crosshair_reticle_cross_a");
+    check(reticleCrossAlpha != nullptr && reticleCrossAlpha->isUprez() &&
+              reticleCrossAlpha->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleCrossAlpha->dimensions.width == 512u &&
+              reticleCrossAlpha->dimensions.height == 512u &&
+              reticleCrossAlpha->normalizedBaseStem == "crosshair_cross_a",
+          "resolveHudOverlay resolves crosshair_reticle_cross_a to higher-res uprez crosshair_cross_a.png");
+
+    check(resolveTextureVisualRoute("crosshair_reticle_green_a").category ==
+                  TextureVisualCategory::CrosshairOverlay &&
+              resolveTextureVisualRoute("crosshair_reticle_cross_a").category ==
+                  TextureVisualCategory::CrosshairOverlay &&
+              resolveTextureVisualRoute("crosshair_green_a").category ==
+                  TextureVisualCategory::CrosshairOverlay,
+          "resolveTextureVisualRoute classifies crosshair alpha mask aliases as CrosshairOverlay");
+
+    // ISO space/typo variants: tranquilizer pistol, igneous rock, kiosk_pedestal/pedastal.
+    touch(weaponsDir / "tranquilizer_pistol.stx");
+    writeFakePng(weaponsDir / "tranquilizer pistol.png", 1024u, 1024u);
+    const fs::path groundDir = homeDir / "2d art" / "Ground textures";
+    touch(groundDir / "igneous_rock.stx");
+    writeFakePng(groundDir / "igneous rock.png", 1024u, 1024u);
+    const fs::path signsDir = homeDir / "models" / "world models" / "trophy signs";
+    touch(signsDir / "kiosk_pedastal.stx");
+    writeFakePng(signsDir / "kiosk_pedestal.png", 1024u, 1024u);
+
+    UprezTextureIndex variantIdx;
+    variantIdx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* tranqPistolWeapon =
+        variantIdx.resolveWeaponOrViewmodel("v_tranquilizer_pistol");
+    check(tranqPistolWeapon != nullptr && tranqPistolWeapon->isUprez() &&
+              tranqPistolWeapon->category == TextureVisualCategory::Weapon &&
+              tranqPistolWeapon->dimensions.width == 1024u &&
+              tranqPistolWeapon->dimensions.height == 1024u &&
+              tranqPistolWeapon->normalizedBaseStem == "tranquilizer pistol",
+          "resolveWeaponOrViewmodel resolves v_tranquilizer_pistol to uprez tranquilizer pistol.png");
+
+    const UprezTextureEntry* tranqPistolMenu =
+        variantIdx.resolveMenuArt("SDWTranq");
+    check(tranqPistolMenu != nullptr && tranqPistolMenu->isUprez() &&
+              tranqPistolMenu->category == TextureVisualCategory::Weapon &&
+              tranqPistolMenu->dimensions.width == 1024u &&
+              tranqPistolMenu->dimensions.height == 1024u &&
+              tranqPistolMenu->normalizedBaseStem == "tranquilizer pistol",
+          "resolveMenuArt resolves SDWTranq to uprez tranquilizer pistol.png");
+
+    const UprezTextureEntry* igneousRock =
+        variantIdx.resolveWorldTexture("igneous_rock.stx");
+    check(igneousRock != nullptr && igneousRock->isUprez() &&
+              igneousRock->category == TextureVisualCategory::Terrain &&
+              igneousRock->dimensions.width == 1024u &&
+              igneousRock->dimensions.height == 1024u &&
+              igneousRock->normalizedBaseStem == "igneous rock",
+          "resolveWorldTexture resolves igneous_rock.stx to uprez igneous rock.png");
+
+    const UprezTextureEntry* kioskPedestal =
+        variantIdx.resolveWorldTexture("kiosk_pedastal.stx");
+    check(kioskPedestal != nullptr && kioskPedestal->isUprez() &&
+              kioskPedestal->category == TextureVisualCategory::WorldProp &&
+              kioskPedestal->dimensions.width == 1024u &&
+              kioskPedestal->dimensions.height == 1024u &&
+              kioskPedestal->normalizedBaseStem == "kiosk_pedestal",
+          "resolveWorldTexture resolves kiosk_pedastal.stx to WorldProp uprez kiosk_pedestal.png");
+
+    // ISO footprint alpha masks, footprint_raptor alias, and lily alpha mask bridges.
+    const fs::path isoOverlayDir = homeDir / "2d art" / "Overlays";
+    touch(isoOverlayDir / "footprint_iguanodon_a.stx");
+    touch(isoOverlayDir / "footprint_styracosaurus_a.stx");
+    touch(isoOverlayDir / "footprint_t_rex_a.stx");
+    touch(isoOverlayDir / "footprint_utahraptor_a.stx");
+    writeFakePng(isoOverlayDir / "footprint_iguanadon_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_styrachosaurus_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_trex_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_raptor_a.png", 256u, 256u);
+    writeFakePng(isoOverlayDir / "footprint_raptor.png", 256u, 256u);
+    const fs::path isoTreesDir = homeDir / "models" / "trees" / "models";
+    touch(isoTreesDir / "lily_pad_alpha.stx");
+    touch(isoTreesDir / "lily_blossom_alpha.stx");
+    writeFakePng(isoTreesDir / "lilly_pad_alpha.png", 512u, 512u);
+    writeFakePng(isoTreesDir / "lilly_blossom_alpha.png", 512u, 512u);
+
+    UprezTextureIndex fpLilyIdx;
+    fpLilyIdx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* fpIguA = fpLilyIdx.resolveWorldTexture("footprint_iguanodon_a.stx");
+    check(fpIguA != nullptr && fpIguA->isUprez() &&
+              fpIguA->category == TextureVisualCategory::FootprintDecal &&
+              fpIguA->dimensions.width == 256u && fpIguA->dimensions.height == 256u &&
+              fpIguA->normalizedBaseStem == "footprint_iguanadon_a",
+          "resolveWorldTexture bridges footprint_iguanodon_a to uprez footprint_iguanadon_a.png");
+
+    const UprezTextureEntry* fpStyA = fpLilyIdx.resolveWorldTexture("footprint_styracosaurus_a.stx");
+    check(fpStyA != nullptr && fpStyA->isUprez() &&
+              fpStyA->category == TextureVisualCategory::FootprintDecal &&
+              fpStyA->dimensions.width == 256u && fpStyA->dimensions.height == 256u &&
+              fpStyA->normalizedBaseStem == "footprint_styrachosaurus_a",
+          "resolveWorldTexture bridges footprint_styracosaurus_a to uprez footprint_styrachosaurus_a.png");
+
+    const UprezTextureEntry* fpTrexA = fpLilyIdx.resolveWorldTexture("footprint_t_rex_a.stx");
+    check(fpTrexA != nullptr && fpTrexA->isUprez() &&
+              fpTrexA->category == TextureVisualCategory::FootprintDecal &&
+              fpTrexA->dimensions.width == 256u && fpTrexA->dimensions.height == 256u &&
+              fpTrexA->normalizedBaseStem == "footprint_trex_a",
+          "resolveWorldTexture bridges footprint_t_rex_a to uprez footprint_trex_a.png");
+
+    const UprezTextureEntry* fpUta = fpLilyIdx.resolveWorldTexture("footprint_utahraptor.stx");
+    check(fpUta != nullptr && fpUta->isUprez() &&
+              fpUta->category == TextureVisualCategory::FootprintDecal &&
+              fpUta->dimensions.width == 256u && fpUta->dimensions.height == 256u &&
+              fpUta->normalizedBaseStem == "footprint_raptor",
+          "resolveWorldTexture bridges footprint_utahraptor to uprez footprint_raptor.png");
+
+    const UprezTextureEntry* fpUtaA = fpLilyIdx.resolveWorldTexture("footprint_utahraptor_a.stx");
+    check(fpUtaA != nullptr && fpUtaA->isUprez() &&
+              fpUtaA->category == TextureVisualCategory::FootprintDecal &&
+              fpUtaA->dimensions.width == 256u && fpUtaA->dimensions.height == 256u &&
+              fpUtaA->normalizedBaseStem == "footprint_raptor_a",
+          "resolveWorldTexture bridges footprint_utahraptor_a to uprez footprint_raptor_a.png");
+
+    const UprezTextureEntry* fpUtahShort = fpLilyIdx.resolveWorldTexture("footprint_utah.stx");
+    check(fpUtahShort != nullptr && fpUtahShort->isUprez() &&
+              fpUtahShort->category == TextureVisualCategory::FootprintDecal &&
+              fpUtahShort->dimensions.width == 256u && fpUtahShort->dimensions.height == 256u &&
+              fpUtahShort->normalizedBaseStem == "footprint_raptor",
+          "resolveWorldTexture bridges footprint_utah to uprez footprint_raptor.png");
+
+    const UprezTextureEntry* fpUtahShortA = fpLilyIdx.resolveWorldTexture("footprint_utah_a.stx");
+    check(fpUtahShortA != nullptr && fpUtahShortA->isUprez() &&
+              fpUtahShortA->category == TextureVisualCategory::FootprintDecal &&
+              fpUtahShortA->dimensions.width == 256u && fpUtahShortA->dimensions.height == 256u &&
+              fpUtahShortA->normalizedBaseStem == "footprint_raptor_a",
+          "resolveWorldTexture bridges footprint_utah_a to uprez footprint_raptor_a.png");
+
+    const UprezTextureEntry* lilyPadA = fpLilyIdx.resolveWorldTexture("lily_pad_alpha.stx");
+    check(lilyPadA != nullptr && lilyPadA->isUprez() &&
+              lilyPadA->category == TextureVisualCategory::AquaticFlora &&
+              lilyPadA->dimensions.width == 512u && lilyPadA->dimensions.height == 512u &&
+              lilyPadA->normalizedBaseStem == "lilly_pad_alpha",
+          "resolveWorldTexture bridges lily_pad_alpha to uprez lilly_pad_alpha.png");
+
+    const UprezTextureEntry* lilyBlossomA = fpLilyIdx.resolveWorldTexture("lily_blossom_alpha.stx");
+    check(lilyBlossomA != nullptr && lilyBlossomA->isUprez() &&
+              lilyBlossomA->category == TextureVisualCategory::AquaticFlora &&
+              lilyBlossomA->dimensions.width == 512u && lilyBlossomA->dimensions.height == 512u &&
+              lilyBlossomA->normalizedBaseStem == "lilly_blossom_alpha",
+          "resolveWorldTexture bridges lily_blossom_alpha to uprez lilly_blossom_alpha.png");
+
+    // HUD callbox bar aliases (hud_bar_back / hud_bar_fill) and thermal_optics overlay alias.
+    writeFakePng(crosshairDir / "bars_empty.png", 512u, 128u);
+    writeFakePng(crosshairDir / "bars_full.png", 512u, 128u);
+    const fs::path overlaysDir = homeDir / "2d art" / "overlays";
+    touch(overlaysDir / "0140-thermal.stx");
+    writeFakePng(overlaysDir / "0140-thermal.png", 1024u, 1024u);
+
+    UprezTextureIndex hudAliasIdx;
+    hudAliasIdx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* barBack = hudAliasIdx.resolveHudOverlay("hud_bar_back");
+    check(barBack != nullptr && barBack->isUprez() &&
+              barBack->category == TextureVisualCategory::HudOverlay &&
+              barBack->dimensions.width == 512u &&
+              barBack->dimensions.height == 128u &&
+              barBack->normalizedBaseStem == "bars_empty",
+          "resolveHudOverlay resolves hud_bar_back to uprez bars_empty.png");
+
+    const UprezTextureEntry* barFill = hudAliasIdx.resolveHudOverlay("hud_bar_fill");
+    check(barFill != nullptr && barFill->isUprez() &&
+              barFill->category == TextureVisualCategory::HudOverlay &&
+              barFill->dimensions.width == 512u &&
+              barFill->dimensions.height == 128u &&
+              barFill->normalizedBaseStem == "bars_full",
+          "resolveHudOverlay resolves hud_bar_fill to uprez bars_full.png");
+
+    const UprezTextureEntry* thermalOverlay = hudAliasIdx.resolveHudOverlay("thermal_optics");
+    check(thermalOverlay != nullptr && thermalOverlay->isUprez() &&
+              thermalOverlay->category == TextureVisualCategory::OpticsOverlay &&
+              thermalOverlay->dimensions.width == 1024u &&
+              thermalOverlay->dimensions.height == 1024u &&
+              thermalOverlay->normalizedBaseStem == "thermal",
+          "resolveHudOverlay resolves thermal_optics to OpticsOverlay uprez 0140-thermal.png");
+
+    // TSU key legend overlays (tsu_key_bg, tsu_key_player, etc.) and ISO HUD icon alpha masks.
+    const fs::path equipDir = homeDir / "models" / "equipment";
+    touch(equipDir / "tsu_key_player.stx");
+    writeFakePng(equipDir / "tsu_key_player.png", 256u, 256u);
+    writeFakePng(flatTopazDir / "tsu_key_bg.png", 512u, 512u);
+    writeFakePng(crosshairDir / "icon_bullet_a.png", 256u, 256u);
+    writeFakePng(crosshairDir / "icon_health_a.png", 256u, 256u);
+    writeFakePng(flatTopazDir / "icon_back.png", 256u, 256u);
+
+    UprezTextureIndex tsuKeyIdx;
+    tsuKeyIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* tsuKeyPlayer = tsuKeyIdx.resolveHudOverlay("tsu_key_player");
+    check(tsuKeyPlayer != nullptr && tsuKeyPlayer->isUprez() &&
+              tsuKeyPlayer->category == TextureVisualCategory::TsuOverlay &&
+              tsuKeyPlayer->dimensions.width == 256u &&
+              tsuKeyPlayer->dimensions.height == 256u &&
+              tsuKeyPlayer->normalizedBaseStem == "tsu_key_player",
+          "resolveHudOverlay resolves tsu_key_player as TsuOverlay uprez PNG");
+
+    const UprezTextureEntry* tsuKeyBg = tsuKeyIdx.resolveHudOverlay("tsu_key_bg");
+    check(tsuKeyBg != nullptr && tsuKeyBg->isUprez() &&
+              tsuKeyBg->category == TextureVisualCategory::TsuOverlay &&
+              tsuKeyBg->dimensions.width == 512u &&
+              tsuKeyBg->dimensions.height == 512u &&
+              tsuKeyBg->normalizedBaseStem == "tsu_key_bg",
+          "resolveHudOverlay resolves flat tsu_key_bg as TsuOverlay uprez PNG");
+
+    const UprezTextureEntry* bulletAlpha = tsuKeyIdx.resolveHudOverlay("hud_icon_bullet_a");
+    check(bulletAlpha != nullptr && bulletAlpha->isUprez() &&
+              bulletAlpha->category == TextureVisualCategory::HudOverlay &&
+              bulletAlpha->dimensions.width == 256u &&
+              bulletAlpha->dimensions.height == 256u &&
+              bulletAlpha->normalizedBaseStem == "icon_bullet_a",
+          "resolveHudOverlay resolves hud_icon_bullet_a to uprez icon_bullet_a.png");
+
+    const UprezTextureEntry* healthAlpha = tsuKeyIdx.resolveHudOverlay("hud_icon_health_a");
+    check(healthAlpha != nullptr && healthAlpha->isUprez() &&
+              healthAlpha->category == TextureVisualCategory::HudOverlay &&
+              healthAlpha->dimensions.width == 256u &&
+              healthAlpha->dimensions.height == 256u &&
+              healthAlpha->normalizedBaseStem == "icon_health_a",
+          "resolveHudOverlay resolves hud_icon_health_a to uprez icon_health_a.png");
+
+    const UprezTextureEntry* iconBack = tsuKeyIdx.resolveHudOverlay("hud_icon_back");
+    check(iconBack != nullptr && iconBack->isUprez() &&
+              iconBack->category == TextureVisualCategory::HudOverlay &&
+              iconBack->dimensions.width == 256u &&
+              iconBack->dimensions.height == 256u &&
+              iconBack->normalizedBaseStem == "icon_back",
+          "resolveHudOverlay resolves hud_icon_back to flat uprez icon_back.png");
+
+    // resolveMenuArt fallback for ThermalOptics -> OpticsOverlay thermal.png,
+    // and preference for dedicated 2d/ menu art when present.
+    const UprezTextureEntry* thermalMenuFallback = tsuKeyIdx.resolveMenuArt("ThermalOptics");
+    check(thermalMenuFallback != nullptr && thermalMenuFallback->isUprez() &&
+              thermalMenuFallback->category == TextureVisualCategory::OpticsOverlay &&
+              thermalMenuFallback->dimensions.width == 1024u &&
+              thermalMenuFallback->dimensions.height == 1024u &&
+              thermalMenuFallback->normalizedBaseStem == "thermal",
+          "resolveMenuArt falls back to OpticsOverlay uprez 0140-thermal.png for ThermalOptics");
+
+    const UprezTextureEntry* thermalMenuLower = tsuKeyIdx.resolveMenuArt("thermal_optics");
+    check(thermalMenuLower != nullptr && thermalMenuLower->isUprez() &&
+              thermalMenuLower->category == TextureVisualCategory::OpticsOverlay &&
+              thermalMenuLower->normalizedBaseStem == "thermal",
+          "resolveMenuArt falls back to OpticsOverlay uprez 0140-thermal.png for thermal_optics");
+
+    const fs::path menu2dDir = homeDir / "2d";
+    writeFakePng(menu2dDir / "thermal_optics.png", 512u, 512u);
+    UprezTextureIndex thermalMenuIdx;
+    thermalMenuIdx.buildFromDirectories(homeDir, flatTopazDir);
+    const UprezTextureEntry* thermalMenuPreferred = thermalMenuIdx.resolveMenuArt("ThermalOptics");
+    check(thermalMenuPreferred != nullptr && thermalMenuPreferred->isUprez() &&
+              thermalMenuPreferred->dimensions.width == 512u &&
+              thermalMenuPreferred->dimensions.height == 512u &&
+              thermalMenuPreferred->normalizedRelStem == "2d/thermal_optics",
+          "resolveMenuArt prefers dedicated 2d/thermal_optics.png over OpticsOverlay fallback");
+
+    // hud_layout.cpp also emits "tsu", "tsu_beam", and "cover_scent" directly.
+    touch(equipDir / "tsu.stx");
+    writeFakePng(equipDir / "tsu.png", 512u, 512u);
+    touch(equipDir / "tsu_beam.stx");
+    writeFakePng(equipDir / "tsu_beam.png", 256u, 512u);
+    touch(equipDir / "cover_scent.stx");
+    writeFakePng(equipDir / "cover_scent.png", 512u, 512u);
+    UprezTextureIndex hudEquipIdx;
+    hudEquipIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* tsuHud = hudEquipIdx.resolveHudOverlay("tsu");
+    check(tsuHud != nullptr && tsuHud->isUprez() &&
+              tsuHud->category == TextureVisualCategory::Equipment &&
+              tsuHud->dimensions.width == 512u &&
+              tsuHud->dimensions.height == 512u &&
+              tsuHud->normalizedBaseStem == "tsu",
+          "resolveHudOverlay resolves tsu to Equipment uprez tsu.png");
+
+    const UprezTextureEntry* tsuBeamHud = hudEquipIdx.resolveHudOverlay("tsu_beam");
+    check(tsuBeamHud != nullptr && tsuBeamHud->isUprez() &&
+              tsuBeamHud->category == TextureVisualCategory::EquipmentFx &&
+              tsuBeamHud->dimensions.width == 256u &&
+              tsuBeamHud->dimensions.height == 512u &&
+              tsuBeamHud->normalizedBaseStem == "tsu_beam",
+          "resolveHudOverlay resolves tsu_beam to EquipmentFx uprez tsu_beam.png");
+
+    const UprezTextureEntry* coverScentHud = hudEquipIdx.resolveHudOverlay("cover_scent");
+    check(coverScentHud != nullptr && coverScentHud->isUprez() &&
+              coverScentHud->category == TextureVisualCategory::Equipment &&
+              coverScentHud->dimensions.width == 512u &&
+              coverScentHud->dimensions.height == 512u &&
+              coverScentHud->normalizedBaseStem == "cover_scent",
+          "resolveHudOverlay resolves cover_scent to Equipment uprez cover_scent.png");
+
+    // Stock typo themal_optics (matching themal_optics.ssm) resolves when querying
+    // ThermalOptics / thermal_optics via resolveWeaponOrViewmodel and resolveMenuArt.
+    touch(equipDir / "thermal_optics.stx");
+    writeFakePng(equipDir / "themal_optics.png", 1024u, 1024u);
+    UprezTextureIndex themalTypoIdx;
+    themalTypoIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* themalWeapon =
+        themalTypoIdx.resolveWeaponOrViewmodel("ThermalOptics");
+    check(themalWeapon != nullptr && themalWeapon->isUprez() &&
+              themalWeapon->category == TextureVisualCategory::Equipment &&
+              themalWeapon->dimensions.width == 1024u &&
+              themalWeapon->dimensions.height == 1024u &&
+              themalWeapon->normalizedBaseStem == "themal_optics",
+          "resolveWeaponOrViewmodel resolves ThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+
+    const fs::path themalMenuRoot = tempRoot / "HomeThemalMenu";
+    touch(themalMenuRoot / "models" / "equipment" / "thermal_optics.stx");
+    writeFakePng(themalMenuRoot / "models" / "equipment" / "themal_optics.png", 1024u, 1024u);
+    UprezTextureIndex themalMenuIdx;
+    themalMenuIdx.buildFromDirectories(themalMenuRoot, {});
+    const UprezTextureEntry* themalMenu = themalMenuIdx.resolveMenuArt("ThermalOptics");
+    check(themalMenu != nullptr && themalMenu->isUprez() &&
+              themalMenu->category == TextureVisualCategory::Equipment &&
+              themalMenu->dimensions.width == 1024u &&
+              themalMenu->dimensions.height == 1024u &&
+              themalMenu->normalizedBaseStem == "themal_optics",
+          "resolveMenuArt resolves ThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+
+    const UprezTextureEntry* themalHud = themalMenuIdx.resolveHudOverlay("ThermalOptics");
+    check(themalHud != nullptr && themalHud->isUprez() &&
+              themalHud->category == TextureVisualCategory::Equipment &&
+              themalHud->dimensions.width == 1024u &&
+              themalHud->dimensions.height == 1024u &&
+              themalHud->normalizedBaseStem == "themal_optics",
+          "resolveHudOverlay resolves ThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+    const UprezTextureEntry* themalHudSde = themalMenuIdx.resolveHudOverlay("SDEThermalOptics");
+    check(themalHudSde != nullptr && themalHudSde->isUprez() &&
+              themalHudSde->category == TextureVisualCategory::Equipment &&
+              themalHudSde->dimensions.width == 1024u &&
+              themalHudSde->dimensions.height == 1024u &&
+              themalHudSde->normalizedBaseStem == "themal_optics",
+          "resolveHudOverlay resolves SDEThermalOptics to uprez themal_optics.png over thermal_optics.stx");
+    const UprezTextureEntry* themalHudCmd = themalMenuIdx.resolveHudOverlay("usethermal");
+    check(themalHudCmd != nullptr && themalHudCmd->isUprez() &&
+              themalHudCmd->category == TextureVisualCategory::Equipment &&
+              themalHudCmd->dimensions.width == 1024u &&
+              themalHudCmd->dimensions.height == 1024u &&
+              themalHudCmd->normalizedBaseStem == "themal_optics",
+          "resolveHudOverlay resolves usethermal to uprez themal_optics.png over thermal_optics.stx");
+
+    // hud_layout.cpp also emits "binoculars", and optics callers may query
+    // usebinoculars / night_vision / scope via resolveHudOverlay.
+    touch(equipDir / "binoculars.stx");
+    writeFakePng(equipDir / "binoculars.png", 1024u, 1024u);
+    touch(equipDir / "night_vision.stx");
+    writeFakePng(equipDir / "night_vision.png", 1024u, 1024u);
+    touch(equipDir / "scope.stx");
+    writeFakePng(equipDir / "scope.png", 512u, 512u);
+    UprezTextureIndex hudOpticsEquipIdx;
+    hudOpticsEquipIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* binocHud = hudOpticsEquipIdx.resolveHudOverlay("binoculars");
+    check(binocHud != nullptr && binocHud->isUprez() &&
+              binocHud->category == TextureVisualCategory::Equipment &&
+              binocHud->dimensions.width == 1024u &&
+              binocHud->dimensions.height == 1024u &&
+              binocHud->normalizedBaseStem == "binoculars",
+          "resolveHudOverlay resolves binoculars to Equipment uprez binoculars.png");
+    const UprezTextureEntry* binocCmdHud = hudOpticsEquipIdx.resolveHudOverlay("usebinoculars");
+    check(binocCmdHud != nullptr && binocCmdHud->isUprez() &&
+              binocCmdHud->category == TextureVisualCategory::Equipment &&
+              binocCmdHud->dimensions.width == 1024u &&
+              binocCmdHud->dimensions.height == 1024u &&
+              binocCmdHud->normalizedBaseStem == "binoculars",
+          "resolveHudOverlay resolves usebinoculars to Equipment uprez binoculars.png");
+    const UprezTextureEntry* nvHud = hudOpticsEquipIdx.resolveHudOverlay("night_vision");
+    check(nvHud != nullptr && nvHud->isUprez() &&
+              nvHud->category == TextureVisualCategory::Equipment &&
+              nvHud->dimensions.width == 1024u &&
+              nvHud->dimensions.height == 1024u &&
+              nvHud->normalizedBaseStem == "night_vision",
+          "resolveHudOverlay resolves night_vision to Equipment uprez night_vision.png");
+    const UprezTextureEntry* scopeHud = hudOpticsEquipIdx.resolveHudOverlay("usescope");
+    check(scopeHud != nullptr && scopeHud->isUprez() &&
+              scopeHud->category == TextureVisualCategory::Equipment &&
+              scopeHud->dimensions.width == 512u &&
+              scopeHud->dimensions.height == 512u &&
+              scopeHud->normalizedBaseStem == "scope",
+          "resolveHudOverlay resolves usescope to Equipment uprez scope.png");
+
+    // Remaining Equip.sss items (call_box, dino_bait, stasis_mine, MappingDevice -> tsu)
+    // must also preserve Equipment category and resolve to uprez assets in resolveHudOverlay.
+    touch(equipDir / "call_box.stx");
+    writeFakePng(equipDir / "call_box.png", 1024u, 1024u);
+    touch(equipDir / "dino_bait.stx");
+    writeFakePng(equipDir / "dino_bait.png", 512u, 512u);
+    touch(equipDir / "stasis_mine.stx");
+    writeFakePng(equipDir / "stasis_mine.png", 512u, 512u);
+    UprezTextureIndex hudAllEquipIdx;
+    hudAllEquipIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* callBoxHud = hudAllEquipIdx.resolveHudOverlay("usecallbox");
+    check(callBoxHud != nullptr && callBoxHud->isUprez() &&
+              callBoxHud->category == TextureVisualCategory::Equipment &&
+              callBoxHud->dimensions.width == 1024u &&
+              callBoxHud->dimensions.height == 1024u &&
+              callBoxHud->normalizedBaseStem == "call_box",
+          "resolveHudOverlay resolves usecallbox to Equipment uprez call_box.png");
+    const UprezTextureEntry* baitHud = hudAllEquipIdx.resolveHudOverlay("DinoBait");
+    check(baitHud != nullptr && baitHud->isUprez() &&
+              baitHud->category == TextureVisualCategory::Equipment &&
+              baitHud->dimensions.width == 512u &&
+              baitHud->dimensions.height == 512u &&
+              baitHud->normalizedBaseStem == "dino_bait",
+          "resolveHudOverlay resolves DinoBait to Equipment uprez dino_bait.png");
+    const UprezTextureEntry* mineHud = hudAllEquipIdx.resolveHudOverlay("usestasismine");
+    check(mineHud != nullptr && mineHud->isUprez() &&
+              mineHud->category == TextureVisualCategory::Equipment &&
+              mineHud->dimensions.width == 512u &&
+              mineHud->dimensions.height == 512u &&
+              mineHud->normalizedBaseStem == "stasis_mine",
+          "resolveHudOverlay resolves usestasismine to Equipment uprez stasis_mine.png");
+    const UprezTextureEntry* mappingHud = hudAllEquipIdx.resolveHudOverlay("MappingDevice");
+    check(mappingHud != nullptr && mappingHud->isUprez() &&
+              mappingHud->category == TextureVisualCategory::Equipment &&
+              mappingHud->normalizedBaseStem == "tsu",
+          "resolveHudOverlay resolves MappingDevice to Equipment uprez tsu");
+
+    // ISO filename/typo/variant aliases across world props, terrain, decals,
+    // projectile FX, and Dinopedia menu portraits.
+    const fs::path isoAliasHome = tempRoot / "iso_alias_home";
+    touch(isoAliasHome / "models" / "world models" / "nest" / "eggs.stx");
+    writeFakePng(isoAliasHome / "models" / "world models" / "nest" / "egg.png", 512u, 512u);
+    touch(isoAliasHome / "models" / "world models" / "nest" / "Iguanodon_eggs.stx");
+    writeFakePng(isoAliasHome / "models" / "world models" / "nest" / "iguanadon_eggs.png", 512u, 512u);
+    touch(isoAliasHome / "models" / "world models" / "nest" / "Styracosaurus_eggs.stx");
+    writeFakePng(isoAliasHome / "models" / "world models" / "nest" / "styrachosaurus_eggs.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "2d art" / "Ground textures" / "pedistal.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "2d art" / "Ground textures" / "igneous rock2.png", 1024u, 1024u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "bullet hole ground.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "bullet hole ground.png", 512u, 512u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "bullet hole general.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "bullet hole general.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "models" / "weapons" / "raillgun_projectile.png", 256u, 256u);
+    writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "utah.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "models" / "animals" / "0139-stys_c_a.png", 512u, 512u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "footprint_iguanadon.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_iguanadon.png", 256u, 256u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "footprint_styrachosaurus.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_styrachosaurus.png", 256u, 256u);
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_trex.png", 256u, 256u);
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_utahraptor.png", 256u, 256u);
+    touch(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_cross.stx");
+    writeFakePng(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_cross.png", 512u, 512u);
+    touch(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_indicator.stx");
+    writeFakePng(isoAliasHome / "models" / "weapons" / "crosshair" / "crosshair_indicator.png", 256u, 256u);
+    writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "iguanadon.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "styrachosaurus.png", 512u, 512u);
+    UprezTextureIndex isoAliasIdx;
+    isoAliasIdx.buildFromDirectories(isoAliasHome);
+    const UprezTextureEntry* eggsRes = isoAliasIdx.resolveWorldTexture("eggs.stx");
+    check(eggsRes != nullptr && eggsRes->isUprez() && eggsRes->category == TextureVisualCategory::WorldProp &&
+              eggsRes->dimensions.width == 512u && eggsRes->dimensions.height == 512u &&
+              eggsRes->normalizedBaseStem == "egg",
+          "resolveWorldTexture aliases eggs.stx to uprez egg.png");
+    const UprezTextureEntry* iguEggsRes = isoAliasIdx.resolveWorldTexture("Iguanodon_eggs.stx");
+    check(iguEggsRes != nullptr && iguEggsRes->isUprez() &&
+              iguEggsRes->normalizedBaseStem == "iguanadon_eggs",
+          "resolveWorldTexture aliases Iguanodon_eggs.stx to uprez iguanadon_eggs.png");
+    const UprezTextureEntry* styEggsRes = isoAliasIdx.resolveWorldTexture("Styracosaurus_eggs.stx");
+    check(styEggsRes != nullptr && styEggsRes->isUprez() &&
+              styEggsRes->normalizedBaseStem == "styrachosaurus_eggs",
+          "resolveWorldTexture aliases Styracosaurus_eggs.stx to uprez styrachosaurus_eggs.png");
+    const UprezTextureEntry* pedestalRes = isoAliasIdx.resolveWorldTexture("pedestal");
+    check(pedestalRes != nullptr && pedestalRes->isUprez() &&
+              pedestalRes->normalizedBaseStem == "pedistal",
+          "resolveWorldTexture aliases pedestal to uprez pedistal.png");
+    const UprezTextureEntry* rock2Res = isoAliasIdx.resolveWorldTexture("igneous_rock2");
+    check(rock2Res != nullptr && rock2Res->isUprez() &&
+              rock2Res->dimensions.width == 1024u && rock2Res->dimensions.height == 1024u &&
+              rock2Res->normalizedBaseStem == "igneous rock2",
+          "resolveWorldTexture aliases igneous_rock2 to uprez igneous rock2.png");
+    const UprezTextureEntry* bhGroundRes = isoAliasIdx.resolveWorldTexture("bullet_hole_ground");
+    check(bhGroundRes != nullptr && bhGroundRes->isUprez() &&
+              bhGroundRes->normalizedBaseStem == "bullet hole ground",
+          "resolveWorldTexture aliases bullet_hole_ground to uprez bullet hole ground.png");
+    const UprezTextureEntry* bhGenRes = isoAliasIdx.resolveWorldTexture("bullet_hole_general");
+    check(bhGenRes != nullptr && bhGenRes->isUprez() &&
+              bhGenRes->normalizedBaseStem == "bullet hole general",
+          "resolveWorldTexture aliases bullet_hole_general to uprez bullet hole general.png");
+    const UprezTextureEntry* railProjRes = isoAliasIdx.resolveWeaponOrViewmodel("railgun_projectile");
+    check(railProjRes != nullptr && railProjRes->isUprez() &&
+              railProjRes->category == TextureVisualCategory::ProjectileFx &&
+              railProjRes->dimensions.width == 256u && railProjRes->dimensions.height == 256u &&
+              railProjRes->normalizedBaseStem == "raillgun_projectile",
+          "resolveWeaponOrViewmodel aliases railgun_projectile to ProjectileFx uprez raillgun_projectile.png");
+    const UprezTextureEntry* utahMenuRes = isoAliasIdx.resolveMenuArt("utahraptor");
+    check(utahMenuRes != nullptr && utahMenuRes->isUprez() &&
+              utahMenuRes->normalizedBaseStem == "utah",
+          "resolveMenuArt aliases utahraptor to Dinopedia uprez utah.png");
+    const UprezTextureEntry* iguMenuRes = isoAliasIdx.resolveMenuArt("iguanodon");
+    check(iguMenuRes != nullptr && iguMenuRes->isUprez() &&
+              iguMenuRes->normalizedBaseStem == "iguanadon",
+          "resolveMenuArt aliases iguanodon to Dinopedia uprez iguanadon.png");
+    const UprezTextureEntry* styMenuRes = isoAliasIdx.resolveMenuArt("styracosaurus");
+    check(styMenuRes != nullptr && styMenuRes->isUprez() &&
+              styMenuRes->normalizedBaseStem == "styrachosaurus",
+          "resolveMenuArt aliases styracosaurus to Dinopedia uprez styrachosaurus.png");
+    const UprezTextureEntry* styCorpseAlphaRes = isoAliasIdx.resolveDinoSkin("sty_c_a");
+    check(styCorpseAlphaRes != nullptr && styCorpseAlphaRes->isUprez() &&
+              styCorpseAlphaRes->category == TextureVisualCategory::DinoSkin &&
+              styCorpseAlphaRes->dimensions.width == 512u && styCorpseAlphaRes->dimensions.height == 512u &&
+              styCorpseAlphaRes->normalizedBaseStem == "stys_c_a",
+          "resolveDinoSkin aliases sty_c_a to uprez stys_c_a.png");
+    const UprezTextureEntry* fpIguRes = isoAliasIdx.resolveWorldTexture("footprint_iguanodon");
+    check(fpIguRes != nullptr && fpIguRes->isUprez() &&
+              fpIguRes->category == TextureVisualCategory::FootprintDecal &&
+              fpIguRes->dimensions.width == 256u && fpIguRes->dimensions.height == 256u &&
+              fpIguRes->normalizedBaseStem == "footprint_iguanadon",
+          "resolveWorldTexture aliases footprint_iguanodon to uprez footprint_iguanadon.png");
+    const UprezTextureEntry* fpStyRes = isoAliasIdx.resolveWorldTexture("footprint_styracosaurus");
+    check(fpStyRes != nullptr && fpStyRes->isUprez() &&
+              fpStyRes->category == TextureVisualCategory::FootprintDecal &&
+              fpStyRes->dimensions.width == 256u && fpStyRes->dimensions.height == 256u &&
+              fpStyRes->normalizedBaseStem == "footprint_styrachosaurus",
+          "resolveWorldTexture aliases footprint_styracosaurus to uprez footprint_styrachosaurus.png");
+    const UprezTextureEntry* fpTrexRes = isoAliasIdx.resolveWorldTexture("footprint_t_rex");
+    check(fpTrexRes != nullptr && fpTrexRes->isUprez() &&
+              fpTrexRes->category == TextureVisualCategory::FootprintDecal &&
+              fpTrexRes->normalizedBaseStem == "footprint_trex",
+          "resolveWorldTexture aliases footprint_t_rex to uprez footprint_trex.png");
+    const UprezTextureEntry* fpUtahRes = isoAliasIdx.resolveWorldTexture("footprint_utah");
+    check(fpUtahRes != nullptr && fpUtahRes->isUprez() &&
+              fpUtahRes->category == TextureVisualCategory::FootprintDecal &&
+              fpUtahRes->normalizedBaseStem == "footprint_utahraptor",
+          "resolveWorldTexture aliases footprint_utah to uprez footprint_utahraptor.png");
+    const UprezTextureEntry* crossReticleRes = isoAliasIdx.resolveHudOverlay("crosshair_reticle_cross");
+    check(crossReticleRes != nullptr && crossReticleRes->isUprez() &&
+              crossReticleRes->category == TextureVisualCategory::CrosshairOverlay &&
+              crossReticleRes->dimensions.width == 512u && crossReticleRes->dimensions.height == 512u &&
+              crossReticleRes->normalizedBaseStem == "crosshair_cross",
+          "resolveHudOverlay aliases crosshair_reticle_cross to uprez crosshair_cross.png");
+    const TextureVisualRoute crossRoute = resolveTextureVisualRoute("crosshair_cross");
+    check(crossRoute.category == TextureVisualCategory::CrosshairOverlay &&
+              crossRoute.pass == VisualDrawPass::Overlay &&
+              crossRoute.materialStem == "crosshair",
+          "resolveTextureVisualRoute classifies crosshair_cross as CrosshairOverlay");
+    const UprezTextureEntry* indRingRes = isoAliasIdx.resolveHudOverlay("crosshair_indicator_ring");
+    check(indRingRes != nullptr && indRingRes->isUprez() &&
+              indRingRes->category == TextureVisualCategory::CrosshairOverlay &&
+              indRingRes->dimensions.width == 256u && indRingRes->dimensions.height == 256u &&
+              indRingRes->normalizedBaseStem == "crosshair_indicator",
+          "resolveHudOverlay aliases crosshair_indicator_ring to uprez crosshair_indicator.png");
+
+    // Verify texture_routing classifies ISO filename/typo/spelling aliases directly
+    // even when an uprez PNG sits outside a category-hinting folder.
+    check(resolveTextureVisualRoute("bullet_hole_ground").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("bullet_hole_general").category == TextureVisualCategory::ImpactDecal,
+          "resolveTextureVisualRoute classifies underscore bullet_hole_* aliases as ImpactDecal");
+    check(resolveTextureVisualRoute("footprint_iguanodon").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_styracosaurus").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_t_rex").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_utah").category == TextureVisualCategory::FootprintDecal,
+          "resolveTextureVisualRoute classifies footprint spelling aliases as FootprintDecal");
+    check(resolveTextureVisualRoute("kiosk_pedestal").category == TextureVisualCategory::WorldProp &&
+              resolveTextureVisualRoute("egg").category == TextureVisualCategory::WorldProp,
+          "resolveTextureVisualRoute classifies kiosk_pedestal and egg aliases as WorldProp");
+    check(resolveTextureVisualRoute("igneous rock").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("igneous_rock2").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("pedistal").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("pedestal").category == TextureVisualCategory::Terrain,
+          "resolveTextureVisualRoute classifies igneous rock and pedestal variants as Terrain");
+    check(resolveTextureVisualRoute("trophy_sign_gas").category == TextureVisualCategory::TrophySign &&
+              resolveTextureVisualRoute("trophy_sign_trex").category == TextureVisualCategory::TrophySign,
+          "resolveTextureVisualRoute classifies trophy_sign_* aliases as TrophySign");
+
+    // Verify Dinopedia t_rex <-> trex portrait alias and trophy_sign_* -> sign_* world alias.
+    const fs::path trexPortraitHome = tempRoot / "trex_portrait_home";
+    fs::create_directories(trexPortraitHome / "2d" / "interface", ec);
+    fs::create_directories(trexPortraitHome / "models" / "world models" / "trophy signs", ec);
+    writeFakePng(trexPortraitHome / "2d" / "interface" / "trex.png", 512u, 512u);
+    writeFakePng(trexPortraitHome / "models" / "world models" / "trophy signs" / "sign_gas.png", 512u, 512u);
+    touch(trexPortraitHome / "models" / "world models" / "trophy signs" / "sign_gas.stx");
+    UprezTextureIndex trexAliasIdx;
+    trexAliasIdx.buildFromDirectories(trexPortraitHome);
+    const UprezTextureEntry* trexPortrait = trexAliasIdx.resolveMenuArt("t_rex");
+    check(trexPortrait != nullptr && trexPortrait->isUprez() &&
+              trexPortrait->dimensions.width == 512u && trexPortrait->dimensions.height == 512u &&
+              trexPortrait->normalizedBaseStem == "trex",
+          "resolveMenuArt aliases t_rex to uprez trex.png");
+    const UprezTextureEntry* signGasRes = trexAliasIdx.resolveWorldTexture("trophy_sign_gas");
+    check(signGasRes != nullptr && signGasRes->isUprez() &&
+              signGasRes->category == TextureVisualCategory::TrophySign &&
+              signGasRes->dimensions.width == 512u && signGasRes->dimensions.height == 512u &&
+              signGasRes->normalizedBaseStem == "sign_gas",
+          "resolveWorldTexture aliases trophy_sign_gas to uprez sign_gas.png");
+    const UprezTextureEntry* signGastoniaRes = trexAliasIdx.resolveWorldTexture("sign_gastonia");
+    check(signGastoniaRes != nullptr && signGastoniaRes->isUprez() &&
+              signGastoniaRes->category == TextureVisualCategory::TrophySign &&
+              signGastoniaRes->dimensions.width == 512u && signGastoniaRes->dimensions.height == 512u &&
+              signGastoniaRes->normalizedBaseStem == "sign_gas",
+          "resolveWorldTexture aliases sign_gastonia to uprez sign_gas.png");
+
+    // Verify lily_pad <-> lilly_pad and lily_blossom <-> lilly_blossom aquatic flora aliases.
+    check(resolveFloraAssetRule("lily_pad") != nullptr &&
+              resolveFloraAssetRule("lily_blossom") != nullptr &&
+              resolveTextureVisualRoute("lily_pad").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("lily_blossom").category == TextureVisualCategory::AquaticFlora,
+          "lily_pad and lily_blossom classify as AquaticFlora via surface_flora and texture_routing");
+    writeFakePng(trexPortraitHome / "lilly_pad.png", 512u, 512u);
+    touch(trexPortraitHome / "lilly_pad.stx");
+    writeFakePng(trexPortraitHome / "lilly_blossom.png", 512u, 512u);
+    touch(trexPortraitHome / "lilly_blossom.stx");
+    UprezTextureIndex floraAliasIdx;
+    floraAliasIdx.buildFromDirectories(trexPortraitHome);
+    const UprezTextureEntry* lilyPadRes = floraAliasIdx.resolveWorldTexture("lily_pad");
+    check(lilyPadRes != nullptr && lilyPadRes->isUprez() &&
+              lilyPadRes->category == TextureVisualCategory::AquaticFlora &&
+              lilyPadRes->dimensions.width == 512u && lilyPadRes->dimensions.height == 512u &&
+              lilyPadRes->normalizedBaseStem == "lilly_pad",
+          "resolveWorldTexture aliases lily_pad to uprez lilly_pad.png");
+    const UprezTextureEntry* lilyBlossomRes = floraAliasIdx.resolveWorldTexture("lily_blossom");
+    check(lilyBlossomRes != nullptr && lilyBlossomRes->isUprez() &&
+              lilyBlossomRes->category == TextureVisualCategory::AquaticFlora &&
+              lilyBlossomRes->dimensions.width == 512u && lilyBlossomRes->dimensions.height == 512u &&
+              lilyBlossomRes->normalizedBaseStem == "lilly_blossom",
+          "resolveWorldTexture aliases lily_blossom to uprez lilly_blossom.png");
+
+    // Verify ISO space/underscore/spelling terrain aliases in surface_flora and texture_routing.
+    check(resolveTerrainSurfaceRule("igneous rock") != nullptr &&
+              resolveTerrainSurfaceRule("igneous rock")->terrainClass == TerrainSurfaceClass::Rock &&
+              resolveTerrainSurfaceRule("igneous_rock2") != nullptr &&
+              resolveTerrainSurfaceRule("igneous_rock2")->terrainClass == TerrainSurfaceClass::Rock &&
+              resolveTerrainSurfaceRule("kiosk_pedastal") != nullptr &&
+              resolveTerrainSurfaceRule("kiosk_pedastal")->terrainClass == TerrainSurfaceClass::Structure &&
+              resolveTerrainSurfaceRule("pedestal") != nullptr &&
+              resolveTerrainSurfaceRule("pedestal")->terrainClass == TerrainSurfaceClass::Structure &&
+              resolveTextureVisualRoute("igneous rock").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("igneous_rock2").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("pedestal").category == TextureVisualCategory::Terrain,
+          "terrain spelling/space/underscore aliases resolve via surface_flora and texture_routing");
+
+    // Verify ISO prop/egg/weapon spelling and space aliases in surface_flora.
+    check(classifyWorldPropStem("egg") == WorldPropCategory::NestOrEggs &&
+              classifyWorldPropStem("iguanadon_eggs") == WorldPropCategory::NestOrEggs &&
+              classifyWorldPropStem("styrachosaurus_eggs") == WorldPropCategory::NestOrEggs &&
+              classifyWorldPropStem("kiosk_pedestal") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("kiosk pedastal") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("kiosk pedestal") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("kiosk screen") == WorldPropCategory::TrophyGallery &&
+              classifyWorldPropStem("fallen log") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("haystack rock") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("haystack rock arch") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("skeletal remains") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("skeletal remains mask") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("skeletal_remains_mask") == WorldPropCategory::TerrainProp &&
+              classifyWorldPropStem("dragonfly_wings_a") == WorldPropCategory::AmbientFauna,
+          "classifyWorldPropStem bridges ISO egg/kiosk/prop/mask/space aliases");
+    check(resolveDinoSkinPrefix("utah") != nullptr &&
+              resolveDinoSkinPrefix("utah")->species == "utahraptor" &&
+              resolveTrophySignTextureStem("sign_utah") == "sign_uta" &&
+              resolveTrophySignTextureStem("trophy_sign_utah") == "sign_uta",
+          "resolveDinoSkinPrefix and resolveTrophySignTextureStem bridge utah alias");
+    check(resolveWeaponTextureStem("raillgun") == "railgun" &&
+              resolveWeaponTextureStem("tranquilizer pistol") == "tranquilizer_pistol" &&
+              resolveWeaponTextureStem("tranquilizer rifle") == "tranquilizer_rifle",
+          "resolveWeaponTextureStem bridges ISO raillgun and space-separated weapon aliases");
+
+    // Verify uprez_resolver bridges tranquilizer rifle space variant, hud_bar_*/hud_bars_*,
+    // and time_portal/time portal.
+    const fs::path extraAliasHome = tempRoot / "extra_alias_home";
+    fs::create_directories(extraAliasHome / "models" / "weapons", ec);
+    fs::create_directories(extraAliasHome / "models" / "weapons" / "crosshair", ec);
+    fs::create_directories(extraAliasHome / "models" / "props", ec);
+    writeFakePng(extraAliasHome / "models" / "weapons" / "tranquilizer rifle.png", 1024u, 512u);
+    writeFakePng(extraAliasHome / "models" / "weapons" / "crosshair" / "hud_bars_empty.png", 256u, 64u);
+    writeFakePng(extraAliasHome / "models" / "weapons" / "crosshair" / "hud_bar_full.png", 256u, 64u);
+    writeFakePng(extraAliasHome / "models" / "props" / "time portal.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "fallen log.png", 512u, 256u);
+    writeFakePng(extraAliasHome / "models" / "props" / "haystack rock.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "haystack rock arch.png", 1024u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "skeletal remains.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "skeletal remains mask.png", 512u, 512u);
+    writeFakePng(extraAliasHome / "models" / "props" / "kiosk screen.png", 512u, 256u);
+    writeFakePng(extraAliasHome / "models" / "props" / "kiosk pedastal.png", 256u, 512u);
+    fs::create_directories(extraAliasHome / "2d art" / "Overlays", ec);
+    writeFakePng(extraAliasHome / "2d art" / "Overlays" / "bullet hole ground_mask.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Overlays" / "ripple_mask.png", 256u, 256u);
+    UprezTextureIndex extraAliasIdx;
+    extraAliasIdx.buildFromDirectories(extraAliasHome);
+    const UprezTextureEntry* tranqRifleVm = extraAliasIdx.resolveWeaponOrViewmodel("v_tranquilizer_rifle");
+    check(tranqRifleVm != nullptr && tranqRifleVm->isUprez() &&
+              tranqRifleVm->dimensions.width == 1024u && tranqRifleVm->dimensions.height == 512u &&
+              tranqRifleVm->normalizedBaseStem == "tranquilizer rifle",
+          "resolveWeaponOrViewmodel bridges v_tranquilizer_rifle to uprez tranquilizer rifle.png");
+    const UprezTextureEntry* tranqRifleMenu = extraAliasIdx.resolveMenuArt("v_tranquilizer_rifle");
+    check(tranqRifleMenu != nullptr && tranqRifleMenu->isUprez() &&
+              tranqRifleMenu->dimensions.width == 1024u && tranqRifleMenu->dimensions.height == 512u &&
+              tranqRifleMenu->normalizedBaseStem == "tranquilizer rifle",
+          "resolveMenuArt bridges v_tranquilizer_rifle to uprez tranquilizer rifle.png");
+    const UprezTextureEntry* barEmptyRes = extraAliasIdx.resolveHudOverlay("hud_bar_empty");
+    check(barEmptyRes != nullptr && barEmptyRes->isUprez() &&
+              barEmptyRes->dimensions.width == 256u && barEmptyRes->dimensions.height == 64u &&
+              barEmptyRes->normalizedBaseStem == "hud_bars_empty",
+          "resolveHudOverlay bridges hud_bar_empty to uprez hud_bars_empty.png");
+    const UprezTextureEntry* barFullRes = extraAliasIdx.resolveHudOverlay("hud_bars_full");
+    check(barFullRes != nullptr && barFullRes->isUprez() &&
+              barFullRes->dimensions.width == 256u && barFullRes->dimensions.height == 64u &&
+              barFullRes->normalizedBaseStem == "hud_bar_full",
+          "resolveHudOverlay bridges hud_bars_full to uprez hud_bar_full.png");
+    const UprezTextureEntry* portalRes = extraAliasIdx.resolveWorldTexture("time_portal");
+    check(portalRes != nullptr && portalRes->isUprez() &&
+              portalRes->dimensions.width == 512u && portalRes->dimensions.height == 512u &&
+              portalRes->normalizedBaseStem == "time portal",
+          "resolveWorldTexture bridges time_portal to uprez time portal.png");
+    const UprezTextureEntry* fallenLogRes = extraAliasIdx.resolveWorldTexture("fallen_log");
+    check(fallenLogRes != nullptr && fallenLogRes->isUprez() &&
+              fallenLogRes->dimensions.width == 512u && fallenLogRes->dimensions.height == 256u &&
+              fallenLogRes->normalizedBaseStem == "fallen log",
+          "resolveWorldTexture bridges fallen_log to uprez fallen log.png");
+    const UprezTextureEntry* haystackRes = extraAliasIdx.resolveWorldTexture("haystack_rock");
+    check(haystackRes != nullptr && haystackRes->isUprez() &&
+              haystackRes->dimensions.width == 512u && haystackRes->dimensions.height == 512u &&
+              haystackRes->normalizedBaseStem == "haystack rock",
+          "resolveWorldTexture bridges haystack_rock to uprez haystack rock.png");
+    const UprezTextureEntry* haystackArchRes = extraAliasIdx.resolveWorldTexture("haystack_rock_arch");
+    check(haystackArchRes != nullptr && haystackArchRes->isUprez() &&
+              haystackArchRes->dimensions.width == 1024u && haystackArchRes->dimensions.height == 512u &&
+              haystackArchRes->normalizedBaseStem == "haystack rock arch",
+          "resolveWorldTexture bridges haystack_rock_arch to uprez haystack rock arch.png");
+    const UprezTextureEntry* skeletonRes = extraAliasIdx.resolveWorldTexture("skeletal_remains");
+    check(skeletonRes != nullptr && skeletonRes->isUprez() &&
+              skeletonRes->dimensions.width == 512u && skeletonRes->dimensions.height == 512u &&
+              skeletonRes->normalizedBaseStem == "skeletal remains",
+          "resolveWorldTexture bridges skeletal_remains to uprez skeletal remains.png");
+    const UprezTextureEntry* skeletonMaskRes = extraAliasIdx.resolveWorldTexture("skeletal_remains_mask");
+    check(skeletonMaskRes != nullptr && skeletonMaskRes->isUprez() &&
+              skeletonMaskRes->category == TextureVisualCategory::WorldProp &&
+              skeletonMaskRes->dimensions.width == 512u && skeletonMaskRes->dimensions.height == 512u &&
+              skeletonMaskRes->normalizedBaseStem == "skeletal remains mask",
+          "resolveWorldTexture bridges skeletal_remains_mask to uprez skeletal remains mask.png");
+    const UprezTextureEntry* kioskScreenRes = extraAliasIdx.resolveWorldTexture("kiosk_screen");
+    check(kioskScreenRes != nullptr && kioskScreenRes->isUprez() &&
+              kioskScreenRes->dimensions.width == 512u && kioskScreenRes->dimensions.height == 256u &&
+              kioskScreenRes->normalizedBaseStem == "kiosk screen",
+          "resolveWorldTexture bridges kiosk_screen to uprez kiosk screen.png");
+    const UprezTextureEntry* kioskPedRes = extraAliasIdx.resolveWorldTexture("kiosk_pedestal");
+    check(kioskPedRes != nullptr && kioskPedRes->isUprez() &&
+              kioskPedRes->dimensions.width == 256u && kioskPedRes->dimensions.height == 512u &&
+              kioskPedRes->normalizedBaseStem == "kiosk pedastal",
+          "resolveWorldTexture bridges kiosk_pedestal to uprez kiosk pedastal.png");
+    check(resolveTextureVisualRoute("tsu_compass_a").category == TextureVisualCategory::TsuOverlay &&
+              resolveTextureVisualRoute("tsu_map_a").category == TextureVisualCategory::TsuOverlay &&
+              resolveTextureVisualRoute("tsu_key_a").category == TextureVisualCategory::TsuOverlay,
+          "tsu_*_a alpha mask stems classify as TsuOverlay");
+    check(resolveTextureVisualRoute("raillgun_projectile").category == TextureVisualCategory::ProjectileFx &&
+              resolveTextureVisualRoute("railgun_projectile").category == TextureVisualCategory::ProjectileFx &&
+              resolveTextureVisualRoute("skeletal_remains_mask").category == TextureVisualCategory::WorldProp &&
+              resolveTextureVisualRoute("skeletal_remains_mask").isAlphaMask &&
+              resolveTextureVisualRoute("dragonfly_wings_a").category == TextureVisualCategory::AmbientFauna &&
+              resolveTextureVisualRoute("dragonfly_wings_a").isAlphaMask,
+          "ISO projectile typo and animal/prop alpha masks classify accurately");
+    const UprezTextureEntry* bulletMaskRes = extraAliasIdx.resolveWorldTexture("bullet_hole_ground_mask");
+    check(bulletMaskRes != nullptr && bulletMaskRes->isUprez() &&
+              bulletMaskRes->category == TextureVisualCategory::ImpactDecal &&
+              bulletMaskRes->dimensions.width == 256u && bulletMaskRes->dimensions.height == 256u &&
+              bulletMaskRes->normalizedBaseStem == "bullet hole ground_mask",
+          "resolveWorldTexture bridges bullet_hole_ground_mask to uprez bullet hole ground_mask.png");
+    const UprezTextureEntry* rippleMaskRes = extraAliasIdx.resolveWorldTexture("ripple_mask");
+    check(rippleMaskRes != nullptr && rippleMaskRes->isUprez() &&
+              rippleMaskRes->category == TextureVisualCategory::WaterRipple &&
+              rippleMaskRes->dimensions.width == 256u && rippleMaskRes->dimensions.height == 256u &&
+              rippleMaskRes->normalizedBaseStem == "ripple_mask",
+          "resolveWorldTexture classifies 2d art/Overlays/ripple_mask.png as WaterRipple at uprez dimensions");
+    check(resolveTextureVisualRoute("blood_mask").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("bullet_entry_wound_mask").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("bullet hole ground_mask").category == TextureVisualCategory::ImpactDecal &&
+              resolveTextureVisualRoute("ripple_mask").category == TextureVisualCategory::WaterRipple &&
+              resolveTextureVisualRoute("footprint_raptor").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_raptor_a").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_hunter").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_hunter_a").category == TextureVisualCategory::FootprintDecal &&
+              resolveTextureVisualRoute("footprint_black").category == TextureVisualCategory::FootprintDecal,
+          "ISO overlay masks and footprint variants classify accurately");
+
+    writeFakePng(extraAliasHome / "2d art" / "Particles" / "blood_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Particles" / "dirt_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Particles" / "water_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Ground textures" / "basic_weave_alpha.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Ground textures" / "glass_fence_a.png", 256u, 256u);
+    writeFakePng(extraAliasHome / "2d art" / "Ground textures" / "transparent_mask.png", 256u, 256u);
+    UprezTextureIndex maskAliasIdx;
+    maskAliasIdx.buildFromDirectories(extraAliasHome);
+    check(resolveTextureVisualRoute("blood_a").category == TextureVisualCategory::Particle &&
+              resolveTextureVisualRoute("blood_a").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("blood_a").isAlphaMask &&
+              resolveTextureVisualRoute("dirt_a").category == TextureVisualCategory::Particle &&
+              resolveTextureVisualRoute("dirt_a").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("dirt_a").isAlphaMask &&
+              resolveTextureVisualRoute("water_a").category == TextureVisualCategory::Particle &&
+              resolveTextureVisualRoute("water_a").pass == VisualDrawPass::Water &&
+              resolveTextureVisualRoute("water_a").isAlphaMask &&
+              resolveTextureVisualRoute("basic_weave_alpha").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("basic_weave_alpha").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("basic_weave_alpha").isAlphaMask &&
+              resolveTextureVisualRoute("glass_fence_a").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("glass_fence_a").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("glass_fence_a").isAlphaMask &&
+              resolveTextureVisualRoute("transparent_mask").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("transparent_mask").pass == VisualDrawPass::WorldAlphaBlend &&
+              resolveTextureVisualRoute("transparent_mask").isAlphaMask,
+          "ISO particle and ground alpha masks classify accurately");
+    const UprezTextureEntry* waterMaskRes = maskAliasIdx.resolveWorldTexture("water_a");
+    const UprezTextureEntry* glassMaskRes = maskAliasIdx.resolveWorldTexture("glass_fence_a");
+    check(waterMaskRes != nullptr && waterMaskRes->isUprez() &&
+              waterMaskRes->category == TextureVisualCategory::Particle &&
+              waterMaskRes->dimensions.width == 256u && waterMaskRes->dimensions.height == 256u &&
+              glassMaskRes != nullptr && glassMaskRes->isUprez() &&
+              glassMaskRes->category == TextureVisualCategory::Terrain &&
+              glassMaskRes->dimensions.width == 256u && glassMaskRes->dimensions.height == 256u,
+          "resolveWorldTexture resolves ISO particle and ground alpha masks at uprez dimensions");
+
+    // ISO flora/aquatic *_alpha masks, skybox *_side textures, and detail texture mips.
+    check(resolveTextureVisualRoute("araucaria_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("araucaria_alpha").pass == VisualDrawPass::WorldAlphaTest &&
+              resolveTextureVisualRoute("araucaria_alpha").isAlphaMask &&
+              resolveTextureVisualRoute("conifer_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("cycad_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("equisite_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("metasequoia_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("sabal_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("todite_alpha").category == TextureVisualCategory::Flora &&
+              resolveTextureVisualRoute("coral_red_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("coral_fan_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("coral_cluster_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("lilly_pad_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("lilly_pad_alpha").pass == VisualDrawPass::Water &&
+              resolveTextureVisualRoute("lilly_blossom_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("seaweed01_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("seaweed02_alpha").category == TextureVisualCategory::AquaticFlora &&
+              resolveTextureVisualRoute("seaweed02_alpha").isAlphaMask,
+          "ISO flora and aquatic *_alpha masks classify accurately");
+    check(resolveTextureVisualRoute("dawn2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("day2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("dusk2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("night_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("night2_side").category == TextureVisualCategory::SkyboxFace &&
+              resolveTextureVisualRoute("bark1").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("bark4").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("ground1").category == TextureVisualCategory::Terrain &&
+              resolveTextureVisualRoute("ground4").category == TextureVisualCategory::Terrain,
+          "ISO skybox *_side faces and detail texture mips classify accurately");
+
+    // Verify ISO skybox *_side fallback in resolveWorldTexture: night_* and
+    // night2_* fall back to *_side uprez when per-face images are .stx-only,
+    // while dawn2_front keeps its exact per-face uprez over dawn2_side.
+    const fs::path skySideHome = tempRoot / "iso_sky_side_home";
+    const fs::path skySideDir = skySideHome / "2d art" / "Skyboxes";
+    fs::create_directories(skySideDir, ec);
+    touch(skySideDir / "night_front.stx");
+    touch(skySideDir / "night_back.stx");
+    touch(skySideDir / "night_left.stx");
+    touch(skySideDir / "night_right.stx");
+    writeFakePng(skySideDir / "night_side.png", 2048u, 1024u);
+    touch(skySideDir / "night2_front.stx");
+    writeFakePng(skySideDir / "night2_side.png", 1024u, 512u);
+    touch(skySideDir / "dawn2_front.stx");
+    writeFakePng(skySideDir / "dawn2_front.png", 1024u, 1024u);
+    writeFakePng(skySideDir / "dawn2_side.png", 2048u, 1024u);
+
+    UprezTextureIndex skySideIdx;
+    skySideIdx.buildFromDirectories(skySideHome);
+    for (const std::string_view face :
+         {std::string_view{"night_front.stx"}, std::string_view{"night_back.stx"},
+          std::string_view{"night_left.stx"}, std::string_view{"night_right.stx"}}) {
+        const UprezTextureEntry* r = skySideIdx.resolveWorldTexture(face);
+        check(r != nullptr && r->isUprez() &&
+                  r->normalizedBaseStem == "night_side" &&
+                  r->dimensions.width == 2048u && r->dimensions.height == 1024u,
+              "resolveWorldTexture bridges ISO night per-face .stx to uprez night_side.png");
+    }
+    const UprezTextureEntry* night2Front = skySideIdx.resolveWorldTexture("night2_front.stx");
+    check(night2Front != nullptr && night2Front->isUprez() &&
+              night2Front->normalizedBaseStem == "night2_side" &&
+              night2Front->dimensions.width == 1024u && night2Front->dimensions.height == 512u,
+          "resolveWorldTexture bridges ISO night2_front.stx to uprez night2_side.png");
+    const UprezTextureEntry* dawn2Front = skySideIdx.resolveWorldTexture("dawn2_front.stx");
+    check(dawn2Front != nullptr && dawn2Front->isUprez() &&
+              dawn2Front->normalizedBaseStem == "dawn2_front" &&
+              dawn2Front->dimensions.width == 1024u && dawn2Front->dimensions.height == 1024u,
+          "resolveWorldTexture prefers exact per-face dawn2_front.png over dawn2_side.png");
+
+    // Root-level ISO /Setup/Home/ folders (without "2d art/" prefix) disambiguate
+    // duplicate stems (Dirt, Blood, Water) and infer SkyboxFace/Terrain categories.
+    const fs::path isoRootHome = tempRoot / "iso_root_folders_home";
+    writeFakePng(isoRootHome / "Particles" / "Dirt.png", 256u, 256u);
+    writeFakePng(isoRootHome / "Ground textures" / "Dirt.png", 1024u, 1024u);
+    writeFakePng(isoRootHome / "Particles" / "Blood.png", 256u, 256u);
+    writeFakePng(isoRootHome / "Overlays" / "Blood.png", 512u, 512u);
+    writeFakePng(isoRootHome / "Particles" / "Water.png", 128u, 128u);
+    writeFakePng(isoRootHome / "Water textures" / "Water.png", 1024u, 1024u);
+    writeFakePng(isoRootHome / "Detail textures" / "bark1.png", 512u, 512u);
+    writeFakePng(isoRootHome / "Skyboxes" / "night_side.png", 2048u, 1024u);
+    touch(isoRootHome / "Skyboxes" / "night_front.stx");
+
+    UprezTextureIndex isoRootIdx;
+    isoRootIdx.buildFromDirectories(isoRootHome);
+    const UprezTextureEntry* dirtParticle = isoRootIdx.resolveWorldTexture("Particles/Dirt.stx");
+    check(dirtParticle != nullptr && dirtParticle->isUprez() &&
+              dirtParticle->category == TextureVisualCategory::Particle &&
+              dirtParticle->dimensions.width == 256u && dirtParticle->dimensions.height == 256u,
+          "ISO root Particles/Dirt.stx resolves to Particle uprez PNG");
+    const UprezTextureEntry* dirtTerrain = isoRootIdx.resolveWorldTexture("Ground textures/Dirt.stx");
+    check(dirtTerrain != nullptr && dirtTerrain->isUprez() &&
+              dirtTerrain->category == TextureVisualCategory::Terrain &&
+              dirtTerrain->dimensions.width == 1024u && dirtTerrain->dimensions.height == 1024u,
+          "ISO root Ground textures/Dirt.stx resolves to Terrain uprez PNG");
+    const UprezTextureEntry* bloodParticle = isoRootIdx.resolveWorldTexture("Particles/Blood.stx");
+    check(bloodParticle != nullptr && bloodParticle->isUprez() &&
+              bloodParticle->category == TextureVisualCategory::Particle &&
+              bloodParticle->dimensions.width == 256u && bloodParticle->dimensions.height == 256u,
+          "ISO root Particles/Blood.stx resolves to Particle uprez PNG");
+    const UprezTextureEntry* bloodDecal = isoRootIdx.resolveWorldTexture("Overlays/Blood.stx");
+    check(bloodDecal != nullptr && bloodDecal->isUprez() &&
+              bloodDecal->category == TextureVisualCategory::ImpactDecal &&
+              bloodDecal->dimensions.width == 512u && bloodDecal->dimensions.height == 512u,
+          "ISO root Overlays/Blood.stx resolves to ImpactDecal uprez PNG");
+    const UprezTextureEntry* waterParticle = isoRootIdx.resolveWorldTexture("Particles/Water.stx");
+    check(waterParticle != nullptr && waterParticle->isUprez() &&
+              waterParticle->category == TextureVisualCategory::Particle &&
+              waterParticle->dimensions.width == 128u && waterParticle->dimensions.height == 128u,
+          "ISO root Particles/Water.stx resolves to Particle uprez PNG");
+    const UprezTextureEntry* waterSurface = isoRootIdx.resolveWorldTexture("Water textures/Water.stx");
+    check(waterSurface != nullptr && waterSurface->isUprez() &&
+              waterSurface->category == TextureVisualCategory::WaterSurface &&
+              waterSurface->dimensions.width == 1024u && waterSurface->dimensions.height == 1024u,
+          "ISO root Water textures/Water.stx resolves to WaterSurface uprez PNG");
+    const UprezTextureEntry* detailBark = isoRootIdx.resolveWorldTexture("Detail textures/bark1.stx");
+    check(detailBark != nullptr && detailBark->isUprez() &&
+              detailBark->category == TextureVisualCategory::Terrain &&
+              detailBark->dimensions.width == 512u && detailBark->dimensions.height == 512u,
+          "ISO root Detail textures/bark1.stx resolves to Terrain uprez PNG");
+    const UprezTextureEntry* isoSkyNight = isoRootIdx.resolveWorldTexture("Skyboxes/night_front.stx");
+    check(isoSkyNight != nullptr && isoSkyNight->isUprez() &&
+              isoSkyNight->category == TextureVisualCategory::SkyboxFace &&
+              isoSkyNight->normalizedBaseStem == "night_side" &&
+              isoSkyNight->dimensions.width == 2048u && isoSkyNight->dimensions.height == 1024u,
+          "ISO root Skyboxes/night_front.stx bridges to SkyboxFace night_side.png");
+
+    // Singular bar_solid_* HUD overlay stems classify symmetrically with bars_solid_*
+    // and bridge bidirectionally in resolveHudOverlay.
+    const fs::path hudSolidHome = tempRoot / "iso_hud_solid_home";
+    const fs::path hudSolidDir = hudSolidHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudSolidDir / "bars_solid_a.png", 512u, 128u);
+    writeFakePng(hudSolidDir / "bars_solid_empty.png", 512u, 128u);
+    writeFakePng(hudSolidDir / "bars_solid_full.png", 512u, 128u);
+    writeFakePng(hudSolidDir / "bars_solid_unavailable.png", 512u, 128u);
+    UprezTextureIndex hudSolidIdx;
+    hudSolidIdx.buildFromDirectories(hudSolidHome);
+    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"bar_solid_a", "bars_solid_a"},
+                             std::pair<std::string_view, std::string_view>{"bar_solid_empty", "bars_solid_empty"},
+                             std::pair<std::string_view, std::string_view>{"bar_solid_full", "bars_solid_full"},
+                             std::pair<std::string_view, std::string_view>{"bar_solid_unavailable", "bars_solid_unavailable"}}) {
+        const TextureVisualRoute route = resolveTextureVisualRoute(pair.first);
+        check(route.category == TextureVisualCategory::HudOverlay &&
+                  route.pass == VisualDrawPass::Overlay && route.isHudOrOverlay,
+              "singular bar_solid_* HUD stem classifies as HudOverlay");
+        const UprezTextureEntry* entry = hudSolidIdx.resolveHudOverlay(pair.first);
+        check(entry != nullptr && entry->isUprez() &&
+                  entry->normalizedBaseStem == pair.second &&
+                  entry->dimensions.width == 512u && entry->dimensions.height == 128u,
+              "resolveHudOverlay bridges singular bar_solid_* to uprez bars_solid_*.png");
+    }
+
+    // Reverse symmetry: plural bars_solid_empty resolves to singular bar_solid_empty.png.
+    const fs::path hudSolidRevHome = tempRoot / "iso_hud_solid_rev_home";
+    const fs::path hudSolidRevDir = hudSolidRevHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudSolidRevDir / "bar_solid_empty.png", 512u, 128u);
+    UprezTextureIndex hudSolidRevIdx;
+    hudSolidRevIdx.buildFromDirectories(hudSolidRevHome);
+    const UprezTextureEntry* revSolidEmpty = hudSolidRevIdx.resolveHudOverlay("bars_solid_empty");
+    check(revSolidEmpty != nullptr && revSolidEmpty->isUprez() &&
+              revSolidEmpty->normalizedBaseStem == "bar_solid_empty" &&
+              revSolidEmpty->dimensions.width == 512u && revSolidEmpty->dimensions.height == 128u,
+          "resolveHudOverlay bridges plural bars_solid_empty to uprez bar_solid_empty.png");
+
+    // Symmetric aliases for crosshair_a <-> crosshair_*_a and legacy singular bar_* <-> bars_* / hud_bar_*.
+    const fs::path hudSymHome = tempRoot / "iso_hud_sym_home";
+    const fs::path hudSymDir = hudSymHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudSymDir / "crosshair_reticle_green_a.png", 256u, 256u);
+    writeFakePng(hudSymDir / "bar_a.png", 512u, 128u);
+    writeFakePng(hudSymDir / "bar_empty.png", 512u, 128u);
+    writeFakePng(hudSymDir / "bar_full.png", 512u, 128u);
+    writeFakePng(hudSymDir / "bar_outline.png", 512u, 128u);
+    writeFakePng(hudSymDir / "bar_unavailable.png", 512u, 128u);
+    writeFakePng(hudSymDir / "compass_ring.png", 512u, 512u);
+    writeFakePng(hudSymDir / "compass_indicators.png", 512u, 512u);
+    UprezTextureIndex hudSymIdx;
+    hudSymIdx.buildFromDirectories(hudSymHome);
+    const UprezTextureEntry* crossMask = hudSymIdx.resolveHudOverlay("crosshair_a");
+    check(crossMask != nullptr && crossMask->isUprez() &&
+              crossMask->category == TextureVisualCategory::CrosshairOverlay &&
+              crossMask->normalizedBaseStem == "crosshair_reticle_green_a" &&
+              crossMask->dimensions.width == 256u && crossMask->dimensions.height == 256u,
+          "resolveHudOverlay bridges crosshair_a to uprez crosshair_reticle_green_a.png");
+    check(resolveTextureVisualRoute("bar_a").category == TextureVisualCategory::HudOverlay &&
+              resolveTextureVisualRoute("bars_outline").category == TextureVisualCategory::HudOverlay,
+          "legacy bar_a and bars_outline classify as HudOverlay");
+    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"bars_a", "bar_a"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_a", "bar_a"},
+                             std::pair<std::string_view, std::string_view>{"bars_empty", "bar_empty"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_empty", "bar_empty"},
+                             std::pair<std::string_view, std::string_view>{"bars_full", "bar_full"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_full", "bar_full"},
+                             std::pair<std::string_view, std::string_view>{"bars_outline", "bar_outline"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_outline", "bar_outline"},
+                             std::pair<std::string_view, std::string_view>{"bars_unavailable", "bar_unavailable"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_unavailable", "bar_unavailable"}}) {
+        const UprezTextureEntry* entry = hudSymIdx.resolveHudOverlay(pair.first);
+        check(entry != nullptr && entry->isUprez() &&
+                  entry->category == TextureVisualCategory::HudOverlay &&
+                  entry->normalizedBaseStem == pair.second &&
+                  entry->dimensions.width == 512u && entry->dimensions.height == 128u,
+              "resolveHudOverlay bridges bars_*/hud_bar_* to uprez singular bar_*.png");
+    }
+    check(resolveTextureVisualRoute("hud_compass_ring").category == TextureVisualCategory::HudOverlay &&
+              resolveTextureVisualRoute("hud_compass_indicators").category == TextureVisualCategory::HudOverlay,
+          "hud_compass_ring and hud_compass_indicators classify as HudOverlay");
+    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"hud_compass_ring", "compass_ring"},
+                             std::pair<std::string_view, std::string_view>{"hud_compass_indicators", "compass_indicators"}}) {
+        const UprezTextureEntry* entry = hudSymIdx.resolveHudOverlay(pair.first);
+        check(entry != nullptr && entry->isUprez() &&
+                  entry->category == TextureVisualCategory::HudOverlay &&
+                  entry->normalizedBaseStem == pair.second &&
+                  entry->dimensions.width == 512u && entry->dimensions.height == 512u,
+              "resolveHudOverlay bridges hud_compass_* to uprez compass_*.png");
+    }
+
+    // Symmetric aliases for hud_bar_back <-> hud_bars_back and hud_bar_fill <-> hud_bars_fill.
+    const fs::path hudBackFillHome = tempRoot / "iso_hud_backfill_home";
+    const fs::path hudBackFillDir = hudBackFillHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudBackFillDir / "hud_bars_back.png", 512u, 128u);
+    writeFakePng(hudBackFillDir / "hud_bars_fill.png", 512u, 128u);
+    UprezTextureIndex hudBackFillIdx;
+    hudBackFillIdx.buildFromDirectories(hudBackFillHome);
+    const UprezTextureEntry* backEntry = hudBackFillIdx.resolveHudOverlay("hud_bar_back");
+    check(backEntry != nullptr && backEntry->isUprez() &&
+              backEntry->category == TextureVisualCategory::HudOverlay &&
+              backEntry->normalizedBaseStem == "hud_bars_back" &&
+              backEntry->dimensions.width == 512u && backEntry->dimensions.height == 128u,
+          "resolveHudOverlay bridges hud_bar_back to uprez hud_bars_back.png");
+    const UprezTextureEntry* fillEntry = hudBackFillIdx.resolveHudOverlay("hud_bar_fill");
+    check(fillEntry != nullptr && fillEntry->isUprez() &&
+              fillEntry->category == TextureVisualCategory::HudOverlay &&
+              fillEntry->normalizedBaseStem == "hud_bars_fill" &&
+              fillEntry->dimensions.width == 512u && fillEntry->dimensions.height == 128u,
+          "resolveHudOverlay bridges hud_bar_fill to uprez hud_bars_fill.png");
+
+    // Runtime HUD/optics overlay stems emitted by Native/hud/.
+    const TextureVisualRoute hurtRoute = resolveTextureVisualRoute("hud_hurt_flash");
+    const TextureVisualRoute nvgRoute = resolveTextureVisualRoute("night_vision_overlay");
+    check(hurtRoute.category == TextureVisualCategory::HudOverlay &&
+              hurtRoute.pass == VisualDrawPass::Overlay && hurtRoute.isHudOrOverlay,
+          "hud_hurt_flash classifies as HudOverlay on Overlay pass");
+    check(nvgRoute.category == TextureVisualCategory::OpticsOverlay &&
+              nvgRoute.pass == VisualDrawPass::Overlay && nvgRoute.isHudOrOverlay,
+          "night_vision_overlay classifies as OpticsOverlay on Overlay pass");
+    const fs::path hudRuntimeHome = tempRoot / "iso_hud_runtime_home";
+    writeFakePng(hudRuntimeHome / "models" / "weapons" / "crosshair" / "hud_hurt_flash.png", 1024u, 768u);
+    writeFakePng(hudRuntimeHome / "models" / "equipment" / "night_vision_overlay.png", 1024u, 768u);
+    UprezTextureIndex hudRuntimeIdx;
+    hudRuntimeIdx.buildFromDirectories(hudRuntimeHome);
+    const UprezTextureEntry* hurtEntry = hudRuntimeIdx.resolveHudOverlay("hud_hurt_flash");
+    const UprezTextureEntry* nvgEntry = hudRuntimeIdx.resolveHudOverlay("night_vision_overlay");
+    check(hurtEntry != nullptr && hurtEntry->isUprez() &&
+              hurtEntry->category == TextureVisualCategory::HudOverlay &&
+              hurtEntry->dimensions.width == 1024u && hurtEntry->dimensions.height == 768u,
+          "resolveHudOverlay resolves hud_hurt_flash to full uprez PNG dimensions");
+    check(nvgEntry != nullptr && nvgEntry->isUprez() &&
+              nvgEntry->category == TextureVisualCategory::OpticsOverlay &&
+              nvgEntry->dimensions.width == 1024u && nvgEntry->dimensions.height == 768u,
+          "resolveHudOverlay resolves night_vision_overlay to full uprez PNG dimensions");
+
+    // Authentic optics overlay stems (crosshair_binoculars / crosshair_scope).
+    const TextureVisualRoute binocCrossRoute = resolveTextureVisualRoute("crosshair_binoculars");
+    const TextureVisualRoute scopeCrossRoute = resolveTextureVisualRoute("crosshair_scope");
+    check(binocCrossRoute.category == TextureVisualCategory::CrosshairOverlay &&
+              binocCrossRoute.pass == VisualDrawPass::Overlay && binocCrossRoute.isHudOrOverlay,
+          "crosshair_binoculars classifies as CrosshairOverlay on Overlay pass");
+    check(scopeCrossRoute.category == TextureVisualCategory::CrosshairOverlay &&
+              scopeCrossRoute.pass == VisualDrawPass::Overlay && scopeCrossRoute.isHudOrOverlay,
+          "crosshair_scope classifies as CrosshairOverlay on Overlay pass");
+    const fs::path opticsCrossHome = tempRoot / "iso_optics_cross_home";
+    writeFakePng(opticsCrossHome / "models" / "equipment" / "crosshair_binoculars.png", 1024u, 768u);
+    writeFakePng(opticsCrossHome / "models" / "equipment" / "scope.png", 1280u, 960u);
+    UprezTextureIndex opticsCrossIdx;
+    opticsCrossIdx.buildFromDirectories(opticsCrossHome);
+    const UprezTextureEntry* binocCrossEntry = opticsCrossIdx.resolveHudOverlay("crosshair_binoculars");
+    const UprezTextureEntry* scopeCrossEntry = opticsCrossIdx.resolveHudOverlay("crosshair_scope");
+    check(binocCrossEntry != nullptr && binocCrossEntry->isUprez() &&
+              binocCrossEntry->category == TextureVisualCategory::CrosshairOverlay &&
+              binocCrossEntry->dimensions.width == 1024u && binocCrossEntry->dimensions.height == 768u,
+          "resolveHudOverlay resolves crosshair_binoculars under models/equipment to full uprez PNG");
+    check(scopeCrossEntry != nullptr && scopeCrossEntry->isUprez() &&
+              scopeCrossEntry->category == TextureVisualCategory::Equipment &&
+              scopeCrossEntry->normalizedBaseStem == "scope" &&
+              scopeCrossEntry->dimensions.width == 1280u && scopeCrossEntry->dimensions.height == 960u,
+          "resolveHudOverlay falls back crosshair_scope to uprez Equipment scope.png");
+    const UprezTextureEntry* binocFallbackEntry = opticsCrossIdx.resolveHudOverlay("binoculars");
+    check(binocFallbackEntry != nullptr && binocFallbackEntry->isUprez() &&
+              binocFallbackEntry->category == TextureVisualCategory::CrosshairOverlay &&
+              binocFallbackEntry->normalizedBaseStem == "crosshair_binoculars" &&
+              binocFallbackEntry->dimensions.width == 1024u && binocFallbackEntry->dimensions.height == 768u,
+          "resolveHudOverlay falls back binoculars to uprez CrosshairOverlay crosshair_binoculars.png");
+
+    // Symmetric night_vision (Equipment) <-> night_vision_overlay (OpticsOverlay) fallback.
+    const fs::path nvgFallbackHome = tempRoot / "iso_nvg_fallback_home";
+    writeFakePng(nvgFallbackHome / "models" / "equipment" / "night_vision_overlay.png", 1024u, 768u);
+    UprezTextureIndex nvgOverlayOnlyIdx;
+    nvgOverlayOnlyIdx.buildFromDirectories(nvgFallbackHome);
+    const UprezTextureEntry* nvgFromEquip = nvgOverlayOnlyIdx.resolveHudOverlay("night_vision");
+    check(nvgFromEquip != nullptr && nvgFromEquip->isUprez() &&
+              nvgFromEquip->category == TextureVisualCategory::OpticsOverlay &&
+              nvgFromEquip->normalizedBaseStem == "night_vision_overlay" &&
+              nvgFromEquip->dimensions.width == 1024u && nvgFromEquip->dimensions.height == 768u,
+          "resolveHudOverlay falls back night_vision to uprez OpticsOverlay night_vision_overlay.png");
+
+    const fs::path nvgEquipOnlyHome = tempRoot / "iso_nvg_equip_only_home";
+    writeFakePng(nvgEquipOnlyHome / "models" / "equipment" / "night_vision.png", 1280u, 960u);
+    UprezTextureIndex nvgEquipOnlyIdx;
+    nvgEquipOnlyIdx.buildFromDirectories(nvgEquipOnlyHome);
+    const UprezTextureEntry* nvgFromOverlay = nvgEquipOnlyIdx.resolveHudOverlay("night_vision_overlay");
+    check(nvgFromOverlay != nullptr && nvgFromOverlay->isUprez() &&
+              nvgFromOverlay->category == TextureVisualCategory::Equipment &&
+              nvgFromOverlay->normalizedBaseStem == "night_vision" &&
+              nvgFromOverlay->dimensions.width == 1280u && nvgFromOverlay->dimensions.height == 960u,
+          "resolveHudOverlay falls back night_vision_overlay to uprez Equipment night_vision.png");
+
+    // Symmetric reticle_* (HudOverlay) <-> crosshair_* (CrosshairOverlay) fallback.
+    const fs::path reticleCrossHome = tempRoot / "iso_reticle_cross_home";
+    writeFakePng(reticleCrossHome / "models" / "weapons" / "crosshair" / "crosshair_green.png", 512u, 512u);
+    writeFakePng(reticleCrossHome / "models" / "weapons" / "crosshair" / "reticle_red.png", 256u, 256u);
+    UprezTextureIndex reticleCrossIdx;
+    reticleCrossIdx.buildFromDirectories(reticleCrossHome);
+    const UprezTextureEntry* reticleGreenEntry = reticleCrossIdx.resolveHudOverlay("reticle_green");
+    check(reticleGreenEntry != nullptr && reticleGreenEntry->isUprez() &&
+              reticleGreenEntry->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleGreenEntry->normalizedBaseStem == "crosshair_green" &&
+              reticleGreenEntry->dimensions.width == 512u && reticleGreenEntry->dimensions.height == 512u,
+          "resolveHudOverlay falls back reticle_green to uprez CrosshairOverlay crosshair_green.png");
+    const UprezTextureEntry* crossRedEntry = reticleCrossIdx.resolveHudOverlay("crosshair_red");
+    check(crossRedEntry != nullptr && crossRedEntry->isUprez() &&
+              crossRedEntry->category == TextureVisualCategory::HudOverlay &&
+              crossRedEntry->normalizedBaseStem == "reticle_red" &&
+              crossRedEntry->dimensions.width == 256u && crossRedEntry->dimensions.height == 256u,
+          "resolveHudOverlay falls back crosshair_red to uprez HudOverlay reticle_red.png");
+
+    // models/equipment/ TSU alpha masks (tsu_compass_a, tsu_map_a) must classify
+    // as TsuOverlay matching texture_routing.hpp, not Equipment.
+    const fs::path tsuMaskHome = tempRoot / "iso_tsu_mask_home";
+    touch(tsuMaskHome / "models" / "equipment" / "tsu_compass_a.stx");
+    writeFakePng(tsuMaskHome / "models" / "equipment" / "tsu_compass_a.png", 512u, 512u);
+    touch(tsuMaskHome / "models" / "equipment" / "tsu_map_a.stx");
+    writeFakePng(tsuMaskHome / "models" / "equipment" / "tsu_map_a.png", 1024u, 1024u);
+    UprezTextureIndex tsuMaskIdx;
+    tsuMaskIdx.buildFromDirectories(tsuMaskHome);
+    const UprezTextureEntry* tsuCompassMask = tsuMaskIdx.resolveHudOverlay("tsu_compass_a");
+    check(tsuCompassMask != nullptr && tsuCompassMask->isUprez() &&
+              tsuCompassMask->category == TextureVisualCategory::TsuOverlay &&
+              tsuCompassMask->normalizedBaseStem == "tsu_compass_a" &&
+              tsuCompassMask->dimensions.width == 512u && tsuCompassMask->dimensions.height == 512u,
+          "resolveHudOverlay classifies models/equipment/tsu_compass_a.png as uprez TsuOverlay");
+    const UprezTextureEntry* tsuMapMask = tsuMaskIdx.resolveHudOverlay("tsu_map_a");
+    check(tsuMapMask != nullptr && tsuMapMask->isUprez() &&
+              tsuMapMask->category == TextureVisualCategory::TsuOverlay &&
+              tsuMapMask->normalizedBaseStem == "tsu_map_a" &&
+              tsuMapMask->dimensions.width == 1024u && tsuMapMask->dimensions.height == 1024u,
+          "resolveHudOverlay classifies models/equipment/tsu_map_a.png as uprez TsuOverlay");
+
+    // Flat Topaz embedded space-variant weapon PNG ("tranquilizer rifle.png")
+    // must classify as TextureVisualCategory::Weapon and beat low-res .stx fallback.
+    const TextureVisualRoute tranqRifleSpaceRoute =
+        resolveTextureVisualRoute("tranquilizer rifle");
+    check(tranqRifleSpaceRoute.category == TextureVisualCategory::Weapon &&
+              tranqRifleSpaceRoute.pass == VisualDrawPass::WorldOpaque,
+          "resolveTextureVisualRoute classifies 'tranquilizer rifle' as Weapon");
+    const fs::path tranqFlatHome = tempRoot / "tranq_flat_home";
+    const fs::path tranqFlatTopaz = tempRoot / "tranq_flat_topaz";
+    touch(tranqFlatHome / "models" / "weapons" / "tranquilizer_rifle.stx");
+    writeFakePng(tranqFlatTopaz / "tranquilizer rifle.png", 1024u, 1024u);
+    UprezTextureIndex tranqFlatIdx;
+    tranqFlatIdx.buildFromDirectories(tranqFlatHome, tranqFlatTopaz);
+    const UprezTextureEntry* tranqFlatEntry =
+        tranqFlatIdx.resolveWeaponOrViewmodel("tranquilizer_rifle");
+    check(tranqFlatEntry != nullptr && tranqFlatEntry->isUprez() &&
+              tranqFlatEntry->tier == UprezTextureTier::TopazEmbeddedPng &&
+              tranqFlatEntry->category == TextureVisualCategory::Weapon &&
+              tranqFlatEntry->normalizedBaseStem == "tranquilizer rifle" &&
+              tranqFlatEntry->dimensions.width == 1024u &&
+              tranqFlatEntry->dimensions.height == 1024u,
+          "resolveWeaponOrViewmodel resolves flat Topaz 'tranquilizer rifle.png' at full uprez size");
 
     fs::remove_all(tempRoot, ec);
 }
