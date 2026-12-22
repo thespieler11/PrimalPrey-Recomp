@@ -2164,30 +2164,36 @@ public:
                 auto drawFittedDlgLine = [&](const std::string& text, float y) {
                     const std::string clipped = text.substr(0u, 38u);
                     const float w = fDlg.measureWidth(clipped);
-                    const float maxW = 212.0f;
+                    const float maxW = 196.0f;
                     const float scale = (w > maxW && w > 1.0f)
-                        ? std::clamp(maxW / w, 0.75f, 1.0f)
+                        ? std::clamp(maxW / w, 0.65f, 1.0f)
                         : 1.0f;
                     drawText(fDlg, clipped, 320.0f, y, true, scale);
                 };
                 if (outcome.has_value()) {
                     if (!outcome->missionObjectName.empty()) {
                         std::string missionLabel = outcome->missionObjectName;
-                        if (outcome->trophy.has_value() && !outcome->trophy->missionName.empty()) {
-                            missionLabel = outcome->trophy->missionName;
-                        } else if (catalog) {
+                        bool foundDisplayName = false;
+                        if (catalog) {
                             for (const auto& ce : catalog->contracts) {
                                 if (ce.objectName == outcome->missionObjectName &&
                                     !ce.displayName.empty()) {
                                     missionLabel = ce.displayName;
+                                    foundDisplayName = true;
                                     break;
                                 }
                             }
-                        } else if (const auto& sc = menu.flow().selectedContract();
-                                   sc.has_value() &&
-                                   sc->objectName == outcome->missionObjectName &&
-                                   !sc->displayName.empty()) {
-                            missionLabel = sc->displayName;
+                        }
+                        if (!foundDisplayName) {
+                            if (const auto& sc = menu.flow().selectedContract();
+                                sc.has_value() &&
+                                sc->objectName == outcome->missionObjectName &&
+                                !sc->displayName.empty()) {
+                                missionLabel = sc->displayName;
+                            } else if (outcome->trophy.has_value() &&
+                                       !outcome->trophy->missionName.empty()) {
+                                missionLabel = outcome->trophy->missionName;
+                            }
                         }
                         drawFittedDlgLine("Mission: " + missionLabel, lineY);
                         lineY += 14.0f;
