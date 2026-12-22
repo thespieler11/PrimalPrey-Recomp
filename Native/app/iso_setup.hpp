@@ -895,17 +895,10 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         res.usedJoliet = iso.usesJoliet();
     }
 
-    if (!opts.dryRun) {
-        std::error_code ec;
-        std::filesystem::create_directories(opts.destRoot, ec);
-        if (ec) {
-            res.error = "Failed to create destination root directory.";
-            return res;
-        }
-    }
-
+    std::vector<std::pair<const IsoEntry*, std::string>> isoEntriesToExtract;
     if (info.kind == SourceKind::IsoFile) {
-        // Locate /Setup/ prefix case-insensitively.
+        // Pre-scan /Setup/ before creating destRoot so invalid, missing-/Setup/,
+        // or crack-only ISO images never leave behind an empty orphan directory.
         constexpr std::string_view kSetupPrefix = "/setup/";
         bool foundAnySetupEntry = false;
         bool foundNonCrackSetupEntry = false;
@@ -951,6 +944,33 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 ++res.filesSkipped;
                 continue;
             }
+            if (!e.isDirectory) {
+                foundNonCrackSetupEntry = true;
+            }
+            isoEntriesToExtract.emplace_back(&e, relStr);
+        }
+        if (!foundAnySetupEntry) {
+            res.error = "ISO image does not contain a /Setup/ game data directory.";
+            return res;
+        }
+        if (!foundNonCrackSetupEntry) {
+            res.error = "ISO /Setup/ directory contains no non-crack game data.";
+            return res;
+        }
+    }
+
+    if (!opts.dryRun) {
+        std::error_code ec;
+        std::filesystem::create_directories(opts.destRoot, ec);
+        if (ec) {
+            res.error = "Failed to create destination root directory.";
+            return res;
+        }
+    }
+
+    if (info.kind == SourceKind::IsoFile) {
+        for (const auto& [entryPtr, relStr] : isoEntriesToExtract) {
+            const IsoEntry& e = *entryPtr;
             const std::filesystem::path dstPath = opts.destRoot / std::filesystem::u8path(relStr);
             if (e.isDirectory) {
                 if (!opts.dryRun) {
@@ -963,7 +983,6 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 }
                 continue;
             }
-            foundNonCrackSetupEntry = true;
             std::error_code existsEc;
             if (opts.preserveExisting && std::filesystem::exists(dstPath, existsEc) && !existsEc) {
                 ++res.filesSkipped;
@@ -976,14 +995,6 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             }
             ++res.filesExtracted;
             res.bytesExtracted += e.sizeBytes;
-        }
-        if (!foundAnySetupEntry) {
-            res.error = "ISO image does not contain a /Setup/ game data directory.";
-            return res;
-        }
-        if (!foundNonCrackSetupEntry) {
-            res.error = "ISO /Setup/ directory contains no non-crack game data.";
-            return res;
         }
     } else {
         bool foundNonCrackFolderEntry = false;

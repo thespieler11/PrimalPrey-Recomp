@@ -56970,6 +56970,7 @@ void testIsoSetupSyntheticIsoAndFolders() {
         CHECK(emptyHomeRes.filesExtracted == 0u);
         CHECK(emptyHomeRes.filesSkipped == 1u);
         CHECK(emptyHomeRes.error.find("non-crack") != std::string::npos);
+        CHECK(!fs::exists(emptyHomeOpts.destRoot, ec));
         CHECK(!fs::exists(emptyHomeOpts.destRoot / "HOME" / "CRACK"));
     }
 
