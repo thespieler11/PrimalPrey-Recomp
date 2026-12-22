@@ -548,9 +548,18 @@ void testHudReticleCompassAndLayout() {
                   near(findW(lay1280, "hud_compass_strip"), 144.0f) &&
                   near(findW(lay640, "reticle_primary"), 32.0f) &&
                   near(findW(lay1280, "reticle_primary"), 48.0f) &&
-                  near(findW(lay640, "compass_blip_dino_ahead"), 8.0f) &&
-                  near(findW(lay1280, "compass_blip_dino_ahead"), 12.0f),
-              "bottom-center compass, reticle, and compass blips scale proportionally from 640x480 to 1280x720");
+                  near(findW(lay640, "compass_blip_dino_ahead"), 0.0f) &&
+                  near(findW(lay1280, "compass_blip_dino_ahead"), 0.0f),
+              "bottom-center compass and reticle scale proportionally from 640x480 to 1280x720 with no default compass blips");
+        HudConfig cfg640Radar = cfg640;
+        cfg640Radar.showRadarDisc = true;
+        HudConfig cfg1280Radar = cfg1280;
+        cfg1280Radar.showRadarDisc = true;
+        const HudLayout lay640Radar = computeHudLayout(cfg640Radar, scaleSnap);
+        const HudLayout lay1280Radar = computeHudLayout(cfg1280Radar, scaleSnap);
+        check(near(findW(lay640Radar, "compass_blip_dino_ahead"), 8.0f) &&
+                  near(findW(lay1280Radar, "compass_blip_dino_ahead"), 12.0f),
+              "compass blips scale proportionally from 640x480 to 1280x720 when M radar tool is active");
     }
     {
         HudSnapshot noScentSnap = snap;
@@ -12659,7 +12668,8 @@ void testLiveAudioHudIntegration() {
               "live bridge shows hud_time countdown when mission has a time limit");
     }
     check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
-    check(r1.overlay.radarVisible, "live bridge emits radar/TSU overlay quads");
+    check(!r1.overlay.radarVisible && r1.overlay.radarQuadCount == 0u,
+          "live bridge keeps radar/TSU blips hidden by default until M map tool is active");
     check(r1.overlay.ammoQuadCount > 0u, "live bridge emits ammo counter overlay quads");
     check(!r1.overlay.quads.empty(), "live bridge emits non-empty NDC overlay draw list");
     bool layersSorted = true;

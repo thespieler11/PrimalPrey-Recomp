@@ -678,7 +678,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             config.compassFovDeg,
             blip);
 
-        if (p.visibleOnCompassStrip) {
+        // tsu_blip_* art belongs to the M map/radar tool; keep the default
+        // bottom-center half-dial compass clean when the radar disc is closed.
+        if (config.showRadarDisc && p.visibleOnCompassStrip) {
             const double blipSizeD = 8.0 * uiScale;
             const float blipSize = clampToFloat(blipSizeD);
             const float relRad = p.relativeBearingDeg * kDegToRad;
