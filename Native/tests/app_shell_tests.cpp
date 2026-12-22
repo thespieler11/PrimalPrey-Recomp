@@ -57425,6 +57425,104 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!fs::exists(outDir / "Crack"));
     }
 
+    // 7. Missing --prepare-source fails early without creating destRoot
+    {
+        ShellHostSession session{};
+        const fs::path missingSrc = baseTmp / "does_not_exist.iso";
+        const fs::path outDir = baseTmp / "missing_src_out";
+        const std::string srcStr = missingSrc.generic_u8string();
+        const std::string outStr = outDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", outStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(!fs::exists(outDir, ec));
+    }
+
+    // 8. Extracted ISO folder through initializeShellHost excludes /Crack/ and resolves Home
+    {
+        const fs::path extIso = baseTmp / "extracted_iso";
+        fs::create_directories(extIso / "Setup" / "Home", ec);
+        fs::create_directories(extIso / "Setup" / "Crack", ec);
+        {
+            std::ofstream(extIso / "Setup" / "Dino.cat", std::ios::binary) << "EXT_CAT";
+            std::ofstream(extIso / "Setup" / "Home" / "readme.txt", std::ios::binary) << "EXT_HOME";
+            std::ofstream(extIso / "Setup" / "Crack" / "nocd.exe", std::ios::binary) << "BAD";
+        }
+        ShellHostSession session{};
+        const fs::path outDir = baseTmp / "ext_out";
+        const std::string srcStr = extIso.generic_u8string();
+        const std::string outStr = outDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", outStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "extracted_iso_folder");
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedUprezFilesApplied == 0u);
+        CHECK(readWholeTextFile(outDir / "Dino.cat") == "EXT_CAT");
+        CHECK(readWholeTextFile(outDir / "Home" / "readme.txt") == "EXT_HOME");
+        CHECK(!fs::exists(outDir / "Crack", ec));
+        CHECK(res.preparedHomeDir == (outDir / "Home").generic_u8string());
+    }
+
+    // 9. Installed folder through initializeShellHost reports installed_folder and resolves Home
+    {
+        const fs::path installed = baseTmp / "installed_src";
+        fs::create_directories(installed / "Home", ec);
+        {
+            std::ofstream(installed / "Dino.cat", std::ios::binary) << "INST_CAT";
+            std::ofstream(installed / "Home" / "hud.tga", std::ios::binary) << "INST_HUD";
+        }
+        ShellHostSession session{};
+        const fs::path outDir = baseTmp / "inst_out";
+        const std::string srcStr = installed.generic_u8string();
+        const std::string outStr = outDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", outStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "installed_folder");
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedHomeDir == (outDir / "Home").generic_u8string());
+    }
+
+    // 10. Existing regular file as --data-dir fails cleanly without clobbering it
+    {
+        const fs::path blockingFile = baseTmp / "blocking_file.txt";
+        {
+            std::ofstream(blockingFile, std::ios::binary) << "KEEP_ME";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string dstStr = blockingFile.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", dstStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(readWholeTextFile(blockingFile) == "KEEP_ME");
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 
