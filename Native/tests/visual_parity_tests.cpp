@@ -28189,6 +28189,11 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               crossReticleRes->dimensions.width == 512u && crossReticleRes->dimensions.height == 512u &&
               crossReticleRes->normalizedBaseStem == "crosshair_cross",
           "resolveHudOverlay aliases crosshair_reticle_cross to uprez crosshair_cross.png");
+    const TextureVisualRoute crossRoute = resolveTextureVisualRoute("crosshair_cross");
+    check(crossRoute.category == TextureVisualCategory::CrosshairOverlay &&
+              crossRoute.pass == VisualDrawPass::Overlay &&
+              crossRoute.materialStem == "crosshair",
+          "resolveTextureVisualRoute classifies crosshair_cross as CrosshairOverlay");
     const UprezTextureEntry* indRingRes = isoAliasIdx.resolveHudOverlay("crosshair_indicator_ring");
     check(indRingRes != nullptr && indRingRes->isUprez() &&
               indRingRes->category == TextureVisualCategory::CrosshairOverlay &&
