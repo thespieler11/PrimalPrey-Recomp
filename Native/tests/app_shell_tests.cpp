@@ -58115,6 +58115,11 @@ void testShellCliAndHostPrepareSourceFromIso() {
         overrideCfg.targetRefreshHz = 144;
         std::string overrideErr;
         CHECK(overrideHost.startup(overrideCfg, &overrideErr));
+        CHECK(overrideHost.host().startupSummary().find("@144Hz") != std::string::npos);
+        CHECK(overrideHost.host().startupSummary().find("mode=BorderlessFullscreen") != std::string::npos);
+        const std::string overrideSnapshot = overrideHost.host().formatFrameStatusSnapshot();
+        CHECK(overrideSnapshot.find("@144Hz") != std::string::npos);
+        CHECK(overrideSnapshot.find("mode=BorderlessFullscreen") != std::string::npos);
         const LiveGameHostResult overrideRes = overrideHost.shutdown(false);
         CHECK(overrideRes.startupSummary.find("@144Hz") != std::string::npos);
         CHECK(overrideRes.startupSummary.find("mode=BorderlessFullscreen") != std::string::npos);

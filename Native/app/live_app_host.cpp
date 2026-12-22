@@ -310,6 +310,7 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
         startupSummary_ = formatShellStartupSummary(
             host_.hostSession().startup,
             host_.driver().controller().shell().display());
+        host_.hostSession().startup.startupSummary = startupSummary_;
     }
 
     audioCueTracker_.setMaxHistory(config_.maxAudioCueHistory);
