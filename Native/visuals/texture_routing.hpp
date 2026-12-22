@@ -314,7 +314,8 @@ inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
         lowStem.rfind("reticle_", 0) == 0 ||
         lowStem.rfind("bar_right_", 0) == 0 ||
         lowStem.rfind("bar_left_", 0) == 0 ||
-        lowStem == "hud_compass" || lowStem == "hud_compass_a") {
+        lowStem == "hud_compass" || lowStem == "hud_compass_a" ||
+        lowStem == "hud_compass_ring" || lowStem == "hud_compass_indicators") {
         return true;
     }
     // Authentic ISO /Setup/Home/models/weapons/crosshair/ HUD sprite stems

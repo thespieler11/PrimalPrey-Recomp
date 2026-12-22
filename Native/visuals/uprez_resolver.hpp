@@ -1086,7 +1086,12 @@ public:
                     tryAlias("hud_bars_empty");
                 } else if (baseStem == "hud_bars_empty") {
                     tryAlias("hud_bar_empty");
+                } else if (baseStem == "hud_bar_back") {
+                    tryAlias("hud_bars_back");
+                    tryAlias("hud_bar_empty");
+                    tryAlias("hud_bars_empty");
                 } else {
+                    tryAlias("hud_bar_back");
                     tryAlias("hud_bar_empty");
                     tryAlias("hud_bars_empty");
                 }
@@ -1104,7 +1109,12 @@ public:
                     tryAlias("hud_bars_full");
                 } else if (baseStem == "hud_bars_full") {
                     tryAlias("hud_bar_full");
+                } else if (baseStem == "hud_bar_fill") {
+                    tryAlias("hud_bars_fill");
+                    tryAlias("hud_bar_full");
+                    tryAlias("hud_bars_full");
                 } else {
+                    tryAlias("hud_bar_fill");
                     tryAlias("hud_bar_full");
                     tryAlias("hud_bars_full");
                 }

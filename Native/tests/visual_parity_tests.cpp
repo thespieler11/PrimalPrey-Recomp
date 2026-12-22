@@ -28806,6 +28806,9 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
                   entry->dimensions.width == 512u && entry->dimensions.height == 128u,
               "resolveHudOverlay bridges bars_*/hud_bar_* to uprez singular bar_*.png");
     }
+    check(resolveTextureVisualRoute("hud_compass_ring").category == TextureVisualCategory::HudOverlay &&
+              resolveTextureVisualRoute("hud_compass_indicators").category == TextureVisualCategory::HudOverlay,
+          "hud_compass_ring and hud_compass_indicators classify as HudOverlay");
     for (const auto& pair : {std::pair<std::string_view, std::string_view>{"hud_compass_ring", "compass_ring"},
                              std::pair<std::string_view, std::string_view>{"hud_compass_indicators", "compass_indicators"}}) {
         const UprezTextureEntry* entry = hudSymIdx.resolveHudOverlay(pair.first);
@@ -28815,6 +28818,26 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
                   entry->dimensions.width == 512u && entry->dimensions.height == 512u,
               "resolveHudOverlay bridges hud_compass_* to uprez compass_*.png");
     }
+
+    // Symmetric aliases for hud_bar_back <-> hud_bars_back and hud_bar_fill <-> hud_bars_fill.
+    const fs::path hudBackFillHome = tempRoot / "iso_hud_backfill_home";
+    const fs::path hudBackFillDir = hudBackFillHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudBackFillDir / "hud_bars_back.png", 512u, 128u);
+    writeFakePng(hudBackFillDir / "hud_bars_fill.png", 512u, 128u);
+    UprezTextureIndex hudBackFillIdx;
+    hudBackFillIdx.buildFromDirectories(hudBackFillHome);
+    const UprezTextureEntry* backEntry = hudBackFillIdx.resolveHudOverlay("hud_bar_back");
+    check(backEntry != nullptr && backEntry->isUprez() &&
+              backEntry->category == TextureVisualCategory::HudOverlay &&
+              backEntry->normalizedBaseStem == "hud_bars_back" &&
+              backEntry->dimensions.width == 512u && backEntry->dimensions.height == 128u,
+          "resolveHudOverlay bridges hud_bar_back to uprez hud_bars_back.png");
+    const UprezTextureEntry* fillEntry = hudBackFillIdx.resolveHudOverlay("hud_bar_fill");
+    check(fillEntry != nullptr && fillEntry->isUprez() &&
+              fillEntry->category == TextureVisualCategory::HudOverlay &&
+              fillEntry->normalizedBaseStem == "hud_bars_fill" &&
+              fillEntry->dimensions.width == 512u && fillEntry->dimensions.height == 128u,
+          "resolveHudOverlay bridges hud_bar_fill to uprez hud_bars_fill.png");
 
     fs::remove_all(tempRoot, ec);
 }
