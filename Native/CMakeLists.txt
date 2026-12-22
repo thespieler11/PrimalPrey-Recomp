@@ -818,6 +818,12 @@ endif()
 # Link all four merged live subsystem libraries into the native game target (x64 D3D11 host).
 if(TARGET PreyNative AND TARGET PreyRendererD3D11)
     target_link_libraries(PreyNative PRIVATE PreyAudioHud PreyMenusSaves PreyVisuals PreyAppShell)
+    # Copy the x64 game binary under the RecompLauncher manifest name (staged/controls/recomplauncher.json).
+    add_custom_command(TARGET PreyNative POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:PreyNative>"
+            "$<TARGET_FILE_DIR:PreyNative>/PrimalPreyRecomp.exe"
+        COMMENT "Copying native game target to PrimalPreyRecomp.exe for RecompLauncher")
 endif()
 
 # Portable M5 playable app shell, state router, controls, and display/high-refresh timing tests
