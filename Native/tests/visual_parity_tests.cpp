@@ -27880,6 +27880,40 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               thermalMenuPreferred->normalizedRelStem == "2d/thermal_optics",
           "resolveMenuArt prefers dedicated 2d/thermal_optics.png over OpticsOverlay fallback");
 
+    // hud_layout.cpp also emits "tsu", "tsu_beam", and "cover_scent" directly.
+    touch(equipDir / "tsu.stx");
+    writeFakePng(equipDir / "tsu.png", 512u, 512u);
+    touch(equipDir / "tsu_beam.stx");
+    writeFakePng(equipDir / "tsu_beam.png", 256u, 512u);
+    touch(equipDir / "cover_scent.stx");
+    writeFakePng(equipDir / "cover_scent.png", 512u, 512u);
+    UprezTextureIndex hudEquipIdx;
+    hudEquipIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* tsuHud = hudEquipIdx.resolveHudOverlay("tsu");
+    check(tsuHud != nullptr && tsuHud->isUprez() &&
+              tsuHud->category == TextureVisualCategory::Equipment &&
+              tsuHud->dimensions.width == 512u &&
+              tsuHud->dimensions.height == 512u &&
+              tsuHud->normalizedBaseStem == "tsu",
+          "resolveHudOverlay resolves tsu to Equipment uprez tsu.png");
+
+    const UprezTextureEntry* tsuBeamHud = hudEquipIdx.resolveHudOverlay("tsu_beam");
+    check(tsuBeamHud != nullptr && tsuBeamHud->isUprez() &&
+              tsuBeamHud->category == TextureVisualCategory::EquipmentFx &&
+              tsuBeamHud->dimensions.width == 256u &&
+              tsuBeamHud->dimensions.height == 512u &&
+              tsuBeamHud->normalizedBaseStem == "tsu_beam",
+          "resolveHudOverlay resolves tsu_beam to EquipmentFx uprez tsu_beam.png");
+
+    const UprezTextureEntry* coverScentHud = hudEquipIdx.resolveHudOverlay("cover_scent");
+    check(coverScentHud != nullptr && coverScentHud->isUprez() &&
+              coverScentHud->category == TextureVisualCategory::Equipment &&
+              coverScentHud->dimensions.width == 512u &&
+              coverScentHud->dimensions.height == 512u &&
+              coverScentHud->normalizedBaseStem == "cover_scent",
+          "resolveHudOverlay resolves cover_scent to Equipment uprez cover_scent.png");
+
     fs::remove_all(tempRoot, ec);
 }
 

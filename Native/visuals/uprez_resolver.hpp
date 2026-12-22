@@ -881,9 +881,19 @@ public:
             cat != TextureVisualCategory::TsuOverlay &&
             cat != TextureVisualCategory::OpticsOverlay &&
             cat != TextureVisualCategory::HudOverlay) {
-            cat = (baseStem.rfind("crosshair", 0u) == 0u)
-                      ? TextureVisualCategory::CrosshairOverlay
-                      : TextureVisualCategory::HudOverlay;
+            if ((baseStem == "tsu" || baseStem == "cover_scent") &&
+                cat == TextureVisualCategory::Equipment) {
+                // Keep Equipment category so hud_layout.cpp's "tsu" and "cover_scent"
+                // HUD queries resolve to their authentic uprez equipment textures.
+            } else if (baseStem == "tsu_beam" &&
+                       cat == TextureVisualCategory::EquipmentFx) {
+                // Keep EquipmentFx category so hud_layout.cpp's "tsu_beam" HUD query
+                // resolves to its authentic uprez beam texture.
+            } else {
+                cat = (baseStem.rfind("crosshair", 0u) == 0u)
+                          ? TextureVisualCategory::CrosshairOverlay
+                          : TextureVisualCategory::HudOverlay;
+            }
         }
         const UprezTextureEntry* best = resolve(stemOrRelPath, cat);
         auto tryAlias = [&](std::string_view alias) noexcept {
