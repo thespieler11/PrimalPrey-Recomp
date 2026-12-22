@@ -27899,6 +27899,20 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               fpUtaA->normalizedBaseStem == "footprint_raptor_a",
           "resolveWorldTexture bridges footprint_utahraptor_a to uprez footprint_raptor_a.png");
 
+    const UprezTextureEntry* fpUtahShort = fpLilyIdx.resolveWorldTexture("footprint_utah.stx");
+    check(fpUtahShort != nullptr && fpUtahShort->isUprez() &&
+              fpUtahShort->category == TextureVisualCategory::FootprintDecal &&
+              fpUtahShort->dimensions.width == 256u && fpUtahShort->dimensions.height == 256u &&
+              fpUtahShort->normalizedBaseStem == "footprint_raptor",
+          "resolveWorldTexture bridges footprint_utah to uprez footprint_raptor.png");
+
+    const UprezTextureEntry* fpUtahShortA = fpLilyIdx.resolveWorldTexture("footprint_utah_a.stx");
+    check(fpUtahShortA != nullptr && fpUtahShortA->isUprez() &&
+              fpUtahShortA->category == TextureVisualCategory::FootprintDecal &&
+              fpUtahShortA->dimensions.width == 256u && fpUtahShortA->dimensions.height == 256u &&
+              fpUtahShortA->normalizedBaseStem == "footprint_raptor_a",
+          "resolveWorldTexture bridges footprint_utah_a to uprez footprint_raptor_a.png");
+
     const UprezTextureEntry* lilyPadA = fpLilyIdx.resolveWorldTexture("lily_pad_alpha.stx");
     check(lilyPadA != nullptr && lilyPadA->isUprez() &&
               lilyPadA->category == TextureVisualCategory::AquaticFlora &&

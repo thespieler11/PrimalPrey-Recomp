@@ -1406,6 +1406,7 @@ public:
             tryWorldAlias("footprint_t_rex_a");
         } else if (baseStem == "footprint_utah") {
             tryWorldAlias("footprint_utahraptor");
+            tryWorldAlias("footprint_raptor");
         } else if (baseStem == "footprint_utahraptor") {
             tryWorldAlias("footprint_utah");
             tryWorldAlias("footprint_raptor");
@@ -1414,6 +1415,7 @@ public:
             tryWorldAlias("footprint_utah");
         } else if (baseStem == "footprint_utah_a") {
             tryWorldAlias("footprint_utahraptor_a");
+            tryWorldAlias("footprint_raptor_a");
         } else if (baseStem == "footprint_utahraptor_a") {
             tryWorldAlias("footprint_utah_a");
             tryWorldAlias("footprint_raptor_a");
