@@ -28037,6 +28037,44 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               scopeHud->normalizedBaseStem == "scope",
           "resolveHudOverlay resolves usescope to Equipment uprez scope.png");
 
+    // Remaining Equip.sss items (call_box, dino_bait, stasis_mine, MappingDevice -> tsu)
+    // must also preserve Equipment category and resolve to uprez assets in resolveHudOverlay.
+    touch(equipDir / "call_box.stx");
+    writeFakePng(equipDir / "call_box.png", 1024u, 1024u);
+    touch(equipDir / "dino_bait.stx");
+    writeFakePng(equipDir / "dino_bait.png", 512u, 512u);
+    touch(equipDir / "stasis_mine.stx");
+    writeFakePng(equipDir / "stasis_mine.png", 512u, 512u);
+    UprezTextureIndex hudAllEquipIdx;
+    hudAllEquipIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* callBoxHud = hudAllEquipIdx.resolveHudOverlay("usecallbox");
+    check(callBoxHud != nullptr && callBoxHud->isUprez() &&
+              callBoxHud->category == TextureVisualCategory::Equipment &&
+              callBoxHud->dimensions.width == 1024u &&
+              callBoxHud->dimensions.height == 1024u &&
+              callBoxHud->normalizedBaseStem == "call_box",
+          "resolveHudOverlay resolves usecallbox to Equipment uprez call_box.png");
+    const UprezTextureEntry* baitHud = hudAllEquipIdx.resolveHudOverlay("DinoBait");
+    check(baitHud != nullptr && baitHud->isUprez() &&
+              baitHud->category == TextureVisualCategory::Equipment &&
+              baitHud->dimensions.width == 512u &&
+              baitHud->dimensions.height == 512u &&
+              baitHud->normalizedBaseStem == "dino_bait",
+          "resolveHudOverlay resolves DinoBait to Equipment uprez dino_bait.png");
+    const UprezTextureEntry* mineHud = hudAllEquipIdx.resolveHudOverlay("usestasismine");
+    check(mineHud != nullptr && mineHud->isUprez() &&
+              mineHud->category == TextureVisualCategory::Equipment &&
+              mineHud->dimensions.width == 512u &&
+              mineHud->dimensions.height == 512u &&
+              mineHud->normalizedBaseStem == "stasis_mine",
+          "resolveHudOverlay resolves usestasismine to Equipment uprez stasis_mine.png");
+    const UprezTextureEntry* mappingHud = hudAllEquipIdx.resolveHudOverlay("MappingDevice");
+    check(mappingHud != nullptr && mappingHud->isUprez() &&
+              mappingHud->category == TextureVisualCategory::Equipment &&
+              mappingHud->normalizedBaseStem == "tsu",
+          "resolveHudOverlay resolves MappingDevice to Equipment uprez tsu");
+
     fs::remove_all(tempRoot, ec);
 }
 

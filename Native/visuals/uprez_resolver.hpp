@@ -881,14 +881,12 @@ public:
         const std::string_view canonicalEquipStem =
             detail::canonicalEquipmentStemForCompact(compact);
         const bool isThermalOpticsQuery = (canonicalEquipStem == "thermal_optics");
-        const bool isHudOpticsEquipQuery =
-            (canonicalEquipStem == "binoculars" ||
-             canonicalEquipStem == "night_vision" ||
-             canonicalEquipStem == "scope");
+        const bool isHudEquipQuery =
+            (!canonicalEquipStem.empty() && !isThermalOpticsQuery);
         TextureVisualCategory cat =
             isThermalOpticsQuery
                 ? TextureVisualCategory::OpticsOverlay
-                : isHudOpticsEquipQuery
+                : isHudEquipQuery
                       ? TextureVisualCategory::Equipment
                       : detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
         if (cat != TextureVisualCategory::CrosshairOverlay &&
@@ -896,11 +894,12 @@ public:
             cat != TextureVisualCategory::OpticsOverlay &&
             cat != TextureVisualCategory::HudOverlay) {
             if ((baseStem == "tsu" || baseStem == "cover_scent" ||
-                 isHudOpticsEquipQuery) &&
+                 isHudEquipQuery) &&
                 cat == TextureVisualCategory::Equipment) {
-                // Keep Equipment category so hud_layout.cpp's "tsu", "cover_scent",
-                // "binoculars", "night_vision", and "scope" HUD queries resolve to
-                // their authentic uprez equipment textures.
+                // Keep Equipment category so HUD/equipment queries ("tsu",
+                // "MappingDevice", "cover_scent", "call_box", "dino_bait",
+                // "stasis_mine", "binoculars", "night_vision", "scope" and their
+                // class/command aliases) resolve to authentic uprez equipment textures.
             } else if (baseStem == "tsu_beam" &&
                        cat == TextureVisualCategory::EquipmentFx) {
                 // Keep EquipmentFx category so hud_layout.cpp's "tsu_beam" HUD query
@@ -922,7 +921,7 @@ public:
                 best = cand;
             }
         };
-        if (cat == TextureVisualCategory::Equipment && isHudOpticsEquipQuery) {
+        if (cat == TextureVisualCategory::Equipment && isHudEquipQuery) {
             tryAlias(canonicalEquipStem);
         } else if (cat == TextureVisualCategory::OpticsOverlay && isThermalOpticsQuery) {
             tryAlias("thermal");
