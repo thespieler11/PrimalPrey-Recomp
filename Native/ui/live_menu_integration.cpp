@@ -2987,15 +2987,9 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
     const ScreenViewModel vm = menu_.buildCurrentView();
     const ScreenTransform640 t = computeScreenTransform640(dl.viewportW, dl.viewportH);
     // Exact screens.scr:credits layout ("credits:credits_bg" 572x296 at 33,152).
+    // credits:credits_bg already contains the baked-in credits text, so do not
+    // overlay vm.summaryLines on top of it.
     emitAuthShell640(dl, t, "credits:credits_bg", vm.title, 152.0f, 296.0f);
-
-    float ly = 180.0f;
-    for (const auto& line : vm.summaryLines) {
-        if (ly + 18.0f > 410.0f) break;
-        pushAuthText(dl, t, 48.0f, ly, 540.0f, 18.0f, line, "font:f_12",
-                     UiColor{235, 232, 218, 255}, true, true, "credits_line", -1, 12.0f);
-        ly += 20.0f;
-    }
 
     emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
                        nav_.selectedIndex(), hoveredIndex_);
@@ -3011,7 +3005,8 @@ UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) 
     dl.settingsOpen = settingsOpen_;
     dl.statusLine = !lastStatus_.empty() ? lastStatus_ : menu_.lastStatusMessage();
 
-    if (menu_.flow().activeProfile().has_value()) {
+    if (menu_.currentScreen() != ScreenId::Credits &&
+        menu_.flow().activeProfile().has_value()) {
         dl.creditsBadge = formatCreditsBadge(menu_.flow().activeProfile()->credits);
     }
 
