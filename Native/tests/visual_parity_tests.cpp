@@ -16024,8 +16024,12 @@ void testSurfaceFloraEndToEndPipelineSynthetic() {
           "gas female alpha");
     check(resolveDinoSkinTextureStem("gastonia", DinoSkinVariant::Corpse, DinoSkinPart::Secondary) == "gas_c_shell",
           "gas corpse secondary");
+    check(resolveDinoSkinTextureStem("gastonia", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "gas_c_shell_a",
+          "gas corpse alpha matches ISO gas_c_shell_a");
     check(resolveDinoSkinTextureStem("iguanadon", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "igu_c",
           "igu alias corpse primary");
+    check(resolveDinoSkinTextureStem("iguanadon", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "igu_c_a",
+          "igu alias corpse alpha matches ISO igu_c_a");
     check(resolveDinoSkinTextureStem("lambeosaurus", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "lam_c_head_a",
           "lam corpse alpha");
     check(resolveDinoSkinTextureStem("quetzalcoatlus", DinoSkinVariant::Holo, DinoSkinPart::Secondary) == "que_h_wings",
@@ -16042,6 +16046,8 @@ void testSurfaceFloraEndToEndPipelineSynthetic() {
           "tro holo primary");
     check(resolveDinoSkinTextureStem("raptor", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "uta_c_body",
           "raptor alias corpse primary");
+    check(resolveDinoSkinTextureStem("raptor", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "uta_c_head_a",
+          "raptor alias corpse alpha matches ISO uta_c_head_a");
     check(resolveDinoSkinTextureStem("unknown_dino", DinoSkinVariant::Male, DinoSkinPart::Primary).empty(),
           "unknown dino returns empty skin stem");
 

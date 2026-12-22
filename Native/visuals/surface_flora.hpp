@@ -424,7 +424,7 @@ inline std::string_view resolveDinoSkinTextureStem(std::string_view speciesOrAli
             case DinoSkinVariant::Corpse:
                 if (part == DinoSkinPart::Primary)   return "gas_c_body";
                 if (part == DinoSkinPart::Secondary) return "gas_c_shell";
-                return {};
+                return "gas_c_shell_a";
         }
     } else if (p == "igu") {
         switch (effectiveVariant) {
@@ -435,7 +435,7 @@ inline std::string_view resolveDinoSkinTextureStem(std::string_view speciesOrAli
             case DinoSkinVariant::Holo:
                 return (part == DinoSkinPart::Alpha) ? std::string_view{} : "igu_h";
             case DinoSkinVariant::Corpse:
-                return (part == DinoSkinPart::Alpha) ? std::string_view{} : "igu_c";
+                return (part == DinoSkinPart::Alpha) ? "igu_c_a" : "igu_c";
         }
     } else if (p == "lam") {
         switch (effectiveVariant) {
@@ -542,7 +542,7 @@ inline std::string_view resolveDinoSkinTextureStem(std::string_view speciesOrAli
             case DinoSkinVariant::Corpse:
                 if (part == DinoSkinPart::Primary)   return "uta_c_body";
                 if (part == DinoSkinPart::Secondary) return "uta_c_head";
-                return {};
+                return "uta_c_head_a";
         }
     }
     return {};
