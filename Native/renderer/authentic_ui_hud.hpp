@@ -1912,6 +1912,7 @@ public:
                     std::string infoTitle = infoPrim->text;
                     std::string infoLine1;
                     std::string infoLine2;
+                    std::vector<std::string> equipDescLines;
                     const auto prof = menu.flow().activeProfile();
                     if (catalog) {
                         const pp::ui::StoreItem* found =
@@ -1933,7 +1934,44 @@ public:
                             if (equipped) infoLine1 = "STATUS: EQUIPPED";
                             else if (owned) infoLine1 = "STATUS: OWNED";
                             else infoLine1 = "COST: $" + std::to_string(found->price);
-                            infoLine2 = pp::ui::formatStoreItemStats(*found);
+                            if (activeLoadoutTab_ == 0) {
+                                infoLine2 = pp::ui::formatStoreItemStats(*found);
+                            } else if (!found->description.empty()) {
+                                // Equip.sss stores placeholder 100/100/100 bars for non-weapons;
+                                // display the authentic item description wrapped inside the panel.
+                                constexpr std::size_t kMaxLineChars = 36u;
+                                constexpr std::size_t kMaxLastLineChars = 24u;
+                                constexpr std::size_t kMaxLines = 3u;
+                                std::size_t pos = 0u;
+                                const std::string& desc = found->description;
+                                while (pos < desc.size() && equipDescLines.size() < kMaxLines) {
+                                    while (pos < desc.size() && desc[pos] == ' ') {
+                                        ++pos;
+                                    }
+                                    if (pos >= desc.size()) break;
+                                    const std::size_t lineLimit =
+                                        (equipDescLines.size() + 1u == kMaxLines)
+                                            ? kMaxLastLineChars
+                                            : kMaxLineChars;
+                                    std::size_t end = std::min(pos + lineLimit, desc.size());
+                                    if (end < desc.size()) {
+                                        const std::size_t space = desc.rfind(' ', end);
+                                        if (space != std::string::npos && space > pos) {
+                                            end = space;
+                                        }
+                                    }
+                                    std::string line = desc.substr(pos, end - pos);
+                                    pos = end;
+                                    while (pos < desc.size() && desc[pos] == ' ') {
+                                        ++pos;
+                                    }
+                                    if (equipDescLines.size() + 1u == kMaxLines &&
+                                        pos < desc.size() && line.size() + 3u <= lineLimit + 3u) {
+                                        line += "...";
+                                    }
+                                    equipDescLines.push_back(std::move(line));
+                                }
+                            }
                         }
                     }
                     drawText(fBody, infoTitle.substr(0u, 28u), 268.0f, 308.0f, false);
@@ -1942,6 +1980,12 @@ public:
                     }
                     if (!infoLine2.empty()) {
                         drawText(fSmall, infoLine2.substr(0u, 36u), 268.0f, 354.0f, false);
+                    } else if (!equipDescLines.empty()) {
+                        float dy = 354.0f;
+                        for (const auto& line : equipDescLines) {
+                            drawText(fSmall, line, 268.0f, dy, false);
+                            dy += 13.0f;
+                        }
                     }
                     // Authentic screens.scr:chooseequipment BasicBuyButton at (508, 387).
                     if (catalog) {
