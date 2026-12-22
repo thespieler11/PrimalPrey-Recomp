@@ -953,9 +953,13 @@ public:
     void setNightVisionActive(bool active) noexcept {
         nightVisionActive_ = active;
     }
+    void setThermalActive(bool active) noexcept {
+        thermalActive_ = active;
+    }
     void clearOpticsState() noexcept {
         binocularsActive_ = false;
         nightVisionActive_ = false;
+        thermalActive_ = false;
     }
     const std::string& activeWeaponKey() const noexcept { return activeWeaponKey_; }
     bool binocularsActive() const noexcept { return binocularsActive_; }
@@ -973,9 +977,11 @@ public:
                    : (1.0f / 60.0f));
         in.boundaryFog = ctx.boundaryFog;
         in.weaponKey = activeWeaponKey_;
-        in.nightVisionActive = nightVisionActive_;
+        in.nightVisionActive = nightVisionActive_ && !thermalActive_;
         if (binocularsActive_) {
             in.activeOptic = pp::visuals::OpticsOverlayKind::Binoculars;
+        } else if (thermalActive_) {
+            in.activeOptic = pp::visuals::OpticsOverlayKind::ThermalOptics;
         } else if (nightVisionActive_) {
             in.activeOptic = pp::visuals::OpticsOverlayKind::NightVision;
         } else {
@@ -1034,6 +1040,7 @@ private:
     std::string activeWeaponKey_;
     bool binocularsActive_ = false;
     bool nightVisionActive_ = false;
+    bool thermalActive_ = false;
     bool initialized_ = false;
     bool hasBinding_ = false;
     std::uint64_t framesStepped_ = 0u;
@@ -1131,6 +1138,15 @@ public:
     }
     bool binocularsActive() const noexcept { return binocularsActive_; }
     bool nightVisionActive() const noexcept { return nightVisionActive_; }
+    // 'M' Mapping Device (TSU overhead map / radar disc) visibility.
+    void setRadarDiscVisible(bool visible) noexcept {
+        if (audioHud_) {
+            audioHud_->session().hud().config().showRadarDisc = visible;
+        }
+    }
+    bool radarDiscVisible() const noexcept {
+        return audioHud_ && audioHud_->session().hud().config().showRadarDisc;
+    }
     void clearViewmodelState() noexcept {
         hasViewmodel_ = false;
         viewmodelAiming_ = false;

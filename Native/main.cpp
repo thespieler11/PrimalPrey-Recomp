@@ -715,6 +715,14 @@ struct LiveGameApp {
     std::size_t activeWeaponSlot = 0u;
     bool binocularsActive = false;
     bool nightVisionActive = false;
+    bool mappingDeviceOpen = false;
+    bool prevMappingKeyDown = false;
+    bool thermalOpticsActive = false;
+    bool prevThermalKeyDown = false;
+    bool prevCallBoxKeyDown = false;
+    bool prevBaitKeyDown = false;
+    bool prevMineKeyDown = false;
+    std::vector<std::string> huntEquipmentIds;
     float muzzleFlashTimer = 0.0f;
     static constexpr float kMuzzleFlashDurationSec = 0.14f;
     std::uint32_t muzzleDiagLogCount = 0u;
@@ -1158,8 +1166,15 @@ struct LiveGameApp {
                             activeMissionName = chosenMission->objectName;
                             HuntSpawnOptions huntOpts{};
                             huntOpts.catalog = dinoCatalog.get();
+                            // Missions.sss misspells species (Mission27 trigger "Iguanadon"); normalize known aliases.
+                            huntOpts.speciesAliasPolicy = HuntSpeciesAliasPolicy::NormalizeKnownAliases;
                             huntOpts.groundSurfacePolicy =
                                 HuntGroundSurfacePolicy::StockSlotZeroHighest;
+                            if (chosenMission->usesNeedGroups() && !chosenMission->needGroups.empty()) {
+                                // Random/trophy contracts pick one of their need groups (need1..numNeed).
+                                const std::uint32_t needCount = static_cast<std::uint32_t>(chosenMission->needGroups.size());
+                                huntOpts.needIndex = static_cast<int>((static_cast<std::uint32_t>(huntSeed) % needCount) + 1u);
+                            }
                             huntSpawnResult = spawnHuntDinosaurs(
                                 missions,
                                 dinos,
@@ -1766,6 +1781,63 @@ struct LiveGameApp {
             loadoutPreviewScene = PlacedModelScene{};
             return;
         }
+        if (loadoutPreviewTab == 1) {
+            // Equipment SSMs (tsu.ssm) can carry visible auxiliary groups such as the
+            // 'tsu_key' map-legend quad, parked far from the item itself. Keeping it in
+            // the preview inflates the bounds so the real device shrinks to a speck and
+            // shows a stray sliver. Preview only the item's own geometry.
+            auto& pvBatches = loadoutPreviewScene.batches;
+            pvBatches.erase(
+                std::remove_if(pvBatches.begin(), pvBatches.end(),
+                               [](const PlacedModelBatch& pmb) {
+                                   const std::string texName =
+                                       toLowerAscii(pmb.batch.texture.name);
+                                   return texName.find("tsu_key") != std::string::npos;
+                               }),
+                pvBatches.end());
+            anyVert = false;
+            for (const PlacedModelBatch& pmb : loadoutPreviewScene.batches) {
+                for (const SceneVertex& v : pmb.batch.vertices) {
+                    if (!anyVert) {
+                        minP = v.position;
+                        maxP = v.position;
+                        anyVert = true;
+                    } else {
+                        minP.x = std::min(minP.x, v.position.x);
+                        minP.y = std::min(minP.y, v.position.y);
+                        minP.z = std::min(minP.z, v.position.z);
+                        maxP.x = std::max(maxP.x, v.position.x);
+                        maxP.y = std::max(maxP.y, v.position.y);
+                        maxP.z = std::max(maxP.z, v.position.z);
+                    }
+                }
+            }
+            if (!anyVert) {
+                loadoutPreviewScene = PlacedModelScene{};
+                return;
+            }
+            const std::string pvModelLower = toLowerAscii(loadoutPreviewModelName);
+            if (loadoutPreviewItemId.find("mapping") != std::string::npos ||
+                loadoutPreviewItemId.find("tsu") != std::string::npos ||
+                pvModelLower.find("tsu") != std::string::npos) {
+                // The shared preview camera shows the Mapping Device's plain back/side.
+                // Roll the authentic TSU model 90 degrees about its long axis so the
+                // front face (screen, D-pad, buttons) faces the camera like the other items.
+                for (PlacedModelBatch& pmb : loadoutPreviewScene.batches) {
+                    for (SceneVertex& v : pmb.batch.vertices) {
+                        const float oldY = v.position.y;
+                        v.position.y = v.position.z;
+                        v.position.z = -oldY;
+                    }
+                }
+                std::swap(minP.y, maxP.y);
+                std::swap(minP.z, maxP.z);
+                minP.y = -minP.y;
+                maxP.y = -maxP.y;
+                minP.z = -minP.z;
+                maxP.z = -maxP.z;
+            }
+        }
         const float sx = maxP.x - minP.x;
         const float sy = maxP.y - minP.y;
         const float sz = maxP.z - minP.z;
@@ -1806,6 +1878,53 @@ struct LiveGameApp {
         }
     }
 
+    bool mappingDeviceEquipped() const {
+        const auto* menu = menusSavesHook.menu();
+        if (menu == nullptr) {
+            return false;
+        }
+        const auto& prof = menu->flow().activeProfile();
+        if (!prof.has_value()) {
+            return false;
+        }
+        for (const std::string& rawId : prof->equippedEquipmentIds) {
+            const std::string lower = toLowerAscii(rawId);
+            if (lower.find("mapping") != std::string::npos || lower.find("tsu") != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Equipment carried into the current hunt (launch descriptor, else active profile).
+    bool huntEquipmentEquipped(std::initializer_list<const char*> needles) const {
+        auto matches = [&](const std::string& rawId) {
+            const std::string lower = toLowerAscii(rawId);
+            for (const char* n : needles) {
+                if (lower.find(n) != std::string::npos) return true;
+            }
+            return false;
+        };
+        if (!huntEquipmentIds.empty()) {
+            for (const std::string& id : huntEquipmentIds) {
+                if (matches(id)) return true;
+            }
+            return false;
+        }
+        const auto* menu = menusSavesHook.menu();
+        if (menu == nullptr) return false;
+        const auto& prof = menu->flow().activeProfile();
+        if (!prof.has_value()) return false;
+        for (const std::string& id : prof->equippedEquipmentIds) {
+            if (matches(id)) return true;
+        }
+        return false;
+    }
+
+    void setMappingDeviceOpen(bool open) {
+        mappingDeviceOpen = open;
+        audioHudHook.setRadarDiscVisible(open);
+    }
     void renderLoadoutPreviewIfActive() {
         lastLoadoutPreviewDraws = 0u;
         if (stepper.phase() != GameLoopPhase::Menu ||
@@ -3730,12 +3849,58 @@ struct LiveGameApp {
                     (void)cycleWeaponSlot(nonWheelSwitchDelta > 0 ? 1 : -1);
                 }
                 tickInput.weapon.focused = focused;
-                if (sample.actions.binocularsTogglePressed) {
+                if (sample.actions.binocularsTogglePressed && huntEquipmentEquipped({"binoc"})) {
                     binocularsActive = !binocularsActive;
                 }
-                if (sample.actions.nightVisionTogglePressed) {
+                if (sample.actions.nightVisionTogglePressed && huntEquipmentEquipped({"night"})) {
                     nightVisionActive = !nightVisionActive;
                 }
+                {
+                    // Authentic binds: T = usethermal, C = set weapon callbox,
+                    // X = set weapon bait, I = set weapon StasisMine.
+                    auto* gadgetHud = audioHudHook.audioHud();
+                    const bool thermalDown = (GetAsyncKeyState('T') & 0x8000) != 0;
+                    if (thermalDown && !prevThermalKeyDown && focused &&
+                        huntEquipmentEquipped({"thermal"})) {
+                        thermalOpticsActive = !thermalOpticsActive;
+                        visualsHook.setThermalActive(thermalOpticsActive);
+                        if (thermalOpticsActive) {
+                            binocularsActive = false;
+                            nightVisionActive = false;
+                        }
+                    }
+                    prevThermalKeyDown = thermalDown;
+                    const bool callBoxDown = (GetAsyncKeyState('C') & 0x8000) != 0;
+                    if (callBoxDown && !prevCallBoxKeyDown && focused && gadgetHud != nullptr &&
+                        huntEquipmentEquipped({"call"})) {
+                        auto& cb = gadgetHud->session().hud().callBox();
+                        cb.equip(&gadgetHud->session().hud().screens());
+                        if (cb.isCalling()) {
+                            (void)cb.stopCall();
+                        } else {
+                            (void)cb.triggerCall();
+                        }
+                    }
+                    prevCallBoxKeyDown = callBoxDown;
+                    const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0;
+                    if (baitDown && !prevBaitKeyDown && focused && gadgetHud != nullptr &&
+                        huntEquipmentEquipped({"bait"})) {
+                        (void)gadgetHud->session().deployDinoBait(0u);
+                    }
+                    prevBaitKeyDown = baitDown;
+                    const bool mineDown = (GetAsyncKeyState('I') & 0x8000) != 0;
+                    if (mineDown && !prevMineKeyDown && focused && gadgetHud != nullptr &&
+                        huntEquipmentEquipped({"mine"})) {
+                        (void)gadgetHud->session().deployStasisMine(0u);
+                    }
+                    prevMineKeyDown = mineDown;
+                }
+                // 'M' toggles the Mapping Device (TSU overhead map/radar disc) when equipped.
+                const bool mappingKeyDown = (GetAsyncKeyState('M') & 0x8000) != 0;
+                if (mappingKeyDown && !prevMappingKeyDown && focused && mappingDeviceEquipped()) {
+                    setMappingDeviceOpen(!mappingDeviceOpen);
+                }
+                prevMappingKeyDown = mappingKeyDown;
                 const bool claimKeyDown =
                     (GetAsyncKeyState('E') & 0x8000) != 0 ||
                     (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
@@ -3746,6 +3911,13 @@ struct LiveGameApp {
         if (stepper.phase() != GameLoopPhase::Playing) {
             binocularsActive = false;
             nightVisionActive = false;
+            if (thermalOpticsActive) {
+                thermalOpticsActive = false;
+                visualsHook.setThermalActive(false);
+            }
+            if (mappingDeviceOpen) {
+                setMappingDeviceOpen(false);
+            }
             muzzleFlashTimer = 0.0f;
         }
         auto* activeMenu = menusSavesHook.menu();
@@ -4343,6 +4515,21 @@ struct LiveGameApp {
         const std::string targetMissionAscii = launch.contractObjectName;
         std::string targetWeaponLower = toLowerAscii(launch.weaponId);
 
+        huntEquipmentIds.clear();
+        for (const std::string& rawId : launch.equippedEquipmentIds) {
+            if (!rawId.empty()) huntEquipmentIds.push_back(toLowerAscii(rawId));
+        }
+        if (huntEquipmentIds.empty()) {
+            if (auto* menu = menusSavesHook.menu()) {
+                if (const auto& prof = menu->flow().activeProfile()) {
+                    for (const std::string& rawId : prof->equippedEquipmentIds) {
+                        if (!rawId.empty()) huntEquipmentIds.push_back(toLowerAscii(rawId));
+                    }
+                }
+            }
+        }
+        thermalOpticsActive = false;
+        visualsHook.setThermalActive(false);
         equippedWeaponIds.clear();
         for (const std::string& rawId : launch.equippedWeaponIds) {
             const std::string lower = toLowerAscii(rawId);
@@ -5924,6 +6111,29 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)saveBgraBmp(smokeCapDir / "03b_equipment_tab.bmp", equipmentTab1Bgra, fbW, fbH);
                 }
             }
+            // Verification-only: capture each remaining Equipment tab row preview.
+            if (!smokeCapDir.empty()) {
+                const auto vtEq = pp::authentic::detail::VirtualScreenTransform::compute(
+                    static_cast<float>(cli.width), static_cast<float>(cli.height));
+                for (int eqRow = 1; eqRow < 9; ++eqRow) {
+                    (void)dispatchMenuClick(app, vtEq.offsetX + 120.0f * vtEq.scale,
+                                            vtEq.offsetY + (180.0f + static_cast<float>(eqRow) * 24.0f + 11.0f) * vtEq.scale);
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    std::cerr << "[loadout_preview] tab=1 row=" << eqRow << " item=" << app.loadoutPreviewItemId
+                              << " model=" << app.loadoutPreviewModelName
+                              << " batches=" << app.loadoutPreviewScene.batches.size()
+                              << " draws=" << app.lastLoadoutPreviewDraws << "\n";
+                    std::vector<std::uint8_t> eqRowBgra;
+                    if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                             eqRowBgra, fbW, fbH)) {
+                        char eqName[64];
+                        std::snprintf(eqName, sizeof(eqName), "03c_equipment_row%d.bmp", eqRow);
+                        (void)saveBgraBmp(smokeCapDir / eqName, eqRowBgra, fbW, fbH);
+                    }
+                }
+                (void)dispatchMenuClick(app, vtEq.offsetX + 120.0f * vtEq.scale, vtEq.offsetY + 191.0f * vtEq.scale);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+            }
             {
                 const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
                     static_cast<float>(cli.width), static_cast<float>(cli.height));
@@ -6024,6 +6234,20 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         huntBgra, fbW, fbH)) {
                     (void)saveBgraBmp(smokeCapDir / "04_hunt.bmp", huntBgra, fbW, fbH);
                 }
+            }
+            if (!smokeCapDir.empty()) {
+                // Verification-only: render the M Mapping Device overlay (TSU radar disc).
+                app.setMappingDeviceOpen(true);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                std::vector<std::uint8_t> mapBgra;
+                if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                         mapBgra, fbW, fbH)) {
+                    (void)saveBgraBmp(smokeCapDir / "04a_hunt_mapping_device.bmp", mapBgra, fbW, fbH);
+                }
+                std::cerr << "[mapping_device] smoke overlay open=" << app.mappingDeviceOpen
+                          << " equipped=" << app.mappingDeviceEquipped() << "\n";
+                app.setMappingDeviceOpen(false);
+                app.stepOneFrame(app.config.fixedDtSeconds);
             }
 
             require(app.visualsHook.hasBinding() && app.visualsHook.framesStepped() >= 1u &&
@@ -7620,6 +7844,83 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 }
             }
 
+            // Mission audit: every contract in Missions.sss (Episodes 1-4, incl. random
+            // and trophy hunts) must resolve and spawn its animals on its own zone.
+            {
+                auto readAuditText = [](const fs::path& pth) -> std::string {
+                    std::ifstream in(pth, std::ios::binary);
+                    if (!in) return {};
+                    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                };
+                const fs::path auditRoot = homePath.parent_path();
+                fs::path missionsFile = auditRoot / "Missions.sss";
+                fs::path dinosFile = auditRoot / "Dinosaurs.sss";
+                if (!fs::is_regular_file(missionsFile)) missionsFile = homePath / "Missions.sss";
+                if (!fs::is_regular_file(dinosFile)) dinosFile = homePath / "Dinosaurs.sss";
+                int auditOk = 0;
+                int auditFail = 0;
+                try {
+                    const MissionScript auditMissions = parseMissionScript(readAuditText(missionsFile));
+                    const DinosaurScript auditDinos = parseDinosaurScript(readAuditText(dinosFile));
+                    std::unordered_map<std::string, std::unique_ptr<ZoneMap>> auditZones;
+                    for (const MissionSpec& m : auditMissions.missions) {
+                        const std::string name = m.objectName;
+                        if (name.size() < 9u || toLowerAscii(name).rfind("mission", 0u) != 0u ||
+                            !std::isdigit(static_cast<unsigned char>(name[7]))) {
+                            continue;
+                        }
+                        std::string zone = toLowerAscii(fs::path(m.mapName).filename().string());
+                        if (zone.empty()) zone = "cretaceous13.zon";
+                        if (!auditZones.count(zone)) {
+                            try {
+                                Reader zr(homePath / "maps" / zone);
+                                auditZones[zone] = std::make_unique<ZoneMap>(zr);
+                            } catch (const std::exception& ex) {
+                                std::cerr << "[mission_audit] zone load failed " << zone << ": " << ex.what() << "\n";
+                            }
+                        }
+                        std::size_t spawns = 0u;
+                        std::size_t grounded = 0u;
+                        std::string species;
+                        std::string err;
+                        const auto zit = auditZones.find(zone);
+                        if (zit != auditZones.end() && zit->second) {
+                            try {
+                                HuntSpawnOptions opts{};
+                                opts.speciesAliasPolicy = HuntSpeciesAliasPolicy::NormalizeKnownAliases;
+                                if (m.usesNeedGroups() && !m.needGroups.empty()) {
+                                    opts.needIndex = 1 + static_cast<int>(1234u % static_cast<std::uint32_t>(m.needGroups.size()));
+                                }
+                                HuntSpawnResult res = spawnHuntDinosaurs(auditMissions, auditDinos, *zit->second, name, 1234u, opts);
+                                spawns = res.spawns.size();
+                                for (const HuntDinosaurSpawn& d : res.spawns) {
+                                    if (d.hasResolvedGround) ++grounded;
+                                    if (species.find(d.speciesName) == std::string::npos) {
+                                        if (!species.empty()) species += "+";
+                                        species += d.speciesName;
+                                    }
+                                }
+                                if (!res.diagnostics.empty()) err = res.diagnostics.front();
+                            } catch (const std::exception& ex) {
+                                err = ex.what();
+                            }
+                        } else {
+                            err = "zone unavailable";
+                        }
+                        const bool ok = spawns > 0u && err.empty();
+                        if (ok) ++auditOk; else ++auditFail;
+                        std::cerr << "[mission_audit] " << name << " zone=" << zone
+                                  << " mapName=" << m.mapName << " spawns=" << spawns
+                                  << " grounded=" << grounded << " species=" << species
+                                  << (err.empty() ? "" : " err=" + err)
+                                  << (ok ? " OK" : " FAIL") << "\n";
+                    }
+                } catch (const std::exception& ex) {
+                    std::cerr << "[mission_audit] exception: " << ex.what() << "\n";
+                    ++auditFail;
+                }
+                std::cerr << "[mission_audit] summary ok=" << auditOk << " fail=" << auditFail << "\n";
+            }
             std::cerr << "[smoke] zone=" << app.activeZoneName
                       << " externalJpegs=" << app.externalImageCorpus.entries.size()
                       << " uprezEmbedded=" << app.uprezEmbeddedIndex.byRelStem.size()

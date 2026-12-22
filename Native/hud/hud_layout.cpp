@@ -810,7 +810,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     constexpr float kAmmoIconUvWidth = 0.44f;
     constexpr float kAmmoDigitUvOffsetU = 0.46f;
     constexpr float kAmmoDigitUvWidth = 0.48f;
-    const double ammoIconSize = barH * 0.44;
+    // Sized close to the ammo digits (0.64 * barH) so the authentic yellow bullet/shell/
+    // tranq/battery icon reads clearly beside the count (was 0.44 * barH: a thin sliver).
+    const double ammoIconSize = barH * 0.86;
     const double ammoIconW = ammoIconSize * static_cast<double>(kAmmoIconUvWidth);
     const double digitH = barH * 0.64;
     const double digitW = digitH * static_cast<double>(kAmmoDigitUvWidth);
