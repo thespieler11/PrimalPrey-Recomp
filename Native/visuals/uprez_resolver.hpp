@@ -1089,16 +1089,20 @@ public:
                 tryAlias("hud_bars_fill");
             } else if (baseStem == "hud_bar_solid_a" || baseStem == "hud_bars_solid_a") {
                 tryAlias("bars_solid_a");
+                tryAlias("bar_solid_a");
                 tryAlias(baseStem == "hud_bar_solid_a" ? "hud_bars_solid_a" : "hud_bar_solid_a");
-            } else if (baseStem == "bars_solid_a") {
+            } else if (baseStem == "bars_solid_a" || baseStem == "bar_solid_a") {
                 tryAlias("hud_bar_solid_a");
                 tryAlias("hud_bars_solid_a");
+                tryAlias(baseStem == "bars_solid_a" ? "bar_solid_a" : "bars_solid_a");
             } else if (baseStem == "hud_bar_solid_full" || baseStem == "hud_bars_solid_full") {
                 tryAlias("bars_solid_full");
+                tryAlias("bar_solid_full");
                 tryAlias(baseStem == "hud_bar_solid_full" ? "hud_bars_solid_full" : "hud_bar_solid_full");
-            } else if (baseStem == "bars_solid_full") {
+            } else if (baseStem == "bars_solid_full" || baseStem == "bar_solid_full") {
                 tryAlias("hud_bar_solid_full");
                 tryAlias("hud_bars_solid_full");
+                tryAlias(baseStem == "bars_solid_full" ? "bar_solid_full" : "bars_solid_full");
             } else if (baseStem == "hud_bar_unavailable" || baseStem == "hud_bars_unavailable") {
                 tryAlias("bars_unavailable");
                 tryAlias(baseStem == "hud_bar_unavailable" ? "hud_bars_unavailable" : "hud_bar_unavailable");
@@ -1108,11 +1112,15 @@ public:
             } else if (baseStem == "hud_bar_solid_unavailable" ||
                        baseStem == "hud_bars_solid_unavailable") {
                 tryAlias("bars_solid_unavailable");
+                tryAlias("bar_solid_unavailable");
                 tryAlias(baseStem == "hud_bar_solid_unavailable" ? "hud_bars_solid_unavailable"
                                                                  : "hud_bar_solid_unavailable");
-            } else if (baseStem == "bars_solid_unavailable") {
+            } else if (baseStem == "bars_solid_unavailable" ||
+                       baseStem == "bar_solid_unavailable") {
                 tryAlias("hud_bar_solid_unavailable");
                 tryAlias("hud_bars_solid_unavailable");
+                tryAlias(baseStem == "bars_solid_unavailable" ? "bar_solid_unavailable"
+                                                              : "bars_solid_unavailable");
             } else if (baseStem == "hud_bar_solid_empty" || baseStem == "hud_bars_solid_empty") {
                 tryAlias("bar_solid_empty");
                 tryAlias("bars_solid_empty");

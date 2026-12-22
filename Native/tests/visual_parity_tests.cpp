@@ -28730,6 +28730,29 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               isoSkyNight->dimensions.width == 2048u && isoSkyNight->dimensions.height == 1024u,
           "ISO root Skyboxes/night_front.stx bridges to SkyboxFace night_side.png");
 
+    // Singular bar_solid_* HUD overlay stems classify symmetrically with bars_solid_*
+    // and bridge bidirectionally in resolveHudOverlay.
+    const fs::path hudSolidHome = tempRoot / "iso_hud_solid_home";
+    const fs::path hudSolidDir = hudSolidHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudSolidDir / "bars_solid_a.png", 512u, 128u);
+    writeFakePng(hudSolidDir / "bars_solid_full.png", 512u, 128u);
+    writeFakePng(hudSolidDir / "bars_solid_unavailable.png", 512u, 128u);
+    UprezTextureIndex hudSolidIdx;
+    hudSolidIdx.buildFromDirectories(hudSolidHome);
+    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"bar_solid_a", "bars_solid_a"},
+                             std::pair<std::string_view, std::string_view>{"bar_solid_full", "bars_solid_full"},
+                             std::pair<std::string_view, std::string_view>{"bar_solid_unavailable", "bars_solid_unavailable"}}) {
+        const TextureVisualRoute route = resolveTextureVisualRoute(pair.first);
+        check(route.category == TextureVisualCategory::HudOverlay &&
+                  route.pass == VisualDrawPass::Overlay && route.isHudOrOverlay,
+              "singular bar_solid_* HUD stem classifies as HudOverlay");
+        const UprezTextureEntry* entry = hudSolidIdx.resolveHudOverlay(pair.first);
+        check(entry != nullptr && entry->isUprez() &&
+                  entry->normalizedBaseStem == pair.second &&
+                  entry->dimensions.width == 512u && entry->dimensions.height == 128u,
+              "resolveHudOverlay bridges singular bar_solid_* to uprez bars_solid_*.png");
+    }
+
     fs::remove_all(tempRoot, ec);
 }
 

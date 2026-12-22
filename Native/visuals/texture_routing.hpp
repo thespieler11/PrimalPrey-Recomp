@@ -322,9 +322,10 @@ inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
     if (lowStem == "compass" || lowStem == "compass_a" ||
         lowStem == "bars_a" || lowStem == "bars_empty" || lowStem == "bars_full" ||
         lowStem == "bars_unavailable" ||
-        lowStem == "bars_solid_a" || lowStem == "bars_solid_full" ||
-        lowStem == "bars_solid_unavailable" || lowStem == "bar_solid_empty" ||
-        lowStem == "bars_solid_empty" ||
+        lowStem == "bars_solid_a" || lowStem == "bar_solid_a" ||
+        lowStem == "bars_solid_full" || lowStem == "bar_solid_full" ||
+        lowStem == "bars_solid_unavailable" || lowStem == "bar_solid_unavailable" ||
+        lowStem == "bar_solid_empty" || lowStem == "bars_solid_empty" ||
         lowStem == "icon_back" || lowStem == "icon_back_a" ||
         lowStem == "icon_red" || lowStem == "icon_yellow" ||
         lowStem == "icon_health" || lowStem == "icon_health_a" ||
