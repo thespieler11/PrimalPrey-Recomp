@@ -618,6 +618,10 @@ private:
                 return false;
             }
 
+            if (usedJoliet_ && (idLen % 2u) != 0u) {
+                setError(errorOut, "Malformed Joliet UTF-16BE directory identifier length.");
+                return false;
+            }
             std::string rawName = usedJoliet_
                                       ? detail::decodeUtf16Be(&rec[33], idLen)
                                       : detail::decodeLatin1(&rec[33], idLen);

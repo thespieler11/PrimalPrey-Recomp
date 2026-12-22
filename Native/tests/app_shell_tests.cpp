@@ -57265,6 +57265,39 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
         const auto jolietSvdInfo = detectGameSource(bootIsoPath);
         CHECK(jolietSvdInfo.valid);
         CHECK(jolietSvdInfo.kind == SourceKind::IsoFile);
+
+        // Joliet directory entry with an odd UTF-16BE identifier length must be rejected.
+        auto writeLe16 = [&](std::size_t off, std::uint16_t v) {
+            img[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+            img[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        };
+        auto writeLe32 = [&](std::size_t off, std::uint32_t v) {
+            img[off + 0u] = static_cast<std::uint8_t>(v & 0xFFu);
+            img[off + 1u] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+            img[off + 2u] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+            img[off + 3u] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+        };
+        img.resize(20u * kDefaultIsoBlockSize, 0u);
+        const std::size_t svdOff = 17u * kDefaultIsoBlockSize;
+        writeLe16(svdOff + 128u, static_cast<std::uint16_t>(kDefaultIsoBlockSize));
+        img[svdOff + 156u] = 34u;
+        writeLe32(svdOff + 156u + 2u, 19u);
+        writeLe32(svdOff + 156u + 10u, kDefaultIsoBlockSize);
+        const std::size_t rootOff = 19u * kDefaultIsoBlockSize;
+        img[rootOff + 0u] = 36u; // recLen = 33 + 3 (odd idLen)
+        img[rootOff + 32u] = 3u; // odd UTF-16BE length
+        img[rootOff + 33u] = 0x00u;
+        img[rootOff + 34u] = 'A';
+        img[rootOff + 35u] = 0x00u;
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        IsoImage oddJolietIso;
+        std::string oddErr;
+        CHECK(!oddJolietIso.open(bootIsoPath, &oddErr));
+        CHECK(oddErr.find("UTF-16BE") != std::string::npos);
     }
 
     // Overlay pre-scan skips /Crack/ subdirectories once while applying valid uprez files.
