@@ -321,10 +321,29 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     // Pause active audio voices while the game loop is paused or outside
     // active play (Menu, Summary, Loading, Exiting), and resume them cleanly
     // when returning to Playing so ambient/weather/SFX loops do not keep
-    // playing behind menus or post-hunt summary screens.
+    // playing behind menus or post-hunt summary screens. Allow the single
+    // transition frame into Summary when mission status changes so the
+    // authentic hunt-complete / mission-failed outcome cue and banner still fire.
+    const bool missionOutcomeTransition =
+        hasLastFrame_ &&
+        !ctx.paused &&
+        ctx.phase == pp::GameLoopPhase::Summary &&
+        ctx.lastTick->mission.status != pp::MissionStatus::Active &&
+        ctx.lastTick->mission.status != integration_.previousMissionStatus();
+    // Allow the single transition frame back into Playing with Active mission
+    // status so retry cleanup (banner, player life, deployables, optics,
+    // callbox, queued equipment, scheduler, stale voices) runs immediately
+    // even on a zero-substep frame (e.g. >60 FPS displays).
+    const bool missionRetryTransition =
+        hasLastFrame_ &&
+        !ctx.paused &&
+        ctx.phase == pp::GameLoopPhase::Playing &&
+        ctx.lastTick->mission.status == pp::MissionStatus::Active &&
+        integration_.previousMissionStatus() != pp::MissionStatus::Active;
+
     const bool nonPlayingPhase =
         ctx.paused || (ctx.phase != pp::GameLoopPhase::Playing);
-    if (nonPlayingPhase) {
+    if (nonPlayingPhase && !missionOutcomeTransition) {
         if (!voicesPaused_) {
             integration_.backend().setAllVoicesPaused(true);
             voicesPaused_ = true;
@@ -332,7 +351,12 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
         if (hasLastFrame_) {
             return;
         }
-    } else if (voicesPaused_) {
+    } else if (missionOutcomeTransition) {
+        if (!voicesPaused_) {
+            integration_.backend().setAllVoicesPaused(true);
+            voicesPaused_ = true;
+        }
+    } else if (voicesPaused_ && !missionRetryTransition) {
         integration_.backend().setAllVoicesPaused(false);
         voicesPaused_ = false;
     }
@@ -340,9 +364,18 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     // Do not replay a stale FieldTickResult's one-shot audio cues, damage hits,
     // dry-fire clicks, or thunder triggers on sub-step frames where
     // GameLoopStepper did not advance simulation (e.g. >60 FPS displays).
-    if (hasLastFrame_ &&
+    // Still process Summary mission-outcome and Playing mission-retry
+    // transition frames even if no sim step ran on that frame.
+    if (hasLastFrame_ && !missionOutcomeTransition && !missionRetryTransition &&
         (ctx.simStepsThisFrame == 0u && !(ctx.simDtSeconds > 0.0))) {
         return;
+    }
+
+    if (missionOutcomeTransition || missionRetryTransition ||
+        !(ctx.lastTick->sim.playerHealth > 0.0f)) {
+        clearOpticsState();
+        frameInputs_.callboxActive = false;
+        frameInputs_.callboxText.clear();
     }
 
     LiveAudioHudFrameInputs inputs = frameInputs_;
@@ -366,11 +399,43 @@ void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
     lastFrame_ = integration_.updateFromFieldTick(*ctx.lastTick, actors, inputs);
     hasLastFrame_ = true;
 
+    // On a Summary mission-outcome transition, leave the newly triggered
+    // one-shot outcome cue unpaused so the player hears it, stop callbox lure
+    // and weapon loop voices so retrying Playing never briefly unpauses them,
+    // pause any persistent ambient/weather/emitter loops, and clear pending
+    // scheduled sounds so they do not keep looping behind Summary or leak onto
+    // a subsequent Playing session.
+    if (missionOutcomeTransition) {
+        auto& backend = integration_.backend();
+        auto& sr = integration_.session().sound();
+        sr.scheduler().clear();
+        sr.stopCallBoxLoop();
+        sr.stopWeaponLoop();
+        const VoiceHandle ambVoice = integration_.ambientLoopVoice();
+        if (ambVoice != kInvalidVoice) {
+            backend.setVoicePaused(ambVoice, true);
+        }
+        const VoiceHandle weatherVoice = sr.weather().loopVoice();
+        if (weatherVoice != kInvalidVoice) {
+            backend.setVoicePaused(weatherVoice, true);
+        }
+        for (const auto& emitter : sr.emitters()) {
+            if (emitter.activeVoice != kInvalidVoice) {
+                backend.setVoicePaused(emitter.activeVoice, true);
+            }
+        }
+    }
+
     // If the very first frame ran while paused or outside active play to seed
     // the HUD snapshot, pause any ambient/weather/field voices just started.
-    if (nonPlayingPhase) {
+    // On a retry transition back into Playing, resume the surviving persistent
+    // loops (ambient/weather/emitters) after stale one-shots were stopped.
+    if (nonPlayingPhase && !missionOutcomeTransition) {
         integration_.backend().setAllVoicesPaused(true);
         voicesPaused_ = true;
+    } else if (voicesPaused_ && !nonPlayingPhase) {
+        integration_.backend().setAllVoicesPaused(false);
+        voicesPaused_ = false;
     }
 }
 

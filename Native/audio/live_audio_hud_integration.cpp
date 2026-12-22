@@ -66,8 +66,13 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         } else if (lowerName.find("load") != std::string::npos ||
                    lowerName.find("reload") != std::string::npos ||
                    lowerName.find("cock") != std::string::npos ||
-                   lowerName.find("pump") != std::string::npos) {
+                   lowerName.find("pump") != std::string::npos ||
+                   lowerName.find("powerup") != std::string::npos) {
             outCategory = AudioCueCategory::WeaponReload;
+        } else if (lowerName.find("beep") != std::string::npos) {
+            outCategory = AudioCueCategory::UiClick;
+        } else if (lowerName.find("loop") != std::string::npos) {
+            outCategory = AudioCueCategory::AmbientLoop;
         }
         if (!name.empty()) {
             return std::string(name);
@@ -167,7 +172,7 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
 
     snap.callboxActive = inputs.callboxActive;
     snap.callboxText = inputs.callboxText;
-    snap.showHudTime = true;
+    snap.showHudTime = tick.mission.hasTimeLimit;
     snap.missionTimeSeconds = static_cast<float>(
         tick.mission.hasTimeLimit ? tick.mission.remainingTimeSeconds : tick.mission.elapsedSeconds);
 
@@ -434,6 +439,36 @@ bool LiveAudioHudIntegration::loadCorpus(const std::filesystem::path& audioDir,
     return session_->loadCorpus(audioDir, scriptsDir, stxDir, errors);
 }
 
+void copyBackendOutputSettings(const IAudioBackend& src, IAudioBackend& dst) noexcept {
+    dst.setMasterGain(src.masterGain());
+    dst.setMuted(src.isMuted());
+    dst.setLimiterMode(src.limiterMode());
+    dst.setOutputBalance(src.outputBalance());
+    dst.setOutputMono(src.isOutputMono());
+}
+
+void stopPersistentAudioAndScheduled(IAudioBackend* activeBackend,
+                                     AudioHudSession* session,
+                                     VoiceHandle& ambientLoopVoice,
+                                     float& ambientLoopGain,
+                                     LiveAudioHudStats& stats) noexcept {
+    if (ambientLoopVoice != kInvalidVoice && activeBackend) {
+        activeBackend->stop(ambientLoopVoice);
+    }
+    ambientLoopVoice = kInvalidVoice;
+    ambientLoopGain = -1.0f;
+    stats.ambientLoopActive = false;
+    if (session) {
+        SoundRuntime& sr = session->sound();
+        sr.stopWeather();
+        sr.stopAllEmitters();
+        sr.stopCallBoxLoop();
+        sr.stopWeaponLoop();
+        sr.scheduler().clear();
+    }
+    stats.weatherLoopActive = false;
+}
+
 void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
     config_.useWasapiIfAvailable = enable;
     const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
@@ -441,17 +476,16 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
         return;
     }
     if (!enable) {
-        if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
-            activeBackend_->stop(ambientLoopVoice_);
-        }
-        ambientLoopVoice_ = kInvalidVoice;
-        ambientLoopGain_ = -1.0f;
-        stats_.ambientLoopActive = false;
-        if (ownedWasapi_) {
-            ownedWasapi_->shutdown();
-        }
+        stopPersistentAudioAndScheduled(
+            activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
         if (!ownedSoftware_) {
             ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+        }
+        if (activeBackend_ && activeBackend_ != ownedSoftware_.get()) {
+            copyBackendOutputSettings(*activeBackend_, *ownedSoftware_);
+        }
+        if (ownedWasapi_) {
+            ownedWasapi_->shutdown();
         }
         activeBackend_ = ownedSoftware_.get();
         if (backendProxy_) {
@@ -465,6 +499,11 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
             ownedWasapi_ = std::make_unique<WasapiAudioBackend>(config_.sampleRate);
         }
         if (!ownedWasapi_->isInitialized()) {
+            stopPersistentAudioAndScheduled(
+                activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
+            if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
+                copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
+            }
             activeBackend_ = ownedWasapi_.get();
             if (backendProxy_) {
                 backendProxy_->setTarget(activeBackend_);
@@ -479,11 +518,16 @@ void LiveAudioHudIntegration::setUseWasapiIfAvailable(bool enable) noexcept {
 bool LiveAudioHudIntegration::initializeOutput() {
     const bool isOwning = (ownedWasapi_ != nullptr || ownedSoftware_ != nullptr);
     if (isOwning && !config_.useWasapiIfAvailable) {
-        if (ownedWasapi_) {
-            ownedWasapi_->shutdown();
-        }
+        stopPersistentAudioAndScheduled(
+            activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
         if (!ownedSoftware_) {
             ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+        }
+        if (activeBackend_ && activeBackend_ != ownedSoftware_.get()) {
+            copyBackendOutputSettings(*activeBackend_, *ownedSoftware_);
+        }
+        if (ownedWasapi_) {
+            ownedWasapi_->shutdown();
         }
         activeBackend_ = ownedSoftware_.get();
         if (backendProxy_) {
@@ -500,6 +544,11 @@ bool LiveAudioHudIntegration::initializeOutput() {
         return false;
     }
     if (ownedWasapi_->isInitialized()) {
+        if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
+            stopPersistentAudioAndScheduled(
+                activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
+            copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
+        }
         activeBackend_ = ownedWasapi_.get();
         if (backendProxy_) {
             backendProxy_->setTarget(activeBackend_);
@@ -509,6 +558,11 @@ bool LiveAudioHudIntegration::initializeOutput() {
         return true;
     }
     if (ownedWasapi_->initialize()) {
+        if (activeBackend_ && activeBackend_ != ownedWasapi_.get()) {
+            stopPersistentAudioAndScheduled(
+                activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
+            copyBackendOutputSettings(*activeBackend_, *ownedWasapi_);
+        }
         activeBackend_ = ownedWasapi_.get();
         if (backendProxy_) {
             backendProxy_->setTarget(activeBackend_);
@@ -520,8 +574,13 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     // Gracefully fall back to a deterministic software mixer so the live game
     // loop continues dispatching cues and updating telemetry without an endpoint.
+    stopPersistentAudioAndScheduled(
+        activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
     if (!ownedSoftware_) {
         ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+    }
+    if (activeBackend_ && activeBackend_ != ownedSoftware_.get()) {
+        copyBackendOutputSettings(*activeBackend_, *ownedSoftware_);
     }
     activeBackend_ = ownedSoftware_.get();
     if (backendProxy_) {
@@ -534,12 +593,8 @@ bool LiveAudioHudIntegration::initializeOutput() {
 }
 
 void LiveAudioHudIntegration::shutdownOutput() noexcept {
-    if (ambientLoopVoice_ != kInvalidVoice && activeBackend_) {
-        activeBackend_->stop(ambientLoopVoice_);
-    }
-    ambientLoopVoice_ = kInvalidVoice;
-    ambientLoopGain_ = -1.0f;
-    stats_.ambientLoopActive = false;
+    stopPersistentAudioAndScheduled(
+        activeBackend_, session_.get(), ambientLoopVoice_, ambientLoopGain_, stats_);
     if (ownedWasapi_) {
         ownedWasapi_->shutdown();
         stats_.wasapiInitialized = false;
@@ -553,7 +608,8 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     std::size_t& outStoppedCount,
     bool skipPlayerHurtCue,
     bool skipPlayerDeathCue,
-    const std::vector<pp::FieldActorSyncState>* actors) {
+    const std::vector<pp::FieldActorSyncState>* actors,
+    bool skipLoopStart) {
     std::vector<CuePlayResult> results;
     outStoppedCount = 0u;
     if (cues.empty() || !activeBackend_) {
@@ -581,6 +637,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
             continue;
         }
         if (!sr.soundEnabled()) {
+            continue;
+        }
+        if (skipLoopStart && cue.looping) {
             continue;
         }
 
@@ -700,20 +759,34 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
 
     // Trigger SPlayer::vtable[37] hurt flash inside AudioHudSession when a new
     // hurt event arrives from FieldRuntime (including consecutive hits while a
-    // previous hurt flash is still fading out).
+    // previous hurt flash is still fading out). Skip on Succeeded ticks, and
+    // skip stale hurtFlash.active (without newDamageTaken) on Failed ticks or
+    // when the player is already dead so timeout failures and post-death ticks
+    // never play phantom pain/death audio or arm an internal hurt flash while
+    // still allowing a same-tick lethal hit cue.
     const bool newDamageTaken = (tick.sim.playerDamageTaken > 0.0f);
     const bool fieldHurtNow = tick.sim.hurtFlash.active || newDamageTaken;
-    bool skipHurtCueThisFrame = false;
-    bool skipDeathCueThisFrame = false;
-    if (newDamageTaken || (tick.sim.hurtFlash.active && !prevHurtFlashActive_)) {
+    const bool playerHealthPositive = (tick.sim.playerHealth > 0.0f);
+    const bool missionSucceededNow = (tick.mission.status == pp::MissionStatus::Succeeded);
+    const bool missionFailedNow = (tick.mission.status == pp::MissionStatus::Failed);
+    bool skipHurtCueThisFrame =
+        missionSucceededNow || ((missionFailedNow || !playerHealthPositive) && !newDamageTaken);
+    bool skipDeathCueThisFrame =
+        missionSucceededNow || ((missionFailedNow || !playerHealthPositive) && !newDamageTaken);
+    if (!missionSucceededNow &&
+        (newDamageTaken ||
+         (!missionFailedNow && playerHealthPositive &&
+          tick.sim.hurtFlash.active && !prevHurtFlashActive_))) {
         const float postHealth =
             std::isfinite(tick.sim.playerHealth) ? std::max(0.0f, tick.sim.playerHealth) : 0.0f;
         const float hitDamage = newDamageTaken ? tick.sim.playerDamageTaken : 10.0f;
-        // FieldSession reports post-damage playerHealth. Reconstruct pre-hit health so
-        // non-lethal hits where remaining health < damage (e.g. 15 HP -> 5 HP from 10 dmg)
-        // trigger hurt flash + pain rather than a false death state.
+        // FieldSession reports post-damage playerHealth. Reconstruct pre-hit health
+        // matching evaluatePlayerProjectileDamage()'s kPlayerDamageDivisor scaling so
+        // non-lethal hits stay alive (> 0) and lethal hits (postHealth == 0) trigger death.
         const float preHitHealth =
-            (newDamageTaken || postHealth > 0.0f) ? (postHealth + hitDamage) : 0.0f;
+            (newDamageTaken || postHealth > 0.0f)
+                ? (postHealth + (hitDamage / kPlayerDamageDivisor))
+                : 0.0f;
         const auto hitRes = session_->applyPlayerProjectileHit(
             preHitHealth,
             false,
@@ -723,12 +796,19 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             0,
             0);
         if (!hitRes.soundEvents.empty()) {
-            skipHurtCueThisFrame = !hitRes.damage.triggeredDeath;
+            skipHurtCueThisFrame = true;
             skipDeathCueThisFrame = hitRes.damage.triggeredDeath;
+            triggers.suppressHealthDropCues = true;
+        } else if (hitRes.damage.triggeredDeath) {
+            // Never play a co-emitted pain cue on a lethal hit even if the
+            // session's death slot had no bound WAV clip; let the sim death
+            // cue try to play instead.
+            skipHurtCueThisFrame = true;
             triggers.suppressHealthDropCues = true;
         }
     }
-    prevHurtFlashActive_ = fieldHurtNow;
+    prevHurtFlashActive_ =
+        (tick.mission.status == pp::MissionStatus::Active) && playerHealthPositive && fieldHurtNow;
 
     const double dtSec = (std::isfinite(inputs.dtSec) && inputs.dtSec >= 0.0)
                              ? inputs.dtSec
@@ -778,17 +858,92 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     bool missionOutcomeTriggered = false;
+    bool playMissionFailedCue = false;
     if (tick.mission.status != prevMissionStatus_) {
         if (tick.mission.status == pp::MissionStatus::Succeeded) {
             combatBannerText_ = "HUNT COMPLETE";
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
+            triggers.vortexClaim = true;
+            prevInputScopeActive_ = false;
+            prevInputBinocActive_ = false;
+            prevInputNightVisionActive_ = false;
+            if (session_) {
+                session_->clearPlayerHurtFlash();
+                session_->resetDeployables();
+                session_->hud().optics().clearOptics();
+                session_->hud().clearPendingEquipmentEvents();
+                session_->hud().callBox().unequip(&session_->hud().screens());
+                (void)session_->hud().callBox().drainAudioEvents();
+                session_->sound().scheduler().clear();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
+            }
         } else if (tick.mission.status == pp::MissionStatus::Failed) {
             combatBannerText_ = tick.mission.failureDetail.empty()
                                     ? std::string("MISSION FAILED")
                                     : ("MISSION FAILED: " + tick.mission.failureDetail);
             combatBannerRemainingSec_ = 4.0;
             missionOutcomeTriggered = true;
+            playMissionFailedCue = true;
+            prevHurtFlashActive_ = false;
+            prevInputScopeActive_ = false;
+            prevInputBinocActive_ = false;
+            prevInputNightVisionActive_ = false;
+            if (session_) {
+                session_->clearPlayerHurtFlash();
+                session_->resetDeployables();
+                session_->hud().optics().clearOptics();
+                session_->hud().clearPendingEquipmentEvents();
+                session_->hud().callBox().unequip(&session_->hud().screens());
+                (void)session_->hud().callBox().drainAudioEvents();
+                session_->sound().scheduler().clear();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
+            }
+        } else if (tick.mission.status == pp::MissionStatus::Active) {
+            combatBannerText_.clear();
+            combatBannerRemainingSec_ = 0.0;
+            reticleHitConfirmRemainingSec_ = 0.0;
+            prevHurtFlashActive_ = false;
+            prevInputScopeActive_ = false;
+            prevInputBinocActive_ = false;
+            prevInputNightVisionActive_ = false;
+            if (session_) {
+                session_->resetPlayerLifeState();
+                session_->resetDeployables();
+                session_->hud().optics().clearOptics();
+                session_->hud().clearPendingEquipmentEvents();
+                session_->hud().callBox().unequip(&session_->hud().screens());
+                (void)session_->hud().callBox().drainAudioEvents();
+                session_->sound().resetHudDispatcher();
+                session_->sound().scheduler().clear();
+                session_->sound().stopCallBoxLoop();
+                session_->sound().stopWeaponLoop();
+                if (activeBackend_) {
+                    const VoiceHandle keepAmbient = ambientLoopVoice_;
+                    const VoiceHandle keepWeather = session_->sound().weather().loopVoice();
+                    const auto& emitters = session_->sound().emitters();
+                    const auto snapshots = activeBackend_->activeVoiceSnapshots();
+                    for (const auto& snap : snapshots) {
+                        if (snap.handle == kInvalidVoice ||
+                            snap.handle == keepAmbient ||
+                            snap.handle == keepWeather) {
+                            continue;
+                        }
+                        bool keepEmitter = false;
+                        for (const auto& em : emitters) {
+                            if (em.activeVoice == snap.handle) {
+                                keepEmitter = true;
+                                break;
+                            }
+                        }
+                        if (!keepEmitter) {
+                            activeBackend_->stop(snap.handle);
+                        }
+                    }
+                }
+            }
         }
         prevMissionStatus_ = tick.mission.status;
     }
@@ -827,9 +982,16 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     // Sync live input optics toggles (RMB scope / binoculars / night vision) into
     // HudRuntime's OpticsState on edge transitions so applyToSnapshot() preserves
     // the active reticle/overlay mode without clobbering console-driven optics commands.
-    if (inputs.scopeActive != prevInputScopeActive_ ||
-        inputs.binocularsActive != prevInputBinocActive_ ||
-        inputs.nightVisionActive != prevInputNightVisionActive_) {
+    // While dead (playerHealth <= 0) or outside Active mission state, clear
+    // tracked input edges instead of re-enabling optics that HudRuntime/outcome
+    // transitions cancel.
+    if (!(tick.sim.playerHealth > 0.0f) || tick.mission.status != pp::MissionStatus::Active) {
+        prevInputScopeActive_ = false;
+        prevInputBinocActive_ = false;
+        prevInputNightVisionActive_ = false;
+    } else if (inputs.scopeActive != prevInputScopeActive_ ||
+               inputs.binocularsActive != prevInputBinocActive_ ||
+               inputs.nightVisionActive != prevInputNightVisionActive_) {
         auto& optics = session_->hud().optics();
         if (inputs.binocularsActive) {
             optics.setBinoc(true, inputs.nightVisionActive);
@@ -851,6 +1013,15 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         tick.walk.cameraPose.eye.y - tick.walk.footPosition.y,
         activeBackend_);
 
+    if (missionOutcomeTriggered && session_) {
+        // session_->step() invokes WeaponLoopController::update() and may
+        // forward a queued CallBox LoopStart, which would otherwise restart
+        // continuous weapon/callbox loops on a mission-outcome transition.
+        session_->sound().stopCallBoxLoop();
+        session_->sound().stopWeaponLoop();
+        session_->sound().scheduler().clear();
+    }
+
     out.fieldSoundEvents = dispatchFieldAudioCues(
         tick.sim.audioCues,
         tick,
@@ -858,10 +1029,27 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         out.stoppedLoopCount,
         skipHurtCueThisFrame,
         skipDeathCueThisFrame,
-        &actors);
+        &actors,
+        missionOutcomeTriggered);
 
     // Sync ambient loop toggle and drive ambient wildlife bed + weather loop / thunder.
     SoundRuntime& sr = session_->sound();
+
+    if (playMissionFailedCue && activeBackend_ && sr.soundEnabled()) {
+        SpatialSoundParams failParams{};
+        failParams.positional = false;
+        failParams.loop = false;
+        failParams.baseGain = 0.85f;
+        failParams.position = out.listener.position;
+        failParams = sr.buses().applyBusGain(AudioBus::Ui, failParams);
+        const CuePlayResult failRes = playCueAt(
+            *activeBackend_, sr.bank(), sr.cues(), kUiCueTransitionOut,
+            out.listener, failParams);
+        if (failRes.handle != kInvalidVoice) {
+            out.fieldSoundEvents.push_back(failRes);
+            ++stats_.fieldAudioCuesDispatched;
+        }
+    }
 
     // Dispatch spatial dino pain / death audio (+ delayed death-drop thud) when
     // FieldRuntime reports a hit or incapacitation, since FieldSession::step()
@@ -879,7 +1067,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 actor.wokeThisTick ||
                 (actor.behaviorChangedThisTick &&
                  (actor.behavior == pp::WildlifeBehaviorState::Charge ||
-                  actor.behavior == pp::WildlifeBehaviorState::Alert));
+                  actor.behavior == pp::WildlifeBehaviorState::Alert ||
+                  actor.behavior == pp::WildlifeBehaviorState::Flee));
             if (!actor.incapacitatedThisTick && !isHitTarget && !isVocalReaction) {
                 continue;
             }
@@ -898,7 +1087,9 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             if (actor.incapacitatedThisTick && actor.defeated) {
                 const CuePlayResult res =
                     sr.playDinoCueAt(speciesOrName, DinoCueKind::Death, dinoParams, variant);
-                sr.scheduleDinoDeathDrop(speciesOrName, dinoParams, variant);
+                if (!missionOutcomeTriggered) {
+                    sr.scheduleDinoDeathDrop(speciesOrName, dinoParams, variant);
+                }
                 if (res.ok()) {
                     out.fieldSoundEvents.push_back(res);
                     ++stats_.fieldAudioCuesDispatched;
@@ -959,6 +1150,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 ambientLoopVoice_ = kInvalidVoice;
                 ambientLoopGain_ = -1.0f;
             }
+        } else if (missionOutcomeTriggered) {
+            // Do not start a new ambient wildlife bed on a mission-outcome transition frame.
         } else if (ambientLoopVoice_ == kInvalidVoice ||
                    !activeBackend_->isPlaying(ambientLoopVoice_)) {
             SpatialSoundParams ambParams{};
@@ -1005,18 +1198,18 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                  intensity > 0.0f && intensity <= 1.0f)
                     ? intensity * static_cast<float>(weatherElem->maxElements)
                     : intensity;
-            if (!inputs.weatherElement.empty()) {
+            if (!inputs.weatherElement.empty() && !missionOutcomeTriggered) {
                 if (weather.activeElementName() != inputs.weatherElement ||
                     weather.loopVoice() == kInvalidVoice) {
                     sr.setWeather(inputs.weatherElement, elementCount);
                 } else {
                     sr.updateWeatherIntensity(elementCount, activeBackend_);
                 }
-            } else if (weather.loopVoice() != kInvalidVoice) {
+            } else if (inputs.weatherElement.empty() && weather.loopVoice() != kInvalidVoice) {
                 sr.stopWeather();
             }
 
-            if (inputs.thunderTrigger) {
+            if (inputs.thunderTrigger && !missionOutcomeTriggered) {
                 const float precip =
                     (intensity > 1.0f && weatherElem != nullptr && weatherElem->maxElements > 0)
                         ? std::clamp(intensity / static_cast<float>(weatherElem->maxElements), 0.0f, 1.0f)
@@ -1032,8 +1225,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         stats_.weatherLoopActive = out.weatherLoopActive;
     }
 
-    out.nightVisionActive = inputs.nightVisionActive || tick.sim.nightVisionActive;
-    out.hurtFlashActive = out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active;
+    out.nightVisionActive = out.sessionStep.playerAlive &&
+                            tick.mission.status == pp::MissionStatus::Active &&
+                            (inputs.nightVisionActive || tick.sim.nightVisionActive);
+    out.hurtFlashActive = out.sessionStep.playerAlive &&
+                          (tick.mission.status == pp::MissionStatus::Active) &&
+                          (out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active);
     if (out.nightVisionActive) {
         ++stats_.nightVisionFrames;
     }
@@ -1042,9 +1239,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     if (config_.emitOverlayDrawList) {
-        const float hurtAlpha = out.sessionStep.hasHurtFlashOverlay
-                                    ? out.sessionStep.hurtFlashAlpha
-                                    : (tick.sim.hurtFlash.active ? tick.sim.hurtFlash.alpha : 0.0f);
+        const float hurtAlpha = (out.sessionStep.playerAlive &&
+                                 tick.mission.status == pp::MissionStatus::Active)
+                                    ? (out.sessionStep.hasHurtFlashOverlay
+                                           ? out.sessionStep.hurtFlashAlpha
+                                           : (tick.sim.hurtFlash.active ? tick.sim.hurtFlash.alpha : 0.0f))
+                                    : 0.0f;
         out.overlay = pp::hud::buildHudOverlayDrawList(
             out.sessionStep.hudFrame,
             config_.viewportWidth,

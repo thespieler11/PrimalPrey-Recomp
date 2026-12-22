@@ -243,8 +243,11 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             if (sameSlot && !previous_.weapon.reloading &&
                 current.weapon.ammoInMag < previous_.weapon.ammoInMag) {
                 const std::string_view fireCue = weaponFireCueForName(current.weapon.name);
+                const AudioCueCategory fireCat = (fireCue == kWeaponCueMineBeep)
+                    ? AudioCueCategory::UiClick
+                    : AudioCueCategory::WeaponFire;
                 events.push_back(HudAudioEvent{
-                    AudioCueCategory::WeaponFire,
+                    fireCat,
                     fireCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponFire) : std::string(fireCue),
                     makeNonPositionalParams(pos, 1.0f),
                 });
@@ -257,7 +260,8 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                     makeNonPositionalParams(pos, 0.9f),
                 });
             }
-            if (sameSlot && previous_.weapon.reloading && !current.weapon.reloading) {
+            if (sameSlot && previous_.weapon.reloading && !current.weapon.reloading &&
+                current.weapon.ammoInMag > previous_.weapon.ammoInMag) {
                 const std::string_view cockCue = weaponCockCueForName(current.weapon.name);
                 if (!cockCue.empty()) {
                     events.push_back(HudAudioEvent{
@@ -631,7 +635,7 @@ bool WeaponLoopController::update(IAudioBackend& backend,
     SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
     params.loop = true;
     const CuePlayResult res = playCueOrStem(
-        backend, bank, cues, std::string(desiredCue), AudioCueCategory::WeaponFire, listener, params);
+        backend, bank, cues, std::string(desiredCue), AudioCueCategory::AmbientLoop, listener, params);
     if (res.ok()) {
         activeVoice_ = res.handle;
         activeCueId_.assign(desiredCue);

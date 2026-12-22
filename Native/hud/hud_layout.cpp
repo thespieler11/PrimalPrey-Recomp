@@ -172,23 +172,25 @@ ReticleLayout computeReticleLayout(float viewportW,
             ? std::min(static_cast<double>(spreadPixels), kMaxSafeSpread)
             : 0.0;
 
-    HudColorRgba tint{255, 255, 255, 255};
-    if (color == ReticleColor::Green) tint = {96, 255, 96, 255};
-    if (color == ReticleColor::Red)   tint = {255, 72, 72, 255};
-
-    const double hudScale =
+    // Scale from the 640x480 authored resolution so the reticle stays crisp
+    // and proportional across 640x480, 1024x768, 1280x720, 1920x1080, etc.
+    const double uiScale =
         (safeW > 0.0 && safeH > 0.0)
-            ? std::max(0.5, std::min(safeW / 640.0, safeH / 480.0))
+            ? std::clamp(std::min(safeW / 640.0, safeH / 480.0), 0.75, 4.0)
             : 1.0;
 
-    // Base reticle dimensions authored at 640x480 and scaled uniformly to the active viewport.
-    double size = (32.0 + spread * 2.0) * hudScale; // PLACEHOLDER: pending PrimalPrey.exe parity
+    // Preserve authentic colors for the green 3-prong reticle (crosshair_green
+    // + crosshair_a.jpg contains both the green prongs and the thin dark ring).
+    HudColorRgba tint{255, 255, 255, 255};
+    if (color == ReticleColor::Red) tint = {255, 72, 72, 255};
+
+    double size = (32.0 + spread * 2.0) * uiScale;
     if (mode == ReticleMode::Scope) {
         size = std::min(safeW, safeH) * 0.72;
     } else if (mode == ReticleMode::Binoculars) {
         size = std::min(safeW, safeH) * 0.85;
     } else if (mode == ReticleMode::Indicator) {
-        size = (48.0 + spread * 2.0) * hudScale;
+        size = (48.0 + spread * 2.0) * uiScale;
     }
     const float sizeF = clampToFloat(size);
 
@@ -196,32 +198,33 @@ ReticleLayout computeReticleLayout(float viewportW,
     primary.id = "reticle_primary";
     primary.textureStem = reticleSpriteStem(mode, color);
     primary.rect = {clampToFloat(cx - size * 0.5), clampToFloat(cy - size * 0.5), sizeF, sizeF};
-    primary.tint = (mode == ReticleMode::Default && color == ReticleColor::Green)
-                       ? HudColorRgba{255, 255, 255, 255}
-                       : tint;
-    primary.blend = (mode == ReticleMode::Default && color == ReticleColor::Green)
+    primary.tint = tint;
+    // Use AlphaBlend for Default reticle so the thin dark ring in
+    // crosshair_green / crosshair_a.jpg is preserved instead of washed out by
+    // Additive blending.
+    primary.blend = (mode == ReticleMode::Default || mode == ReticleMode::Indicator)
                         ? CrosshairBlendMode::AlphaBlend
                         : CrosshairBlendMode::Modulate2X;
     primary.layer = 5;
     layout.sprites.push_back(std::move(primary));
 
     if (mode == ReticleMode::Indicator) {
-        const double ringSize = size + 16.0 * hudScale;
+        const double ringSize = size + 16.0 * uiScale;
         const float ringSizeF = clampToFloat(ringSize);
         HudSpriteCommand ring;
         ring.id = "reticle_indicator_ring";
         ring.textureStem = (color == ReticleColor::Red) ? "crosshair_red" : "crosshair_green";
         ring.rect = {clampToFloat(cx - ringSize * 0.5), clampToFloat(cy - ringSize * 0.5), ringSizeF, ringSizeF};
         ring.tint = tint;
-        ring.blend = CrosshairBlendMode::Additive;
+        ring.blend = CrosshairBlendMode::AlphaBlend;
         ring.layer = 4;
         layout.sprites.push_back(std::move(ring));
     }
 
-    // Only emit a separate center dot for non-default modes; crosshair_green already
-    // provides the clean green 3-prong reticle with thin dark ring.
+    // Do not overlay a shrunken 4px duplicate of crosshair_green on the default
+    // reticle — crosshair_green already IS the clean 3-prong reticle with ring.
     if (mode != ReticleMode::Default) {
-        const double dotSize = 4.0 * hudScale;
+        const double dotSize = 4.0 * uiScale;
         HudSpriteCommand dot;
         dot.id = "reticle_dot";
         dot.textureStem = (color == ReticleColor::Red)
@@ -554,16 +557,15 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
                        clampToFloat(std::min(25.0, h))};
 
     // screens.scr:hiresbinoc (0x005F16B8) vs screens.scr:lowresbinoc (0x005F16E4)
-    // Place beneath the top-center circular compass dial (diameter min(72, min(w,h)*0.14))
-    // so binoculars/scope target telemetry never overlaps hud_compass_strip.
+    // With the compass anchored at bottom-center, place binoculars/scope
+    // target telemetry cleanly near the top-center of the viewport.
     anchors.binocHighRes = (w >= 800.0); // PLACEHOLDER: pending PrimalPrey.exe parity
     const double binocW = anchors.binocHighRes
                               ? std::min(280.0, w * 0.32)
                               : std::min(220.0, w * 0.38); // PLACEHOLDER: pending PrimalPrey.exe parity
     const double binocH = anchors.binocHighRes ? 56.0 : 44.0; // PLACEHOLDER: pending PrimalPrey.exe parity
-    const double compassDia = std::min(72.0, std::min(w, h) * 0.14);
     anchors.binocInfo = {clampToFloat(w * 0.5 - binocW * 0.5),
-                         clampToFloat(m + compassDia + 6.0),
+                         clampToFloat(m),
                          clampToFloat(binocW),
                          clampToFloat(binocH)};
 
@@ -632,20 +634,25 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         return layout;
     }
 
-    // Scale factor from the 640x480 authored HUD layout to the active resolution.
-    const double hudScale =
+    // Scale all compact bottom-center HUD elements from the authored 640x480
+    // layout to the active viewport resolution.
+    const double uiScale =
         (w > 0.0f && h > 0.0f)
-            ? std::max(0.5, std::min(static_cast<double>(w) / 640.0, static_cast<double>(h) / 480.0))
+            ? std::clamp(std::min(static_cast<double>(w) / 640.0,
+                                  static_cast<double>(h) / 480.0),
+                         0.75, 4.0)
             : 1.0;
 
-    // Bottom-center green circular half-dial compass tucked at the very bottom edge.
-    // The authentic asset (hud_compass / compass.jpg) is a square N/E/S/W ring; placing
-    // its center near y = h clips the lower half so the upper half forms the half-dial.
-    const double compassDiaD = 88.0 * hudScale;
-    const double compassXD = (static_cast<double>(w) - compassDiaD) * 0.5;
-    const double compassYD = static_cast<double>(h) - compassDiaD * 0.52;
-    const double compassCx = compassXD + compassDiaD * 0.5;
-    const double compassCy = compassYD + compassDiaD * 0.5;
+    // Bottom-center half-dial compass (hud_compass.stx / compass.jpg + compass_a.jpg).
+    // Tucked at the very bottom edge so the top semicircle and cardinal
+    // direction/arrow (e.g. N/E/S/W) sit centered between the left health strip
+    // and right ammo/status strip.
+    const double compassDiaD = 96.0 * uiScale;
+    const double compassRadD = compassDiaD * 0.5;
+    const double compassCx = static_cast<double>(w) * 0.5;
+    const double compassCy = static_cast<double>(h) - compassRadD * 0.08;
+    const double compassXD = compassCx - compassRadD;
+    const double compassYD = compassCy - compassRadD;
     const double compassBlipRadius = compassDiaD * 0.36;
     const float compassDia = clampToFloat(compassDiaD);
     const float compassX = clampToFloat(compassXD);
@@ -672,8 +679,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             blip);
 
         if (p.visibleOnCompassStrip) {
-            const double blipSizeD = 6.0 * hudScale;
-            const float blipSize = static_cast<float>(blipSizeD);
+            const double blipSizeD = 8.0 * uiScale;
+            const float blipSize = clampToFloat(blipSizeD);
             const float relRad = p.relativeBearingDeg * kDegToRad;
             const double bx = compassCx + std::sin(relRad) * compassBlipRadius;
             const double by = compassCy - std::cos(relRad) * compassBlipRadius;
@@ -756,22 +763,43 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         }
     }
 
-    // Authentic bottom-center HUD strips flanking the circular half-dial compass:
-    //   Left strip:  dark green translucent backing, red '+' health cross far left,
-    //                segmented bright green health bars.
-    //   Right strip: dark green translucent backing, segmented red/yellow/green bars,
-    //                yellow bullet/ammo icon, and numeric ammo count far right.
-    const double stripH = 26.0 * hudScale;
-    const double stripY = std::max(0.0, static_cast<double>(h) - stripH - 4.0 * hudScale);
-    const double iconSize = 18.0 * hudScale;
-    const double iconY = stripY + (stripH - iconSize) * 0.5;
-    const double healthBarW = 112.0 * hudScale;
-    const double statusBarW = 112.0 * hudScale;
-    const double leftStripW = iconSize + 6.0 * hudScale + healthBarW + 10.0 * hudScale;
-    const double gapToCompass = compassDiaD * 0.42;
-    const double leftStripX = std::max(0.0, compassCx - gapToCompass - leftStripW);
-    const double healthBarX = leftStripX + iconSize + 6.0 * hudScale;
-    const double rightStripX = compassCx + gapToCompass;
+    // Bottom-center compact authentic HUD strips flanking the half-dial compass:
+    //   LEFT of compass:  dark green translucent strip with red '+' cross on
+    //                     the far left + segmented bright green health bars
+    //                     (curved right edge hugs the left side of the compass).
+    //   RIGHT of compass: dark green translucent strip with mirrored segmented
+    //                     bars (curved left edge hugs the right side of the
+    //                     compass) + yellow bullet icon + yellow numeric ammo
+    //                     count on the far right.
+    const double stripH = 26.0 * uiScale;
+    const double stripY = static_cast<double>(h) - stripH;
+    const double innerPad = 3.0 * uiScale;
+    const double barH = stripH - innerPad * 2.0;
+    const double barW = 92.0 * uiScale;
+    const double healthIconSize = barH * 0.85;
+    const double healthIconGap = 4.0 * uiScale;
+    // Original hud_icon_bullet/shell/tranq/battery art occupies the left half
+    // of its 1:1 square cell (u ~ 0.05..0.42) while hud_icon_0..9 occupy the
+    // right half (u ~ 0.48..0.90). Crop each to its occupied UV window and
+    // match rect.w to rect.h * uvWidth so texels stay 1:1 with tight spacing.
+    constexpr float kAmmoIconUvOffsetU = 0.02f;
+    constexpr float kAmmoIconUvWidth = 0.44f;
+    constexpr float kAmmoDigitUvOffsetU = 0.46f;
+    constexpr float kAmmoDigitUvWidth = 0.48f;
+    const double ammoIconSize = barH * 0.90;
+    const double ammoIconW = ammoIconSize * static_cast<double>(kAmmoIconUvWidth);
+    const double digitH = barH * 0.88;
+    const double digitW = digitH * static_cast<double>(kAmmoDigitUvWidth);
+    const double digitSpacing = 1.0 * uiScale;
+    const double ammoGap = 3.0 * uiScale;
+
+    // Anchor left & right strips flush against the outer arc of the compass circle
+    // so the curved ends hug the ring without poking inside the half-dial.
+    const double leftBarRight = compassCx - compassRadD * 0.78;
+    const double leftBarX = leftBarRight - barW;
+    const double healthIconX = leftBarX - healthIconGap - healthIconSize;
+    const double rightBarX = compassCx + compassRadD * 0.78;
+    const double rightBarRight = rightBarX + barW;
 
     const float healthFrac =
         (std::isfinite(snapshot.vitals.maxHealth) && snapshot.vitals.maxHealth > 0.0f)
@@ -782,123 +810,99 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
             : 0.0f;
 
+    // Left strip: dark green translucent backing behind the red '+' cross,
+    // meeting the segmented health bar flush so the left HUD is one strip.
+    const double iconStripPadX = 4.0 * uiScale;
+    {
+        HudSpriteCommand healthIconBg;
+        healthIconBg.id = "hud_health_icon_bg";
+        healthIconBg.textureStem = "hud_icon_back";
+        healthIconBg.rect = {clampToFloat(healthIconX - iconStripPadX),
+                             clampToFloat(stripY + innerPad + barH * 0.13),
+                             clampToFloat(leftBarX - (healthIconX - iconStripPadX)),
+                             clampToFloat(barH * 0.71)};
+        healthIconBg.tint = {255, 255, 255, 190};
+        healthIconBg.layer = 2;
+        layout.sprites.push_back(std::move(healthIconBg));
+    }
+
+    // Left strip: red '+' cross on the far left.
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
     healthIcon.textureStem = "hud_icon_health";
-    healthIcon.rect = {clampToFloat(leftStripX + 3.0 * hudScale), clampToFloat(iconY),
-                       clampToFloat(iconSize), clampToFloat(iconSize)};
-    healthIcon.layer = 5;
+    healthIcon.rect = {clampToFloat(healthIconX),
+                       clampToFloat(stripY + (stripH - healthIconSize) * 0.5),
+                       clampToFloat(healthIconSize),
+                       clampToFloat(healthIconSize)};
+    healthIcon.tint = {255, 48, 48, 255};
+    healthIcon.layer = 3;
     layout.sprites.push_back(std::move(healthIcon));
 
+    // Left strip: segmented bright green health bars (authentic bars_empty / bars_full).
     HudSpriteCommand healthBg;
     healthBg.id = "hud_health_bar_bg";
     healthBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
-    healthBg.rect = {clampToFloat(healthBarX), clampToFloat(stripY),
-                     clampToFloat(healthBarW), clampToFloat(stripH)};
-    healthBg.tint = {32, 128, 32, 200};
+    healthBg.rect = {clampToFloat(leftBarX), clampToFloat(stripY + innerPad),
+                     clampToFloat(barW), clampToFloat(barH)};
+    healthBg.tint = {40, 120, 50, 210};
     healthBg.layer = 2;
     layout.sprites.push_back(std::move(healthBg));
 
     HudSpriteCommand healthFill;
     healthFill.id = "hud_health_bar_fill";
     healthFill.textureStem = hudBarSpriteStem(HudBarState::Full, false);
-    healthFill.rect = {clampToFloat(healthBarX), clampToFloat(stripY),
-                       clampToFloat(healthBarW * static_cast<double>(healthFrac)), clampToFloat(stripH)};
+    healthFill.rect = {clampToFloat(leftBarX), clampToFloat(stripY + innerPad),
+                       clampToFloat(barW * static_cast<double>(healthFrac)), clampToFloat(barH)};
     healthFill.uvOffsetU = 0.0f;
     healthFill.uvWidth = healthFrac;
     healthFill.fillFraction = healthFrac;
-    healthFill.tint = {80, 255, 80, 255};
+    // Preserve authentic bright green segmented bars_full.jpg artwork.
+    healthFill.tint = {255, 255, 255, 255};
     healthFill.layer = 3;
     layout.sprites.push_back(std::move(healthFill));
 
-    // Horizontally mirror the right-hand bar symmetrically to the left-hand health bar
-    // (uvOffsetU 1 -> 0) so the curved taper hugs the RIGHT curve of the bottom-center
-    // compass and the full-height flat segments sit on the outer right beside the bullet icon.
+    // Right strip: mirrored segmented bars (curved left edge hugs the compass).
     HudSpriteCommand staminaBg;
     staminaBg.id = "hud_stamina_bar_bg";
     staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
-    staminaBg.rect = {clampToFloat(rightStripX), clampToFloat(stripY),
-                      clampToFloat(statusBarW), clampToFloat(stripH)};
-    staminaBg.uvOffsetU = 1.0f;
-    staminaBg.uvWidth = -1.0f;
-    staminaBg.tint = {32, 128, 32, 200};
+    staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(stripY + innerPad),
+                      clampToFloat(barW), clampToFloat(barH)};
+    staminaBg.flipX = true;
+    staminaBg.tint = {255, 255, 255, 230};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 
-    // Keep hud_stamina_bar_fill ID with exact proportional |uvWidth|/fillFraction,
-    // mirrored horizontally and outer-anchored beside the bullet icon so draining
-    // pulls back toward the outer right symmetrically to the left-hand health bar,
-    // while layering red (left/compass) -> yellow (mid) -> green (right/bullet).
-    {
-        const double segFill = static_cast<double>(staminaFrac);
-        const double fillLeftX = rightStripX + statusBarW * (1.0 - segFill);
-        HudSpriteCommand staminaFill;
-        staminaFill.id = "hud_stamina_bar_fill";
-        staminaFill.textureStem = hudBarSpriteStem(
-            staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
-        staminaFill.rect = {clampToFloat(fillLeftX), clampToFloat(stripY),
-                            clampToFloat(statusBarW * segFill), clampToFloat(stripH)};
-        staminaFill.uvOffsetU = staminaFrac;
-        staminaFill.uvWidth = -staminaFrac;
-        staminaFill.fillFraction = staminaFrac;
-        staminaFill.tint = (staminaFrac < 0.34f)
-                               ? HudColorRgba{255, 64, 64, 255}
-                               : ((staminaFrac < 0.67f)
-                                      ? HudColorRgba{255, 220, 48, 255}
-                                      : HudColorRgba{80, 255, 80, 255});
-        staminaFill.layer = 3;
-        layout.sprites.push_back(std::move(staminaFill));
-
-        // Authentic tri-color overlay segments matching red (left/compass) -> yellow (mid)
-        // -> green (right/bullet), sampled with mirrored UVs (u = 1 - t).
-        if (staminaFrac > 0.0f) {
-            struct SegDef { float t0; float t1; HudColorRgba color; const char* id; };
-            static constexpr std::array<SegDef, 3> kSegs = {{
-                {0.0f, 0.333f, {255, 64, 64, 255}, "hud_status_seg_red"},
-                {0.333f, 0.667f, {255, 220, 48, 255}, "hud_status_seg_yellow"},
-                {0.667f, 1.0f, {80, 255, 80, 255}, "hud_status_seg_green"},
-            }};
-            const float activeStart = 1.0f - staminaFrac;
-            for (const auto& sg : kSegs) {
-                if (sg.t1 <= activeStart) continue;
-                const float clipStart = std::max(sg.t0, activeStart);
-                const float clipEnd = sg.t1;
-                const float segSpan = clipEnd - clipStart;
-                if (segSpan <= 0.0f) continue;
-                HudSpriteCommand segCmd;
-                segCmd.id = sg.id;
-                segCmd.textureStem = hudBarSpriteStem(HudBarState::Full, false);
-                segCmd.rect = {clampToFloat(rightStripX + statusBarW * static_cast<double>(clipStart)),
-                               clampToFloat(stripY),
-                               clampToFloat(statusBarW * static_cast<double>(segSpan)),
-                               clampToFloat(stripH)};
-                segCmd.uvOffsetU = 1.0f - clipStart;
-                segCmd.uvWidth = -segSpan;
-                segCmd.fillFraction = segSpan;
-                segCmd.tint = sg.color;
-                segCmd.layer = 4;
-                layout.sprites.push_back(std::move(segCmd));
-            }
-        }
-    }
+    HudSpriteCommand staminaFill;
+    staminaFill.id = "hud_stamina_bar_fill";
+    staminaFill.textureStem = hudBarSpriteStem(
+        staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
+    staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(stripY + innerPad),
+                        clampToFloat(barW * static_cast<double>(staminaFrac)), clampToFloat(barH)};
+    // With flipX=true, u=1.0 (curved end) sits on the left edge hugging the
+    // compass; cropping from [1 - staminaFrac, 1] keeps that curve anchored.
+    staminaFill.uvOffsetU = 1.0f - staminaFrac;
+    staminaFill.uvWidth = staminaFrac;
+    staminaFill.flipX = true;
+    staminaFill.fillFraction = staminaFrac;
+    staminaFill.tint = {255, 255, 255, 255};
+    staminaFill.layer = 3;
+    layout.sprites.push_back(std::move(staminaFill));
 
     // Cover scent indicator if active.
     if (snapshot.vitals.coverScentActive) {
         HudSpriteCommand scent;
         scent.id = "hud_cover_scent";
         scent.textureStem = "cover_scent";
-        const double scentSz = 22.0 * hudScale;
-        scent.rect = {clampToFloat(leftStripX),
-                      clampToFloat(std::max(0.0, stripY - scentSz - 4.0 * hudScale)),
-                      clampToFloat(scentSz), clampToFloat(scentSz)};
+        const float scentSize = clampToFloat(20.0 * uiScale);
+        scent.rect = {clampToFloat(healthIconX - scentSize - 6.0 * uiScale),
+                      clampToFloat(stripY + (stripH - static_cast<double>(scentSize)) * 0.5),
+                      scentSize, scentSize};
         scent.fillFraction = clampf(snapshot.vitals.coverScentRemaining, 0.0f, 1.0f);
         scent.layer = 4;
         layout.sprites.push_back(std::move(scent));
     }
 
-    // Wind indicator (cl_showwind). Place beneath the TSU radar disc when shown
-    // so it never collides with top-center hud_compass_strip on narrow viewports
-    // such as 640x480.
+    // Wind indicator (cl_showwind). Place beneath the TSU radar disc when shown.
     if (config.clShowWind) {
         const float windSpeedMps =
             (std::isfinite(snapshot.vitals.windSpeedMps) && snapshot.vitals.windSpeedMps > 0.0f)
@@ -919,47 +923,62 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.texts.push_back(std::move(windText));
     }
 
-    // Right-hand ammo indicator sitting directly beside the right-hand segmented strip,
-    // gated by SDECrosshair::vtable[2] (0x00441116) "showweapon" rule.
+    // Right strip: yellow bullet icon + yellow numeric ammo count on the far
+    // right, gated by SDECrosshair::vtable[2] (0x00441116) "showweapon" rule.
     const bool showWeapon = crosshairShowsWeapon(
         snapshot.reticleMode == ReticleMode::Binoculars,
         snapshot.reticleMode == ReticleMode::Scope);
-    const double ammoIconSizeD = 18.0 * hudScale;
-    const double ammoIconX = rightStripX + statusBarW + 6.0 * hudScale;
-    const double ammoIconY = stripY + (stripH - ammoIconSizeD) * 0.5;
-    const float ammoRight = w - margin;
-    const float ammoY = clampToFloat(ammoIconY);
-    double eqY = stripY - static_cast<double>(safeLineSpacing) - 18.0 * hudScale;
+    const float ammoIconY = clampToFloat(stripY + (stripH - ammoIconSize) * 0.5);
+    const float ammoIconX = clampToFloat(rightBarRight + ammoGap);
+    const int clampedAmmo = std::max(0, snapshot.weapon.ammoInMag);
+    const std::size_t digitCount = std::to_string(clampedAmmo).size();
+    const double digitsTotalW =
+        static_cast<double>(digitCount) * digitW +
+        static_cast<double>(digitCount > 0u ? digitCount - 1u : 0u) * digitSpacing;
+    const float digitsStartX = clampToFloat(rightBarRight + ammoGap + ammoIconW + ammoGap);
+    const float ammoRight = clampToFloat(static_cast<double>(digitsStartX) + digitsTotalW);
+    double eqY = stripY - static_cast<double>(safeLineSpacing) - 20.0;
     if (showWeapon) {
+        // Right strip: dark green translucent backing behind the bullet icon
+        // and numeric ammo digits, meeting the segmented bar flush so the
+        // right HUD is one continuous strip.
+        HudSpriteCommand ammoStripBg;
+        ammoStripBg.id = "hud_ammo_strip_bg";
+        ammoStripBg.textureStem = "hud_icon_back";
+        ammoStripBg.rect = {clampToFloat(rightBarRight),
+                            clampToFloat(stripY + innerPad + barH * 0.13),
+                            clampToFloat((static_cast<double>(ammoRight) + iconStripPadX) - rightBarRight),
+                            clampToFloat(barH * 0.71)};
+        ammoStripBg.tint = {255, 255, 255, 190};
+        ammoStripBg.layer = 2;
+        layout.sprites.push_back(std::move(ammoStripBg));
+
         // cl_lgunimage (VA 0x005EEE24) toggles the HUD weapon/ammo image.
-        // PLACEHOLDER: pending PrimalPrey.exe parity for exact weapon image placement.
         if (config.clLgunImage) {
             HudSpriteCommand ammoIcon;
             ammoIcon.id = "hud_ammo_icon";
             ammoIcon.textureStem = ammoIconSpriteStem(snapshot.weapon.ammoIcon);
-            ammoIcon.rect = {clampToFloat(ammoIconX), clampToFloat(ammoIconY),
-                             clampToFloat(ammoIconSizeD), clampToFloat(ammoIconSizeD)};
-            ammoIcon.tint = {255, 220, 64, 255};
-            ammoIcon.layer = 5;
+            ammoIcon.rect = {ammoIconX, ammoIconY,
+                             clampToFloat(ammoIconW), clampToFloat(ammoIconSize)};
+            ammoIcon.uvOffsetU = kAmmoIconUvOffsetU;
+            ammoIcon.uvWidth = kAmmoIconUvWidth;
+            ammoIcon.tint = {255, 224, 64, 255};
+            ammoIcon.layer = 3;
             layout.sprites.push_back(std::move(ammoIcon));
         }
 
-        // Place numeric ammo digits immediately right of the yellow bullet/ammo icon.
-        const int clampedAmmo = std::max(0, snapshot.weapon.ammoInMag);
-        const float digitW = clampToFloat(13.0 * hudScale);
-        const float digitH = clampToFloat(19.0 * hudScale);
-        const float digitSpacing = clampToFloat(1.0 * hudScale);
-        const float digitsStartX = clampToFloat(ammoIconX + ammoIconSizeD + 3.0 * hudScale);
-        const float digitsY = clampToFloat(stripY + (stripH - static_cast<double>(digitH)) * 0.5);
         auto digits = layoutNumericDigits(
             clampedAmmo,
             digitsStartX,
-            digitsY,
-            digitW,
-            digitH,
-            digitSpacing,
+            clampToFloat(stripY + (stripH - digitH) * 0.5),
+            clampToFloat(digitW),
+            clampToFloat(digitH),
+            clampToFloat(digitSpacing),
             "hud_ammo_digit");
         for (auto& d : digits) {
+            d.uvOffsetU = kAmmoDigitUvOffsetU;
+            d.uvWidth = kAmmoDigitUvWidth;
+            d.tint = {255, 224, 64, 255};
             layout.sprites.push_back(std::move(d));
         }
 
@@ -975,8 +994,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                                 std::to_string(std::max(0, snapshot.weapon.ammoReserve));
             }
             const float textW = config.font.measureTextWidth(ammoText.text);
-            ammoText.x = clampToFloat(static_cast<double>(ammoRight) - static_cast<double>(textW));
-            double ammoTextY = static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 4.0;
+            ammoText.x = clampToFloat(std::max(0.0, static_cast<double>(ammoRight) - static_cast<double>(textW)));
+            double ammoTextY = stripY - static_cast<double>(safeLineSpacing) - 4.0;
             if (snapshot.callboxActive &&
                 ammoText.x < callboxBgRect.right() + 6.0f &&
                 ammoTextY < static_cast<double>(callboxBgRect.bottom()) + 4.0 &&
@@ -1124,16 +1143,18 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         areaText.text = abuf;
         const float aw = config.font.measureTextWidth(areaText.text);
         areaText.x = clampToFloat((static_cast<double>(w) - static_cast<double>(aw)) * 0.5);
-        // Keep area limits in the bottom margin strictly below screens.scr hudtime
-        // (yb-50..yb-25) so it never collides with hudcallbox (0..200, yb-80..yb-60)
-        // or the bottom-left vitals stack on 640x480 / 1024x768 viewports.
-        const double belowTimeY = std::max(
-            static_cast<double>(layout.anchors.hudTime.bottom()) + 4.0,
-            static_cast<double>(h) - static_cast<double>(safeLineSpacing) - 4.0);
+        // Keep area limits clear of the bottom-center HUD strip, compass dial,
+        // hudcallbox (0..200, yb-80..yb-60), and hudtime (0..200, yb-50..yb-25).
+        const double clearTopY = std::min({
+            static_cast<double>(compassY),
+            stripY,
+            static_cast<double>(layout.anchors.hudCallbox.y),
+            static_cast<double>(layout.anchors.hudTime.y),
+        }) - static_cast<double>(safeLineSpacing) - 4.0;
         const double maxVisibleY = std::max(
             0.0,
             static_cast<double>(h) - static_cast<double>(safeGlyphHeight) - 2.0);
-        areaText.y = clampToFloat(std::min(belowTimeY, maxVisibleY));
+        areaText.y = clampToFloat(std::clamp(clearTopY, 0.0, maxVisibleY));
         areaText.color = {240, 220, 140, 255};
         layout.texts.push_back(std::move(areaText));
     }

@@ -150,6 +150,8 @@ public:
     const std::string& backendStatus() const noexcept { return backendStatus_; }
     bool combatBannerActive() const noexcept { return combatBannerRemainingSec_ > 0.0; }
     const std::string& combatBannerText() const noexcept { return combatBannerText_; }
+    pp::MissionStatus previousMissionStatus() const noexcept { return prevMissionStatus_; }
+    VoiceHandle ambientLoopVoice() const noexcept { return ambientLoopVoice_; }
 
 private:
     class BackendProxy;
@@ -161,7 +163,8 @@ private:
         std::size_t& outStoppedCount,
         bool skipPlayerHurtCue = false,
         bool skipPlayerDeathCue = false,
-        const std::vector<pp::FieldActorSyncState>* actors = nullptr);
+        const std::vector<pp::FieldActorSyncState>* actors = nullptr,
+        bool skipLoopStart = false);
 
     LiveAudioHudConfig config_{};
     std::unique_ptr<WasapiAudioBackend> ownedWasapi_;

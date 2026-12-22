@@ -366,7 +366,7 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
                          ? static_cast<double>(viewportH)
                          : 1.0;
 
-    // PLACEHOLDER: pending PrimalPrey.exe parity (screens.scr not extracted yet).
+    // Authentic in-game dialog background from screens.scr: img("in_game:dialog_bg", ...).
     const double panelW = std::min(520.0, w * 0.72);
     const double panelH = std::min(340.0, h * 0.68);
     const double pad = 18.0;
@@ -377,28 +377,17 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
         clampToFloat(panelH),
     };
 
-    // Backdrop panel + top header bar.
+    // Authentic dialog backdrop (no dark-tinted placeholder pill).
     panel.sprites.push_back({
         "panel_bg",
-        "hud_bar_solid_unavailable",
+        "dialog_bg",
         panel.bounds,
-        {12, 18, 16, 224},
+        {255, 255, 255, 255},
         CrosshairBlendMode::AlphaBlend,
         0.0f,
         1.0f,
         1.0f,
         20,
-    });
-    panel.sprites.push_back({
-        "panel_header",
-        "hud_bar_solid_full",
-        {panel.bounds.x, panel.bounds.y, panel.bounds.w, 34.0f},
-        {48, 86, 62, 235},
-        CrosshairBlendMode::AlphaBlend,
-        0.0f,
-        1.0f,
-        1.0f,
-        21,
     });
 
     const double panelX = static_cast<double>(panel.bounds.x);

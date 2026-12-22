@@ -174,6 +174,7 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         playerHurtFlash_ = PlayerHurtFlashParams{};
         playerHurtFlashRemainingSec_ = 0.0f;
         playerStunTimerSec_ = 0.0f;
+        sound_.scheduler().clear();
     }
 
     out.hudFrame = hud_.update(effectiveSnapshot, dtSec, hudInputs);
@@ -314,6 +315,7 @@ AudioHudPlayerHitResult AudioHudSession::applyPlayerProjectileHit(
             }
             sound_.stopCallBoxLoop();
             sound_.stopWeaponLoop();
+            sound_.scheduler().clear();
             sound_.resetHudDispatcher();
             if (sound_.soundEnabled() && !out.death.soundSlots.empty()) {
                 out.soundEvents = dispatchPlayerSoundSlots(
@@ -660,14 +662,26 @@ std::string AudioHudSession::formatStatus() const {
     return oss.str();
 }
 
-void AudioHudSession::reset() {
-    hud_.reset();
-    sound_.reset();
-    stats_ = AudioHudSessionStats{};
+void AudioHudSession::resetPlayerLifeState() noexcept {
     playerAnimState_ = PlayerAnimState::Stand;
     playerStunTimerSec_ = 0.0f;
     playerHurtFlash_ = PlayerHurtFlashParams{};
     playerHurtFlashRemainingSec_ = 0.0f;
+    lastItemUsedDialogKey_ = nullptr;
+    lastItemUsedDialogMs_ = 0u;
+    itemUsedDialogAccumMs_ = 0.0;
+}
+
+void AudioHudSession::clearPlayerHurtFlash() noexcept {
+    playerHurtFlash_ = PlayerHurtFlashParams{};
+    playerHurtFlashRemainingSec_ = 0.0f;
+}
+
+void AudioHudSession::reset() {
+    hud_.reset();
+    sound_.reset();
+    stats_ = AudioHudSessionStats{};
+    resetPlayerLifeState();
     lastCollisionToast_ = pp::hud::PlayerCollisionToastPlan{};
     lastAttachmentPose_ = PlayerAttachmentPose{};
     playerEquipFrame_ = 0;

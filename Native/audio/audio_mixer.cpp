@@ -150,12 +150,23 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
     }
     if (contains(s, "noammo") || contains(s, "no-ammo") || contains(s, "no_ammo") ||
         contains(s, "empty") || contains(s, "dryfire") ||
-        contains(s, "dry-fire") || contains(s, "dry_fire")) {
+        contains(s, "dry-fire") || contains(s, "dry_fire") ||
+        ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+         contains(s, "dry"))) {
         return AudioCueCategory::WeaponNoAmmo;
     }
     if (contains(s, "reload") || contains(s, "cock") || contains(s, "pump") ||
-        (contains(s, "ws-") && contains(s, "load"))) {
+        ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+         (contains(s, "load") || contains(s, "powerup")))) {
         return AudioCueCategory::WeaponReload;
+    }
+    if ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+        contains(s, "beep")) {
+        return AudioCueCategory::UiClick;
+    }
+    if ((contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon")) &&
+        contains(s, "loop")) {
+        return AudioCueCategory::AmbientLoop;
     }
     if (contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon") ||
         contains(s, "fire") || contains(s, "shot") || contains(s, "gun") ||
@@ -180,6 +191,14 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
         return AudioCueCategory::DinoPain;
     }
     if (contains(s, "callbox")) {
+        if (contains(s, "loop")) {
+            return AudioCueCategory::AmbientLoop;
+        }
+        if (contains(s, "roar") || contains(s, "bark") || contains(s, "growl") ||
+            contains(s, "screech") || contains(s, "hiss") || contains(s, "snarl") ||
+            contains(s, "grunt") || contains(s, "vocal")) {
+            return AudioCueCategory::DinoVocal;
+        }
         return AudioCueCategory::UiClick;
     }
     if (contains(s, "bird")) {

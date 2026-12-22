@@ -113,6 +113,7 @@ struct HudSpriteCommand {
     float fillFraction = 1.0f; // [0..1] for bars
     int layer = 0;
     float rotationRad = 0.0f; // Clockwise rotation in radians around quad center (circular radar/beam).
+    bool flipX = false;       // Mirror UVs horizontally (e.g. right-side HUD bar curved around compass).
 };
 
 struct HudTextCommand {
@@ -325,6 +326,8 @@ struct HudConfig {
     bool clAmmoString = true;  // VA 0x005EED28
     bool clShowWind = true;    // VA 0x005EEE04
     bool clLgunImage = true;   // VA 0x005EEE24 (cl_lgunimage)
+    // Authentic default hunt HUD has NO always-on minimap/radar; the TSU map
+    // tool is toggled on explicitly via the M key.
     bool showRadarDisc = false;
     float radarRange = 120.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
     float compassFovDeg = 120.0f;

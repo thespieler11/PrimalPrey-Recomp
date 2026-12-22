@@ -1,4 +1,4 @@
-﻿#include "hud/hud_d3d11_overlay.hpp"
+#include "hud/hud_d3d11_overlay.hpp"
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
 #include "core/texture_upload.hpp"
@@ -256,8 +256,15 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             q.uvMinX = sp.uvOffsetU;
             q.uvMaxX = sp.uvOffsetU + sp.uvWidth;
         }
+        if (sp.flipX) {
+            std::swap(q.uvMinX, q.uvMaxX);
+        }
         q.rotationRad = std::isfinite(sp.rotationRad) ? sp.rotationRad : 0.0f;
-        q.stem = sp.textureStem;
+        // Right-side stamina strip uses a red/yellow/green segmented bar derived
+        // directly from the authentic full-resolution bars_full + bars_a artwork.
+        q.stem = (sp.id == "hud_stamina_bar_fill" && sp.textureStem == "hud_bar_full")
+                     ? "hud_stamina_bar_ryg"
+                     : sp.textureStem;
         fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, q.category);
         out.quads.push_back(std::move(q));
@@ -297,8 +304,11 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             HudOverlayQuad q{};
             q.x = txt.x;
             q.y = txt.y;
-            q.width = static_cast<float>(maxCols) * charW;
-            q.height = static_cast<float>(lineCount) * lineH;
+            const float txtScale = (std::isfinite(txt.scale) && txt.scale > 0.0f)
+                                       ? txt.scale
+                                       : 1.0f;
+            q.width = static_cast<float>(maxCols) * charW * txtScale;
+            q.height = static_cast<float>(lineCount) * lineH * txtScale;
             q.layer = txt.layer;
             q.blendMode = CrosshairBlendMode::AlphaBlend;
             q.category = (txt.id.find("ammo") != std::string::npos)
@@ -698,7 +708,61 @@ std::string lookupAlphaMaskFilename(std::string_view stem) {
     if (stem == "crosshair_green" || stem == "crosshair_red") {
         return "crosshair_a.jpg";
     }
+    if (stem == "crosshair_cross") {
+        return "crosshair_cross_a.jpg";
+    }
+    if (stem.size() == 10u && stem.substr(0u, 9u) == "hud_icon_" &&
+        stem[9u] >= '0' && stem[9u] <= '9') {
+        return std::string("icon_") + stem[9u] + "_a.jpg";
+    }
+    if (stem == "hud_icon_back") return "icon_back_a.jpg";
+    if (stem == "hud_icon_battery") return "icon_battery_a.jpg";
+    if (stem == "hud_icon_bullet") return "icon_bullet_a.jpg";
+    if (stem == "hud_icon_health") return "icon_health_a.jpg";
+    if (stem == "hud_icon_shell") return "icon_shell_a.jpg";
+    if (stem == "hud_icon_tranq") return "icon_tranq_a.jpg";
     return {};
+}
+
+DecodedRgbaImage buildRightStaminaBarRygImage(const DecodedRgbaImage& src) {
+    DecodedRgbaImage out = src;
+    if (out.width == 0u || out.height == 0u || out.pixels.empty()) {
+        return out;
+    }
+    const float invW = (out.width > 1u) ? (1.0f / static_cast<float>(out.width - 1u)) : 0.0f;
+    for (std::uint32_t y = 0u; y < out.height; ++y) {
+        const std::size_t rowOff = static_cast<std::size_t>(y) * out.width;
+        for (std::uint32_t x = 0u; x < out.width; ++x) {
+            const std::uint32_t px = out.pixels[rowOff + x];
+            const std::uint8_t r = static_cast<std::uint8_t>(px & 0xFFu);
+            const std::uint8_t g = static_cast<std::uint8_t>((px >> 8u) & 0xFFu);
+            const std::uint8_t b = static_cast<std::uint8_t>((px >> 16u) & 0xFFu);
+            const std::uint8_t a = static_cast<std::uint8_t>((px >> 24u) & 0xFFu);
+            // Recolor only the bright green bar segments of bars_full, keeping
+            // the dark green translucent backing band and exact bars_a alpha.
+            if (g <= 155u || r > 100u || b > 100u ||
+                static_cast<std::uint32_t>(g) < static_cast<std::uint32_t>(r) + 55u) {
+                continue;
+            }
+            const float u = static_cast<float>(x) * invW;
+            // Right-side stamina bar renders with flipX=true (10 segments):
+            //   u >= 0.70 -> left 3 segments on screen (hugging compass) -> RED
+            //   0.30..0.70 -> middle 4 segments on screen -> YELLOW
+            //   u < 0.30 -> right 3 segments on screen (near bullet) -> GREEN
+            if (u >= 0.70f) {
+                const std::uint8_t nr = g;
+                const std::uint8_t ng = static_cast<std::uint8_t>(g / 6u);
+                const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
+                out.pixels[rowOff + x] = packRgbaU32(nr, ng, nb, a);
+            } else if (u >= 0.30f) {
+                const std::uint8_t nr = g;
+                const std::uint8_t ng = static_cast<std::uint8_t>((static_cast<std::uint32_t>(g) * 215u) / 255u);
+                const std::uint8_t nb = static_cast<std::uint8_t>(g / 10u);
+                out.pixels[rowOff + x] = packRgbaU32(nr, ng, nb, a);
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace
@@ -948,6 +1012,14 @@ HRESULT HudD3D11Overlay::registerImageFile(std::string_view stemOrFilename,
             (void)storeTextureEntry("hud_bar_full_tint", img.width, img.height, std::move(tintSrv), preserveHigherRes);
         }
     }
+    if (SUCCEEDED(storeHr) &&
+        HudSpriteCatalog::normalizeStxStem(stemOrFilename) == "hud_bar_full") {
+        const DecodedRgbaImage ryg = buildRightStaminaBarRygImage(img);
+        d3d11::ComRef<ID3D11ShaderResourceView> rygSrv;
+        if (SUCCEEDED(createRgbaTextureSrv(device_, ryg.width, ryg.height, ryg.pixels, rygSrv))) {
+            storeTextureEntry("hud_stamina_bar_ryg", ryg.width, ryg.height, std::move(rygSrv), preserveHigherRes);
+        }
+    }
     return storeHr;
 }
 
@@ -1091,9 +1163,34 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
             const std::string stem = HudSpriteCatalog::normalizeStxStem(name);
             const std::filesystem::path p = equipmentDir / name;
             if (std::filesystem::is_regular_file(p, ec)) {
-                if (registerImageFile(stem, p, {}, nullptr, true) == S_OK) {
+                std::unique_ptr<pp::StexTexture> stexAlpha;
+                const auto sit = stxIndex.find(stem);
+                if (sit != stxIndex.end()) {
+                    try {
+                        pp::Reader reader(sit->second);
+                        stexAlpha = std::make_unique<pp::StexTexture>(reader);
+                    } catch (...) {
+                    }
+                }
+                if (registerImageFile(stem, p, {}, stexAlpha.get(), true) == S_OK) {
                     ++loaded;
                 }
+            }
+        }
+    }
+
+    // 6. Authentic in-game dialog background (screens.scr: img("in_game:dialog_bg", ...)).
+    if (!homeDir.empty()) {
+        const std::filesystem::path inGameDir = homeDir / "2d art" / "Interface" / "in_game";
+        const std::filesystem::path dialogTga = inGameDir / "dialog_bg.tga";
+        const std::filesystem::path dialogBmp = inGameDir / "dialog_bg.bmp";
+        if (std::filesystem::is_regular_file(dialogTga, ec)) {
+            if (registerImageFile("dialog_bg", dialogTga, {}, nullptr, true) == S_OK) {
+                ++loaded;
+            }
+        } else if (std::filesystem::is_regular_file(dialogBmp, ec)) {
+            if (registerImageFile("dialog_bg", dialogBmp, {}, nullptr, true) == S_OK) {
+                ++loaded;
             }
         }
     }
@@ -1141,7 +1238,26 @@ HRESULT HudD3D11Overlay::registerTexturePlan(std::string_view stemOrFilename,
     if (FAILED(hr)) {
         return hr;
     }
-    return storeTextureEntry(key, plan.width, plan.height, std::move(srv), true);
+    const HRESULT storeHr = storeTextureEntry(key, plan.width, plan.height, std::move(srv), true);
+    if (SUCCEEDED(storeHr) && key == "hud_bar_full" && !plan.levels.empty() &&
+        plan.width > 0u && plan.height > 0u &&
+        plan.levels[0].rgba.size() >= static_cast<std::size_t>(plan.width) * plan.height * 4u) {
+        DecodedRgbaImage img{};
+        img.width = plan.width;
+        img.height = plan.height;
+        img.pixels.resize(static_cast<std::size_t>(plan.width) * plan.height);
+        const auto& rgba = plan.levels[0].rgba;
+        for (std::size_t i = 0u; i < img.pixels.size(); ++i) {
+            img.pixels[i] = packRgbaU32(rgba[i * 4u + 0u], rgba[i * 4u + 1u],
+                                        rgba[i * 4u + 2u], rgba[i * 4u + 3u]);
+        }
+        const DecodedRgbaImage ryg = buildRightStaminaBarRygImage(img);
+        d3d11::ComRef<ID3D11ShaderResourceView> rygSrv;
+        if (SUCCEEDED(createRgbaTextureSrv(device_, ryg.width, ryg.height, ryg.pixels, rygSrv))) {
+            storeTextureEntry("hud_stamina_bar_ryg", ryg.width, ryg.height, std::move(rygSrv), true);
+        }
+    }
+    return storeHr;
 }
 
 HRESULT HudD3D11Overlay::registerStexTexture(std::string_view stemOrFilename,
@@ -1250,6 +1366,13 @@ ID3D11ShaderResourceView* HudD3D11Overlay::resolveSrv(std::string_view stem,
         if (it != textureCache_.end() && it->second.srv) {
             outTextured = true;
             return it->second.srv.get();
+        }
+        if (key == "hud_stamina_bar_ryg") {
+            const auto fb = textureCache_.find("hud_bar_full");
+            if (fb != textureCache_.end() && fb->second.srv) {
+                outTextured = true;
+                return fb->second.srv.get();
+            }
         }
     }
     return whiteSrv_;

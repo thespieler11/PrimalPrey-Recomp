@@ -155,14 +155,20 @@ bool WasapiAudioBackend::initialize() {
     }
     renderClient_ = renderClient;
 
-    // Recreate mixer at device mix sample rate while preserving master gain.
+    // Recreate mixer at device mix sample rate while preserving output settings.
     {
         std::lock_guard<std::mutex> lock(mixerMutex_);
         const float savedGain = mixer_.masterGain();
         const bool savedMuted = mixer_.isMuted();
+        const OutputLimiterMode savedLimiter = mixer_.limiterMode();
+        const float savedBalance = mixer_.outputBalance();
+        const bool savedMono = mixer_.isOutputMono();
         mixer_ = SoftwareAudioMixer(mixRate);
         mixer_.setMasterGain(savedGain);
         mixer_.setMuted(savedMuted);
+        mixer_.setLimiterMode(savedLimiter);
+        mixer_.setOutputBalance(savedBalance);
+        mixer_.setOutputMono(savedMono);
     }
 
     // Pre-fill initial buffer with silence before starting the stream.
@@ -226,8 +232,12 @@ void WasapiAudioBackend::renderLoop() noexcept {
                 const std::size_t fi = static_cast<std::size_t>(i);
                 const float l = stereoScratch[fi * 2 + 0];
                 const float r = stereoScratch[fi * 2 + 1];
-                for (std::size_t ch = 0; ch < channels; ++ch) {
-                    outF[fi * channels + ch] = (ch == 0) ? l : ((ch == 1) ? r : 0.0f);
+                if (channels == 1) {
+                    outF[fi] = 0.5f * (l + r);
+                } else {
+                    for (std::size_t ch = 0; ch < channels; ++ch) {
+                        outF[fi * channels + ch] = (ch == 0) ? l : ((ch == 1) ? r : 0.0f);
+                    }
                 }
             }
         } else if (!mixIsFloat_ && mixBitsPerSample_ == 16) {
@@ -235,10 +245,16 @@ void WasapiAudioBackend::renderLoop() noexcept {
             const std::size_t channels = static_cast<std::size_t>(mixChannels_);
             for (UINT32 i = 0; i < framesToWrite; ++i) {
                 const std::size_t fi = static_cast<std::size_t>(i);
-                const std::int16_t l = floatToPcm16(stereoScratch[fi * 2 + 0]);
-                const std::int16_t r = floatToPcm16(stereoScratch[fi * 2 + 1]);
-                for (std::size_t ch = 0; ch < channels; ++ch) {
-                    outI[fi * channels + ch] = (ch == 0) ? l : ((ch == 1) ? r : 0);
+                const float l = stereoScratch[fi * 2 + 0];
+                const float r = stereoScratch[fi * 2 + 1];
+                if (channels == 1) {
+                    outI[fi] = floatToPcm16(0.5f * (l + r));
+                } else {
+                    const std::int16_t li = floatToPcm16(l);
+                    const std::int16_t ri = floatToPcm16(r);
+                    for (std::size_t ch = 0; ch < channels; ++ch) {
+                        outI[fi * channels + ch] = (ch == 0) ? li : ((ch == 1) ? ri : 0);
+                    }
                 }
             }
         } else {
