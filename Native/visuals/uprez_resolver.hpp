@@ -1129,6 +1129,7 @@ public:
             } else if (baseStem == "bar_solid_empty" || baseStem == "bars_solid_empty") {
                 tryAlias("hud_bar_solid_empty");
                 tryAlias("hud_bars_solid_empty");
+                tryAlias(baseStem == "bars_solid_empty" ? "bar_solid_empty" : "bars_solid_empty");
             } else if (baseStem.rfind("hud_icon_", 0u) == 0u) {
                 tryAlias(std::string_view(baseStem).substr(4u)); // "icon_*"
             } else if (baseStem.rfind("icon_", 0u) == 0u) {

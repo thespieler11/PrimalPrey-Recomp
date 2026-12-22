@@ -28735,11 +28735,13 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     const fs::path hudSolidHome = tempRoot / "iso_hud_solid_home";
     const fs::path hudSolidDir = hudSolidHome / "models" / "weapons" / "crosshair";
     writeFakePng(hudSolidDir / "bars_solid_a.png", 512u, 128u);
+    writeFakePng(hudSolidDir / "bars_solid_empty.png", 512u, 128u);
     writeFakePng(hudSolidDir / "bars_solid_full.png", 512u, 128u);
     writeFakePng(hudSolidDir / "bars_solid_unavailable.png", 512u, 128u);
     UprezTextureIndex hudSolidIdx;
     hudSolidIdx.buildFromDirectories(hudSolidHome);
     for (const auto& pair : {std::pair<std::string_view, std::string_view>{"bar_solid_a", "bars_solid_a"},
+                             std::pair<std::string_view, std::string_view>{"bar_solid_empty", "bars_solid_empty"},
                              std::pair<std::string_view, std::string_view>{"bar_solid_full", "bars_solid_full"},
                              std::pair<std::string_view, std::string_view>{"bar_solid_unavailable", "bars_solid_unavailable"}}) {
         const TextureVisualRoute route = resolveTextureVisualRoute(pair.first);
@@ -28752,6 +28754,18 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
                   entry->dimensions.width == 512u && entry->dimensions.height == 128u,
               "resolveHudOverlay bridges singular bar_solid_* to uprez bars_solid_*.png");
     }
+
+    // Reverse symmetry: plural bars_solid_empty resolves to singular bar_solid_empty.png.
+    const fs::path hudSolidRevHome = tempRoot / "iso_hud_solid_rev_home";
+    const fs::path hudSolidRevDir = hudSolidRevHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudSolidRevDir / "bar_solid_empty.png", 512u, 128u);
+    UprezTextureIndex hudSolidRevIdx;
+    hudSolidRevIdx.buildFromDirectories(hudSolidRevHome);
+    const UprezTextureEntry* revSolidEmpty = hudSolidRevIdx.resolveHudOverlay("bars_solid_empty");
+    check(revSolidEmpty != nullptr && revSolidEmpty->isUprez() &&
+              revSolidEmpty->normalizedBaseStem == "bar_solid_empty" &&
+              revSolidEmpty->dimensions.width == 512u && revSolidEmpty->dimensions.height == 128u,
+          "resolveHudOverlay bridges plural bars_solid_empty to uprez bar_solid_empty.png");
 
     fs::remove_all(tempRoot, ec);
 }
