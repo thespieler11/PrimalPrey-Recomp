@@ -1249,6 +1249,10 @@ public:
                 considerByBaseStem("styrachosaurus");
             } else if (baseStem == "styrachosaurus") {
                 considerByBaseStem("styracosaurus");
+            } else if (baseStem == "t_rex") {
+                considerByBaseStem("trex");
+            } else if (baseStem == "trex") {
+                considerByBaseStem("t_rex");
             }
         }
         return best;
@@ -1330,6 +1334,11 @@ public:
             tryWorldAlias("footprint_utahraptor");
         } else if (baseStem == "footprint_utahraptor") {
             tryWorldAlias("footprint_utah");
+        } else if (baseStem.rfind("trophy_sign_", 0u) == 0u) {
+            const std::string_view signStem = resolveTrophySignTextureStem(baseStem);
+            if (!signStem.empty()) {
+                tryWorldAlias(signStem);
+            }
         }
         return best;
     }

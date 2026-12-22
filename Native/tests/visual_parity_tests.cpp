@@ -28219,6 +28219,30 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               resolveTextureVisualRoute("pedistal").category == TextureVisualCategory::Terrain &&
               resolveTextureVisualRoute("pedestal").category == TextureVisualCategory::Terrain,
           "resolveTextureVisualRoute classifies igneous rock and pedestal variants as Terrain");
+    check(resolveTextureVisualRoute("trophy_sign_gas").category == TextureVisualCategory::TrophySign &&
+              resolveTextureVisualRoute("trophy_sign_trex").category == TextureVisualCategory::TrophySign,
+          "resolveTextureVisualRoute classifies trophy_sign_* aliases as TrophySign");
+
+    // Verify Dinopedia t_rex <-> trex portrait alias and trophy_sign_* -> sign_* world alias.
+    const fs::path trexPortraitHome = tempRoot / "trex_portrait_home";
+    fs::create_directories(trexPortraitHome / "2d" / "interface", ec);
+    fs::create_directories(trexPortraitHome / "models" / "world models" / "trophy signs", ec);
+    writeFakePng(trexPortraitHome / "2d" / "interface" / "trex.png", 512u, 512u);
+    writeFakePng(trexPortraitHome / "models" / "world models" / "trophy signs" / "sign_gas.png", 512u, 512u);
+    touch(trexPortraitHome / "models" / "world models" / "trophy signs" / "sign_gas.stx");
+    UprezTextureIndex trexAliasIdx;
+    trexAliasIdx.buildFromDirectories(trexPortraitHome);
+    const UprezTextureEntry* trexPortrait = trexAliasIdx.resolveMenuArt("t_rex");
+    check(trexPortrait != nullptr && trexPortrait->isUprez() &&
+              trexPortrait->dimensions.width == 512u && trexPortrait->dimensions.height == 512u &&
+              trexPortrait->normalizedBaseStem == "trex",
+          "resolveMenuArt aliases t_rex to uprez trex.png");
+    const UprezTextureEntry* signGasRes = trexAliasIdx.resolveWorldTexture("trophy_sign_gas");
+    check(signGasRes != nullptr && signGasRes->isUprez() &&
+              signGasRes->category == TextureVisualCategory::TrophySign &&
+              signGasRes->dimensions.width == 512u && signGasRes->dimensions.height == 512u &&
+              signGasRes->normalizedBaseStem == "sign_gas",
+          "resolveWorldTexture aliases trophy_sign_gas to uprez sign_gas.png");
 
     fs::remove_all(tempRoot, ec);
 }

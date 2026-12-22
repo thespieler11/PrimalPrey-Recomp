@@ -467,8 +467,8 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
                 pass, mat, alphaMask, (mat == "alpha"), false};
     }
 
-    // 15. Trophy signs (0299..0307)
-    if (low.rfind("sign_", 0) == 0) {
+    // 15. Trophy signs (0299..0307, incl. trophy_sign_* alias from surface_flora.hpp)
+    if (low.rfind("sign_", 0) == 0 || low.rfind("trophy_sign_", 0) == 0) {
         return {TextureVisualCategory::TrophySign, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
 
