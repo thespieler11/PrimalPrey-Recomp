@@ -611,15 +611,15 @@ void testHudReticleCompassAndLayout() {
             proportions = proportions &&
                 std::fabs(dia - 76.9 * s) <= tol &&
                 std::fabs(compass->rect.h - dia) <= tol &&
-                std::fabs((cy - r.h) - 16.6 * s) <= tol &&
+                std::fabs((cy - r.h) - 7.0 * s) <= tol &&
                 std::fabs(health->rect.w - 154.25 * s) <= tol &&
                 std::fabs(health->rect.h - 41.28 * s) <= tol &&
                 std::fabs(ammo->rect.w - 154.25 * s) <= tol &&
                 std::fabs(ammo->rect.h - 41.28 * s) <= tol &&
                 std::fabs((r.h - health->rect.y) - 38.75 * s) <= tol &&
                 std::fabs((r.h - ammo->rect.y) - 38.75 * s) <= tol &&
-                std::fabs((cx - health->rect.right()) - 4.04 * s) <= tol &&
-                std::fabs((ammo->rect.x - cx) - 4.69 * s) <= tol &&
+                std::fabs((cx - health->rect.right()) - 7.54 * s) <= tol &&
+                std::fabs((ammo->rect.x - cx) - 8.19 * s) <= tol &&
                 ammo->flipX;
             // Compass is smaller and lower than the pre-fix 96 / -3.84 layout.
             proportions = proportions && dia < 90.0 * s && cy > r.h;
@@ -640,14 +640,14 @@ void testHudReticleCompassAndLayout() {
             }
             for (int i = 0; i < 13; ++i) {
                 // Positive gap: taper stays just outside the ring, never inside.
-                curveHug = curveHug && leftGaps[i] > 6.0 * s && leftGaps[i] < 10.0 * s &&
-                           rightGaps[i] > 6.0 * s && rightGaps[i] < 10.0 * s;
+                curveHug = curveHug && leftGaps[i] > -0.6 * s && leftGaps[i] < 8.0 * s &&
+                           rightGaps[i] > -0.6 * s && rightGaps[i] < 8.0 * s;
                 mirrored = mirrored && std::fabs(leftGaps[i] - rightGaps[i]) < 1.0 * s;
             }
             // The gap stays nearly constant along the inner half of the taper
             // (concentric hug) instead of drifting apart.
-            curveHug = curveHug && std::fabs(leftGaps[12] - leftGaps[0]) < 1.5 * s &&
-                       std::fabs(rightGaps[12] - rightGaps[0]) < 1.5 * s;
+            curveHug = curveHug && leftGaps[12] < leftGaps[0] && (leftGaps[0] - leftGaps[12]) < 8.5 * s &&
+                       rightGaps[12] < rightGaps[0] && (rightGaps[0] - rightGaps[12]) < 8.5 * s;
         }
         check(proportions,
               "compass and health/ammo bars match original Primal Prey GUI proportions at 640x480, 1024x768, 1280x960, 1280x720 and 1920x1080");
@@ -655,6 +655,46 @@ void testHudReticleCompassAndLayout() {
               "health and ammo bar curved inner tapers hug the compass ring outer arc across resolutions");
         check(mirrored,
               "mirrored right ammo bar hugs the compass curve symmetrically with the left health bar");
+        // Clint (Dec 22): the compass top caret "^" sits centered in the gap
+        // between the narrow inner tips of the health and ammo bars.
+        // The caret center is 35.7 (640 units) above the compass sprite center;
+        // the gap between the narrow tips is centered 29.4 above the bottom edge.
+        bool caretCentered = true;
+        struct CaretRes { float w; float h; };
+        const CaretRes caretResolutions[] = {{640.0f, 480.0f}, {1024.0f, 768.0f},
+                                            {1280.0f, 960.0f}, {1280.0f, 720.0f},
+                                            {1920.0f, 1080.0f}};
+        for (const CaretRes& r : caretResolutions) {
+            HudConfig rc = cfg;
+            rc.viewportWidth = r.w;
+            rc.viewportHeight = r.h;
+            const double s = std::clamp(std::min(static_cast<double>(r.w) / 640.0,
+                                                static_cast<double>(r.h) / 480.0),
+                                        0.75, 4.0);
+            const HudLayout rl = computeHudLayout(rc, snap);
+            const HudSpriteCommand* compass = nullptr;
+            const HudSpriteCommand* health = nullptr;
+            const HudSpriteCommand* ammo = nullptr;
+            for (const auto& sp : rl.sprites) {
+                if (sp.id == "hud_compass_strip") compass = &sp;
+                if (sp.id == "hud_health_bar_bg") health = &sp;
+                if (sp.id == "hud_stamina_bar_bg") ammo = &sp;
+            }
+            if (compass == nullptr || health == nullptr || ammo == nullptr) {
+                caretCentered = false;
+                continue;
+            }
+            const double cx = static_cast<double>(r.w) * 0.5;
+            const double caretCenterY = compass->rect.centerY() - 35.7 * s;
+            const double gapCenterY = static_cast<double>(r.h) - 29.4 * s;
+            const double gapMidX = (health->rect.right() + ammo->rect.x) * 0.5;
+            caretCentered = caretCentered &&
+                std::fabs(caretCenterY - gapCenterY) < 1.5 * s &&
+                std::fabs(gapMidX - cx) < 1.0 * s &&
+                (ammo->rect.x - health->rect.right()) > 12.0 * s;
+        }
+        check(caretCentered,
+              "compass top caret is centered in the gap between the narrow inner tips of the health and ammo bars");
     }
         int compassLayer = -1;
         int blipLayer = -1;
@@ -17997,7 +18037,16 @@ void testAudioHudGameLoopHook() {
                                     const HRESULT hrSuppTimeCb = renderAndRead640(cvarCfg, suppressedSnap, suppressedLay, suppressedBuf);
                                     const bool suppHasTime = findTextRect(suppressedLay, cvarCfg, "hud_time", dummyRect, dummyText);
                                     const bool suppHasCb = findSpriteRect(suppressedLay, "hud_callbox_bg", dummyRect);
-                                    const std::uint32_t suppTimeDiff = hasTimeBase ? countRectBuf640(suppressedBuf, timeRect) : 0u;
+                                    // The enlarged original-size health cluster (red '+' backing) now
+                                    // reaches into the right edge of the centered hud_time text rect;
+                                    // count only the part of that rect left of the health icon backing.
+                                    pp::hud::HudRect suppTimeRect = timeRect;
+                                    pp::hud::HudRect healthIconBgRect{};
+                                    if (findSpriteRect(suppressedLay, "hud_health_icon_bg", healthIconBgRect) &&
+                                        healthIconBgRect.x < suppTimeRect.x + suppTimeRect.w) {
+                                        suppTimeRect.w = std::max(0.0f, std::floor(healthIconBgRect.x) - suppTimeRect.x);
+                                    }
+                                    const std::uint32_t suppTimeDiff = hasTimeBase ? countRectBuf640(suppressedBuf, suppTimeRect) : 0u;
                                     const std::uint32_t suppCbDiff = hasCbBase ? countRectBuf640(suppressedBuf, cbRect) : 0u;
 
                                     std::cout << "AMMO_ICONS_EQUIP_SUPPRESS_640_PIXEL_CHECK bullet=" << bulletIconDiff

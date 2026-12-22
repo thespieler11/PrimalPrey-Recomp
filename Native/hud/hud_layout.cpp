@@ -648,10 +648,12 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     // (1024x768) and expressed in 640x480 units, scaled by uiScale:
     //   compass diameter 123 px -> 76.9; compass center 20.5 px BELOW the
     //   bottom edge -> +16.6 (smaller and lower than the old 96 / -3.84).
+    //   Clint follow-up (Dec 22 8:53 AM CT): nudged up to +7.0 so the top
+    //   caret "^" sits centered in the gap between the narrow inner bar tips.
     // The top semicircle and cardinal direction/arrow (e.g. N/E/S/W) sit
     // centered between the left health strip and right ammo/status strip.
     constexpr double kCompassDia640 = 76.9;
-    constexpr double kCompassCenterBelowBottom640 = 16.6;
+    constexpr double kCompassCenterBelowBottom640 = 7.0;
     const double compassDiaD = kCompassDia640 * uiScale;
     const double compassRadD = compassDiaD * 0.5;
     const double compassCx = static_cast<double>(w) * 0.5;
@@ -784,11 +786,13 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     // edge; left bar right edge 4.4 px left of center, right (mirrored) bar
     // left edge 4.7 px right of center. The enlarged bars' curved inner
     // tapers run concentric with the compass ring outer edge.
+    // Clint follow-up: both bars moved 3.5 units further out (7.54 / 8.19)
+    // so health and ammo sit a little further apart.
     constexpr double kBarW640 = 154.25;
     constexpr double kBarH640 = 41.28;
     constexpr double kBarTopAboveBottom640 = 38.75;
-    constexpr double kLeftBarInnerFromCenter640 = 4.04;
-    constexpr double kRightBarInnerFromCenter640 = 4.69;
+    constexpr double kLeftBarInnerFromCenter640 = 7.54;
+    constexpr double kRightBarInnerFromCenter640 = 8.19;
     const double barW = kBarW640 * uiScale;
     const double barH = kBarH640 * uiScale;
     const double barTop =
