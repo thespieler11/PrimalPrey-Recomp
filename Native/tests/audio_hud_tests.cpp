@@ -1897,6 +1897,43 @@ void runCorpusTests(int argc, char** argv) {
                             const std::size_t rightChanged =
                                 changedInRect(345u, 450u, 500u, 480u, &rightRed, &rightGreen, &rightYellow);
 
+                            // Verify right-hand bar horizontal mirroring via pixel X-centroids
+                            // across the bar region itself (excluding the bullet icon & digit):
+                            // red hugs the compass (left), yellow is middle, green is outer right.
+                            double rightRedSumX = 0.0, rightYellowSumX = 0.0, rightGreenSumX = 0.0;
+                            std::size_t barRedCount = 0u, barYellowCount = 0u, barGreenCount = 0u;
+                            for (std::uint32_t y = 452u; y < 478u; ++y) {
+                                const auto* row = base + y * mapped.RowPitch;
+                                for (std::uint32_t x = 345u; x < 452u; ++x) {
+                                    const int r = static_cast<int>(row[x * 4u + 0u]);
+                                    const int g = static_cast<int>(row[x * 4u + 1u]);
+                                    const int b = static_cast<int>(row[x * 4u + 2u]);
+                                    if (r > 120 && g < 80 && b < 80) {
+                                        rightRedSumX += static_cast<double>(x);
+                                        ++barRedCount;
+                                    } else if (r > 160 && g > 140 && b < 110) {
+                                        rightYellowSumX += static_cast<double>(x);
+                                        ++barYellowCount;
+                                    } else if (g > 150 && r < 110 && b < 110) {
+                                        rightGreenSumX += static_cast<double>(x);
+                                        ++barGreenCount;
+                                    }
+                                }
+                            }
+                            const double avgRedX = barRedCount > 0u ? (rightRedSumX / static_cast<double>(barRedCount)) : 0.0;
+                            const double avgYellowX = barYellowCount > 0u ? (rightYellowSumX / static_cast<double>(barYellowCount)) : 0.0;
+                            const double avgGreenX = barGreenCount > 0u ? (rightGreenSumX / static_cast<double>(barGreenCount)) : 0.0;
+                            bool rightBarBgFlipped = false;
+                            bool rightBarFillFlipped = false;
+                            for (const pp::hud::HudOverlayQuad& q : drawList.quads) {
+                                if (q.stem == "hud_bar_empty" && q.x > 320.0f) {
+                                    rightBarBgFlipped = (q.uvMinX > q.uvMaxX);
+                                }
+                                if (q.stem == "hud_stamina_bar_ryg") {
+                                    rightBarFillFlipped = (q.uvMinX > q.uvMaxX);
+                                }
+                            }
+
                             // Write optional diagnostic BMP to scratch captures dir for visual inspection.
                             {
                                 const std::filesystem::path capDir = "H:\\PP-scratch\\native\\captures";
@@ -1953,6 +1990,11 @@ void runCorpusTests(int argc, char** argv) {
                                   "priority-A left strip renders red '+' cross and bright green health bars");
                             check(rightChanged > 200u && rightRed > 20u && rightYellow > 20u && rightGreen > 20u,
                                   "priority-A right strip renders red/yellow/green stamina bar and yellow ammo pixels");
+                            check(rightBarBgFlipped && rightBarFillFlipped,
+                                  "priority-A right bar bg and fill quads are horizontally mirrored (uvMinX > uvMaxX)");
+                            check(barRedCount > 10u && barYellowCount > 10u && barGreenCount > 10u &&
+                                      avgRedX < avgYellowX && avgYellowX < avgGreenX,
+                                  "priority-A right bar pixel order is red (compass) -> yellow -> green (bullet)");
 
                             std::cout << "HUD_PRIORITY_A_WARP loaded=" << loadedAuthentic
                                       << " quads=" << overlay.lastSubmittedQuadCount()
