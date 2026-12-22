@@ -177,7 +177,8 @@ inline std::string stripIsoVersionSuffix(std::string name, bool isDir, bool isJo
 inline bool isSafePathSegment(std::string_view seg) noexcept {
     if (seg.empty() || seg == "." || seg == "..") return false;
     for (unsigned char c : seg) {
-        if (c < 0x20u || c == '/' || c == '\\' || c == ':' || c == '\0') {
+        if (c < 0x20u || c == '/' || c == '\\' || c == ':' || c == '\0' ||
+            c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
             return false;
         }
     }

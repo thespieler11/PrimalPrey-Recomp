@@ -57307,6 +57307,12 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
             0x00u, 'B',
         };
         CHECK(pp::app::iso_setup::detail::decodeUtf16Be(badSurrogate, sizeof(badSurrogate)) == "?A?B");
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("?A?B"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad*name"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad<name>"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad\"name"));
+        CHECK(!pp::app::iso_setup::detail::isSafePathSegment("bad|name"));
+        CHECK(pp::app::iso_setup::detail::isSafePathSegment("Dino.cat"));
         const std::uint8_t validPair[] = {
             0xD8u, 0x3Du, 0xDEu, 0x00u, // U+1F600
         };
