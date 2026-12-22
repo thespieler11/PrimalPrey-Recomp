@@ -245,12 +245,14 @@ public:
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
+                pendingResumeLatch_ = false;
                 suppressFireUntilRelease_ = false;
                 if (lastSeenPhase_ == GameLoopPhase::Playing && lastMenuInput_.mouseLeftDown) {
                     suppressMenuMouseRelease_ = true;
                 }
                 updateCursorClip(false, false);
             } else {
+                pendingResumeLatch_ = true;
                 suppressMenuMouseRelease_ = false;
                 if (lastMenuInput_.mouseLeftDown) {
                     suppressFireUntilRelease_ = true;
@@ -467,6 +469,7 @@ public:
         }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
+        pendingResumeLatch_ = false;
         lastSeenPhase_ = ctx.phase;
         pauseTogglePending_ = false;
         fullscreenTogglePending_ = false;
@@ -589,6 +592,7 @@ public:
                     suppressMenuMouseRelease_ = false;
                 }
             }
+            pendingResumeLatch_ = false;
             suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
@@ -600,6 +604,7 @@ public:
                    !paused_) {
             externalPhaseSync = true;
             paused_ = true;
+            pendingResumeLatch_ = false;
             pauseTogglePending_ = false;
             suppressFireUntilRelease_ = false;
             controls_.releaseAll();
@@ -628,10 +633,11 @@ public:
                 }
             }
         } else if (ctx.phase == GameLoopPhase::Playing && !ctx.paused &&
-                   (paused_ || prevPhase != GameLoopPhase::Playing)) {
+                   (paused_ || prevPhase != GameLoopPhase::Playing || pendingResumeLatch_)) {
             externalPhaseSync = true;
-            const bool wasPaused = paused_;
+            const bool wasPaused = paused_ || pendingResumeLatch_;
             paused_ = false;
+            pendingResumeLatch_ = false;
             pauseTogglePending_ = false;
             suppressMenuMouseRelease_ = false;
             controls_.releaseAll();
@@ -730,6 +736,7 @@ public:
         if (effectiveFocused && (snap.pausePressed || sameFramePauseTap) &&
             (ctx.phase == GameLoopPhase::Playing || ctx.phase == GameLoopPhase::Paused)) {
             paused_ = !paused_;
+            pendingResumeLatch_ = false;
             pauseTogglePending_ = true;
             ctx.paused = paused_;
             if (paused_) {
@@ -842,6 +849,7 @@ public:
         hasFrameStart_ = false;
         effectiveFocused_ = false;
         modalLoopCursorReleased_ = false;
+        pendingResumeLatch_ = false;
         suppressFireUntilRelease_ = false;
         controls_.releaseAll();
         resetMenuInputState();
@@ -1204,6 +1212,7 @@ private:
     bool modalLoopCursorReleased_ = false;
     bool effectiveFocused_ = true;
     bool paused_ = false;
+    bool pendingResumeLatch_ = false;
     GameLoopPhase lastSeenPhase_ = GameLoopPhase::Menu;
     bool pauseTogglePending_ = false;
     bool fullscreenTogglePending_ = false;

@@ -58355,6 +58355,89 @@ void testShellCliAndHostPrepareSourceFromIso() {
     fs::remove_all(baseTmp, ec);
 }
 
+void testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload() {
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    AppShellGameLoopHooks hooks(cfg);
+
+    GameLoopFrameContext ctx{};
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    ctx.focused = true;
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.rawDtSeconds = 1.0 / 60.0;
+    CHECK(hooks.onInit(ctx));
+
+    FieldTickInput ti{};
+    RawFrameInput raw{};
+    raw.focused = true;
+    hooks.setRawInputOverride(raw);
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+
+    // Host pauses via setPaused(true) while Escape and R are held.
+    raw.setKey(AppKey::Escape, true);
+    raw.setKey(AppKey::R, true);
+    hooks.setRawInputOverride(raw);
+    hooks.setPaused(true);
+    CHECK(hooks.paused());
+
+    // Host resumes via setPaused(false) while Escape and R remain held and phase
+    // stays Playing (so prevPhase == Playing). Must latch held keys rather than
+    // immediately re-pausing or firing a spurious reload edge on frame 1.
+    hooks.setPaused(false);
+    CHECK(!hooks.paused());
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(!ctx.paused);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.lastSnapshot().pausePressed);
+    CHECK(!hooks.lastSnapshot().reloadPressed);
+    CHECK(!ti.weapon.reloadHeld);
+
+    // Releasing and pressing Escape fresh must pause normally.
+    raw.setKey(AppKey::Escape, false);
+    raw.setKey(AppKey::R, false);
+    hooks.setRawInputOverride(raw);
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+
+    raw.setKey(AppKey::Escape, true);
+    hooks.setRawInputOverride(raw);
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Paused);
+    CHECK(hooks.consumePauseToggle());
+
+    // Also verify resuming from Paused via setPaused(false) while Escape and R are held.
+    raw.setKey(AppKey::R, true);
+    hooks.setRawInputOverride(raw);
+    hooks.setPaused(false);
+    ctx.phase = GameLoopPhase::Playing;
+    ctx.paused = false;
+    hooks.onBeforeStep(ctx, ti);
+    hooks.onAfterStep(ctx);
+    CHECK(!hooks.paused());
+    CHECK(ctx.phase == GameLoopPhase::Playing);
+    CHECK(!hooks.consumePauseToggle());
+    CHECK(!hooks.lastSnapshot().pausePressed);
+    CHECK(!hooks.lastSnapshot().reloadPressed);
+    CHECK(!ti.weapon.reloadHeld);
+
+    hooks.clearRawInputOverride();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -58825,6 +58908,7 @@ int main(int argc, char** argv) {
             testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard();
             testHudScaleTransformAcrossResolutions();
             testShellCliAndHostPrepareSourceFromIso();
+            testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
