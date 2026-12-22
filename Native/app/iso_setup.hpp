@@ -773,6 +773,77 @@ inline bool copyFileChecked(const std::filesystem::path& src,
     return true;
 }
 
+struct FolderEntryToCopy {
+    std::filesystem::path srcPath;
+    std::filesystem::path relPath;
+    bool isDir = false;
+};
+
+inline bool scanDirectoryTree(const std::filesystem::path& srcRoot,
+                              const std::function<bool(std::string_view)>& shouldSkip,
+                              std::vector<FolderEntryToCopy>& entriesOut,
+                              std::size_t& skippedOut,
+                              bool& foundNonCrackFileOut,
+                              std::string& errorOut) {
+    entriesOut.clear();
+    foundNonCrackFileOut = false;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(srcRoot, ec) || ec) {
+        errorOut = "Source directory is missing or unreadable.";
+        return false;
+    }
+    std::filesystem::recursive_directory_iterator it(
+        srcRoot, std::filesystem::directory_options::skip_permission_denied, ec);
+    if (ec) {
+        errorOut = "Error iterating source directory.";
+        return false;
+    }
+    const std::filesystem::recursive_directory_iterator end;
+    for (; it != end; it.increment(ec)) {
+        if (ec) {
+            errorOut = "Error iterating source directory.";
+            return false;
+        }
+        const auto& entry = *it;
+        std::error_code relEc;
+        const auto rel = std::filesystem::relative(entry.path(), srcRoot, relEc);
+        if (relEc) {
+            errorOut = "Failed computing relative path inside source directory.";
+            return false;
+        }
+        const std::string relStr = rel.generic_u8string();
+        if (!isSafeRelativePath(relStr)) {
+            errorOut = "Unsafe relative path rejected during copy.";
+            return false;
+        }
+        std::error_code typeEc;
+        const bool isDir = entry.is_directory(typeEc);
+        if (typeEc) {
+            continue;
+        }
+        if (isCrackPath(relStr)) {
+            if (isDir) {
+                it.disable_recursion_pending();
+            }
+            ++skippedOut;
+            continue;
+        }
+        if (shouldSkip && shouldSkip(relStr)) {
+            if (isDir) {
+                it.disable_recursion_pending();
+            }
+            ++skippedOut;
+            continue;
+        }
+        if (!isDir) {
+            if (!entry.is_regular_file(typeEc) || typeEc) continue;
+            foundNonCrackFileOut = true;
+        }
+        entriesOut.push_back(FolderEntryToCopy{entry.path(), rel, isDir});
+    }
+    return true;
+}
+
 inline bool copyDirectoryTree(const std::filesystem::path& srcRoot,
                               const std::filesystem::path& dstRoot,
                               bool preserveExisting,
@@ -896,6 +967,7 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     }
 
     std::vector<std::pair<const IsoEntry*, std::string>> isoEntriesToExtract;
+    std::vector<detail::FolderEntryToCopy> folderEntriesToCopy;
     if (info.kind == SourceKind::IsoFile) {
         // Pre-scan /Setup/ before creating destRoot so invalid, missing-/Setup/,
         // or crack-only ISO images never leave behind an empty orphan directory.
@@ -957,6 +1029,19 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             res.error = "ISO /Setup/ directory contains no non-crack game data.";
             return res;
         }
+    } else {
+        // Pre-scan folder sources before creating destRoot so crack-only, empty,
+        // or unsafe-path folder sources never leave behind an empty orphan directory.
+        bool foundNonCrackFolderEntry = false;
+        if (!detail::scanDirectoryTree(info.gameSubdir, opts.shouldSkip,
+                                       folderEntriesToCopy, res.filesSkipped,
+                                       foundNonCrackFolderEntry, res.error)) {
+            return res;
+        }
+        if (!foundNonCrackFolderEntry) {
+            res.error = "Source folder contains no non-crack game data.";
+            return res;
+        }
     }
 
     if (!opts.dryRun) {
@@ -997,18 +1082,25 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             res.bytesExtracted += e.sizeBytes;
         }
     } else {
-        bool foundNonCrackFolderEntry = false;
-        if (!detail::copyDirectoryTree(info.gameSubdir, opts.destRoot,
-                                       opts.preserveExisting, opts.dryRun,
-                                       opts.shouldSkip,
-                                       res.filesExtracted, res.filesSkipped,
-                                       res.bytesExtracted, res.error,
-                                       &foundNonCrackFolderEntry)) {
-            return res;
-        }
-        if (!foundNonCrackFolderEntry) {
-            res.error = "Source folder contains no non-crack game data.";
-            return res;
+        for (const auto& fe : folderEntriesToCopy) {
+            const std::filesystem::path dstPath = opts.destRoot / fe.relPath;
+            if (fe.isDir) {
+                if (!opts.dryRun) {
+                    std::error_code typeEc;
+                    std::filesystem::create_directories(dstPath, typeEc);
+                    if (typeEc) {
+                        res.error = "Failed to create destination directory.";
+                        return res;
+                    }
+                }
+                continue;
+            }
+            if (!detail::copyFileChecked(fe.srcPath, dstPath,
+                                         opts.preserveExisting, opts.dryRun,
+                                         res.filesExtracted, res.filesSkipped,
+                                         res.bytesExtracted, res.error)) {
+                return res;
+            }
         }
     }
 
