@@ -879,8 +879,9 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
             res.error = "Uprez overlay path does not exist or is not a directory.";
             return res;
         }
-        if (detail::pathIsEqualOrInside(opts.destRoot, opts.uprezOverlayDir)) {
-            res.error = "Destination root must not equal or lie inside the uprez overlay folder.";
+        if (detail::pathIsEqualOrInside(opts.destRoot, opts.uprezOverlayDir) ||
+            detail::pathIsEqualOrInside(opts.uprezOverlayDir, opts.destRoot)) {
+            res.error = "Destination root and uprez overlay folder must not overlap.";
             return res;
         }
     }

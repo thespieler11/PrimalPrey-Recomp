@@ -57111,6 +57111,21 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     CHECK(!insideRes.ok);
     CHECK(insideRes.error.find("uprez overlay") != std::string::npos);
 
+    // Reverse overlap: uprezOverlayDir inside destRoot must also be rejected so
+    // base extraction cannot overwrite overlay files before the overlay pass.
+    const fs::path nestedOverlayParent = baseTmp / "dest_with_nested_uprez";
+    const fs::path nestedOverlayDir = nestedOverlayParent / "uprez";
+    fs::create_directories(nestedOverlayDir / "Home", ec);
+    {
+        std::ofstream(nestedOverlayDir / "Home" / "hud.tga", std::ios::binary) << "NESTED";
+    }
+    SetupPrepareOptions nestedOverlayOpts = sameOpts;
+    nestedOverlayOpts.destRoot = nestedOverlayParent;
+    nestedOverlayOpts.uprezOverlayDir = nestedOverlayDir;
+    const auto nestedOverlayRes = prepareGameData(nestedOverlayOpts);
+    CHECK(!nestedOverlayRes.ok);
+    CHECK(nestedOverlayRes.error.find("uprez overlay") != std::string::npos);
+
     // Valid separate destRoot succeeds in dry-run.
     SetupPrepareOptions okOpts = sameOpts;
     okOpts.destRoot = baseTmp / "out";
