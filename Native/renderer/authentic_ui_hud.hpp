@@ -1548,7 +1548,7 @@ public:
                 if (isHi) {
                     drawQuadNdc(whiteSrv_.get(),
                                 vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(288.0f), vt.toPxH(16.0f),
-                                0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
                 }
                 const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
                 for (const auto& sp : uiFallback.primitives) {
@@ -1569,9 +1569,9 @@ public:
                 drawText(fSmall,
                          label,
                          52.0f, ry + 1.0f, false, 1.0f,
+                         isHi ? 1.0f : 0.85f,
                          isHi ? 1.0f : 0.90f,
-                         isHi ? 0.94f : 0.88f,
-                         isHi ? 0.55f : 0.82f,
+                         isHi ? 1.0f : 0.85f,
                          1.0f);
                 if (sliderPrim) {
                     const float prog = std::clamp(sliderPrim->progress, 0.0f, 1.0f);
@@ -2335,7 +2335,6 @@ public:
 
                 int row = 0;
                 int lastItemIndex = -1;
-                std::string activeRowTitle;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 10 && !p.text.empty()) {
@@ -2350,17 +2349,14 @@ public:
                         if (isHi) {
                             drawQuadNdc(whiteSrv_.get(),
                                         vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 0.16f);
-                            if (activeRowTitle.empty()) {
-                                activeRowTitle = p.text;
-                            }
+                                        0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
                         }
                         drawText(isHi ? fBody : fSmall,
                                  p.text.substr(0u, 26u),
                                  54.0f, ry + 2.0f, false, 1.0f,
+                                 isHi ? 1.0f : 0.85f,
                                  isHi ? 1.0f : 0.90f,
-                                 isHi ? 0.94f : 0.88f,
-                                 isHi ? 0.55f : 0.82f,
+                                 isHi ? 1.0f : 0.85f,
                                  1.0f);
                         ++row;
                     }
@@ -2370,21 +2366,19 @@ public:
                 }
 
                 const auto& inspected = menu.inspectedSpecies();
-                const std::string detailName = inspected.has_value() ? inspected->speciesName : activeRowTitle;
-                if (!detailName.empty()) {
+                if (inspected.has_value()) {
+                    const std::string& detailName = inspected->speciesName;
                     const std::string picKey = resolveDinoPicKey(detailName);
                     if (!picKey.empty()) {
                         drawImg(picKey, 304.0f, 178.0f, 264.0f, 148.0f);
                     }
                     drawText(fBody, detailName.substr(0u, 32u), 304.0f, 334.0f, false);
-                    if (inspected.has_value()) {
-                        std::string statsLine = inspected->isCarnivore ? "Carnivore" : "Herbivore";
-                        statsLine += "  Legs: " + std::to_string(inspected->numLegs);
-                        statsLine += "  Run: " + std::to_string(inspected->runSpeed);
-                        drawText(fSmall, statsLine, 304.0f, 354.0f, false);
-                        if (!inspected->description.empty()) {
-                            drawText(fSmall, inspected->description.substr(0u, 42u), 304.0f, 374.0f, false);
-                        }
+                    std::string statsLine = inspected->isCarnivore ? "Carnivore" : "Herbivore";
+                    statsLine += "  Legs: " + std::to_string(inspected->numLegs);
+                    statsLine += "  Run: " + std::to_string(inspected->runSpeed);
+                    drawText(fSmall, statsLine, 304.0f, 354.0f, false);
+                    if (!inspected->description.empty()) {
+                        drawText(fSmall, inspected->description.substr(0u, 42u), 304.0f, 374.0f, false);
                     }
                 }
                 drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
