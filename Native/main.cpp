@@ -12,6 +12,7 @@
 #endif
 
 #include "render.hpp"
+#include "app/iso_setup.hpp"
 
 #if defined(_WIN64)
 #include "core/boundary_fog.hpp"
@@ -7596,19 +7597,70 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
 
 } // namespace
 
+int runPrepareSource(const std::wstring& sourcePath,
+                     const std::wstring& dataDir,
+                     const std::wstring& uprezDir) {
+    if (sourcePath.empty() || dataDir.empty()) {
+        std::fputs("[PreyNative prepare error] --prepare-source and --data-dir are both required.\n",
+                   stderr);
+        std::fflush(stderr);
+        return 1;
+    }
+    pp::app::iso_setup::SetupPrepareOptions opts{};
+    opts.sourcePath = fs::path(sourcePath);
+    opts.destRoot = fs::path(dataDir);
+    if (!uprezDir.empty()) {
+        opts.uprezOverlayDir = fs::path(uprezDir);
+    }
+    const auto res = pp::app::iso_setup::prepareGameData(opts);
+    if (!res.ok) {
+        const std::string msg = "[PreyNative prepare error] " + res.error + "\n";
+        std::fputs(msg.c_str(), stderr);
+        std::fflush(stderr);
+        return 1;
+    }
+    std::fprintf(stdout,
+                 "Prepared ok kind=%d joliet=%d volume=%s files=%zu skipped=%zu uprez=%zu bytes=%llu home=%s\n",
+                 static_cast<int>(res.detectedKind),
+                 res.usedJoliet ? 1 : 0,
+                 res.volumeId.c_str(),
+                 res.filesExtracted,
+                 res.filesSkipped,
+                 res.uprezFilesApplied,
+                 static_cast<unsigned long long>(res.bytesExtracted),
+                 res.resolvedHomeDir.u8string().c_str());
+    std::fflush(stdout);
+    return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     const auto args = splitCommandLineArgs();
 #if defined(_WIN64)
     const GameLoopCliOptions cli = parseGameLoopCli(args);
     const bool isVerify = (cli.mode == GameLoopMode::Verify);
+    const bool isPrepare = (cli.mode == GameLoopMode::PrepareSource);
     const bool isHeadless = (cli.mode == GameLoopMode::Headless);
+    const std::wstring& prepareSource = cli.prepareSource;
+    const std::wstring& dataDir = cli.dataDir;
+    const std::wstring& uprezDir = cli.uprezDir;
 #else
     bool isVerify = false;
+    bool isPrepare = false;
     bool isHeadless = false;
     std::wstring homeOverride;
+    std::wstring prepareSource;
+    std::wstring dataDir;
+    std::wstring uprezDir;
     for (std::size_t i = 0u; i < args.size(); ++i) {
         if (args[i] == L"--verify") {
             isVerify = true;
+        } else if (args[i] == L"--prepare-source" && i + 1u < args.size()) {
+            prepareSource = args[++i];
+            if (!isVerify) isPrepare = true;
+        } else if (args[i] == L"--data-dir" && i + 1u < args.size()) {
+            dataDir = args[++i];
+        } else if (args[i] == L"--uprez-dir" && i + 1u < args.size()) {
+            uprezDir = args[++i];
         } else if (args[i] == L"--smoke" || args[i] == L"--headless-frames") {
             isHeadless = true;
         } else if (args[i] == L"--home" && i + 1u < args.size()) {
@@ -7630,6 +7682,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
             g_home = locateHomeDirectory({});
             require(!g_home.empty(), "Cannot locate installed Home directory");
             return runVerify();
+        }
+        if (isPrepare) {
+            return runPrepareSource(prepareSource, dataDir, uprezDir);
         }
 #if defined(_WIN64)
         return runLiveGameLoop(instance, showCmd, cli);

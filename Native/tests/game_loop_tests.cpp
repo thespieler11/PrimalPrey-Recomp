@@ -242,6 +242,15 @@ void testCliParser() {
     GL_REQUIRE(hl.missionName == L"T-Rex");
     GL_REQUIRE(hl.huntSeed == 42u);
     GL_REQUIRE(hl.noWarp);
+
+    auto prep = pp::parseGameLoopCli(
+        {L"--prepare-source", L"Primal-Prey-V100.iso",
+         L"--data-dir", L"prepared",
+         L"--uprez-dir", L"uprez"});
+    GL_REQUIRE(prep.mode == pp::GameLoopMode::PrepareSource);
+    GL_REQUIRE(prep.prepareSource == L"Primal-Prey-V100.iso");
+    GL_REQUIRE(prep.dataDir == L"prepared");
+    GL_REQUIRE(prep.uprezDir == L"uprez");
 }
 
 void testHookOrderAndLiveStepper() {

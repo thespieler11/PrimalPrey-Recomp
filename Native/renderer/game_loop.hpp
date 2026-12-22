@@ -36,6 +36,7 @@ enum class GameLoopMode : std::uint8_t {
     Headless = 0,
     Interactive = 1,
     Verify = 2,
+    PrepareSource = 3,
 };
 
 enum class GameLoopPhase : std::uint8_t {
@@ -82,6 +83,9 @@ struct GameLoopCliOptions {
     std::wstring zoneName = L"cretaceous13.zon";
     std::wstring missionName;
     std::wstring smokeCaptureDir;
+    std::wstring prepareSource;
+    std::wstring dataDir;
+    std::wstring uprezDir;
     std::uint64_t huntSeed = 1u;
     std::uint32_t width = 1280u;
     std::uint32_t height = 720u;
@@ -119,6 +123,15 @@ inline GameLoopCliOptions parseGameLoopCli(const std::vector<std::wstring>& args
             out.missionName = args[++i];
         } else if (arg == L"--smoke-capture-dir" && i + 1u < args.size()) {
             out.smokeCaptureDir = args[++i];
+        } else if (arg == L"--prepare-source" && i + 1u < args.size()) {
+            out.prepareSource = args[++i];
+            if (out.mode != GameLoopMode::Verify) {
+                out.mode = GameLoopMode::PrepareSource;
+            }
+        } else if (arg == L"--data-dir" && i + 1u < args.size()) {
+            out.dataDir = args[++i];
+        } else if (arg == L"--uprez-dir" && i + 1u < args.size()) {
+            out.uprezDir = args[++i];
         } else if (arg == L"--seed" && i + 1u < args.size()) {
             const unsigned long long val = std::wcstoull(args[++i].c_str(), nullptr, 10);
             out.huntSeed = static_cast<std::uint64_t>(val);
