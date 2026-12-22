@@ -284,15 +284,28 @@ inline std::string normalizeBaseTextureStem(std::string_view relPath) {
     return normalizeTextureStem(stripExtensionLower(normalizeSlashesLower(relPath)));
 }
 
+// Matches a normalized relative folder segment either at the root ("<dir>") or
+// nested beneath a parent directory (e.g. "2d art/<dir>").
+inline bool hasRelDirSegment(std::string_view normRelStem,
+                             std::string_view dirWithSlash) noexcept {
+    if (normRelStem.size() >= dirWithSlash.size() &&
+        normRelStem.compare(0u, dirWithSlash.size(), dirWithSlash) == 0) {
+        return true;
+    }
+    const std::size_t pos = normRelStem.find(dirWithSlash);
+    return pos != std::string_view::npos && pos > 0u && normRelStem[pos - 1u] == '/';
+}
+
 // Infers a TextureVisualCategory hint from the relative directory path so
-// duplicate stems (Blood, Dirt, Water) resolve to the matching folder.
+// duplicate stems (Blood, Dirt, Water) resolve to the matching folder in both
+// extracted corpus ("2d art/...") and ISO /Setup/Home/ layouts.
 inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelStem,
                                                       std::string_view normBaseStem,
                                                       std::string_view rawFileStem = {}) noexcept {
-    if (normRelStem.find("2d art/particles/") != std::string_view::npos) {
+    if (hasRelDirSegment(normRelStem, "particles/")) {
         return TextureVisualCategory::Particle;
     }
-    if (normRelStem.find("2d art/overlays/") != std::string_view::npos) {
+    if (hasRelDirSegment(normRelStem, "overlays/")) {
         if (normBaseStem.find("footprint_") == 0u) {
             return TextureVisualCategory::FootprintDecal;
         }
@@ -307,14 +320,14 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         }
         return TextureVisualCategory::ImpactDecal;
     }
-    if (normRelStem.find("2d art/ground textures/") != std::string_view::npos ||
-        normRelStem.find("2d art/detail textures/") != std::string_view::npos) {
+    if (hasRelDirSegment(normRelStem, "ground textures/") ||
+        hasRelDirSegment(normRelStem, "detail textures/")) {
         return TextureVisualCategory::Terrain;
     }
-    if (normRelStem.find("2d art/water textures/") != std::string_view::npos) {
+    if (hasRelDirSegment(normRelStem, "water textures/")) {
         return TextureVisualCategory::WaterSurface;
     }
-    if (normRelStem.find("2d art/skyboxes/") != std::string_view::npos) {
+    if (hasRelDirSegment(normRelStem, "skyboxes/")) {
         return TextureVisualCategory::SkyboxFace;
     }
     if (normRelStem.find("models/animals/") != std::string_view::npos) {

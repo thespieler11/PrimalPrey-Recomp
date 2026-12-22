@@ -28673,6 +28673,63 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               dawn2Front->dimensions.width == 1024u && dawn2Front->dimensions.height == 1024u,
           "resolveWorldTexture prefers exact per-face dawn2_front.png over dawn2_side.png");
 
+    // Root-level ISO /Setup/Home/ folders (without "2d art/" prefix) disambiguate
+    // duplicate stems (Dirt, Blood, Water) and infer SkyboxFace/Terrain categories.
+    const fs::path isoRootHome = tempRoot / "iso_root_folders_home";
+    writeFakePng(isoRootHome / "Particles" / "Dirt.png", 256u, 256u);
+    writeFakePng(isoRootHome / "Ground textures" / "Dirt.png", 1024u, 1024u);
+    writeFakePng(isoRootHome / "Particles" / "Blood.png", 256u, 256u);
+    writeFakePng(isoRootHome / "Overlays" / "Blood.png", 512u, 512u);
+    writeFakePng(isoRootHome / "Particles" / "Water.png", 128u, 128u);
+    writeFakePng(isoRootHome / "Water textures" / "Water.png", 1024u, 1024u);
+    writeFakePng(isoRootHome / "Detail textures" / "bark1.png", 512u, 512u);
+    writeFakePng(isoRootHome / "Skyboxes" / "night_side.png", 2048u, 1024u);
+    touch(isoRootHome / "Skyboxes" / "night_front.stx");
+
+    UprezTextureIndex isoRootIdx;
+    isoRootIdx.buildFromDirectories(isoRootHome);
+    const UprezTextureEntry* dirtParticle = isoRootIdx.resolveWorldTexture("Particles/Dirt.stx");
+    check(dirtParticle != nullptr && dirtParticle->isUprez() &&
+              dirtParticle->category == TextureVisualCategory::Particle &&
+              dirtParticle->dimensions.width == 256u && dirtParticle->dimensions.height == 256u,
+          "ISO root Particles/Dirt.stx resolves to Particle uprez PNG");
+    const UprezTextureEntry* dirtTerrain = isoRootIdx.resolveWorldTexture("Ground textures/Dirt.stx");
+    check(dirtTerrain != nullptr && dirtTerrain->isUprez() &&
+              dirtTerrain->category == TextureVisualCategory::Terrain &&
+              dirtTerrain->dimensions.width == 1024u && dirtTerrain->dimensions.height == 1024u,
+          "ISO root Ground textures/Dirt.stx resolves to Terrain uprez PNG");
+    const UprezTextureEntry* bloodParticle = isoRootIdx.resolveWorldTexture("Particles/Blood.stx");
+    check(bloodParticle != nullptr && bloodParticle->isUprez() &&
+              bloodParticle->category == TextureVisualCategory::Particle &&
+              bloodParticle->dimensions.width == 256u && bloodParticle->dimensions.height == 256u,
+          "ISO root Particles/Blood.stx resolves to Particle uprez PNG");
+    const UprezTextureEntry* bloodDecal = isoRootIdx.resolveWorldTexture("Overlays/Blood.stx");
+    check(bloodDecal != nullptr && bloodDecal->isUprez() &&
+              bloodDecal->category == TextureVisualCategory::ImpactDecal &&
+              bloodDecal->dimensions.width == 512u && bloodDecal->dimensions.height == 512u,
+          "ISO root Overlays/Blood.stx resolves to ImpactDecal uprez PNG");
+    const UprezTextureEntry* waterParticle = isoRootIdx.resolveWorldTexture("Particles/Water.stx");
+    check(waterParticle != nullptr && waterParticle->isUprez() &&
+              waterParticle->category == TextureVisualCategory::Particle &&
+              waterParticle->dimensions.width == 128u && waterParticle->dimensions.height == 128u,
+          "ISO root Particles/Water.stx resolves to Particle uprez PNG");
+    const UprezTextureEntry* waterSurface = isoRootIdx.resolveWorldTexture("Water textures/Water.stx");
+    check(waterSurface != nullptr && waterSurface->isUprez() &&
+              waterSurface->category == TextureVisualCategory::WaterSurface &&
+              waterSurface->dimensions.width == 1024u && waterSurface->dimensions.height == 1024u,
+          "ISO root Water textures/Water.stx resolves to WaterSurface uprez PNG");
+    const UprezTextureEntry* detailBark = isoRootIdx.resolveWorldTexture("Detail textures/bark1.stx");
+    check(detailBark != nullptr && detailBark->isUprez() &&
+              detailBark->category == TextureVisualCategory::Terrain &&
+              detailBark->dimensions.width == 512u && detailBark->dimensions.height == 512u,
+          "ISO root Detail textures/bark1.stx resolves to Terrain uprez PNG");
+    const UprezTextureEntry* isoSkyNight = isoRootIdx.resolveWorldTexture("Skyboxes/night_front.stx");
+    check(isoSkyNight != nullptr && isoSkyNight->isUprez() &&
+              isoSkyNight->category == TextureVisualCategory::SkyboxFace &&
+              isoSkyNight->normalizedBaseStem == "night_side" &&
+              isoSkyNight->dimensions.width == 2048u && isoSkyNight->dimensions.height == 1024u,
+          "ISO root Skyboxes/night_front.stx bridges to SkyboxFace night_side.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
