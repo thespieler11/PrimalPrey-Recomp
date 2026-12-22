@@ -88,16 +88,19 @@ public:
     WindowPumpResult routeWindowMessage(std::uint32_t msg,
                                         std::uintptr_t wParam,
                                         std::intptr_t lParam) noexcept {
-        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
-        // instead of leaking as AppKey::Enter / menu Confirm.
-        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du &&
+        // Intercept Alt+Enter (both key-down and key-up) so it toggles
+        // Windowed <-> BorderlessFullscreen instead of leaking as AppKey::Enter
+        // or menu Confirm.
+        if ((msg == win32_msg::kSysKeyDown || msg == win32_msg::kSysKeyUp) && wParam == 0x0Du &&
             (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
             WindowPumpResult res{};
             res.handled = true;
-            const bool isRepeat =
-                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
-            if (!isRepeat) {
-                toggleFullscreenBorderless();
+            if (msg == win32_msg::kSysKeyDown) {
+                const bool isRepeat =
+                    (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+                if (!isRepeat) {
+                    toggleFullscreenBorderless();
+                }
             }
             return res;
         }
@@ -126,6 +129,16 @@ public:
         if (res.closeRequested || res.destroyReceived) {
             quitRequested_ = true;
             effectiveFocused_ = false;
+            modalLoopCursorReleased_ = false;
+            windowPump_.clearTransientState();
+            controls_.releaseAll();
+            suppressFireUntilRelease_ = false;
+            resetMenuInputState();
+            clearCarriedInput();
+            updateCursorClip(false, false);
+        } else if (quitRequested_) {
+            effectiveFocused_ = false;
+            windowPump_.accumulator().handleMessage(win32_msg::kKillFocus, 0, 0);
             windowPump_.clearTransientState();
             controls_.releaseAll();
             suppressFireUntilRelease_ = false;
@@ -141,40 +154,36 @@ public:
             clearCarriedInput();
             updateCursorClip(false, false);
         } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
-            effectiveFocused_ = !minimized_;
-            if (effectiveFocused_) {
-                if (lastSeenPhase_ == GameLoopPhase::Playing && !paused_) {
-                    keepCursorHiddenNoClip();
-                } else {
-#ifdef _WIN32
-                    if (authenticCursor_ != nullptr) {
-                        SetCursor(authenticCursor_);
-                    }
-#endif
-                }
-            }
+            effectiveFocused_ = !minimized_ && !quitRequested_;
+            enforceActiveCursor();
         }
         if (res.modalLoopEntered) {
+            modalLoopCursorReleased_ = true;
             controls_.releaseAll();
             suppressFireUntilRelease_ = false;
             resetMenuInputState();
             clearCarriedInput();
             updateCursorClip(false, false);
         }
+        if (res.modalLoopExited) {
+            modalLoopCursorReleased_ = false;
+            enforceActiveCursor();
+        }
         if (res.sizeChanged) {
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
                 effectiveFocused_ = false;
+                windowPump_.clearTransientState();
                 controls_.releaseAll();
                 suppressFireUntilRelease_ = false;
                 resetMenuInputState();
                 clearCarriedInput();
                 updateCursorClip(false, false);
-            } else {
+            } else if (!quitRequested_) {
                 const bool wasMinimized = minimized_;
                 minimized_ = false;
                 if (wasMinimized) {
-                    effectiveFocused_ = windowPump_.accumulator().isFocused();
+                    effectiveFocused_ = windowPump_.accumulator().isFocused() && !quitRequested_;
                 }
                 const bool isMaximized =
                     (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
@@ -196,7 +205,7 @@ public:
             }
         }
         if (res.displayChanged) {
-            if (res.width > 0 && res.height > 0 &&
+            if (!quitRequested_ && res.width > 0 && res.height > 0 &&
                 display_.mode != DisplayMode::Windowed) {
                 DisplayConfig next = display_;
                 next.width = res.width;
@@ -205,21 +214,9 @@ public:
                 windowPump_.resetCursorAnchor();
                 fullscreenTogglePending_ = true;
             }
-            const bool keepHidden =
-                (lastSeenPhase_ == GameLoopPhase::Playing) &&
-                !paused_ && effectiveFocused_ && !minimized_;
-            if (keepHidden) {
-                keepCursorHiddenNoClip();
-            } else {
-                updateCursorClip(false, false);
-#ifdef _WIN32
-                if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
-                    SetCursor(authenticCursor_);
-                }
-#endif
-            }
+            enforceActiveCursor();
         }
-        if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
+        if (res.dpiChanged && !quitRequested_ && (res.dpiX > 0 || res.dpiY > 0)) {
             dpi_ = (res.dpiX > 0) ? res.dpiX : res.dpiY;
         }
         return res;
@@ -259,7 +256,8 @@ public:
                     suppressFireUntilRelease_ = true;
                 }
                 if (lastSeenPhase_ == GameLoopPhase::Playing &&
-                    effectiveFocused_ && !minimized_) {
+                    effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
+                    !quitRequested_) {
                     keepCursorHiddenNoClip();
                 }
             }
@@ -278,6 +276,9 @@ public:
         return toggled;
     }
     void toggleFullscreenBorderless() noexcept {
+        if (quitRequested_) {
+            return;
+        }
         DisplayConfig next = display_;
         if (next.mode == DisplayMode::Windowed) {
             if (!maximized_ && next.width > 0 && next.height > 0) {
@@ -295,18 +296,7 @@ public:
         }
         setDisplay(next);
         windowPump_.resetCursorAnchor();
-        const bool keepHidden =
-            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
-        if (keepHidden) {
-            keepCursorHiddenNoClip();
-        } else {
-            updateCursorClip(false, false);
-#ifdef _WIN32
-            if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
-#endif
-        }
+        enforceActiveCursor();
         fullscreenTogglePending_ = true;
     }
     bool quitRequested() const noexcept { return quitRequested_; }
@@ -352,6 +342,7 @@ public:
         }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         refreshAuthenticCursorScale();
+        enforceActiveCursor();
     }
 
 #ifdef _WIN32
@@ -380,6 +371,9 @@ public:
 
     void detachWindow() noexcept {
         updateCursorClip(false, false);
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursorScale_ = 1.0f;
         authenticCursorHomeRoot_.clear();
@@ -394,12 +388,19 @@ public:
     bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
         authenticCursorHomeRoot_ = homeRoot;
         const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
-        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
+            if (!cursorHidden_ && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_ &&
+                   !quitRequested_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -413,7 +414,7 @@ public:
     // When unfocused (Alt-Tab / WM_KILLFOCUS / ctx.focused==false) or minimized,
     // returns false so DefWindowProcW restores the standard OS cursor.
     bool handleSetCursor() const noexcept {
-        if (!effectiveFocused_ || minimized_) {
+        if (!effectiveFocused_ || minimized_ || modalLoopCursorReleased_ || quitRequested_) {
             return false;
         }
         if (cursorHidden_) {
@@ -431,21 +432,29 @@ public:
     // --- IGameLoopHooks ---
 
     bool onInit(const GameLoopFrameContext& ctx) override {
-        if (ctx.viewportWidth > 0u && ctx.viewportHeight > 0u) {
+        const bool viewportChanged = (ctx.viewportWidth > 0u && ctx.viewportHeight > 0u);
+        if (viewportChanged) {
             DisplayConfig next = display_;
             next.width = static_cast<std::int32_t>(ctx.viewportWidth);
             next.height = static_cast<std::int32_t>(ctx.viewportHeight);
-            setDisplay(next);
-        } else {
-            frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
+            display_ = sanitizeDisplayConfig(next);
+            if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+                savedWindowedWidth_ = display_.width;
+                savedWindowedHeight_ = display_.height;
+            }
         }
+        frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
         lastSeenPhase_ = ctx.phase;
         pauseTogglePending_ = false;
         fullscreenTogglePending_ = false;
         minimized_ = false;
         maximized_ = false;
+        modalLoopCursorReleased_ = false;
         effectiveFocused_ = ctx.focused && windowPump_.accumulator().isFocused();
+        if (viewportChanged) {
+            refreshAuthenticCursorScale();
+        }
         updateCursorClip(false, false);
         pendingZoomDelta_ = 0.0f;
         resetMenuInputState();
@@ -458,13 +467,13 @@ public:
     }
 
     void onResize(std::uint32_t width, std::uint32_t height) override {
-        if (width == 0u || height == 0u) {
+        if (quitRequested_ || width == 0u || height == 0u) {
             return;
         }
         const bool wasMinimized = minimized_;
         minimized_ = false;
         if (wasMinimized) {
-            effectiveFocused_ = windowPump_.accumulator().isFocused();
+            effectiveFocused_ = windowPump_.accumulator().isFocused() && !quitRequested_;
         }
         DisplayConfig next = display_;
         next.width = static_cast<std::int32_t>(width);
@@ -476,23 +485,16 @@ public:
         }
         windowPump_.resetCursorAnchor();
         refreshAuthenticCursorScale();
-        const bool keepHidden =
-            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
-        if (keepHidden) {
-            keepCursorHiddenNoClip();
-        } else {
-            updateCursorClip(false, false);
-#ifdef _WIN32
-            if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
-#endif
-        }
+        enforceActiveCursor();
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
         frameStart_ = std::chrono::steady_clock::now();
         hasFrameStart_ = true;
+        // Once the main loop resumes stepping, any Win32 modal loop has exited
+        // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
+        const bool wasModalLoopCursorReleased = modalLoopCursorReleased_;
+        modalLoopCursorReleased_ = false;
 
         RawFrameInput raw = hasRawInputOverride_
             ? rawInputOverride_
@@ -505,7 +507,7 @@ public:
 #endif
 
         const bool wasEffectiveFocused = effectiveFocused_;
-        const bool effectiveFocused = ctx.focused && raw.focused && !minimized_;
+        const bool effectiveFocused = ctx.focused && raw.focused && !minimized_ && !quitRequested_;
         effectiveFocused_ = effectiveFocused;
         raw.focused = effectiveFocused;
         lastRawInput_ = raw;
@@ -541,14 +543,24 @@ public:
                     // not leak the trailing mouseLeftReleased edge into MainMenu.
                     lastMenuInput_.mouseLeftReleased = false;
                     suppressMenuMouseRelease_ = false;
-                } else if (lastMenuInput_.mouseLeftDown) {
+                } else if (lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     suppressMenuMouseRelease_ = true;
                 } else {
+                    if (lastMenuInput_.mouseLeftDown) {
+                        // The release in a same-frame Paused->Menu up->down re-click belongs
+                        // to the previous Paused press, not the new Menu click.
+                        lastMenuInput_.mouseLeftReleased = false;
+                    }
                     suppressMenuMouseRelease_ = false;
                 }
             } else if (suppressMenuMouseRelease_) {
                 if (lastMenuInput_.mouseLeftPressed ||
                     (sameFrameLeftPress && sameFrameLeftRelease)) {
+                    if (lastMenuInput_.mouseLeftDown) {
+                        // The release in a same-frame up->down re-click belongs to the
+                        // suppressed prior press, not the new Menu click.
+                        lastMenuInput_.mouseLeftReleased = false;
+                    }
                     suppressMenuMouseRelease_ = false;
                 } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     lastMenuInput_.mouseLeftReleased = false;
@@ -582,6 +594,11 @@ public:
             } else if (suppressMenuMouseRelease_) {
                 if (lastMenuInput_.mouseLeftPressed ||
                     (sameFrameLeftPress && sameFrameLeftRelease)) {
+                    if (lastMenuInput_.mouseLeftDown) {
+                        // The release in a same-frame up->down re-click belongs to the
+                        // suppressed prior press, not the new Menu click.
+                        lastMenuInput_.mouseLeftReleased = false;
+                    }
                     suppressMenuMouseRelease_ = false;
                 } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
                     lastMenuInput_.mouseLeftReleased = false;
@@ -599,11 +616,25 @@ public:
             RawFrameInput latchRaw = raw;
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
                 latchRaw.keyMask &= ~sameFrameKeyPressMask;
+                // Never let an Escape / Pause key pressed on the exact transition
+                // frame from Menu/Loading into Playing immediately pause frame 1.
+                const ActionBinding& pauseBind = controls_.bindings().get(AppAction::Pause);
+                if (raw.hasKey(AppKey::Escape)) {
+                    latchRaw.setKey(AppKey::Escape, true);
+                }
+                if (pauseBind.primaryKey != AppKey::None && raw.hasKey(pauseBind.primaryKey)) {
+                    latchRaw.setKey(pauseBind.primaryKey, true);
+                }
+                if (pauseBind.secondaryKey != AppKey::None && raw.hasKey(pauseBind.secondaryKey)) {
+                    latchRaw.setKey(pauseBind.secondaryKey, true);
+                }
             }
             if (!sameFrameLeftPress &&
                 controls_.actionHeld(raw, AppAction::PrimaryFire)) {
                 suppressFireUntilRelease_ = true;
             }
+            // Drop any stale pending zoom delta queued while outside Playing.
+            pendingZoomDelta_ = 0.0f;
             controls_.syncHeldFromRaw(latchRaw);
         }
 
@@ -650,7 +681,8 @@ public:
         FrameInputSnapshot snap = controls_.update(
             raw, lookDtSeconds, allowGameplay, externalZoomScale);
         if (allowGameplay && suppressFireUntilRelease_) {
-            if (!controls_.actionHeld(raw, AppAction::PrimaryFire)) {
+            if (!controls_.actionHeld(raw, AppAction::PrimaryFire) ||
+                sameFrameLeftRelease) {
                 suppressFireUntilRelease_ = false;
             } else {
                 snap.primaryFire = false;
@@ -658,8 +690,10 @@ public:
         }
         lastSnapshot_ = snap;
 
-        // Escape / Start toggles pause on rising edge while focused, including
-        // fast same-frame Escape taps (WM_KEYDOWN + WM_KEYUP before polling).
+        // Pause binding (default Escape / Start) toggles pause on rising edge while
+        // focused, including fast same-frame key taps (WM_KEYDOWN + WM_KEYUP before
+        // polling). Only check the active Pause bindings so rebinding Pause away
+        // from Escape does not allow a fast Escape tap to bypass the rebind.
         const ActionBinding& pauseBinding = controls_.bindings().get(AppAction::Pause);
         auto keyTapped = [sameFrameKeyPressMask](AppKey k) noexcept -> bool {
             return k != AppKey::None &&
@@ -669,8 +703,7 @@ public:
             !externalPhaseSync &&
             (prevPhase == GameLoopPhase::Playing || prevPhase == GameLoopPhase::Paused) &&
             (sameFrameKeyPressMask != 0ULL) &&
-            (keyTapped(AppKey::Escape) ||
-             keyTapped(pauseBinding.primaryKey) ||
+            (keyTapped(pauseBinding.primaryKey) ||
              keyTapped(pauseBinding.secondaryKey));
         if (effectiveFocused && (snap.pausePressed || sameFramePauseTap) &&
             (ctx.phase == GameLoopPhase::Playing || ctx.phase == GameLoopPhase::Paused)) {
@@ -708,9 +741,12 @@ public:
             lastSeenPhase_ = ctx.phase;
             updateCursorClip(false, false);
 #ifdef _WIN32
-            if (effectiveFocused && !wasEffectiveFocused && !minimized_ &&
-                authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
+            if (effectiveFocused && (!wasEffectiveFocused || wasModalLoopCursorReleased) && !minimized_) {
+                if (authenticCursor_ != nullptr) {
+                    SetCursor(authenticCursor_);
+                } else if (GetCursor() == nullptr) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
             }
 #endif
             return;
@@ -751,11 +787,13 @@ public:
     }
 
     void onAfterStep(const GameLoopFrameContext& ctx) override {
-        if (ctx.simStepsThisFrame > 0u ||
-            ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
+        const bool inactive =
+            ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ ||
+            !ctx.focused || !effectiveFocused_ || minimized_ || quitRequested_;
+        if (ctx.simStepsThisFrame > 0u || inactive) {
             clearCarriedInput();
         }
-        if (ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
+        if (inactive) {
             updateCursorClip(false, false);
         }
     }
@@ -781,6 +819,7 @@ public:
     void onShutdown() override {
         hasFrameStart_ = false;
         effectiveFocused_ = false;
+        modalLoopCursorReleased_ = false;
         suppressFireUntilRelease_ = false;
         controls_.releaseAll();
         resetMenuInputState();
@@ -865,6 +904,28 @@ private:
 #endif
     }
 
+    void enforceActiveCursor() noexcept {
+        if (modalLoopCursorReleased_ || quitRequested_) {
+            updateCursorClip(false, false);
+            return;
+        }
+        const bool keepHidden =
+            (lastSeenPhase_ == GameLoopPhase::Playing) && !paused_ && effectiveFocused_ && !minimized_;
+        if (keepHidden) {
+            keepCursorHiddenNoClip();
+            return;
+        }
+        updateCursorClip(false, false);
+#ifdef _WIN32
+        if (effectiveFocused_ && !minimized_ && authenticCursor_ != nullptr) {
+            SetCursor(authenticCursor_);
+        } else if ((authenticCursor_ != nullptr && GetCursor() == authenticCursor_) ||
+                   GetCursor() == nullptr) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
+#endif
+    }
+
     void updateCursorClip(bool activeGameplay, bool focused) noexcept {
         const bool wantHide = activeGameplay && focused && !minimized_;
         const bool wantClip = config_.enableCursorClip && wantHide;
@@ -877,20 +938,25 @@ private:
             windowPump_.resetCursorAnchor();
         }
 #ifdef _WIN32
+        const auto restoreVisibleCursor = [&]() noexcept {
+            if (wasHidden || GetCursor() == nullptr) {
+                SetCursor(authenticCursor_ != nullptr
+                              ? authenticCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        };
         const auto restoreOsArrowIfOwned = [&]() noexcept {
-            if (wasHidden || (authenticCursor_ != nullptr && GetCursor() == authenticCursor_)) {
+            if (wasHidden ||
+                (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) ||
+                GetCursor() == nullptr) {
                 SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
             }
         };
         if (hwnd_ == nullptr) {
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && effectiveFocused_ && !minimized_) {
-                if (wasHidden) {
-                    SetCursor(authenticCursor_ != nullptr
-                                  ? authenticCursor_
-                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                }
+            } else if (!wantHide && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
+                restoreVisibleCursor();
             } else if (!wantHide) {
                 restoreOsArrowIfOwned();
             }
@@ -913,12 +979,8 @@ private:
                 cursorClipped_ = false;
                 cursorHidden_ = false;
                 ClipCursor(nullptr);
-                if (effectiveFocused_ && !minimized_) {
-                    if (wasHidden) {
-                        SetCursor(authenticCursor_ != nullptr
-                                      ? authenticCursor_
-                                      : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                    }
+                if (effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
+                    restoreVisibleCursor();
                 } else {
                     restoreOsArrowIfOwned();
                 }
@@ -927,12 +989,8 @@ private:
             ClipCursor(nullptr);
             if (wantHide && !wasHidden) {
                 SetCursor(nullptr);
-            } else if (!wantHide && effectiveFocused_ && !minimized_) {
-                if (wasHidden) {
-                    SetCursor(authenticCursor_ != nullptr
-                                  ? authenticCursor_
-                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                }
+            } else if (!wantHide && effectiveFocused_ && !minimized_ && !modalLoopCursorReleased_) {
+                restoreVisibleCursor();
             } else if (!wantHide) {
                 restoreOsArrowIfOwned();
             }
@@ -945,12 +1003,19 @@ private:
         if (!authenticCursorHomeRoot_.empty()) {
             const float targetScale = std::clamp(canvasViewport().scale, 1.0f, 8.0f);
             if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
+                if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
-                } else if (!cursorHidden_ && effectiveFocused_ && !minimized_) {
+                    if (!cursorHidden_ && GetCursor() == nullptr) {
+                        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                    }
+                } else if (!cursorHidden_ && effectiveFocused_ && !minimized_ &&
+                           !modalLoopCursorReleased_ && !quitRequested_) {
                     SetCursor(authenticCursor_);
                 }
             }
@@ -1019,14 +1084,16 @@ private:
             return k != AppKey::None &&
                    (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
         };
+        const bool stickXFinite = raw.padConnected && std::isfinite(raw.moveStickX);
+        const bool stickYFinite = raw.padConnected && std::isfinite(raw.moveStickY);
         const bool up = raw.hasKey(AppKey::Up) || raw.hasKey(AppKey::W) ||
-                        raw.hasPad(AppPadBtn::DPadUp) || (raw.padConnected && raw.moveStickY > 0.6f);
+                        raw.hasPad(AppPadBtn::DPadUp) || (stickYFinite && raw.moveStickY > 0.6f);
         const bool down = raw.hasKey(AppKey::Down) || raw.hasKey(AppKey::S) ||
-                          raw.hasPad(AppPadBtn::DPadDown) || (raw.padConnected && raw.moveStickY < -0.6f);
+                          raw.hasPad(AppPadBtn::DPadDown) || (stickYFinite && raw.moveStickY < -0.6f);
         const bool left = raw.hasKey(AppKey::Left) || raw.hasKey(AppKey::A) ||
-                          raw.hasPad(AppPadBtn::DPadLeft) || (raw.padConnected && raw.moveStickX < -0.6f);
+                          raw.hasPad(AppPadBtn::DPadLeft) || (stickXFinite && raw.moveStickX < -0.6f);
         const bool right = raw.hasKey(AppKey::Right) || raw.hasKey(AppKey::D) ||
-                           raw.hasPad(AppPadBtn::DPadRight) || (raw.padConnected && raw.moveStickX > 0.6f);
+                           raw.hasPad(AppPadBtn::DPadRight) || (stickXFinite && raw.moveStickX > 0.6f);
         const bool confirm = controls_.actionHeld(raw, AppAction::Confirm) ||
                              raw.hasKey(AppKey::Enter);
         const bool cancel = controls_.actionHeld(raw, AppAction::Cancel) ||
@@ -1049,8 +1116,7 @@ private:
                                tap(pauseBinding.secondaryKey);
         const bool mouseLeft = raw.hasMouse(AppMouseBtn::Left);
         const bool mouseLeftPulse = sameFrameLeftPress && !mouseLeft && !prevMenuMouseLeft_;
-        const bool mouseLeftReclick =
-            sameFrameLeftPress && sameFrameLeftRelease && prevMenuMouseLeft_;
+        const bool mouseLeftReclick = sameFrameLeftPress && sameFrameLeftRelease;
 
         out.upPressed = (up && !prevMenuUp_) || upTap;
         out.downPressed = (down && !prevMenuDown_) || downTap;
@@ -1076,6 +1142,7 @@ private:
     }
 
     void clearCarriedInput() noexcept {
+        pendingZoomDelta_ = 0.0f;
         carriedLookYawRad_ = 0.0f;
         carriedLookPitchRad_ = 0.0f;
         carriedZoomDelta_ = 0.0f;
@@ -1112,6 +1179,7 @@ private:
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
     bool maximized_ = false;
+    bool modalLoopCursorReleased_ = false;
     bool effectiveFocused_ = true;
     bool paused_ = false;
     GameLoopPhase lastSeenPhase_ = GameLoopPhase::Menu;

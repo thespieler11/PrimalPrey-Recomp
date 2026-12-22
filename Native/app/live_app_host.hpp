@@ -258,8 +258,17 @@ public:
     void setAuthenticMenuCursor(HCURSOR cursor) noexcept {
         const HCURSOR prevCursor = authenticMenuCursor_;
         authenticMenuCursor_ = cursor;
-        if (prevCursor != nullptr && prevCursor != cursor && GetCursor() == prevCursor) {
-            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        if (prevCursor != cursor) {
+            prevAllowCustomCursor_ = false;
+            if (prevCursor != nullptr && GetCursor() == prevCursor) {
+                const bool allowCustomCursor =
+                    cursor != nullptr && !cursorHidden_ && !host_.shouldQuit() &&
+                    !host_.isMinimized() && !modalLoopCursorReleased_ &&
+                    host_.windowPump().accumulator().isFocused();
+                SetCursor(allowCustomCursor
+                              ? cursor
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
         }
     }
     HCURSOR authenticMenuCursor() const noexcept { return authenticMenuCursor_; }
@@ -300,6 +309,7 @@ public:
 private:
     void releaseCursorClipOnly() noexcept;
     void keepCursorHiddenNoClip() noexcept;
+    void enforceActiveCursor(bool focused) noexcept;
     void updateCursorClipState(bool focused) noexcept;
     void applyOpticsToHud(bool binocActive, bool scopeActive) noexcept;
     void clearCarriedInput() noexcept {
@@ -338,6 +348,8 @@ private:
     bool carriedReloadPressed_ = false;
     bool cursorClipped_ = false;
     bool cursorHidden_ = false;
+    bool modalLoopCursorReleased_ = false;
+    bool prevAllowCustomCursor_ = false;
     bool initialized_ = false;
     std::uint64_t framesExecuted_ = 0;
     std::string startupSummary_;

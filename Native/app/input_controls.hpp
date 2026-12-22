@@ -299,7 +299,7 @@ struct FrameInputSnapshot {
     bool confirmPressed = false;
     bool cancelPressed = false;
     bool equipmentActive = false;
-    bool radarEnabled = true;
+    bool radarEnabled = false;
     bool missionInfoVisible = false;
     int activeWeaponSlot = 1;
     bool released = false;

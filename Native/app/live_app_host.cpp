@@ -223,6 +223,7 @@ void LiveGameHost::unbindWin32Window() noexcept {
         cursorClipped_ = false;
         cursorHidden_ = false;
     }
+    prevAllowCustomCursor_ = false;
     if (hwnd_ != nullptr) {
         host_.windowPump().detachRawMouse();
         hwnd_ = nullptr;
@@ -249,6 +250,8 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     pendingCallBoxTrigger_ = false;
     cursorClipped_ = false;
     cursorHidden_ = false;
+    modalLoopCursorReleased_ = false;
+    prevAllowCustomCursor_ = false;
     hasExternalControllerInput_ = false;
     externalControllerInput_ = RawFrameInput{};
     windState_ = config_.initialWind.sanitized();
@@ -438,6 +441,11 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
                                                      std::uintptr_t wParam,
                                                      std::intptr_t lParam) noexcept {
     const WindowPumpResult res = host_.dispatchWindowMessage(msg, wParam, lParam);
+    if (res.modalLoopEntered) {
+        modalLoopCursorReleased_ = true;
+    } else if (res.modalLoopExited || res.closeRequested || res.destroyReceived) {
+        modalLoopCursorReleased_ = false;
+    }
     if (msg == win32_msg::kKillFocus || !host_.windowPump().accumulator().isFocused()) {
         clearCarriedInput();
         updateCursorClipState(false);
@@ -445,28 +453,10 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
     if (res.minimized || res.closeRequested || res.destroyReceived || res.modalLoopEntered) {
         clearCarriedInput();
         updateCursorClipState(false);
-    } else if (res.sizeChanged || res.displayChanged) {
-        const bool focused = host_.windowPump().accumulator().isFocused();
-        if (shouldHideCursor(focused)) {
-            keepCursorHiddenNoClip();
-        } else {
-            updateCursorClipState(focused);
-#ifdef _WIN32
-            if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
-                SetCursor(authenticMenuCursor_);
-            }
-#endif
-        }
+    } else if (res.modalLoopExited || res.sizeChanged || res.displayChanged) {
+        enforceActiveCursor(host_.windowPump().accumulator().isFocused());
     } else if (msg == win32_msg::kSetFocus || msg == win32_window_msg::kActivate) {
-        const bool focused = host_.windowPump().accumulator().isFocused();
-        if (shouldHideCursor(focused)) {
-            keepCursorHiddenNoClip();
-        }
-#ifdef _WIN32
-        else if (focused && !host_.isMinimized() && authenticMenuCursor_ != nullptr) {
-            SetCursor(authenticMenuCursor_);
-        }
-#endif
+        enforceActiveCursor(host_.windowPump().accumulator().isFocused());
     }
     return res;
 }
@@ -526,7 +516,8 @@ bool LiveGameHost::toggleOpticsScope() noexcept {
 }
 
 bool LiveGameHost::shouldHideCursor(bool focused) const noexcept {
-    if (!focused || host_.isMinimized()) {
+    if (!focused || host_.shouldQuit() || host_.isMinimized() || modalLoopCursorReleased_ ||
+        !host_.windowPump().accumulator().isFocused()) {
         return false;
     }
     const AppState state = host_.driver().controller().shell().router().state();
@@ -556,6 +547,25 @@ void LiveGameHost::keepCursorHiddenNoClip() noexcept {
 #endif
 }
 
+void LiveGameHost::enforceActiveCursor(bool focused) noexcept {
+    if (shouldHideCursor(focused)) {
+        keepCursorHiddenNoClip();
+        return;
+    }
+    updateCursorClipState(focused);
+#ifdef _WIN32
+    const bool allowCustomCursor =
+        focused && !host_.shouldQuit() && !host_.isMinimized() && !modalLoopCursorReleased_ &&
+        host_.windowPump().accumulator().isFocused();
+    if (allowCustomCursor && authenticMenuCursor_ != nullptr) {
+        SetCursor(authenticMenuCursor_);
+    } else if ((authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_) ||
+               GetCursor() == nullptr) {
+        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+    }
+#endif
+}
+
 void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     const bool wantHide = shouldHideCursor(focused);
     const bool wantClip = config_.enableCursorClip && wantHide;
@@ -569,9 +579,21 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
     }
 #ifdef _WIN32
     const bool allowCustomCursor =
-        focused && !host_.isMinimized() && host_.windowPump().accumulator().isFocused();
+        focused && !host_.shouldQuit() && !host_.isMinimized() && !modalLoopCursorReleased_ &&
+        host_.windowPump().accumulator().isFocused();
+    const bool wasAllowCustomCursor = prevAllowCustomCursor_;
+    prevAllowCustomCursor_ = allowCustomCursor;
+    const auto restoreVisibleCursor = [&]() noexcept {
+        if (wasHidden || !wasAllowCustomCursor || GetCursor() == nullptr) {
+            SetCursor(authenticMenuCursor_ != nullptr
+                          ? authenticMenuCursor_
+                          : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
+    };
     const auto restoreOsArrowIfOwned = [&]() noexcept {
-        if (wasHidden || (authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_)) {
+        if (wasHidden ||
+            (authenticMenuCursor_ != nullptr && GetCursor() == authenticMenuCursor_) ||
+            GetCursor() == nullptr) {
             SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
     };
@@ -579,11 +601,7 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         if (wantHide && !wasHidden) {
             SetCursor(nullptr);
         } else if (!wantHide && allowCustomCursor) {
-            if (wasHidden) {
-                SetCursor(authenticMenuCursor_ != nullptr
-                              ? authenticMenuCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-            }
+            restoreVisibleCursor();
         } else if (!wantHide) {
             restoreOsArrowIfOwned();
         }
@@ -607,11 +625,7 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
             cursorHidden_ = false;
             ClipCursor(nullptr);
             if (allowCustomCursor) {
-                if (wasHidden) {
-                    SetCursor(authenticMenuCursor_ != nullptr
-                                  ? authenticMenuCursor_
-                                  : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-                }
+                restoreVisibleCursor();
             } else {
                 restoreOsArrowIfOwned();
             }
@@ -621,11 +635,7 @@ void LiveGameHost::updateCursorClipState(bool focused) noexcept {
         if (wantHide && !wasHidden) {
             SetCursor(nullptr);
         } else if (!wantHide && allowCustomCursor) {
-            if (wasHidden) {
-                SetCursor(authenticMenuCursor_ != nullptr
-                              ? authenticMenuCursor_
-                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
-            }
+            restoreVisibleCursor();
         } else if (!wantHide) {
             restoreOsArrowIfOwned();
         }
@@ -692,11 +702,18 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         out.exitRequested = true;
         return out;
     }
+    // Once the main loop resumes stepping, any Win32 modal loop has exited
+    // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
+    modalLoopCursorReleased_ = false;
 
     const double safeDt = sanitizeFinitePositive(rawFrameDtSeconds, 1.0 / 60.0);
     const double safeWork = (std::isfinite(workElapsedSeconds) && workElapsedSeconds > 0.0)
                                 ? workElapsedSeconds
                                 : 0.0;
+
+    // Once the main loop resumes stepping, any Win32 modal loop has exited
+    // even if a caller omitted WM_EXITSIZEMOVE / WM_EXITMENULOOP.
+    modalLoopCursorReleased_ = false;
 
     out.stateBefore = host_.driver().controller().shell().router().state();
 
@@ -718,6 +735,9 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
 #endif
     }
 
+    if (host_.isMinimized() || host_.shouldQuit()) {
+        combinedInput.focused = false;
+    }
     out.focused = combinedInput.focused;
     out.controllerConnected = combinedInput.padConnected;
 
@@ -990,6 +1010,7 @@ LiveGameHostResult LiveGameHost::shutdown(bool persistSettings) {
     res.startupSummary = startupSummary_;
     res.warnings = warnings_;
 
+    modalLoopCursorReleased_ = false;
     updateCursorClipState(false);
     clearCarriedInput();
 #ifdef _WIN32

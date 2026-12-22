@@ -64,6 +64,7 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
+        modalLoopCursorReleased_ = false;
         const DisplayConfig clean = sanitizeDisplayConfig(
             host.host().driver().controller().shell().display());
         lastDisplayMode_ = clean.mode;
@@ -80,13 +81,7 @@ public:
 #endif
         refreshAuthenticCursorScale();
 #ifdef _WIN32
-        const WindowCursorAction action = cursorAction();
-        if (action == WindowCursorAction::HideCursor) {
-            SetCursor(nullptr);
-        } else if (action == WindowCursorAction::ShowAuthenticMenu &&
-                   authenticCursor_ != nullptr) {
-            SetCursor(authenticCursor_);
-        }
+        enforceActiveCursor();
 #endif
     }
 
@@ -95,20 +90,24 @@ public:
     WindowPumpResult routeMessage(std::uint32_t msg,
                                   std::uintptr_t wParam,
                                   std::intptr_t lParam) noexcept {
-        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
-        // instead of leaking as AppKey::Enter / menu Confirm.
-        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du /* VK_RETURN */ &&
+        // Intercept Alt+Enter (both key-down and key-up) so it toggles
+        // Windowed <-> BorderlessFullscreen instead of leaking as AppKey::Enter
+        // or menu Confirm.
+        if ((msg == win32_msg::kSysKeyDown || msg == win32_msg::kSysKeyUp) &&
+            wParam == 0x0Du /* VK_RETURN */ &&
             (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
             WindowPumpResult res{};
             res.handled = true;
-            const bool isRepeat =
-                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
-            if (!isRepeat) {
-                bool keepVisible = false;
+            if (msg == win32_msg::kSysKeyDown) {
+                const bool isRepeat =
+                    (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+                if (!isRepeat) {
+                    bool keepVisible = false;
 #ifdef _WIN32
-                keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
+                    keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
 #endif
-                toggleFullscreenBorderless(keepVisible);
+                    toggleFullscreenBorderless(keepVisible);
+                }
             }
             return res;
         }
@@ -128,7 +127,9 @@ public:
         if (attachedHost_ != nullptr) {
             res = attachedHost_->dispatchWindowMessage(msg, wParam, lParam);
         }
-        if (res.sizeChanged && !res.minimized && res.width > 0 && res.height > 0) {
+        if (res.sizeChanged && !res.minimized && !destroyed_ &&
+            !(attachedHost_ != nullptr && attachedHost_->host().shouldQuit()) &&
+            res.width > 0 && res.height > 0) {
             const bool isMaximized =
                 (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
             const bool isRestored =
@@ -159,8 +160,13 @@ public:
                 }
             }
             refreshAuthenticCursorScale();
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
         }
-        if (res.displayChanged && res.width > 0 && res.height > 0 &&
+        if (res.displayChanged && !destroyed_ &&
+            !(attachedHost_ != nullptr && attachedHost_->host().shouldQuit()) &&
+            res.width > 0 && res.height > 0 &&
             lastDisplayMode_ != DisplayMode::Windowed) {
             bool keepVisible = false;
 #ifdef _WIN32
@@ -178,14 +184,42 @@ public:
             next.width = res.width;
             next.height = res.height;
             applyDisplayMode(next, keepVisible);
+        } else if (res.displayChanged) {
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
         }
-        if (res.dpiChanged) {
+        if (res.dpiChanged && !destroyed_ &&
+            !(attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
             const std::int32_t nextDpi = res.dpiX > 0 ? res.dpiX : res.dpiY;
             if (nextDpi > 0) {
                 lastDpi_ = nextDpi;
             }
         }
+        if (res.modalLoopEntered) {
+            modalLoopCursorReleased_ = true;
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        } else if (res.modalLoopExited) {
+            modalLoopCursorReleased_ = false;
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        }
+        if (res.closeRequested) {
+            modalLoopCursorReleased_ = false;
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        }
+        if (res.sizeChanged && res.minimized) {
+#ifdef _WIN32
+            enforceActiveCursor();
+#endif
+        }
         if (res.destroyReceived) {
+            modalLoopCursorReleased_ = false;
 #ifdef _WIN32
             if (attachedHost_ != nullptr) {
                 attachedHost_->unbindWin32Window();
@@ -200,6 +234,9 @@ public:
     // Applies a DisplayConfig to the OS window (when present) and syncs the
     // host's FrameLimiter to the sanitized refresh/vsync configuration.
     bool applyDisplayMode(const DisplayConfig& config, bool showWindow = false) noexcept {
+        if (destroyed_ || (attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
+            return false;
+        }
         const DisplayConfig clean = sanitizeDisplayConfig(config);
         bool ok = true;
 #ifdef _WIN32
@@ -232,13 +269,7 @@ public:
             }
             refreshAuthenticCursorScale();
 #ifdef _WIN32
-            const WindowCursorAction action = cursorAction();
-            if (action == WindowCursorAction::HideCursor) {
-                SetCursor(nullptr);
-            } else if (action == WindowCursorAction::ShowAuthenticMenu &&
-                       authenticCursor_ != nullptr) {
-                SetCursor(authenticCursor_);
-            }
+            enforceActiveCursor();
 #endif
         }
         return ok;
@@ -247,6 +278,9 @@ public:
     // Toggles cleanly between Windowed and BorderlessFullscreen, remembering
     // the previous windowed client dimensions so returning to Windowed restores them.
     bool toggleFullscreenBorderless(bool showWindow = false) noexcept {
+        if (destroyed_ || (attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
+            return false;
+        }
         DisplayConfig next{};
         if (attachedHost_ != nullptr) {
             next = sanitizeDisplayConfig(
@@ -277,6 +311,9 @@ public:
 
     // Re-applies display settings only when mode, resolution, refresh rate, or vsync changed.
     bool syncDisplayIfChanged(const DisplayConfig& config, bool showWindow = false) noexcept {
+        if (destroyed_ || (attachedHost_ != nullptr && attachedHost_->host().shouldQuit())) {
+            return false;
+        }
         const DisplayConfig clean = sanitizeDisplayConfig(config);
         if (hasAppliedDisplay_ &&
             clean.mode == lastDisplayMode_ &&
@@ -357,6 +394,7 @@ public:
         attachedHost_ = &host;
         destroyed_ = false;
         windowMaximized_ = false;
+        modalLoopCursorReleased_ = false;
 #ifdef _WIN32
         attachedHost_->setAuthenticMenuCursor(authenticCursor_);
 #endif
@@ -394,6 +432,9 @@ public:
         if (attachedHost_ != nullptr) {
             attachedHost_->setAuthenticMenuCursor(nullptr);
         }
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
@@ -402,6 +443,9 @@ public:
         }
         if (authenticCursor_ == nullptr) {
             authenticCursorHomeRoot_.clear();
+            if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
         } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
             SetCursor(authenticCursor_);
         }
@@ -432,7 +476,9 @@ public:
     // state/settings flags (independent of enableCursorClip so LiveHunt still hides
     // the OS cursor even when clip is disabled).
     WindowCursorAction cursorAction() const noexcept {
-        if (attachedHost_ == nullptr || attachedHost_->host().isMinimized() ||
+        if (attachedHost_ == nullptr || attachedHost_->host().shouldQuit() ||
+            attachedHost_->host().isMinimized() ||
+            modalLoopCursorReleased_ ||
             !attachedHost_->host().windowPump().accumulator().isFocused()) {
             return WindowCursorAction::UseOsDefault;
         }
@@ -450,6 +496,9 @@ public:
 #ifdef _WIN32
         if (attachedHost_ != nullptr) {
             attachedHost_->setAuthenticMenuCursor(nullptr);
+        }
+        if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
         }
         destroyWin32Cursor(authenticCursor_);
         authenticCursorScale_ = 1.0f;
@@ -470,6 +519,7 @@ public:
         attachedHost_ = nullptr;
         hasAppliedDisplay_ = false;
         windowMaximized_ = false;
+        modalLoopCursorReleased_ = false;
         destroyed_ = true;
     }
 
@@ -522,7 +572,7 @@ private:
                 self->handleSetCursor()) {
                 return TRUE;
             }
-            if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
+            if ((msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && wParam == VK_RETURN &&
                 (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
                 return 0;
             }
@@ -544,6 +594,8 @@ private:
                 return 0;
             }
             if (msg == WM_DPICHANGED && lParam != 0 &&
+                !self->isDestroyed() &&
+                !(self->attachedHost_ != nullptr && self->attachedHost_->host().shouldQuit()) &&
                 self->lastDisplayMode() == DisplayMode::Windowed) {
                 const auto* suggested = reinterpret_cast<const RECT*>(lParam);
                 const int w = suggested->right - suggested->left;
@@ -556,7 +608,8 @@ private:
             }
             if (msg == WM_INPUT || msg == WM_SIZE || msg == WM_DPICHANGED ||
                 msg == WM_DISPLAYCHANGE || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP ||
-                msg == WM_ENTERSIZEMOVE || msg == WM_ENTERMENULOOP) {
+                msg == WM_ENTERSIZEMOVE || msg == WM_EXITSIZEMOVE ||
+                msg == WM_ENTERMENULOOP || msg == WM_EXITMENULOOP) {
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
             }
             if (res.handled) {
@@ -574,6 +627,21 @@ private:
     bool classRegistered_ = false;
 #endif
 
+    void enforceActiveCursor() const noexcept {
+#ifdef _WIN32
+        const WindowCursorAction action = cursorAction();
+        if (action == WindowCursorAction::HideCursor) {
+            SetCursor(nullptr);
+        } else if (action == WindowCursorAction::ShowAuthenticMenu &&
+                   authenticCursor_ != nullptr) {
+            SetCursor(authenticCursor_);
+        } else if ((authenticCursor_ != nullptr && GetCursor() == authenticCursor_) ||
+                   GetCursor() == nullptr) {
+            SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+        }
+#endif
+    }
+
     void refreshAuthenticCursorScale() noexcept {
 #ifdef _WIN32
         if (!authenticCursorHomeRoot_.empty()) {
@@ -584,6 +652,9 @@ private:
                 if (attachedHost_ != nullptr) {
                     attachedHost_->setAuthenticMenuCursor(nullptr);
                 }
+                if (authenticCursor_ != nullptr && GetCursor() == authenticCursor_) {
+                    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                }
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
@@ -592,6 +663,9 @@ private:
                 }
                 if (authenticCursor_ == nullptr) {
                     authenticCursorHomeRoot_.clear();
+                    if (cursorAction() != WindowCursorAction::HideCursor && GetCursor() == nullptr) {
+                        SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+                    }
                 } else if (cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
                     SetCursor(authenticCursor_);
                 }
@@ -611,6 +685,7 @@ private:
     std::int32_t savedWindowedWidth_ = 1280;
     std::int32_t savedWindowedHeight_ = 720;
     bool windowMaximized_ = false;
+    bool modalLoopCursorReleased_ = false;
     std::int32_t lastDpi_ = kWin32DefaultDpi;
     std::size_t displayApplyCount_ = 0;
     bool hasAppliedDisplay_ = false;
