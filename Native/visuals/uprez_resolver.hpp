@@ -993,6 +993,22 @@ public:
         };
         if (cat == TextureVisualCategory::Equipment && isHudEquipQuery) {
             tryAlias(canonicalEquipStem);
+            // Fall back to CrosshairOverlay optics reticle textures when no uprez
+            // Equipment texture exists for binoculars/scope (symmetric with
+            // crosshair_binoculars/crosshair_scope -> Equipment).
+            if ((canonicalEquipStem == "binoculars" || canonicalEquipStem == "scope") &&
+                (best == nullptr || !best->isUprez())) {
+                const std::string_view crosshairStem =
+                    (canonicalEquipStem == "binoculars") ? "crosshair_binoculars"
+                                                         : "crosshair_scope";
+                const UprezTextureEntry* cand =
+                    resolve(crosshairStem, TextureVisualCategory::CrosshairOverlay);
+                if (cand != nullptr &&
+                    (best == nullptr || (!best->isUprez() && cand->isUprez()) ||
+                     detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                    best = cand;
+                }
+            }
         } else if (cat == TextureVisualCategory::OpticsOverlay && isThermalOpticsQuery) {
             tryAlias("thermal");
             tryAlias("thermal_optics");

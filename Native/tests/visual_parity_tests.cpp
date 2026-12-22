@@ -28889,6 +28889,12 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               scopeCrossEntry->normalizedBaseStem == "scope" &&
               scopeCrossEntry->dimensions.width == 1280u && scopeCrossEntry->dimensions.height == 960u,
           "resolveHudOverlay falls back crosshair_scope to uprez Equipment scope.png");
+    const UprezTextureEntry* binocFallbackEntry = opticsCrossIdx.resolveHudOverlay("binoculars");
+    check(binocFallbackEntry != nullptr && binocFallbackEntry->isUprez() &&
+              binocFallbackEntry->category == TextureVisualCategory::CrosshairOverlay &&
+              binocFallbackEntry->normalizedBaseStem == "crosshair_binoculars" &&
+              binocFallbackEntry->dimensions.width == 1024u && binocFallbackEntry->dimensions.height == 768u,
+          "resolveHudOverlay falls back binoculars to uprez CrosshairOverlay crosshair_binoculars.png");
 
     fs::remove_all(tempRoot, ec);
 }
