@@ -805,10 +805,20 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         (std::isfinite(snapshot.vitals.maxHealth) && snapshot.vitals.maxHealth > 0.0f)
             ? clampf(snapshot.vitals.health / snapshot.vitals.maxHealth, 0.0f, 1.0f)
             : 0.0f;
+    // Right bar (bar_right_10..100) is bound in original binary to
+    // activeWeapon->vt[6]() (0x0045F194): discrete ammo [this+0x170] when
+    // [this+0x174]==1, or quantized weapon charge [this+0x138]*10.0f otherwise.
+    // Normalize ammoInMag/maxMag when magazine capacity is known so firing
+    // drains the mirrored RYG strip symmetrically; fall back to stamina ratio
+    // only for callers that leave weapon.maxMag == 0.
     const float staminaFrac =
-        (std::isfinite(snapshot.vitals.maxStamina) && snapshot.vitals.maxStamina > 0.0f)
-            ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
-            : 0.0f;
+        (snapshot.weapon.maxMag > 0)
+            ? clampf(static_cast<float>(std::max(0, snapshot.weapon.ammoInMag)) /
+                         static_cast<float>(snapshot.weapon.maxMag),
+                     0.0f, 1.0f)
+            : ((std::isfinite(snapshot.vitals.maxStamina) && snapshot.vitals.maxStamina > 0.0f)
+                   ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
+                   : 0.0f);
 
     // Left strip: dark green translucent backing behind the red '+' cross,
     // meeting the segmented health bar flush so the left HUD is one strip.

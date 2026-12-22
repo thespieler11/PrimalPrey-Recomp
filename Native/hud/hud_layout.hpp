@@ -157,6 +157,13 @@ constexpr bool crosshairShowsWeapon(bool binocularActive, bool scopeActive) noex
 //   bar_right_10 (0x005F1BDC), bar_right_20 (0x005F1BEC), ...
 //   Right bar ([this+0xa4], int) is set via SDECrosshair::vtable[7] (0x00441880)
 //   from activeWeapon->vt[6]() at 0x004B2215 -> 0x004B27E9 (player + 0x220[slot]).
+//   All SDW* weapons (SDWFoam, SDWRail, SDWRifle, SDWShrink, SDWStasis, SDWTranq,
+//   SDWTranqR) inherit vt[6] = 0x0045F194:
+//     if ([this+0x174] == 1) return max(0, [this+0x170]);         // discrete ammo
+//     else                   return (int)([this+0x138] * 10.0f);  // 0..10 charge (0x005C0FBC=10.0f)
+//   SDW base ctor (0x0045ED43..0x0045ED84) initializes [this+0x138]=1.0f,
+//   [this+0x170]=6, [this+0x174]=1. SDWRail canFire (0x0046410B) checks
+//   [this+0x138] >= [this+0x12c] when [this+0x174] != 1.
 //   Left bar ([this+0xa8], float) is set via SDECrosshair::vtable[9] (0x004418A0)
 //   from player->0x451290() ([player+0xdc], health) at 0x004B27F9 -> 0x004B281E.
 //   [this+0xbc] is zero-initialized at 0x0043F949 / 0x0044197A and not written elsewhere

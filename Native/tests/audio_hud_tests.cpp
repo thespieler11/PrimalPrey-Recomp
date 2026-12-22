@@ -564,21 +564,50 @@ void testHudReticleCompassAndLayout() {
     {
         HudSnapshot noScentSnap = snap;
         noScentSnap.vitals.coverScentActive = false;
-        noScentSnap.vitals.stamina = 60.0f;
+        noScentSnap.weapon.ammoInMag = 4;
+        noScentSnap.weapon.maxMag = 5;
+        noScentSnap.vitals.stamina = 0.0f;
         noScentSnap.vitals.maxStamina = 100.0f;
         std::string staminaStemActive;
+        float rightFillFrac = -1.0f;
+        float rightUvOffset = -1.0f;
+        float rightUvWidth = -1.0f;
         for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
-            if (sp.id == "hud_stamina_bar_fill") staminaStemActive = sp.textureStem;
+            if (sp.id == "hud_stamina_bar_fill") {
+                staminaStemActive = sp.textureStem;
+                rightFillFrac = sp.fillFraction;
+                rightUvOffset = sp.uvOffsetU;
+                rightUvWidth = sp.uvWidth;
+            }
         }
-        check(staminaStemActive == "hud_bar_full",
-              "hud_stamina_bar_fill stays hud_bar_full when coverScentActive is false and stamina > 0");
-        noScentSnap.vitals.stamina = 0.0f;
+        check(staminaStemActive == "hud_bar_full" &&
+                  near(rightFillFrac, 0.8f) &&
+                  near(rightUvOffset, 0.2f) &&
+                  near(rightUvWidth, 0.8f),
+              "hud_stamina_bar_fill binds to weapon ammoInMag/maxMag when maxMag > 0 (ignoring stamina=0)");
+        noScentSnap.weapon.ammoInMag = 0;
         std::string staminaStemEmpty;
+        float rightEmptyFrac = -1.0f;
         for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
-            if (sp.id == "hud_stamina_bar_fill") staminaStemEmpty = sp.textureStem;
+            if (sp.id == "hud_stamina_bar_fill") {
+                staminaStemEmpty = sp.textureStem;
+                rightEmptyFrac = sp.fillFraction;
+            }
         }
-        check(staminaStemEmpty == "hud_bar_empty",
-              "hud_stamina_bar_fill uses hud_bar_empty when stamina == 0");
+        check(staminaStemEmpty == "hud_bar_empty" && near(rightEmptyFrac, 0.0f),
+              "hud_stamina_bar_fill uses hud_bar_empty when weapon ammoInMag == 0");
+        noScentSnap.weapon.maxMag = 0;
+        noScentSnap.vitals.stamina = 60.0f;
+        std::string staminaStemFallback;
+        float rightFallbackFrac = -1.0f;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                staminaStemFallback = sp.textureStem;
+                rightFallbackFrac = sp.fillFraction;
+            }
+        }
+        check(staminaStemFallback == "hud_bar_full" && near(rightFallbackFrac, 0.6f),
+              "hud_stamina_bar_fill falls back to stamina ratio when weapon.maxMag == 0");
     }
     {
         HudSnapshot longCbSnap = snap;
@@ -17943,6 +17972,8 @@ void testAudioHudGameLoopHook() {
                                     fullVitalsSnap.vitals.maxHealth = 100.0f;
                                     fullVitalsSnap.vitals.stamina = 100.0f;
                                     fullVitalsSnap.vitals.maxStamina = 100.0f;
+                                    fullVitalsSnap.weapon.ammoInMag = 4;
+                                    fullVitalsSnap.weapon.maxMag = 4;
                                     fullVitalsSnap.vitals.coverScentActive = false;
                                     fullVitalsSnap.vitals.windDirDeg = 0.0f;
                                     fullVitalsSnap.vitals.windSpeedMps = 4.0f;
@@ -17950,7 +17981,7 @@ void testAudioHudGameLoopHook() {
                                     pp::hud::HudSnapshot lowHealthSnap = fullVitalsSnap;
                                     lowHealthSnap.vitals.health = 25.0f;
                                     pp::hud::HudSnapshot lowStaminaSnap = fullVitalsSnap;
-                                    lowStaminaSnap.vitals.stamina = 25.0f;
+                                    lowStaminaSnap.weapon.ammoInMag = 1;
                                     pp::hud::HudSnapshot scentOnSnap = fullVitalsSnap;
                                     scentOnSnap.vitals.coverScentActive = true;
                                     scentOnSnap.vitals.coverScentRemaining = 0.75f;
@@ -18009,7 +18040,7 @@ void testAudioHudGameLoopHook() {
                                     check(SUCCEEDED(hrFv) && SUCCEEDED(hrLh) && hpDelta > 50u,
                                           "Health bar fill visibly crops pixels when health drops from 100% to 25% at 640x480");
                                     check(SUCCEEDED(hrFv) && SUCCEEDED(hrLs) && stamDelta > 50u,
-                                          "Stamina bar fill visibly crops pixels when stamina drops from 100% to 25% at 640x480");
+                                          "Right-side weapon bar fill visibly crops pixels when ammoInMag drops from 4/4 to 1/4 at 640x480");
                                     check(SUCCEEDED(hrSc) && scentDelta > 20u,
                                           "Cover scent indicator renders readable TGA text pixels when active at 640x480");
                                     check(SUCCEEDED(hrW0) && SUCCEEDED(hrW180) && windDelta > 20u,
