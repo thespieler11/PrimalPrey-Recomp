@@ -57523,6 +57523,52 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(readWholeTextFile(blockingFile) == "KEEP_ME");
     }
 
+    // 11. Dry-run with --uprez-dir counts both base ISO and overlay files without creating destRoot
+    {
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path dryUprezDest = baseTmp / "dry_uprez_out";
+        const std::string destStr = dryUprezDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-dry-run",
+        };
+        const auto res = initializeShellHost(session, 8, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "iso_file");
+        CHECK(res.preparedFilesExtracted == 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("uprez=1") != std::string::npos);
+        CHECK(res.message.find("dry-run") != std::string::npos);
+        CHECK(!fs::exists(dryUprezDest, ec));
+    }
+
+    // 12. Missing --uprez-dir fails early without creating destRoot
+    {
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const fs::path outDir = baseTmp / "missing_uprez_out";
+        const std::string destStr = outDir.generic_u8string();
+        const std::string badUprezStr = (baseTmp / "no_such_uprez").generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", badUprezStr.c_str(),
+        };
+        const auto res = initializeShellHost(session, 7, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.preparedGameData);
+        CHECK(!fs::exists(outDir, ec));
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 
