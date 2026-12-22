@@ -240,6 +240,8 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     warnings_.clear();
     lastFrame_ = LiveGameHostFrameResult{};
     framesExecuted_ = 0;
+    exitEarly_ = false;
+    startupSummary_.clear();
     prevSecondaryAim_ = false;
     prevToggleEquip_ = false;
     prevToggleRadar_ = false;
@@ -286,6 +288,12 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
             *outError = err;
         }
         return false;
+    }
+    if (startRes.exitEarly) {
+        exitEarly_ = true;
+        initialized_ = false;
+        startupSummary_ = startRes.message;
+        return true;
     }
     startupSummary_ = host_.startupSummary();
 
@@ -1074,6 +1082,14 @@ LiveGameHostResult RunLiveGameHost(const LiveGameHostConfig& config) {
         fail.started = false;
         fail.error = std::move(err);
         return fail;
+    }
+    if (host.exitEarly()) {
+        LiveGameHostResult done{};
+        done.exitCode = 0;
+        done.started = false;
+        done.exitEarly = true;
+        done.startupSummary = host.host().hostSession().startup.message;
+        return done;
     }
 
     const std::size_t limit = config.maxFrames;

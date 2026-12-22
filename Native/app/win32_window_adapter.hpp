@@ -715,6 +715,14 @@ inline LiveGameHostResult RunLiveGameHostWithWindow(
         fail.error = std::move(err);
         return fail;
     }
+    if (host.exitEarly()) {
+        LiveGameHostResult done{};
+        done.exitCode = 0;
+        done.started = false;
+        done.exitEarly = true;
+        done.startupSummary = host.host().hostSession().startup.message;
+        return done;
+    }
 
     Win32WindowAdapter adapter;
 #ifdef _WIN32

@@ -122,6 +122,7 @@ struct LiveGameHostFrameResult {
 struct LiveGameHostResult {
     int exitCode = 0;
     bool started = false;
+    bool exitEarly = false;
     bool savedSettings = false;
     std::uint64_t framesExecuted = 0;
     AppState finalState = AppState::MainMenu;
@@ -300,6 +301,7 @@ public:
     }
 
     bool isInitialized() const noexcept { return initialized_; }
+    bool exitEarly() const noexcept { return exitEarly_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
     bool isCursorHidden() const noexcept { return cursorHidden_; }
     bool shouldQuit() const noexcept { return !initialized_ || host_.shouldQuit(); }
@@ -353,6 +355,7 @@ private:
     bool modalLoopCursorReleased_ = false;
     bool prevAllowCustomCursor_ = false;
     bool initialized_ = false;
+    bool exitEarly_ = false;
     std::uint64_t framesExecuted_ = 0;
     std::string startupSummary_;
     std::vector<std::string> warnings_;

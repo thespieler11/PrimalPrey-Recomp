@@ -57925,6 +57925,63 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!fs::exists(outDir, ec));
     }
 
+    // 13. LiveGameHost, RunLiveGameHost, and RunLiveGameHostWithWindow honor exitEarly
+    // for --prepare-source and --help without initializing gameplay subsystems or looping.
+    {
+        const fs::path hostPrepDest = baseTmp / "live_host_prep_out";
+        LiveGameHostConfig lcfg{};
+        lcfg.headless = true;
+        lcfg.enableCursorClip = false;
+        lcfg.enableRawMouse = false;
+        lcfg.enableXInput = false;
+        lcfg.attachDefaultFlatField = true;
+        lcfg.maxFrames = 5;
+        lcfg.cliArgs = {
+            "pp_test",
+            "--prepare-source", isoPath.generic_u8string(),
+            "--data-dir", hostPrepDest.generic_u8string(),
+            "--uprez-dir", uprezDir.generic_u8string(),
+        };
+
+        LiveGameHost host;
+        std::string err;
+        CHECK(host.startup(lcfg, &err));
+        CHECK(err.empty());
+        CHECK(host.exitEarly());
+        CHECK(!host.isInitialized());
+        CHECK(host.fieldRuntime() == nullptr);
+        CHECK(host.host().hostSession().startup.preparedGameData);
+        CHECK(host.host().hostSession().startup.preparedFilesExtracted == 2u);
+        CHECK(host.host().hostSession().startup.preparedUprezFilesApplied == 1u);
+        CHECK(readWholeTextFile(hostPrepDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "CLI_UPREZ_ASSET");
+
+        const LiveGameHostResult runRes = RunLiveGameHost(lcfg);
+        CHECK(runRes.exitCode == 0);
+        CHECK(!runRes.started);
+        CHECK(runRes.exitEarly);
+        CHECK(runRes.framesExecuted == 0u);
+        CHECK(runRes.startupSummary.find("Prepared ") != std::string::npos);
+
+        const LiveGameHostResult winRes = RunLiveGameHostWithWindow(lcfg);
+        CHECK(winRes.exitCode == 0);
+        CHECK(!winRes.started);
+        CHECK(winRes.exitEarly);
+        CHECK(winRes.framesExecuted == 0u);
+        CHECK(winRes.startupSummary.find("Prepared ") != std::string::npos);
+
+        LiveGameHostConfig helpCfg{};
+        helpCfg.headless = true;
+        helpCfg.attachDefaultFlatField = true;
+        helpCfg.cliArgs = {"pp_test", "--help"};
+        const LiveGameHostResult helpRes = RunLiveGameHost(helpCfg);
+        CHECK(helpRes.exitCode == 0);
+        CHECK(!helpRes.started);
+        CHECK(helpRes.exitEarly);
+        CHECK(helpRes.framesExecuted == 0u);
+        CHECK(helpRes.startupSummary.find("--prepare-source") != std::string::npos);
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 
