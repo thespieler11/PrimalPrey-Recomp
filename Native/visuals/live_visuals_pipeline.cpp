@@ -266,7 +266,7 @@ inline std::string_view footprintSpeciesName(DinosaurSpecies species) noexcept {
 }
 
 inline std::string resolveDinoModelStem(std::string_view speciesName) {
-    const std::string low = detail::toLowerAscii(speciesName);
+    const std::string low = normalizeWeaponFxKey(speciesName);
     const std::string key = stripSeparatorsLower(low);
     if (key == "trex" || key == "tyrannosaurus" || key == "tyrannosaurusrex") {
         return "t_rex";
@@ -298,10 +298,12 @@ inline void applyUprezToViewmodel(LiveViewmodelState& vm,
     const UprezTextureEntry* entry = keyEntry;
     if (entry == nullptr) {
         entry = stemEntry;
-    } else if (stemEntry != nullptr &&
-               stemEntry->category == keyEntry->category &&
-               detail::isBetterUprezCandidate(*stemEntry, *keyEntry, keyEntry->category)) {
-        entry = stemEntry;
+    } else if (stemEntry != nullptr) {
+        if ((!keyEntry->isUprez() && stemEntry->isUprez()) ||
+            (stemEntry->category == keyEntry->category &&
+             detail::isBetterUprezCandidate(*stemEntry, *keyEntry, keyEntry->category))) {
+            entry = stemEntry;
+        }
     }
     if (entry != nullptr) {
         vm.uprezTexturePath = entry->path.generic_string();
@@ -368,6 +370,16 @@ const UprezTextureEntry* LiveVisualsPipeline::resolveDinoSkin(
 const UprezTextureEntry* LiveVisualsPipeline::resolveWeaponOrViewmodel(
     std::string_view weaponOrViewmodelStemOrPath) const noexcept {
     return uprezIndex_ ? uprezIndex_->resolveWeaponOrViewmodel(weaponOrViewmodelStemOrPath) : nullptr;
+}
+
+const UprezTextureEntry* LiveVisualsPipeline::resolveHudOverlay(
+    std::string_view stemOrRelPath) const noexcept {
+    return uprezIndex_ ? uprezIndex_->resolveHudOverlay(stemOrRelPath) : nullptr;
+}
+
+const UprezTextureEntry* LiveVisualsPipeline::resolveMenuArt(
+    std::string_view stemOrRelPath) const noexcept {
+    return uprezIndex_ ? uprezIndex_->resolveMenuArt(stemOrRelPath) : nullptr;
 }
 
 void LiveVisualsPipeline::configure(const LiveVisualsConfig& config) {
@@ -614,9 +626,11 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
         config_.defaultDamageProjectileKey,
         config_.defaultSleepProjectileKey);
 
-    if (outFired) {
-        (void)fireSessionWeapon(sess);
-        // Place muzzle flash forward of the camera eye so it is not clipped by the near plane.
+    const std::string weaponFxKey = resolveWeaponFireFxKey(weaponKey);
+    constexpr float kMuzzleForwardOffsetMeters = 0.85f;
+    std::array<float, 3> muzzlePos = input.cameraPos;
+    if (outFired || tick.sim.railTrailSpawned || tick.sim.showShrinkBeam) {
+        // Place muzzle/beam FX forward of the camera eye so it is not clipped by the near plane.
         std::array<float, 3> fwd{0.0f, 0.0f, 1.0f};
         if (input.hasCameraForward) {
             const float lenSq = input.cameraForward[0] * input.cameraForward[0] +
@@ -651,10 +665,9 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             fwd[2] * right[0] - fwd[0] * right[2],
             fwd[0] * right[1] - fwd[1] * right[0],
         };
-        constexpr float kMuzzleForwardOffsetMeters = 0.85f;
         const float muzzleRightOffsetMeters = input.weaponAiming ? 0.0f : 0.16f;
         const float muzzleDownOffsetMeters = input.weaponAiming ? 0.08f : 0.14f;
-        const std::array<float, 3> muzzlePos{
+        muzzlePos = {
             input.cameraPos[0] + fwd[0] * kMuzzleForwardOffsetMeters +
                 right[0] * muzzleRightOffsetMeters - camUp[0] * muzzleDownOffsetMeters,
             input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters +
@@ -662,7 +675,10 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters +
                 right[2] * muzzleRightOffsetMeters - camUp[2] * muzzleDownOffsetMeters,
         };
-        const std::string weaponFxKey = resolveWeaponFireFxKey(weaponKey);
+    }
+
+    if (outFired) {
+        (void)fireSessionWeapon(sess);
         spawned += emitWeaponFireFx(
             sess, weaponFxKey, muzzlePos, input.cameraYawRad, 1.0f, true,
             kMuzzleForwardOffsetMeters);
@@ -675,6 +691,7 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
             if (trace.hitKind == ShotHitKind::Actor) {
                 float hitShrinkScale = 1.0f;
                 if (trace.hitActorId != kInvalidActorId) {
+                    bool foundInActors = false;
                     if (actors != nullptr) {
                         for (const FieldActorSyncState& a : *actors) {
                             if (a.actorId == trace.hitActorId) {
@@ -682,12 +699,16 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                                     (std::isfinite(a.shrinkScale) && a.shrinkScale > 0.0f)
                                         ? std::clamp(a.shrinkScale, 0.1f, 1.0f)
                                         : 1.0f;
+                                foundInActors = true;
                                 break;
                             }
                         }
-                    } else if (const auto it = dinoAnims_.find(trace.hitActorId);
-                               it != dinoAnims_.end()) {
-                        hitShrinkScale = it->second.lastShrinkScale;
+                    }
+                    if (!foundInActors) {
+                        if (const auto it = dinoAnims_.find(trace.hitActorId);
+                            it != dinoAnims_.end()) {
+                            hitShrinkScale = it->second.lastShrinkScale;
+                        }
                     }
                 }
                 const std::size_t impactCount = emitProjectileImpactFx(
@@ -737,6 +758,20 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
                         fallback, fxHitPos, input.cameraYawRad, fxCamDist);
                 }
             }
+        }
+    }
+
+    if (tick.sim.railTrailSpawned && (!outFired || weaponFxKey != "railgun")) {
+        sess.transientFx.spawnRailTrail(
+            muzzlePos, input.cameraYawRad, 1.0f, -1.0f, kMuzzleForwardOffsetMeters);
+        ++spawned;
+    }
+
+    if (tick.sim.showShrinkBeam && (!outFired || weaponFxKey != "shrinkray")) {
+        if (sess.transientFx.spawnSpecialArc(
+                "shrinkray", muzzlePos, input.cameraYawRad, 1.0f, -1.0f,
+                kMuzzleForwardOffsetMeters)) {
+            ++spawned;
         }
     }
 
@@ -855,9 +890,6 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     viewmodel_.aimZoom = std::max(1.0f, input.weaponAimZoom);
     viewmodel_.reloading = tick ? tick->reloading : false;
     viewmodel_.reloadProgress01 = tick ? clamp01(tick->reloadProgress) : 0.0f;
-    viewmodel_.nightVisionActive =
-        input.nightVisionActive || input.activeOptic == OpticsOverlayKind::NightVision;
-
     if (input.activeOptic != OpticsOverlayKind::None && input.opticsIntensity01 > 0.0f) {
         const OpticsOverlayDrawDesc desc =
             buildOpticsOverlayDraw(input.activeOptic, clamp01(input.opticsIntensity01));
@@ -866,6 +898,21 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     } else {
         viewmodel_.opticsOverlay = resolveSessionOpticsOverlay(sess, clamp01(input.opticsIntensity01));
     }
+
+    const OpticsOverlayKind effectiveOptic =
+        (input.activeOptic != OpticsOverlayKind::None)
+            ? input.activeOptic
+            : sess.equip.activeOptic();
+
+    const bool opticHidesWeapon =
+        effectiveOptic == OpticsOverlayKind::Binoculars ||
+        effectiveOptic == OpticsOverlayKind::WeaponScope;
+    viewmodel_.visible = input.showWeaponViewmodel && !opticHidesWeapon;
+
+    const bool thermalActive = effectiveOptic == OpticsOverlayKind::ThermalOptics;
+    const bool opticNightVision = effectiveOptic == OpticsOverlayKind::NightVision;
+    viewmodel_.nightVisionActive =
+        !thermalActive && (input.nightVisionActive || opticNightVision);
 }
 
 LiveFogWallParams LiveVisualsPipeline::resolveFogWall(
@@ -945,24 +992,31 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
                             input.weaponIsSleepPayload, shotHitActorId);
     }
 
-    // 2. Consume gameplay tick events (shots, reloads, blood drops, footprints).
+    // 2. Ensure active viewmodel weapon stem matches input before consuming tick events
+    //    or building the draw batch. Skip raising if this same tick fires or starts
+    //    reloading so WeaponAnimMachine::triggerFire/triggerReload are not rejected by Raise.
+    const std::string_view reqWeaponKey =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    const bool sameFrameFireOrReload =
+        tick != nullptr &&
+        (tick->sim.weapon.fired || (tick->reloading && !wasReloading_));
+    if (viewmodel_.weaponKey != reqWeaponKey) {
+        viewmodel_.weaponKey = std::string(reqWeaponKey);
+        viewmodel_.modelStem = resolveViewmodelStem(reqWeaponKey);
+        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        applyUprezToViewmodel(viewmodel_, uprezIndex_);
+        if (!sameFrameFireOrReload) {
+            (void)raiseSessionWeapon(sess);
+        }
+    }
+
+    // 3. Consume gameplay tick events (shots, reloads, blood drops, footprints).
     if (tick != nullptr) {
         out.fxSpawnedThisFrame = consumeFieldEvents(
             *tick, actors, input,
             out.weaponFiredThisFrame,
             out.reloadStartedThisFrame,
             out.reloadCompletedThisFrame);
-    }
-
-    // 3. Ensure active viewmodel weapon stem matches input before building draw batch.
-    const std::string_view reqWeaponKey =
-        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
-    if (viewmodel_.weaponKey != reqWeaponKey) {
-        viewmodel_.weaponKey = std::string(reqWeaponKey);
-        viewmodel_.modelStem = resolveViewmodelStem(reqWeaponKey);
-        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
-        applyUprezToViewmodel(viewmodel_, uprezIndex_);
-        (void)raiseSessionWeapon(sess);
     }
 
     // Build extra material stems including active viewmodel & dino models.
@@ -1031,7 +1085,28 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFromFieldRuntime(
     const FieldRuntime& runtime,
     const FieldTickResult& tick,
     const LiveVisualsFrameInput& input) {
-    return stepFrame(input, &tick, &runtime.actors());
+    const auto& actors = runtime.actors();
+    LiveVisualsFrameOutput out = stepFrame(input, &tick, &actors);
+    if (!dinoAnims_.empty()) {
+        std::vector<ActorId> liveIds;
+        liveIds.reserve(actors.size());
+        for (const FieldActorSyncState& actor : actors) {
+            if (actor.actorId != kInvalidActorId) {
+                liveIds.push_back(actor.actorId);
+            }
+        }
+        std::sort(liveIds.begin(), liveIds.end());
+        for (auto it = dinoAnims_.begin(); it != dinoAnims_.end();) {
+            if (!std::binary_search(liveIds.begin(), liveIds.end(), it->first)) {
+                it = dinoAnims_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        out.activeDinoCount = dinoAnims_.size();
+        lastOutput_.activeDinoCount = out.activeDinoCount;
+    }
+    return out;
 }
 
 void LiveVisualsPipeline::reset() {
@@ -1179,9 +1254,16 @@ D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
     out.sunColor = output.lighting.sunColor;
     out.ambientColor = output.lighting.ambientColor;
     out.daylightFactor = output.celestial.daylightFactor;
-    out.nightVisionActive = output.viewmodel.nightVisionActive ||
-                            (output.viewmodel.opticsOverlay.has_value() &&
-                             output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision);
+    const bool thermalOverlayActive =
+        output.viewmodel.opticsOverlay.has_value() &&
+        output.viewmodel.opticsOverlay->active &&
+        output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::ThermalOptics;
+    out.nightVisionActive =
+        !thermalOverlayActive &&
+        (output.viewmodel.nightVisionActive ||
+         (output.viewmodel.opticsOverlay.has_value() &&
+          output.viewmodel.opticsOverlay->active &&
+          output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision));
     out.cloudUvOffset = {
         output.submission.uniforms.clouds.uvOffsetU,
         output.submission.uniforms.clouds.uvOffsetV,

@@ -69,9 +69,15 @@ namespace pp::visuals {
         in.weaponAiming = ctx.lastTick->sim.weapon.aiming;
         const float effZoom = ctx.lastTick->sim.weapon.effectiveZoom;
         in.weaponAimZoom = (std::isfinite(effZoom) && effZoom > 1.0f) ? effZoom : 1.0f;
+        in.showWeaponViewmodel = ctx.lastTick->sim.showWeaponViewmodel;
         if (ctx.lastTick->walk.walk.step.moved && ctx.walk != nullptr) {
             in.playerMoveSpeedMps =
                 static_cast<float>(ctx.walk->session().controller().config().ground.walkSpeed);
+        }
+        if (ctx.lastTick->sim.nightVisionActive ||
+            ctx.lastTick->sim.opticsVisionMode == kPlayerOpticsModeNightVision) {
+            in.activeOptic = OpticsOverlayKind::NightVision;
+            in.nightVisionActive = true;
         }
     }
 
@@ -120,6 +126,16 @@ public:
     [[nodiscard]] const UprezTextureEntry* resolveWeaponOrViewmodel(
         std::string_view weaponOrViewmodelStemOrPath) const noexcept {
         return pipeline_.resolveWeaponOrViewmodel(weaponOrViewmodelStemOrPath);
+    }
+
+    [[nodiscard]] const UprezTextureEntry* resolveHudOverlay(
+        std::string_view stemOrRelPath) const noexcept {
+        return pipeline_.resolveHudOverlay(stemOrRelPath);
+    }
+
+    [[nodiscard]] const UprezTextureEntry* resolveMenuArt(
+        std::string_view stemOrRelPath) const noexcept {
+        return pipeline_.resolveMenuArt(stemOrRelPath);
     }
 
     // Optional hook to supply host-specific inputs each frame (flora instances,
@@ -195,19 +211,22 @@ public:
         if (!activeWeaponKey_.empty()) {
             input.weaponKey = activeWeaponKey_;
         }
+        if (thermalActive_) {
+            input.nightVisionActive = false;
+        }
         if (binocularsActive_) {
             input.activeOptic = OpticsOverlayKind::Binoculars;
+            input.showWeaponViewmodel = false;
         } else if (scopeActive_) {
             input.activeOptic = OpticsOverlayKind::WeaponScope;
+            input.showWeaponViewmodel = false;
         } else if (thermalActive_) {
             input.activeOptic = OpticsOverlayKind::ThermalOptics;
+            input.nightVisionActive = false;
         } else if (nightVisionActive_) {
             input.activeOptic = OpticsOverlayKind::NightVision;
-        } else {
-            input.activeOptic = OpticsOverlayKind::None;
+            input.nightVisionActive = true;
         }
-        input.nightVisionActive =
-            (input.activeOptic == OpticsOverlayKind::NightVision);
         if (frameInputProvider_) {
             frameInputProvider_(ctx, input);
         }
@@ -249,7 +268,10 @@ public:
 
     void onShutdown() override {
         pipeline_.reset();
+        activeWeaponKey_.clear();
         clearOpticsState();
+        lastFrame_ = LiveVisualsFrameOutput{};
+        lastBinding_ = D3D11VisualFrameBinding{};
         hasFrame_ = false;
         initialized_ = false;
     }

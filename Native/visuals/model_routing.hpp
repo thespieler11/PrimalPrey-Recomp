@@ -74,12 +74,23 @@ struct ModelVisualRoute {
 namespace detail {
 
 inline std::string normalizeModelStem(std::string_view nameOrPath) {
+    if (nameOrPath.size() >= 5u &&
+        (nameOrPath[0] == 'f' || nameOrPath[0] == 'F') &&
+        (nameOrPath[1] == 'i' || nameOrPath[1] == 'I') &&
+        (nameOrPath[2] == 'l' || nameOrPath[2] == 'L') &&
+        (nameOrPath[3] == 'e' || nameOrPath[3] == 'E') &&
+        nameOrPath[4] == ';') {
+        nameOrPath.remove_prefix(5u);
+    }
     std::string s(nameOrPath);
     const std::size_t slash = s.find_last_of("/\\");
     if (slash != std::string::npos) {
         s = s.substr(slash + 1u);
     }
     std::string low = toLowerAscii(s);
+    if (low.size() >= 5u && low.compare(0u, 5u, "file;") == 0) {
+        low.erase(0u, 5u);
+    }
     if (low.size() > 4u && low.substr(low.size() - 4u) == ".ssm") {
         low.resize(low.size() - 4u);
     }

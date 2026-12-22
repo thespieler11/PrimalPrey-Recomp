@@ -44,7 +44,10 @@ namespace pp::visuals::d3d11_adapter {
 inline void applyVisualFrameToSubmitter(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const D3D11VisualFrameBinding& binding) noexcept {
-    submitter.setNightVisionActive(binding.nightVisionActive);
+    const bool thermalActive =
+        binding.hasActiveOpticOverlay &&
+        binding.activeOptic == OpticsOverlayKind::ThermalOptics;
+    submitter.setNightVisionActive(binding.nightVisionActive && !thermalActive);
 }
 
 // Submits the sky pass (5-face skybox when any face SRV is bound, otherwise the
@@ -1010,6 +1013,8 @@ inline HRESULT submitCelestialWithVisualFrame(
 
 // Submits an active full-screen optics overlay (binoculars/scope/night vision/thermal)
 // through ProductionD3D11Submitter with fog bypassed when desc.disablesFog is set.
+// When NightVision is active underneath Binoculars or WeaponScope, multiplies the
+// NightVision green tint onto the overlay so night-vision optics render tinted.
 inline HRESULT submitOpticsOverlayWithVisualFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -1018,14 +1023,30 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
     const pp::TextureRef& texture,
     ID3D11ShaderResourceView* textureSrv,
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
+    OpticsOverlayDrawDesc effectiveDesc = desc;
+    if (binding.nightVisionActive &&
+        (desc.kind == OpticsOverlayKind::Binoculars ||
+         desc.kind == OpticsOverlayKind::WeaponScope)) {
+        const OpticsOverlayDrawDesc nvDesc =
+            buildOpticsOverlayDraw(OpticsOverlayKind::NightVision, 1.0f);
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            effectiveDesc.tintRgb[c] = static_cast<std::uint8_t>(
+                (static_cast<std::uint32_t>(effectiveDesc.tintRgb[c]) *
+                 static_cast<std::uint32_t>(nvDesc.tintRgb[c])) / 255u);
+        }
+    }
+    const bool effectiveNightVision =
+        binding.nightVisionActive &&
+        desc.kind != OpticsOverlayKind::ThermalOptics;
+    submitter.setNightVisionActive(effectiveNightVision);
     pp::DrawBatch batch{};
-    if (!buildOpticsOverlayBatch(desc, texture, batch)) {
+    if (!buildOpticsOverlayBatch(effectiveDesc, texture, batch)) {
         return S_OK;
     }
-    binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, !desc.disablesFog);
+    binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, !effectiveDesc.disablesFog);
     pp::d3d11::OffscreenPassTarget overlayTarget =
-        desc.disablesFog ? target : makeMandatoryFogTarget(target);
-    if (desc.disablesFog) {
+        effectiveDesc.disablesFog ? target : makeMandatoryFogTarget(target);
+    if (effectiveDesc.disablesFog) {
         overlayTarget.boundaryFog = nullptr;
         overlayTarget.boundaryFogRangePolicy =
             pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
@@ -1528,46 +1549,49 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 7. First-person weapon/equipment viewmodel (single-batch and/or multi-material batches).
-    bool hasAnyViewmodel = (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr);
-    if (!hasAnyViewmodel && input.viewmodelBatches != nullptr) {
-        for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
-            if (entry.batch != nullptr && entry.textureSrv != nullptr) {
-                hasAnyViewmodel = true;
-                break;
+    // Hidden when frame.viewmodel.visible is false (e.g. binoculars/scope active).
+    if (frame.viewmodel.visible) {
+        bool hasAnyViewmodel = (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr);
+        if (!hasAnyViewmodel && input.viewmodelBatches != nullptr) {
+            for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
+                if (entry.batch != nullptr && entry.textureSrv != nullptr) {
+                    hasAnyViewmodel = true;
+                    break;
+                }
             }
         }
-    }
-    if (hasAnyViewmodel &&
-        input.viewmodelDepthClearContext != nullptr &&
-        target.depthTarget != nullptr) {
-        input.viewmodelDepthClearContext->ClearDepthStencilView(
-            target.depthTarget, D3D11_CLEAR_DEPTH, 1.0f, 0u);
-    }
-    if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
-        hr = submitViewmodelBatchWithVisualFrame(
-            submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
-            input.viewmodelApplyFog, input.viewmodelBlendMode, input.viewmodelApplyTransform);
-        if (FAILED(hr)) {
-            result.firstError = hr;
-            return result;
+        if (hasAnyViewmodel &&
+            input.viewmodelDepthClearContext != nullptr &&
+            target.depthTarget != nullptr) {
+            input.viewmodelDepthClearContext->ClearDepthStencilView(
+                target.depthTarget, D3D11_CLEAR_DEPTH, 1.0f, 0u);
         }
-        result.viewmodelSubmitted = true;
-        ++result.viewmodelBatchCount;
-    }
-    if (input.viewmodelBatches != nullptr) {
-        for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
-            if (entry.batch == nullptr || entry.textureSrv == nullptr) {
-                continue;
-            }
+        if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
             hr = submitViewmodelBatchWithVisualFrame(
-                submitter, target, binding, *entry.batch, entry.textureSrv,
-                entry.applyFog, entry.blendMode, entry.applyTransform);
+                submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
+                input.viewmodelApplyFog, input.viewmodelBlendMode, input.viewmodelApplyTransform);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;
             }
             result.viewmodelSubmitted = true;
             ++result.viewmodelBatchCount;
+        }
+        if (input.viewmodelBatches != nullptr) {
+            for (const LiveViewmodelBatchEntry& entry : *input.viewmodelBatches) {
+                if (entry.batch == nullptr || entry.textureSrv == nullptr) {
+                    continue;
+                }
+                hr = submitViewmodelBatchWithVisualFrame(
+                    submitter, target, binding, *entry.batch, entry.textureSrv,
+                    entry.applyFog, entry.blendMode, entry.applyTransform);
+                if (FAILED(hr)) {
+                    result.firstError = hr;
+                    return result;
+                }
+                result.viewmodelSubmitted = true;
+                ++result.viewmodelBatchCount;
+            }
         }
     }
 

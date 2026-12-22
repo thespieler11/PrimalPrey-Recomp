@@ -45,8 +45,41 @@ inline constexpr const char* opticsOverlayKey(OpticsOverlayKind kind) noexcept {
     return "";
 }
 
+namespace detail {
+
+// Strips optional "file;" prefix, directory path, file extension, and leading
+// 4-digit archive prefix ("file;0140-thermal.stx" -> "thermal"), lowercase.
+inline std::string normalizeEquipAssetKey(std::string_view input) {
+    const std::size_t slash = input.find_last_of("/\\");
+    if (slash != std::string_view::npos) {
+        input = input.substr(slash + 1u);
+    }
+    if (input.size() >= 5u &&
+        (input[0] == 'f' || input[0] == 'F') &&
+        (input[1] == 'i' || input[1] == 'I') &&
+        (input[2] == 'l' || input[2] == 'L') &&
+        (input[3] == 'e' || input[3] == 'E') &&
+        input[4] == ';') {
+        input.remove_prefix(5u);
+    }
+    const std::size_t dot = input.rfind('.');
+    if (dot != std::string_view::npos) {
+        input = input.substr(0u, dot);
+    }
+    if (input.size() > 5u && input[4] == '-' &&
+        input[0] >= '0' && input[0] <= '9' &&
+        input[1] >= '0' && input[1] <= '9' &&
+        input[2] >= '0' && input[2] <= '9' &&
+        input[3] >= '0' && input[3] <= '9') {
+        input.remove_prefix(5u);
+    }
+    return toLowerAscii(input);
+}
+
+} // namespace detail
+
 inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) noexcept {
-    const std::string low = detail::toLowerAscii(nameOrCommand);
+    const std::string low = detail::normalizeEquipAssetKey(nameOrCommand);
     if (low == "binoculars" || low == "binoc" || low == "sdebinoc" ||
         low == "sdebinoculars" || low == "usebinoculars" ||
         low == "crosshair_binoculars") {
@@ -99,9 +132,12 @@ struct EquipVisualTable {
     }
 
     const EquipVisualSpec* findBySsmName(std::string_view ssmName) const noexcept {
-        const std::string want = detail::toLowerAscii(ssmName);
+        const std::string want = detail::normalizeEquipAssetKey(ssmName);
+        if (want.empty()) {
+            return nullptr;
+        }
         for (const auto& e : entries) {
-            if (!e.ssmName.empty() && detail::toLowerAscii(e.ssmName) == want) {
+            if (!e.ssmName.empty() && detail::normalizeEquipAssetKey(e.ssmName) == want) {
                 return &e;
             }
         }
@@ -216,7 +252,7 @@ inline constexpr std::array<EquipAssetBinding, 9> kStockEquipAssetBindings{{
 }};
 
 inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOrSsmName) noexcept {
-    const std::string low = detail::toLowerAscii(nameOrSsmName);
+    const std::string low = detail::normalizeEquipAssetKey(nameOrSsmName);
     if (low.empty()) {
         return nullptr;
     }

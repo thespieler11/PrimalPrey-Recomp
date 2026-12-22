@@ -730,6 +730,28 @@ inline void applyDinoProfileFields(const std::vector<sss::Field>& fields, DinoAn
 }
 
 inline std::string normalizeDinoSpeciesKey(std::string_view raw) {
+    if (raw.size() >= 5u &&
+        (raw[0] == 'f' || raw[0] == 'F') &&
+        (raw[1] == 'i' || raw[1] == 'I') &&
+        (raw[2] == 'l' || raw[2] == 'L') &&
+        (raw[3] == 'e' || raw[3] == 'E') &&
+        raw[4] == ';') {
+        raw.remove_prefix(5u);
+    }
+    const std::size_t slash = raw.find_last_of("/\\");
+    if (slash != std::string_view::npos) {
+        raw.remove_prefix(slash + 1u);
+    }
+    const std::size_t dot = raw.find_last_of('.');
+    if (dot != std::string_view::npos) {
+        const std::string_view ext = raw.substr(dot);
+        if (ext.size() == 4u &&
+            (ext[1] == 's' || ext[1] == 'S') &&
+            (((ext[2] == 's' || ext[2] == 'S') && (ext[3] == 'm' || ext[3] == 'M')) ||
+             ((ext[2] == 't' || ext[2] == 'T') && (ext[3] == 'x' || ext[3] == 'X')))) {
+            raw = raw.substr(0u, dot);
+        }
+    }
     std::string out;
     out.reserve(raw.size());
     for (char ch : raw) {
@@ -817,6 +839,9 @@ inline std::vector<DinoAnimProfile> parseDinosaursAnimProfilesSss(std::string_vi
 inline const DinoAnimProfile* findDinoAnimProfile(const std::vector<DinoAnimProfile>& profiles,
                                                   std::string_view speciesName) noexcept {
     const std::string want = detail::normalizeDinoSpeciesKey(speciesName);
+    if (want.empty()) {
+        return nullptr;
+    }
     for (const auto& p : profiles) {
         if (detail::normalizeDinoSpeciesKey(p.speciesName) == want) {
             return &p;

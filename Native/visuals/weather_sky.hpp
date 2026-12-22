@@ -1191,6 +1191,9 @@ inline const MissionTodEntry* findMissionTodByObjectName(
     const std::vector<MissionTodEntry>& table,
     std::string_view objectName) noexcept {
     const std::string want = detail::toLowerAscii(objectName);
+    if (want.empty()) {
+        return nullptr;
+    }
     for (const auto& entry : table) {
         if (detail::toLowerAscii(entry.objectName) == want) {
             return &entry;
@@ -1465,13 +1468,37 @@ inline SkyboxTodEvaluationResult evaluateSkyboxTod(
 inline std::vector<StockTodFogEntry> buildStockTodFogEntriesFromSlots(
     const std::vector<StockTodSlotSpec>& slots,
     const std::vector<std::pair<std::string, StockSkyboxFogData>>& skyboxFogByStem) {
+    auto normalizeSkyboxStem = [](std::string_view raw) {
+        if (raw.size() >= 5u &&
+            (raw[0] == 'f' || raw[0] == 'F') &&
+            (raw[1] == 'i' || raw[1] == 'I') &&
+            (raw[2] == 'l' || raw[2] == 'L') &&
+            (raw[3] == 'e' || raw[3] == 'E') &&
+            raw[4] == ';') {
+            raw.remove_prefix(5u);
+        }
+        const std::size_t slash = raw.find_last_of("/\\");
+        if (slash != std::string_view::npos) {
+            raw.remove_prefix(slash + 1u);
+        }
+        std::string out = detail::toLowerAscii(raw);
+        const std::size_t dot = out.find_last_of('.');
+        if (dot != std::string::npos) {
+            const std::string_view ext(out.data() + dot, out.size() - dot);
+            if (ext == ".stx" || ext == ".png" || ext == ".jpg" ||
+                ext == ".jpeg" || ext == ".bmp" || ext == ".tga") {
+                out.resize(dot);
+            }
+        }
+        return out;
+    };
     std::vector<StockTodFogEntry> entries;
     entries.reserve(slots.size());
     for (const auto& slot : slots) {
-        const std::string wantStem = detail::toLowerAscii(slot.skyboxStem);
+        const std::string wantStem = normalizeSkyboxStem(slot.skyboxStem);
         const StockSkyboxFogData* matchedFog = nullptr;
         for (const auto& [stem, fog] : skyboxFogByStem) {
-            const std::string candidate = detail::toLowerAscii(stem);
+            const std::string candidate = normalizeSkyboxStem(stem);
             if (candidate == wantStem) {
                 matchedFog = &fog;
                 break;
@@ -1941,6 +1968,18 @@ struct VisualMaterialCache {
     std::vector<VisualMaterialEntry> entries;
 
     static std::string normalizeStem(std::string_view rawStem) {
+        if (rawStem.size() >= 5u &&
+            (rawStem[0] == 'f' || rawStem[0] == 'F') &&
+            (rawStem[1] == 'i' || rawStem[1] == 'I') &&
+            (rawStem[2] == 'l' || rawStem[2] == 'L') &&
+            (rawStem[3] == 'e' || rawStem[3] == 'E') &&
+            rawStem[4] == ';') {
+            rawStem.remove_prefix(5u);
+        }
+        const std::size_t slash = rawStem.find_last_of("/\\");
+        if (slash != std::string_view::npos) {
+            rawStem.remove_prefix(slash + 1u);
+        }
         std::string out = detail::toLowerAscii(rawStem);
         if (out.size() > 4 && out.compare(out.size() - 4, 4, ".sss") == 0) {
             out.resize(out.size() - 4);

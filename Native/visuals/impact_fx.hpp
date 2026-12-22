@@ -468,6 +468,10 @@ namespace detail {
 // archive prefix (e.g. "0252-flash_railgun.stx" -> "flash_railgun") in-place
 // without allocating so callers remain constexpr-friendly.
 inline constexpr std::string_view stripAssetStemPrefixAndExt(std::string_view raw) noexcept {
+    const std::size_t slash = raw.find_last_of("/\\");
+    if (slash != std::string_view::npos) {
+        raw.remove_prefix(slash + 1u);
+    }
     if (raw.size() >= 5u &&
         (raw[0] == 'f' || raw[0] == 'F') &&
         (raw[1] == 'i' || raw[1] == 'I') &&
@@ -475,10 +479,6 @@ inline constexpr std::string_view stripAssetStemPrefixAndExt(std::string_view ra
         (raw[3] == 'e' || raw[3] == 'E') &&
         raw[4] == ';') {
         raw.remove_prefix(5u);
-    }
-    const std::size_t slash = raw.find_last_of("/\\");
-    if (slash != std::string_view::npos) {
-        raw.remove_prefix(slash + 1u);
     }
     const std::size_t dot = raw.find_last_of('.');
     if (dot != std::string_view::npos) {

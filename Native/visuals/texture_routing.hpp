@@ -114,8 +114,15 @@ inline std::string normalizeTextureStem(std::string_view nameOrPath, int* outArc
     if (low.size() >= 5u && low.compare(0u, 5u, "file;") == 0) {
         low.erase(0u, 5u);
     }
-    if (low.size() > 4u && low.substr(low.size() - 4u) == ".stx") {
-        low.resize(low.size() - 4u);
+    if (low.size() > 4u) {
+        const std::string_view ext4(low.data() + low.size() - 4u, 4u);
+        if (ext4 == ".stx" || ext4 == ".png" || ext4 == ".tga" ||
+            ext4 == ".bmp" || ext4 == ".jpg" || ext4 == ".ssm") {
+            low.resize(low.size() - 4u);
+        }
+    }
+    if (low.size() > 5u && low.compare(low.size() - 5u, 5u, ".jpeg") == 0) {
+        low.resize(low.size() - 5u);
     }
     if (low.size() > 5u && low[4] == '-' &&
         std::isdigit(static_cast<unsigned char>(low[0])) &&
@@ -212,6 +219,9 @@ inline bool isStockFootprintStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockMuzzleFlashStem(std::string_view lowStem) noexcept {
+    if (lowStem == "flash_tranqulizer") {
+        return true;
+    }
     for (std::string_view stem : kStockMuzzleFlashTextureStems) {
         if (eqLowerAscii(lowStem, stem)) {
             return true;
@@ -233,6 +243,9 @@ inline bool isStockRailTrailStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockWeaponStem(std::string_view lowStem) noexcept {
+    if (lowStem == "raillgun") {
+        return true;
+    }
     for (std::string_view stem : kStockWeaponTextureStems) {
         if (eqLowerAscii(lowStem, stem)) {
             return true;
@@ -256,9 +269,43 @@ inline bool isStockProjectileFxStem(std::string_view lowStem) noexcept {
            lowStem == "sonic_projectile" || lowStem == "stasis_projectile";
 }
 
+inline bool isStockHudDigitIconStem(std::string_view lowStem) noexcept {
+    if (lowStem.size() == 6u && lowStem.compare(0u, 5u, "icon_") == 0 &&
+        std::isdigit(static_cast<unsigned char>(lowStem[5]))) {
+        return true;
+    }
+    if (lowStem.size() == 8u && lowStem.compare(0u, 5u, "icon_") == 0 &&
+        std::isdigit(static_cast<unsigned char>(lowStem[5])) &&
+        lowStem[6] == '_' && lowStem[7] == 'a') {
+        return true;
+    }
+    return false;
+}
+
 inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
-    return lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_icon_", 0) == 0 ||
-           lowStem == "hud_compass";
+    if (lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_bars_", 0) == 0 ||
+        lowStem.rfind("hud_icon_", 0) == 0 ||
+        lowStem == "hud_compass" || lowStem == "hud_compass_a") {
+        return true;
+    }
+    // Authentic ISO /Setup/Home/models/weapons/crosshair/ HUD sprite stems
+    // (compass, segmented bar strips, health/ammo/battery icons & digit masks).
+    if (lowStem == "compass" || lowStem == "compass_a" ||
+        lowStem == "bars_a" || lowStem == "bars_empty" || lowStem == "bars_full" ||
+        lowStem == "bars_unavailable" ||
+        lowStem == "bars_solid_a" || lowStem == "bars_solid_full" ||
+        lowStem == "bars_solid_unavailable" || lowStem == "bar_solid_empty" ||
+        lowStem == "bars_solid_empty" ||
+        lowStem == "icon_back" || lowStem == "icon_back_a" ||
+        lowStem == "icon_red" || lowStem == "icon_yellow" ||
+        lowStem == "icon_health" || lowStem == "icon_health_a" ||
+        lowStem == "icon_bullet" || lowStem == "icon_bullet_a" ||
+        lowStem == "icon_shell" || lowStem == "icon_shell_a" ||
+        lowStem == "icon_tranq" || lowStem == "icon_tranq_a" ||
+        lowStem == "icon_battery" || lowStem == "icon_battery_a") {
+        return true;
+    }
+    return isStockHudDigitIconStem(lowStem);
 }
 
 } // namespace detail
@@ -323,9 +370,12 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::ImpactDecal, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
     }
 
-    // 7. Crosshair overlays (0214..0227)
+    // 7. Crosshair overlays (0214..0227 + authentic ISO crosshair alpha masks)
     if (const CrosshairTextureRule* ch = resolveCrosshairTextureRule(low)) {
         return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, ch->materialTagStem, true, true, true};
+    }
+    if (low == "crosshair_a" || low == "crosshair_cross_a") {
+        return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, "crosshair", true, true, true};
     }
 
     // 8. HUD overlays (0228..0250)

@@ -382,14 +382,6 @@ inline std::size_t emitWeaponFireFx(
     float scale = 1.0f,
     bool spawnTrailOrArc = true,
     float cameraDistance = 0.0f) {
-    if (weaponOrProjectileKey.size() >= 5u &&
-        (weaponOrProjectileKey[0] == 'f' || weaponOrProjectileKey[0] == 'F') &&
-        (weaponOrProjectileKey[1] == 'i' || weaponOrProjectileKey[1] == 'I') &&
-        (weaponOrProjectileKey[2] == 'l' || weaponOrProjectileKey[2] == 'L') &&
-        (weaponOrProjectileKey[3] == 'e' || weaponOrProjectileKey[3] == 'E') &&
-        weaponOrProjectileKey[4] == ';') {
-        weaponOrProjectileKey.remove_prefix(5u);
-    }
     const std::string normalizedKey =
         detail::toLowerAscii(detail::stripAssetStemAndPrefix(weaponOrProjectileKey));
     const std::string_view lookupKey =
@@ -645,7 +637,11 @@ inline void emitSessionLensFlare(ZoneVisualSession& session,
                 case DinoSkinVariant::Male:   overrideStem = &profile->skins.skinGroups[idx]; break;
                 }
                 if (overrideStem && !overrideStem->empty()) {
-                    return *overrideStem;
+                    const std::string_view cleaned =
+                        detail::stripAssetStemAndPrefix(*overrideStem);
+                    if (!cleaned.empty()) {
+                        return std::string(cleaned);
+                    }
                 }
             }
         }

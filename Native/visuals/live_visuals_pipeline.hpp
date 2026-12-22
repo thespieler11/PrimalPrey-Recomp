@@ -89,6 +89,7 @@ struct LiveViewmodelState {
     float aimZoom = 1.0f;
     bool reloading = false;
     float reloadProgress01 = 0.0f;
+    bool visible = true;
     float recoilPitchRad = 0.0f;
     float recoilRollRad = 0.0f;
     float recoilOffsetZ = 0.0f;
@@ -138,6 +139,7 @@ struct LiveVisualsFrameInput {
     bool weaponIsSleepPayload = false;
     bool weaponAiming = false;
     float weaponAimZoom = 1.0f;
+    bool showWeaponViewmodel = true;
     bool nightVisionActive = false;
     OpticsOverlayKind activeOptic = OpticsOverlayKind::None;
     float opticsIntensity01 = 1.0f;
@@ -279,6 +281,10 @@ public:
         std::string_view skinStemOrPath) const noexcept;
     [[nodiscard]] const UprezTextureEntry* resolveWeaponOrViewmodel(
         std::string_view weaponOrViewmodelStemOrPath) const noexcept;
+    [[nodiscard]] const UprezTextureEntry* resolveHudOverlay(
+        std::string_view stemOrRelPath) const noexcept;
+    [[nodiscard]] const UprezTextureEntry* resolveMenuArt(
+        std::string_view stemOrRelPath) const noexcept;
     void configure(const LiveVisualsConfig& config);
     const LiveVisualsConfig& config() const noexcept { return config_; }
 

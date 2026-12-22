@@ -238,6 +238,18 @@ inline std::string stripExtensionLower(std::string_view path) {
     return std::string(path);
 }
 
+inline std::string extractRawFileStemLower(std::string_view path) {
+    const std::string rawNorm = normalizeSlashesLower(path);
+    const std::size_t rawSlash = rawNorm.find_last_of('/');
+    std::string_view filePart = (rawSlash == std::string::npos)
+                                    ? std::string_view(rawNorm)
+                                    : std::string_view(rawNorm).substr(rawSlash + 1u);
+    if (filePart.size() >= 5u && filePart.compare(0u, 5u, "file;") == 0) {
+        filePart.remove_prefix(5u);
+    }
+    return stripExtensionLower(filePart);
+}
+
 inline std::string lowercaseExtension(const std::filesystem::path& p) {
     return toLowerAscii(p.extension().string());
 }
@@ -309,7 +321,8 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         return TextureVisualCategory::DinoSkin;
     }
     if (normRelStem.find("models/weapons/crosshair/") != std::string_view::npos) {
-        if (normBaseStem.find("crosshair") == 0u) {
+        if (normBaseStem.find("crosshair") == 0u ||
+            normBaseStem.find("v_crosshair") == 0u) {
             return TextureVisualCategory::CrosshairOverlay;
         }
         return TextureVisualCategory::HudOverlay;
@@ -347,10 +360,66 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
     if (routed != TextureVisualCategory::Unknown) {
         return routed;
     }
+    if (normBaseStem.find("crosshair") == 0u ||
+        normBaseStem.find("v_crosshair") == 0u) {
+        return TextureVisualCategory::CrosshairOverlay;
+    }
+    if (normBaseStem.find("reticle_") == 0u ||
+        normBaseStem.find("v_reticle_") == 0u ||
+        normBaseStem.find("bar_right_") == 0u ||
+        normBaseStem.find("v_bar_right_") == 0u ||
+        normBaseStem.find("bar_left_") == 0u ||
+        normBaseStem.find("v_bar_left_") == 0u ||
+        normBaseStem.find("icon_") == 0u ||
+        normBaseStem.find("v_icon_") == 0u) {
+        return TextureVisualCategory::HudOverlay;
+    }
     if (normRelStem.find("models/weapons/") != std::string_view::npos) {
         return TextureVisualCategory::Weapon;
     }
     return TextureVisualCategory::Unknown;
+}
+
+inline std::string stripSeparatorsLower(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == ' ' || c == '_' || c == '-' || c == '\t') {
+            continue;
+        }
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+inline bool isViewmodelRoutableNonWeaponCategory(TextureVisualCategory c) noexcept {
+    return c == TextureVisualCategory::Equipment ||
+           c == TextureVisualCategory::EquipmentFx ||
+           c == TextureVisualCategory::TsuOverlay ||
+           c == TextureVisualCategory::CrosshairOverlay ||
+           c == TextureVisualCategory::OpticsOverlay ||
+           c == TextureVisualCategory::HudOverlay ||
+           c == TextureVisualCategory::ProjectileFx ||
+           c == TextureVisualCategory::MuzzleFlash ||
+           c == TextureVisualCategory::RailTrail;
+}
+
+inline bool isMenuOrInterfaceRelPath(std::string_view normRelStem) noexcept {
+    return normRelStem.rfind("2d/", 0u) == 0u ||
+           normRelStem.find("/2d/") != std::string_view::npos ||
+           normRelStem.rfind("interface/", 0u) == 0u ||
+           normRelStem.find("/interface/") != std::string_view::npos ||
+           normRelStem.rfind("menus/", 0u) == 0u ||
+           normRelStem.find("/menus/") != std::string_view::npos ||
+           normRelStem.rfind("ui/", 0u) == 0u ||
+           normRelStem.find("/ui/") != std::string_view::npos ||
+           normRelStem.rfind("2d art/interface/", 0u) == 0u ||
+           normRelStem.find("/2d art/interface/") != std::string_view::npos;
+}
+
+inline bool isBackupAssetRelPath(std::string_view normRelStem) noexcept {
+    return normRelStem.find("/bak_crosshair/") != std::string_view::npos ||
+           normRelStem.rfind("bak_crosshair/", 0u) == 0u;
 }
 
 inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
@@ -362,6 +431,11 @@ inline bool isBetterUprezCandidate(const UprezTextureEntry& cand,
         if (candCat != curCat) {
             return candCat;
         }
+    }
+    const bool candBackup = isBackupAssetRelPath(cand.normalizedRelStem);
+    const bool curBackup = isBackupAssetRelPath(current.normalizedRelStem);
+    if (candBackup != curBackup) {
+        return !candBackup;
     }
     const bool candUprez = cand.isUprez();
     const bool curUprez = current.isUprez();
@@ -488,12 +562,7 @@ public:
         }
         const std::string relStem = detail::normalizeRelativeTextureStem(stxOrRelPath);
         const std::string baseStem = detail::normalizeBaseTextureStem(stxOrRelPath);
-        const std::string rawNorm = detail::normalizeSlashesLower(stxOrRelPath);
-        const std::size_t rawSlash = rawNorm.find_last_of('/');
-        const std::string rawFileStem =
-            detail::stripExtensionLower((rawSlash == std::string::npos)
-                                            ? std::string_view(rawNorm)
-                                            : std::string_view(rawNorm).substr(rawSlash + 1u));
+        const std::string rawFileStem = detail::extractRawFileStemLower(stxOrRelPath);
         const TextureVisualCategory catHint =
             (preferredCategory != TextureVisualCategory::Unknown)
                 ? preferredCategory
@@ -535,11 +604,11 @@ public:
                     bestUprez = cand;
                 }
             } else {
-                const bool curCatOk =
-                    (stxFallback != nullptr) &&
-                    (catHint == TextureVisualCategory::Unknown ||
-                     stxFallback->category == catHint);
-                if (stxFallback == nullptr || (!curCatOk && categoryCompatible)) {
+                if (!categoryCompatible) {
+                    return;
+                }
+                if (stxFallback == nullptr ||
+                    detail::isBetterUprezCandidate(*cand, *stxFallback, catHint)) {
                     stxFallback = cand;
                 }
             }
@@ -549,16 +618,17 @@ public:
         //    Keep searching step 2/3 so a higher-resolution same-category uprez image
         //    in another directory (e.g., flat topaz-out-clint/embedded/) or a non-v_
         //    weapon uprez image is never shadowed by a lower-res exact-path file.
-        //    When relStem is a flat filename (no '/'), enforce category compatibility
-        //    so duplicate archive stems (e.g. 0030-Blood decal vs 0047-Blood particle)
-        //    cannot cross-match in a flat Topaz directory when one counterpart is absent.
+        //    Enforce category compatibility when the query is a flat filename (no '/')
+        //    or when the caller passed an explicit preferredCategory.
         if (!relStem.empty()) {
             const auto relIt = byRelStem_.find(relStem);
             if (relIt != byRelStem_.end() && !relIt->second.empty()) {
-                const bool isFlatRel = (relStem.find('/') == std::string::npos);
+                const bool enforceCat =
+                    (relStem.find('/') == std::string::npos) ||
+                    (preferredCategory != TextureVisualCategory::Unknown);
                 considerCandidate(
-                    pickBest(relIt->second, isFlatRel ? catHint : TextureVisualCategory::Unknown),
-                    isFlatRel);
+                    pickBest(relIt->second, enforceCat ? catHint : TextureVisualCategory::Unknown),
+                    enforceCat);
             }
         }
 
@@ -613,34 +683,35 @@ public:
         const std::string_view unprefixed =
             hasViewmodelPrefix ? std::string_view(baseStem).substr(2u)
                                : std::string_view(baseStem);
+        const std::string compact = detail::stripSeparatorsLower(unprefixed);
 
         std::string canonicalEquipStem;
-        if (unprefixed == "callbox" || unprefixed == "sdecallbox" ||
-            unprefixed == "usecallbox") {
+        if (compact == "callbox" || compact == "sdecallbox" ||
+            compact == "usecallbox") {
             canonicalEquipStem = "call_box";
-        } else if (unprefixed == "dinobait" || unprefixed == "bait" ||
-                   unprefixed == "sdedinobait" || unprefixed == "usebait") {
+        } else if (compact == "dinobait" || compact == "bait" ||
+                   compact == "sdedinobait" || compact == "usebait") {
             canonicalEquipStem = "dino_bait";
-        } else if (unprefixed == "stasismine" || unprefixed == "mine" ||
-                   unprefixed == "sdestasismine" || unprefixed == "usestasismine") {
+        } else if (compact == "stasismine" || compact == "mine" ||
+                   compact == "sdestasismine" || compact == "usestasismine") {
             canonicalEquipStem = "stasis_mine";
-        } else if (unprefixed == "coverscent" || unprefixed == "sdecoverscent") {
+        } else if (compact == "coverscent" || compact == "sdecoverscent") {
             canonicalEquipStem = "cover_scent";
-        } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs" ||
-                   unprefixed == "sdenightvision" || unprefixed == "usenightvision") {
+        } else if (compact == "nightvision" || compact == "nightvisionbinocs" ||
+                   compact == "sdenightvision" || compact == "usenightvision") {
             canonicalEquipStem = "night_vision";
-        } else if (unprefixed == "thermaloptics" || unprefixed == "thermal" ||
-                   unprefixed == "themal_optics" || unprefixed == "usethermal" ||
-                   unprefixed == "sdethermaloptics" || unprefixed == "sdethermal") {
+        } else if (compact == "thermaloptics" || compact == "thermal" ||
+                   compact == "themaloptics" || compact == "usethermal" ||
+                   compact == "sdethermaloptics" || compact == "sdethermal") {
             canonicalEquipStem = "thermal_optics";
-        } else if (unprefixed == "weaponscope" || unprefixed == "normal_scope" ||
-                   unprefixed == "sdeweaponscope" || unprefixed == "sdescope" ||
-                   unprefixed == "usescope") {
+        } else if (compact == "weaponscope" || compact == "normalscope" ||
+                   compact == "sdeweaponscope" || compact == "sdescope" ||
+                   compact == "usescope") {
             canonicalEquipStem = "scope";
-        } else if (unprefixed == "binoc" || unprefixed == "sdebinoc" ||
-                   unprefixed == "sdebinoculars" || unprefixed == "usebinoculars") {
+        } else if (compact == "binoc" || compact == "sdebinoc" ||
+                   compact == "sdebinoculars" || compact == "usebinoculars") {
             canonicalEquipStem = "binoculars";
-        } else if (unprefixed == "mappingdevice" || unprefixed == "sdemappingdevice") {
+        } else if (compact == "mappingdevice" || compact == "sdemappingdevice") {
             canonicalEquipStem = "tsu";
         }
 
@@ -669,54 +740,304 @@ public:
         }
 
         const TextureVisualCategory baseCat = resolveTextureVisualRoute(baseStem).category;
-        if (baseCat == TextureVisualCategory::Equipment ||
-            baseCat == TextureVisualCategory::EquipmentFx ||
-            baseCat == TextureVisualCategory::TsuOverlay ||
-            baseCat == TextureVisualCategory::CrosshairOverlay ||
-            baseCat == TextureVisualCategory::OpticsOverlay ||
-            baseCat == TextureVisualCategory::HudOverlay ||
-            baseCat == TextureVisualCategory::ProjectileFx ||
-            baseCat == TextureVisualCategory::MuzzleFlash ||
-            baseCat == TextureVisualCategory::RailTrail) {
+        const TextureVisualCategory unprefixedCat =
+            hasViewmodelPrefix ? resolveTextureVisualRoute(unprefixed).category
+                               : TextureVisualCategory::Unknown;
+        if (detail::isViewmodelRoutableNonWeaponCategory(baseCat)) {
             cat = baseCat;
         } else if (baseCat == TextureVisualCategory::Unknown &&
-                   baseStem.rfind("crosshair", 0u) == 0u) {
+                   (baseStem.rfind("crosshair", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("crosshair", 0u) == 0u))) {
             cat = TextureVisualCategory::CrosshairOverlay;
-        } else if (hasViewmodelPrefix) {
-            const TextureVisualCategory strippedCat =
-                resolveTextureVisualRoute(unprefixed).category;
-            if (strippedCat == TextureVisualCategory::Equipment) {
-                cat = TextureVisualCategory::Equipment;
+        } else if (baseCat == TextureVisualCategory::Unknown &&
+                   (baseStem.rfind("reticle_", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("reticle_", 0u) == 0u) ||
+                    baseStem.rfind("bar_right_", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("bar_right_", 0u) == 0u) ||
+                    baseStem.rfind("bar_left_", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("bar_left_", 0u) == 0u) ||
+                    baseStem.rfind("icon_", 0u) == 0u ||
+                    (hasViewmodelPrefix && unprefixed.rfind("icon_", 0u) == 0u))) {
+            cat = TextureVisualCategory::HudOverlay;
+        } else if (hasViewmodelPrefix &&
+                   detail::isViewmodelRoutableNonWeaponCategory(unprefixedCat)) {
+            cat = unprefixedCat;
+        } else if (baseCat == TextureVisualCategory::Unknown) {
+            const std::string relStem =
+                detail::normalizeRelativeTextureStem(weaponOrViewmodelStemOrPath);
+            if (relStem.find('/') != std::string::npos) {
+                const std::string rawFileStem =
+                    detail::extractRawFileStemLower(weaponOrViewmodelStemOrPath);
+                const TextureVisualCategory folderCat =
+                    detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
+                if (folderCat != TextureVisualCategory::Unknown) {
+                    cat = folderCat;
+                }
             }
         }
         const UprezTextureEntry* direct = resolve(lookup, cat);
         if (cat == TextureVisualCategory::Weapon) {
             std::string_view canonicalWeaponStem = resolveWeaponTextureStem(baseStem);
             if (canonicalWeaponStem.empty()) {
-                if (unprefixed == "tranquilizerrifle" || unprefixed == "tranqrifle") {
-                    canonicalWeaponStem = "tranquilizer_rifle";
-                } else if (unprefixed == "tranquilizerpistol" || unprefixed == "tranqpistol") {
-                    canonicalWeaponStem = "tranquilizer_pistol";
-                } else if (unprefixed == "shockrod") {
-                    canonicalWeaponStem = "shock_rod";
-                } else if (unprefixed == "shrinkray") {
-                    canonicalWeaponStem = "shrink_ray";
-                } else if (unprefixed == "sonicgun") {
-                    canonicalWeaponStem = "sonic_gun";
-                } else if (unprefixed == "stasisgun") {
-                    canonicalWeaponStem = "stasis_gun";
-                }
+                canonicalWeaponStem = resolveWeaponTextureStem(compact);
+            }
+            if (canonicalWeaponStem.empty() && unprefixed == "raillgun") {
+                canonicalWeaponStem = "railgun";
             }
             if (!canonicalWeaponStem.empty() && canonicalWeaponStem != unprefixed) {
                 const UprezTextureEntry* canon = resolve(canonicalWeaponStem, cat);
                 if (canon != nullptr &&
                     (direct == nullptr ||
                      detail::isBetterUprezCandidate(*canon, *direct, cat))) {
-                    return canon;
+                    direct = canon;
+                }
+            }
+            // Match ISO filename typo "models/weapons/raillgun.jpg" when querying railgun.
+            if (canonicalWeaponStem == "railgun" || unprefixed == "railgun") {
+                const UprezTextureEntry* typo = resolve("raillgun", cat);
+                if (typo != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*typo, *direct, cat))) {
+                    direct = typo;
+                }
+            }
+        } else if (cat == TextureVisualCategory::MuzzleFlash) {
+            // Match ISO filename typo "models/weapons/flash_tranqulizer.jpg".
+            if (baseStem == "flash_tranquilizer") {
+                const UprezTextureEntry* typo = resolve("flash_tranqulizer", cat);
+                if (typo != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*typo, *direct, cat))) {
+                    direct = typo;
+                }
+            } else if (baseStem == "flash_tranqulizer") {
+                const UprezTextureEntry* canon = resolve("flash_tranquilizer", cat);
+                if (canon != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*canon, *direct, cat))) {
+                    direct = canon;
                 }
             }
         }
         return direct;
+    }
+
+    // Resolves an authentic HUD, crosshair, or TSU map/radar overlay sprite
+    // through the uprez index, enforcing its matching overlay category so
+    // non-HUD assets sharing a stem cannot shadow it and Clint's full-resolution
+    // uprez images always beat low-res .stx fallbacks.
+    // Also bridges archive/code stems ("hud_compass", "hud_bar_full", "hud_icon_*")
+    // with authentic ISO /Setup/Home/models/weapons/crosshair/ stems ("compass",
+    // "bars_full", "icon_*") and selects the highest-priority/resolution match.
+    [[nodiscard]] const UprezTextureEntry* resolveHudOverlay(
+        std::string_view stemOrRelPath) const noexcept {
+        const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
+        const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
+        const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
+        TextureVisualCategory cat =
+            detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
+        if (cat != TextureVisualCategory::CrosshairOverlay &&
+            cat != TextureVisualCategory::TsuOverlay &&
+            cat != TextureVisualCategory::OpticsOverlay &&
+            cat != TextureVisualCategory::HudOverlay) {
+            cat = (baseStem.rfind("crosshair", 0u) == 0u)
+                      ? TextureVisualCategory::CrosshairOverlay
+                      : TextureVisualCategory::HudOverlay;
+        }
+        const UprezTextureEntry* best = resolve(stemOrRelPath, cat);
+        auto tryAlias = [&](std::string_view alias) noexcept {
+            if (alias.empty() || alias == baseStem) {
+                return;
+            }
+            const UprezTextureEntry* cand = resolve(alias, cat);
+            if (cand != nullptr &&
+                (best == nullptr || detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                best = cand;
+            }
+        };
+        if (cat == TextureVisualCategory::CrosshairOverlay) {
+            // Bridge hud_layout.cpp reticle stems with authentic ISO
+            // /Setup/Home/models/weapons/crosshair/ color textures (never aliasing
+            // RGB queries to grayscale *_a alpha masks).
+            if (baseStem == "crosshair_reticle_green") {
+                tryAlias("crosshair_green");
+            } else if (baseStem == "crosshair_green") {
+                tryAlias("crosshair_reticle_green");
+            } else if (baseStem == "crosshair_reticle_red") {
+                tryAlias("crosshair_red");
+            } else if (baseStem == "crosshair_red") {
+                tryAlias("crosshair_reticle_red");
+            }
+        } else if (cat == TextureVisualCategory::HudOverlay) {
+            if (baseStem == "hud_compass") {
+                tryAlias("compass");
+            } else if (baseStem == "compass") {
+                tryAlias("hud_compass");
+            } else if (baseStem == "hud_compass_a") {
+                tryAlias("compass_a");
+            } else if (baseStem == "compass_a") {
+                tryAlias("hud_compass_a");
+            } else if (baseStem == "hud_bar_a" || baseStem == "hud_bars_a") {
+                tryAlias("bars_a");
+            } else if (baseStem == "bars_a") {
+                tryAlias("hud_bar_a");
+                tryAlias("hud_bars_a");
+            } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty") {
+                tryAlias("bars_empty");
+            } else if (baseStem == "bars_empty") {
+                tryAlias("hud_bar_empty");
+                tryAlias("hud_bars_empty");
+            } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full") {
+                tryAlias("bars_full");
+            } else if (baseStem == "bars_full") {
+                tryAlias("hud_bar_full");
+                tryAlias("hud_bars_full");
+            } else if (baseStem == "hud_bar_solid_a" || baseStem == "hud_bars_solid_a") {
+                tryAlias("bars_solid_a");
+            } else if (baseStem == "bars_solid_a") {
+                tryAlias("hud_bar_solid_a");
+                tryAlias("hud_bars_solid_a");
+            } else if (baseStem == "hud_bar_solid_full" || baseStem == "hud_bars_solid_full") {
+                tryAlias("bars_solid_full");
+            } else if (baseStem == "bars_solid_full") {
+                tryAlias("hud_bar_solid_full");
+                tryAlias("hud_bars_solid_full");
+            } else if (baseStem == "hud_bar_unavailable" || baseStem == "hud_bars_unavailable") {
+                tryAlias("bars_unavailable");
+            } else if (baseStem == "bars_unavailable") {
+                tryAlias("hud_bar_unavailable");
+                tryAlias("hud_bars_unavailable");
+            } else if (baseStem == "hud_bar_solid_unavailable" ||
+                       baseStem == "hud_bars_solid_unavailable") {
+                tryAlias("bars_solid_unavailable");
+            } else if (baseStem == "bars_solid_unavailable") {
+                tryAlias("hud_bar_solid_unavailable");
+                tryAlias("hud_bars_solid_unavailable");
+            } else if (baseStem == "hud_bar_solid_empty" || baseStem == "hud_bars_solid_empty") {
+                tryAlias("bar_solid_empty");
+                tryAlias("bars_solid_empty");
+            } else if (baseStem == "bar_solid_empty" || baseStem == "bars_solid_empty") {
+                tryAlias("hud_bar_solid_empty");
+                tryAlias("hud_bars_solid_empty");
+            } else if (baseStem.rfind("hud_icon_", 0u) == 0u) {
+                tryAlias(std::string_view(baseStem).substr(4u)); // "icon_*"
+            } else if (baseStem.rfind("icon_", 0u) == 0u) {
+                tryAlias("hud_" + baseStem); // "hud_icon_*"
+            }
+        }
+        return best;
+    }
+
+    // Resolves authentic 2D menu/interface art (e.g. Trophy Room "trophy_bg",
+    // Choose Mission "random.JPG" / "e1_m1.JPG", Options/Pause/Quit screens,
+    // Choose Equipment weapon pictures) through the uprez index.
+    // Prefers files under 2d/ / interface/ / menus/ / 2d art/interface/ and
+    // rejects unrelated world categories (particles, terrain, flora, skyboxes,
+    // decals, water, dino skins) so world textures can never shadow menu art.
+    // Within eligible candidates, always selects Clint's highest-resolution
+    // uprez image over low-res originals or .stx fallbacks.
+    [[nodiscard]] const UprezTextureEntry* resolveMenuArt(
+        std::string_view stemOrRelPath) const noexcept {
+        if (stemOrRelPath.empty() || entries_.empty()) {
+            return nullptr;
+        }
+        const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
+        const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
+        if (relStem.empty() && baseStem.empty()) {
+            return nullptr;
+        }
+
+        auto isEligibleMenuCandidate = [](const UprezTextureEntry& e) noexcept {
+            if (detail::isMenuOrInterfaceRelPath(e.normalizedRelStem)) {
+                return true;
+            }
+            return e.category == TextureVisualCategory::Unknown ||
+                   e.category == TextureVisualCategory::HudOverlay ||
+                   e.category == TextureVisualCategory::Weapon ||
+                   e.category == TextureVisualCategory::Equipment;
+        };
+
+        auto isBetterMenuCandidate = [](const UprezTextureEntry& cand,
+                                        const UprezTextureEntry& current) noexcept {
+            const bool candMenuDir = detail::isMenuOrInterfaceRelPath(cand.normalizedRelStem);
+            const bool curMenuDir = detail::isMenuOrInterfaceRelPath(current.normalizedRelStem);
+            const bool candModelAsset =
+                !candMenuDir && (cand.category == TextureVisualCategory::Weapon ||
+                                 cand.category == TextureVisualCategory::Equipment);
+            const bool curModelAsset =
+                !curMenuDir && (current.category == TextureVisualCategory::Weapon ||
+                                current.category == TextureVisualCategory::Equipment);
+            if (candModelAsset != curModelAsset) {
+                return !candModelAsset;
+            }
+            if (candMenuDir != curMenuDir) {
+                const bool candUprez = cand.isUprez();
+                const bool curUprez = current.isUprez();
+                if (candUprez != curUprez) {
+                    return candUprez;
+                }
+                if (candUprez && curUprez) {
+                    const std::uint64_t candArea =
+                        cand.dimensions.valid
+                            ? static_cast<std::uint64_t>(cand.dimensions.width) *
+                                  static_cast<std::uint64_t>(cand.dimensions.height)
+                            : 0u;
+                    const std::uint64_t curArea =
+                        current.dimensions.valid
+                            ? static_cast<std::uint64_t>(current.dimensions.width) *
+                                  static_cast<std::uint64_t>(current.dimensions.height)
+                            : 0u;
+                    if (candArea != curArea) {
+                        return candArea > curArea;
+                    }
+                    if (cand.tier != current.tier) {
+                        return static_cast<std::uint8_t>(cand.tier) >
+                               static_cast<std::uint8_t>(current.tier);
+                    }
+                }
+                return candMenuDir;
+            }
+            return detail::isBetterUprezCandidate(cand, current, TextureVisualCategory::Unknown);
+        };
+
+        const UprezTextureEntry* best = nullptr;
+        auto consider = [&](const UprezTextureEntry& cand) noexcept {
+            if (!isEligibleMenuCandidate(cand)) {
+                return;
+            }
+            if (best == nullptr || isBetterMenuCandidate(cand, *best)) {
+                best = &cand;
+            }
+        };
+
+        if (!relStem.empty()) {
+            const auto relIt = byRelStem_.find(relStem);
+            if (relIt != byRelStem_.end()) {
+                for (std::size_t idx : relIt->second) {
+                    consider(entries_[idx]);
+                }
+            }
+        }
+        if (!baseStem.empty()) {
+            const auto baseIt = byBaseStem_.find(baseStem);
+            if (baseIt != byBaseStem_.end()) {
+                for (std::size_t idx : baseIt->second) {
+                    consider(entries_[idx]);
+                }
+            }
+            // Viewmodel prefix fallback for Choose Equipment weapon/item pictures
+            // (e.g. "v_rifle" -> "rifle", "v_call_box" -> "call_box").
+            if (baseStem.size() > 2u && baseStem[0] == 'v' && baseStem[1] == '_') {
+                const std::string unprefixed = baseStem.substr(2u);
+                const auto uIt = byBaseStem_.find(unprefixed);
+                if (uIt != byBaseStem_.end()) {
+                    for (std::size_t idx : uIt->second) {
+                        consider(entries_[idx]);
+                    }
+                }
+            }
+        }
+        return best;
     }
 
     // Resolves a live world/terrain/water/skybox/flora texture with an optional
@@ -729,12 +1050,7 @@ public:
         if (cat == TextureVisualCategory::Unknown) {
             const std::string relStem = detail::normalizeRelativeTextureStem(stemOrRelPath);
             const std::string baseStem = detail::normalizeBaseTextureStem(stemOrRelPath);
-            const std::string rawNorm = detail::normalizeSlashesLower(stemOrRelPath);
-            const std::size_t rawSlash = rawNorm.find_last_of('/');
-            const std::string rawFileStem =
-                detail::stripExtensionLower((rawSlash == std::string::npos)
-                                                ? std::string_view(rawNorm)
-                                                : std::string_view(rawNorm).substr(rawSlash + 1u));
+            const std::string rawFileStem = detail::extractRawFileStemLower(stemOrRelPath);
             cat = detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
         }
         return resolve(stemOrRelPath, cat);
@@ -802,12 +1118,7 @@ private:
             entry.normalizedBaseStem = normBaseStem;
             entry.extension = ext;
             entry.tier = tier;
-            const std::string rawNorm = detail::normalizeSlashesLower(relStr);
-            const std::size_t rawSlash = rawNorm.find_last_of('/');
-            const std::string rawFileStem =
-                detail::stripExtensionLower((rawSlash == std::string::npos)
-                                                ? std::string_view(rawNorm)
-                                                : std::string_view(rawNorm).substr(rawSlash + 1u));
+            const std::string rawFileStem = detail::extractRawFileStemLower(relStr);
             entry.category = detail::inferCategoryFromRelPath(normRelStem, normBaseStem, rawFileStem);
             if (entry.isUprez()) {
                 entry.dimensions = readUprezImageDimensions(entry.path);
