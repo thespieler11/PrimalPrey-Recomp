@@ -277,7 +277,8 @@ inline bool isStockTsuOverlayStem(std::string_view lowStem) noexcept {
 
 inline bool isStockProjectileFxStem(std::string_view lowStem) noexcept {
     return lowStem == "dart" || lowStem == "shock_arc" || lowStem == "shrink_arc" ||
-           lowStem == "sonic_projectile" || lowStem == "stasis_projectile";
+           lowStem == "sonic_projectile" || lowStem == "stasis_projectile" ||
+           lowStem == "railgun_projectile" || lowStem == "raillgun_projectile";
 }
 
 inline bool isStockHudDigitIconStem(std::string_view lowStem) noexcept {
@@ -474,9 +475,10 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::TrophySign, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
 
-    // 16. Ambient fauna (0097..0100)
-    if (low == "dragonfly_body" || low == "dragonfly_wings" || low == "fish" || low == "fish_a") {
-        const bool isAlpha = (low == "dragonfly_wings" || hasAlphaSuffix);
+    // 16. Ambient fauna (0097..0100 + ISO dragonfly_wings_a mask)
+    if (low == "dragonfly_body" || low == "dragonfly_wings" ||
+        low == "dragonfly_wings_a" || low == "fish" || low == "fish_a") {
+        const bool isAlpha = (low == "dragonfly_wings" || low == "dragonfly_wings_a" || hasAlphaSuffix);
         return {TextureVisualCategory::AmbientFauna,
                 isAlpha ? VisualDrawPass::WorldAlphaTest : VisualDrawPass::WorldOpaque,
                 isAlpha ? "branches" : "bark", isAlpha, false, false};
@@ -488,6 +490,9 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
     }
     if (low == "kiosk_screen" || low == "kiosk screen") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "no_fog", false, true, false};
+    }
+    if (low == "skeletal_remains_mask" || low == "skeletal remains mask") {
+        return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldAlphaTest, "branches", true, false, false};
     }
     if (low == "fallen_log" || low == "fallen log" ||
         low == "haystack_rock" || low == "haystack rock" ||

@@ -28377,6 +28377,13 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               resolveTextureVisualRoute("tsu_map_a").category == TextureVisualCategory::TsuOverlay &&
               resolveTextureVisualRoute("tsu_key_a").category == TextureVisualCategory::TsuOverlay,
           "tsu_*_a alpha mask stems classify as TsuOverlay");
+    check(resolveTextureVisualRoute("raillgun_projectile").category == TextureVisualCategory::ProjectileFx &&
+              resolveTextureVisualRoute("railgun_projectile").category == TextureVisualCategory::ProjectileFx &&
+              resolveTextureVisualRoute("skeletal_remains_mask").category == TextureVisualCategory::WorldProp &&
+              resolveTextureVisualRoute("skeletal_remains_mask").isAlphaMask &&
+              resolveTextureVisualRoute("dragonfly_wings_a").category == TextureVisualCategory::AmbientFauna &&
+              resolveTextureVisualRoute("dragonfly_wings_a").isAlphaMask,
+          "ISO projectile typo and animal/prop alpha masks classify accurately");
 
     fs::remove_all(tempRoot, ec);
 }
