@@ -56424,6 +56424,31 @@ void testLiveGameHostAuthenticMenuCursorReplacement() {
     CHECK(!hooks.loadAuthenticCursor({}));
     CHECK(!hooks.hasAuthenticCursor());
     CHECK(approxEq(hooks.authenticCursorScale(), 1.0));
+
+    // 8. Verify premultiplied BGRA + 1bpp AND mask generation for cursor compositors:
+    //    keyed-out pixels zero RGB (no magenta halo) and set mask bit 1; opaque black
+    //    outline stays opaque with mask bit 0; semi-transparent pixels premultiply cleanly.
+    RgbaBitmap maskSrc{};
+    maskSrc.width = 2;
+    maskSrc.height = 2;
+    maskSrc.rgba = {
+        255, 0, 255, 0,     // (0,0) keyed-out magenta -> BGRA(0,0,0,0), mask=1
+        0, 0, 0, 255,       // (1,0) opaque black outline -> BGRA(0,0,0,255), mask=0
+        255, 128, 0, 128,   // (0,1) semi-transparent -> premultiplied BGRA, mask=0
+        10, 20, 30, 255     // (1,1) opaque color -> BGRA(30,20,10,255), mask=0
+    };
+    std::uint8_t bgra[2 * 2 * 4]{};
+    std::vector<std::uint8_t> maskBits;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(maskSrc, bgra, maskBits);
+    CHECK(bgra[0] == 0u && bgra[1] == 0u && bgra[2] == 0u && bgra[3] == 0u);
+    CHECK(bgra[4] == 0u && bgra[5] == 0u && bgra[6] == 0u && bgra[7] == 255u);
+    CHECK(bgra[8] == 0u && bgra[9] == 64u && bgra[10] == 128u && bgra[11] == 128u);
+    CHECK(bgra[12] == 30u && bgra[13] == 20u && bgra[14] == 10u && bgra[15] == 255u);
+    // 2px wide row pads to 2 bytes (16-bit aligned) per row in Win32 1bpp masks.
+    CHECK(maskBits.size() == 4u);
+    CHECK((maskBits[0] & 0x80u) != 0u); // (0,0) transparent
+    CHECK((maskBits[0] & 0x40u) == 0u); // (1,0) opaque
+    CHECK((maskBits[2] & 0xC0u) == 0u); // (0,1) and (1,1) opaque
 #endif
 }
 

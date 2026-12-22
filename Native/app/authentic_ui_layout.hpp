@@ -685,7 +685,12 @@ inline HCURSOR createWin32CursorFromRgba(const RgbaBitmap& bmp,
 
     auto* dst = static_cast<std::uint8_t*>(bits);
     std::vector<std::uint8_t> maskBits;
-    authentic_cursor_detail::toPremultipliedBgraAndMask(bmp, dst, maskBits);
+    try {
+        authentic_cursor_detail::toPremultipliedBgraAndMask(bmp, dst, maskBits);
+    } catch (...) {
+        DeleteObject(colorBmp);
+        return nullptr;
+    }
 
     HBITMAP maskBmp = CreateBitmap(bmp.width, bmp.height, 1, 1, maskBits.data());
     if (maskBmp == nullptr) {
