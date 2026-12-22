@@ -717,7 +717,25 @@ public:
     // TextureVisualCategory::DinoSkin so particle/terrain/weapon stems cannot shadow it.
     [[nodiscard]] const UprezTextureEntry* resolveDinoSkin(
         std::string_view skinStemOrPath) const noexcept {
-        return resolve(skinStemOrPath, TextureVisualCategory::DinoSkin);
+        const UprezTextureEntry* best = resolve(skinStemOrPath, TextureVisualCategory::DinoSkin);
+        const std::string baseStem = detail::normalizeBaseTextureStem(skinStemOrPath);
+        auto trySkinAlias = [&](std::string_view alias) noexcept {
+            if (alias.empty() || alias == baseStem) {
+                return;
+            }
+            const UprezTextureEntry* cand = resolve(alias, TextureVisualCategory::DinoSkin);
+            if (cand != nullptr &&
+                (best == nullptr ||
+                 detail::isBetterUprezCandidate(*cand, *best, TextureVisualCategory::DinoSkin))) {
+                best = cand;
+            }
+        };
+        if (baseStem == "sty_c_a") {
+            trySkinAlias("stys_c_a");
+        } else if (baseStem == "stys_c_a") {
+            trySkinAlias("sty_c_a");
+        }
+        return best;
     }
 
     // Resolves a live weapon or first-person viewmodel texture (e.g. "v_rifle",
@@ -1288,6 +1306,22 @@ public:
             tryWorldAlias("styrachosaurus_eggs");
         } else if (baseStem == "styrachosaurus_eggs") {
             tryWorldAlias("styracosaurus_eggs");
+        } else if (baseStem == "footprint_iguanodon") {
+            tryWorldAlias("footprint_iguanadon");
+        } else if (baseStem == "footprint_iguanadon") {
+            tryWorldAlias("footprint_iguanodon");
+        } else if (baseStem == "footprint_styracosaurus") {
+            tryWorldAlias("footprint_styrachosaurus");
+        } else if (baseStem == "footprint_styrachosaurus") {
+            tryWorldAlias("footprint_styracosaurus");
+        } else if (baseStem == "footprint_t_rex") {
+            tryWorldAlias("footprint_trex");
+        } else if (baseStem == "footprint_trex") {
+            tryWorldAlias("footprint_t_rex");
+        } else if (baseStem == "footprint_utah") {
+            tryWorldAlias("footprint_utahraptor");
+        } else if (baseStem == "footprint_utahraptor") {
+            tryWorldAlias("footprint_utah");
         }
         return best;
     }

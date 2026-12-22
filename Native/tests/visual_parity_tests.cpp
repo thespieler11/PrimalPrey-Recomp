@@ -28092,6 +28092,13 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     writeFakePng(isoAliasHome / "2d art" / "Overlays" / "bullet hole general.png", 512u, 512u);
     writeFakePng(isoAliasHome / "models" / "weapons" / "raillgun_projectile.png", 256u, 256u);
     writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "utah.png", 512u, 512u);
+    writeFakePng(isoAliasHome / "models" / "animals" / "0139-stys_c_a.png", 512u, 512u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "footprint_iguanadon.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_iguanadon.png", 256u, 256u);
+    touch(isoAliasHome / "2d art" / "Overlays" / "footprint_styrachosaurus.stx");
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_styrachosaurus.png", 256u, 256u);
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_trex.png", 256u, 256u);
+    writeFakePng(isoAliasHome / "2d art" / "Overlays" / "footprint_utahraptor.png", 256u, 256u);
     writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "iguanadon.png", 512u, 512u);
     writeFakePng(isoAliasHome / "2d art" / "Interface" / "dinopedia" / "dino_pics" / "styrachosaurus.png", 512u, 512u);
     UprezTextureIndex isoAliasIdx;
@@ -28144,6 +28151,34 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     check(styMenuRes != nullptr && styMenuRes->isUprez() &&
               styMenuRes->normalizedBaseStem == "styrachosaurus",
           "resolveMenuArt aliases styracosaurus to Dinopedia uprez styrachosaurus.png");
+    const UprezTextureEntry* styCorpseAlphaRes = isoAliasIdx.resolveDinoSkin("sty_c_a");
+    check(styCorpseAlphaRes != nullptr && styCorpseAlphaRes->isUprez() &&
+              styCorpseAlphaRes->category == TextureVisualCategory::DinoSkin &&
+              styCorpseAlphaRes->dimensions.width == 512u && styCorpseAlphaRes->dimensions.height == 512u &&
+              styCorpseAlphaRes->normalizedBaseStem == "stys_c_a",
+          "resolveDinoSkin aliases sty_c_a to uprez stys_c_a.png");
+    const UprezTextureEntry* fpIguRes = isoAliasIdx.resolveWorldTexture("footprint_iguanodon");
+    check(fpIguRes != nullptr && fpIguRes->isUprez() &&
+              fpIguRes->category == TextureVisualCategory::FootprintDecal &&
+              fpIguRes->dimensions.width == 256u && fpIguRes->dimensions.height == 256u &&
+              fpIguRes->normalizedBaseStem == "footprint_iguanadon",
+          "resolveWorldTexture aliases footprint_iguanodon to uprez footprint_iguanadon.png");
+    const UprezTextureEntry* fpStyRes = isoAliasIdx.resolveWorldTexture("footprint_styracosaurus");
+    check(fpStyRes != nullptr && fpStyRes->isUprez() &&
+              fpStyRes->category == TextureVisualCategory::FootprintDecal &&
+              fpStyRes->dimensions.width == 256u && fpStyRes->dimensions.height == 256u &&
+              fpStyRes->normalizedBaseStem == "footprint_styrachosaurus",
+          "resolveWorldTexture aliases footprint_styracosaurus to uprez footprint_styrachosaurus.png");
+    const UprezTextureEntry* fpTrexRes = isoAliasIdx.resolveWorldTexture("footprint_t_rex");
+    check(fpTrexRes != nullptr && fpTrexRes->isUprez() &&
+              fpTrexRes->category == TextureVisualCategory::FootprintDecal &&
+              fpTrexRes->normalizedBaseStem == "footprint_trex",
+          "resolveWorldTexture aliases footprint_t_rex to uprez footprint_trex.png");
+    const UprezTextureEntry* fpUtahRes = isoAliasIdx.resolveWorldTexture("footprint_utah");
+    check(fpUtahRes != nullptr && fpUtahRes->isUprez() &&
+              fpUtahRes->category == TextureVisualCategory::FootprintDecal &&
+              fpUtahRes->normalizedBaseStem == "footprint_utahraptor",
+          "resolveWorldTexture aliases footprint_utah to uprez footprint_utahraptor.png");
 
     fs::remove_all(tempRoot, ec);
 }
