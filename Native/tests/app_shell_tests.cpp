@@ -57674,6 +57674,56 @@ void testShellCliAndHostPrepareSourceFromIso() {
               "CLI_UPREZ_ASSET");
     }
 
+    // 11d. --prepare-dry-run + --prepare-preserve-existing combined counts skipped existing
+    // base files, missing base files, and uprez overlay without mutating disk.
+    {
+        const fs::path extIso = baseTmp / "extracted_dry_preserve_src";
+        fs::create_directories(extIso / "Setup" / "Home" / "2d art", ec);
+        {
+            std::ofstream(extIso / "Setup" / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "NEW_EXT_CAT";
+            std::ofstream(extIso / "Setup" / "dry_only.txt", std::ios::binary | std::ios::trunc)
+                << "DRY_ONLY_DATA";
+            std::ofstream(extIso / "Setup" / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "STOCK_CROSSHAIR";
+        }
+        const fs::path dryPreserveDest = baseTmp / "dry_preserve_out";
+        fs::create_directories(dryPreserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(dryPreserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "KEEP_UNTAMPERED_CAT";
+            std::ofstream(dryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "KEEP_UNTAMPERED_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string srcStr = extIso.generic_u8string();
+        const std::string destStr = dryPreserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", srcStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-dry-run",
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 9, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedSourceKind == "extracted_iso_folder");
+        CHECK(res.preparedFilesExtracted == 1u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("dry-run") != std::string::npos);
+        CHECK(!fs::exists(dryPreserveDest / "dry_only.txt", ec));
+        CHECK(readWholeTextFile(dryPreserveDest / "Dino.cat") == "KEEP_UNTAMPERED_CAT");
+        CHECK(readWholeTextFile(dryPreserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "KEEP_UNTAMPERED_CROSSHAIR");
+    }
+
     // 12. Missing --uprez-dir fails early without creating destRoot
     {
         ShellHostSession session{};
