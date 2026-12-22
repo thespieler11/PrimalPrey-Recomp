@@ -1039,6 +1039,11 @@ public:
                        baseStem == "crosshair_reticle_green_a" ||
                        baseStem == "crosshair_reticle_red_a") {
                 tryAlias("crosshair_a");
+            } else if (baseStem == "crosshair_a") {
+                tryAlias("crosshair_green_a");
+                tryAlias("crosshair_red_a");
+                tryAlias("crosshair_reticle_green_a");
+                tryAlias("crosshair_reticle_red_a");
             }
         } else if (cat == TextureVisualCategory::HudOverlay) {
             if (baseStem == "hud_compass") {
@@ -1058,6 +1063,7 @@ public:
             } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty" ||
                        baseStem == "hud_bar_back" || baseStem == "hud_bars_back") {
                 tryAlias("bars_empty");
+                tryAlias("bar_empty");
                 if (baseStem == "hud_bar_empty") {
                     tryAlias("hud_bars_empty");
                 } else if (baseStem == "hud_bars_empty") {
@@ -1066,14 +1072,16 @@ public:
                     tryAlias("hud_bar_empty");
                     tryAlias("hud_bars_empty");
                 }
-            } else if (baseStem == "bars_empty") {
+            } else if (baseStem == "bars_empty" || baseStem == "bar_empty") {
                 tryAlias("hud_bar_empty");
                 tryAlias("hud_bars_empty");
                 tryAlias("hud_bar_back");
                 tryAlias("hud_bars_back");
+                tryAlias(baseStem == "bars_empty" ? "bar_empty" : "bars_empty");
             } else if (baseStem == "hud_bar_full" || baseStem == "hud_bars_full" ||
                        baseStem == "hud_bar_fill" || baseStem == "hud_bars_fill") {
                 tryAlias("bars_full");
+                tryAlias("bar_full");
                 if (baseStem == "hud_bar_full") {
                     tryAlias("hud_bars_full");
                 } else if (baseStem == "hud_bars_full") {
@@ -1082,11 +1090,12 @@ public:
                     tryAlias("hud_bar_full");
                     tryAlias("hud_bars_full");
                 }
-            } else if (baseStem == "bars_full") {
+            } else if (baseStem == "bars_full" || baseStem == "bar_full") {
                 tryAlias("hud_bar_full");
                 tryAlias("hud_bars_full");
                 tryAlias("hud_bar_fill");
                 tryAlias("hud_bars_fill");
+                tryAlias(baseStem == "bars_full" ? "bar_full" : "bars_full");
             } else if (baseStem == "hud_bar_solid_a" || baseStem == "hud_bars_solid_a") {
                 tryAlias("bars_solid_a");
                 tryAlias("bar_solid_a");
@@ -1105,10 +1114,12 @@ public:
                 tryAlias(baseStem == "bars_solid_full" ? "bar_solid_full" : "bars_solid_full");
             } else if (baseStem == "hud_bar_unavailable" || baseStem == "hud_bars_unavailable") {
                 tryAlias("bars_unavailable");
+                tryAlias("bar_unavailable");
                 tryAlias(baseStem == "hud_bar_unavailable" ? "hud_bars_unavailable" : "hud_bar_unavailable");
-            } else if (baseStem == "bars_unavailable") {
+            } else if (baseStem == "bars_unavailable" || baseStem == "bar_unavailable") {
                 tryAlias("hud_bar_unavailable");
                 tryAlias("hud_bars_unavailable");
+                tryAlias(baseStem == "bars_unavailable" ? "bar_unavailable" : "bars_unavailable");
             } else if (baseStem == "hud_bar_solid_unavailable" ||
                        baseStem == "hud_bars_solid_unavailable") {
                 tryAlias("bars_solid_unavailable");

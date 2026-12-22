@@ -28767,6 +28767,35 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               revSolidEmpty->dimensions.width == 512u && revSolidEmpty->dimensions.height == 128u,
           "resolveHudOverlay bridges plural bars_solid_empty to uprez bar_solid_empty.png");
 
+    // Symmetric aliases for crosshair_a <-> crosshair_*_a and legacy singular bar_* <-> bars_* / hud_bar_*.
+    const fs::path hudSymHome = tempRoot / "iso_hud_sym_home";
+    const fs::path hudSymDir = hudSymHome / "models" / "weapons" / "crosshair";
+    writeFakePng(hudSymDir / "crosshair_reticle_green_a.png", 256u, 256u);
+    writeFakePng(hudSymDir / "bar_empty.png", 512u, 128u);
+    writeFakePng(hudSymDir / "bar_full.png", 512u, 128u);
+    writeFakePng(hudSymDir / "bar_unavailable.png", 512u, 128u);
+    UprezTextureIndex hudSymIdx;
+    hudSymIdx.buildFromDirectories(hudSymHome);
+    const UprezTextureEntry* crossMask = hudSymIdx.resolveHudOverlay("crosshair_a");
+    check(crossMask != nullptr && crossMask->isUprez() &&
+              crossMask->category == TextureVisualCategory::CrosshairOverlay &&
+              crossMask->normalizedBaseStem == "crosshair_reticle_green_a" &&
+              crossMask->dimensions.width == 256u && crossMask->dimensions.height == 256u,
+          "resolveHudOverlay bridges crosshair_a to uprez crosshair_reticle_green_a.png");
+    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"bars_empty", "bar_empty"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_empty", "bar_empty"},
+                             std::pair<std::string_view, std::string_view>{"bars_full", "bar_full"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_full", "bar_full"},
+                             std::pair<std::string_view, std::string_view>{"bars_unavailable", "bar_unavailable"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_unavailable", "bar_unavailable"}}) {
+        const UprezTextureEntry* entry = hudSymIdx.resolveHudOverlay(pair.first);
+        check(entry != nullptr && entry->isUprez() &&
+                  entry->category == TextureVisualCategory::HudOverlay &&
+                  entry->normalizedBaseStem == pair.second &&
+                  entry->dimensions.width == 512u && entry->dimensions.height == 128u,
+              "resolveHudOverlay bridges bars_*/hud_bar_* to uprez singular bar_*.png");
+    }
+
     fs::remove_all(tempRoot, ec);
 }
 
