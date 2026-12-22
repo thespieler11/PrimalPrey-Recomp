@@ -27531,6 +27531,84 @@ void testMenuArtUprezResolutionSynthetic() {
     fs::remove_all(tempRoot, ec);
 }
 
+void testWeaponIsoTypoUprezResolutionSynthetic() {
+    using namespace pp::visuals;
+    namespace fs = std::filesystem;
+
+    const auto railTypoRoute = resolveTextureVisualRoute("models/weapons/raillgun.jpg");
+    check(railTypoRoute.category == TextureVisualCategory::Weapon,
+          "raillgun.jpg routes as Weapon");
+    const auto tranqTypoRoute =
+        resolveTextureVisualRoute("models/weapons/flash_tranqulizer.jpg");
+    check(tranqTypoRoute.category == TextureVisualCategory::MuzzleFlash,
+          "flash_tranqulizer.jpg routes as MuzzleFlash");
+
+    std::error_code ec;
+    const fs::path tempRoot = fs::temp_directory_path(ec) / "pp_weapon_iso_typo_uprez_test";
+    fs::remove_all(tempRoot, ec);
+    const fs::path homeDir = tempRoot / "Home";
+    const fs::path weaponsDir = homeDir / "models" / "weapons";
+    fs::create_directories(weaponsDir, ec);
+
+    auto writeFakePng = [&](const fs::path& p, std::uint32_t w, std::uint32_t h) {
+        fs::create_directories(p.parent_path(), ec);
+        std::vector<std::uint8_t> bytes(24u, 0u);
+        bytes[0] = 0x89u; bytes[1] = 'P'; bytes[2] = 'N'; bytes[3] = 'G';
+        bytes[4] = 0x0Du; bytes[5] = 0x0Au; bytes[6] = 0x1Au; bytes[7] = 0x0Au;
+        bytes[11] = 13u;
+        bytes[12] = 'I'; bytes[13] = 'H'; bytes[14] = 'D'; bytes[15] = 'R';
+        bytes[16] = static_cast<std::uint8_t>((w >> 24) & 0xFFu);
+        bytes[17] = static_cast<std::uint8_t>((w >> 16) & 0xFFu);
+        bytes[18] = static_cast<std::uint8_t>((w >> 8) & 0xFFu);
+        bytes[19] = static_cast<std::uint8_t>(w & 0xFFu);
+        bytes[20] = static_cast<std::uint8_t>((h >> 24) & 0xFFu);
+        bytes[21] = static_cast<std::uint8_t>((h >> 16) & 0xFFu);
+        bytes[22] = static_cast<std::uint8_t>((h >> 8) & 0xFFu);
+        bytes[23] = static_cast<std::uint8_t>(h & 0xFFu);
+        std::ofstream out(p, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    };
+    auto touch = [&](const fs::path& p) {
+        fs::create_directories(p.parent_path(), ec);
+        std::ofstream out(p, std::ios::binary | std::ios::trunc);
+        out << "STX!";
+    };
+
+    // Original ISO weapon/flash typo filenames upscaled to PNG, alongside low-res .stx.
+    touch(weaponsDir / "railgun.stx");
+    touch(weaponsDir / "flash_tranquilizer.stx");
+    writeFakePng(weaponsDir / "raillgun.png", 1024u, 1024u);
+    writeFakePng(weaponsDir / "flash_tranqulizer.png", 512u, 512u);
+
+    UprezTextureIndex idx;
+    idx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* rail = idx.resolveWeaponOrViewmodel("v_railgun");
+    check(rail != nullptr && rail->isUprez() &&
+              rail->category == TextureVisualCategory::Weapon &&
+              rail->dimensions.width == 1024u &&
+              rail->dimensions.height == 1024u &&
+              rail->normalizedBaseStem == "raillgun",
+          "resolveWeaponOrViewmodel resolves v_railgun to uprez raillgun.png over railgun.stx");
+
+    const UprezTextureEntry* railByTypo = idx.resolveWeaponOrViewmodel("raillgun");
+    check(railByTypo != nullptr && railByTypo->isUprez() &&
+              railByTypo->normalizedBaseStem == "raillgun",
+          "resolveWeaponOrViewmodel resolves raillgun directly");
+
+    const UprezTextureEntry* tranqFlash =
+        idx.resolveWeaponOrViewmodel("flash_tranquilizer");
+    check(tranqFlash != nullptr && tranqFlash->isUprez() &&
+              tranqFlash->category == TextureVisualCategory::MuzzleFlash &&
+              tranqFlash->dimensions.width == 512u &&
+              tranqFlash->dimensions.height == 512u &&
+              tranqFlash->normalizedBaseStem == "flash_tranqulizer",
+          "resolveWeaponOrViewmodel resolves flash_tranquilizer to uprez flash_tranqulizer.png");
+
+    fs::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -27702,6 +27780,7 @@ int main(int argc, char** argv) {
         testUprezTextureResolverSynthetic();
         testAuthenticIsoHudRoutingAndUprez();
         testMenuArtUprezResolutionSynthetic();
+        testWeaponIsoTypoUprezResolutionSynthetic();
     }
 
     if (g_failures != 0) {

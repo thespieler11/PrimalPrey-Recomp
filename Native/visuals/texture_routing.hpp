@@ -219,6 +219,9 @@ inline bool isStockFootprintStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockMuzzleFlashStem(std::string_view lowStem) noexcept {
+    if (lowStem == "flash_tranqulizer") {
+        return true;
+    }
     for (std::string_view stem : kStockMuzzleFlashTextureStems) {
         if (eqLowerAscii(lowStem, stem)) {
             return true;
@@ -240,6 +243,9 @@ inline bool isStockRailTrailStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockWeaponStem(std::string_view lowStem) noexcept {
+    if (lowStem == "raillgun") {
+        return true;
+    }
     for (std::string_view stem : kStockWeaponTextureStems) {
         if (eqLowerAscii(lowStem, stem)) {
             return true;

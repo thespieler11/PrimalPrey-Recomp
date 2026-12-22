@@ -781,12 +781,41 @@ public:
             if (canonicalWeaponStem.empty()) {
                 canonicalWeaponStem = resolveWeaponTextureStem(compact);
             }
+            if (canonicalWeaponStem.empty() && unprefixed == "raillgun") {
+                canonicalWeaponStem = "railgun";
+            }
             if (!canonicalWeaponStem.empty() && canonicalWeaponStem != unprefixed) {
                 const UprezTextureEntry* canon = resolve(canonicalWeaponStem, cat);
                 if (canon != nullptr &&
                     (direct == nullptr ||
                      detail::isBetterUprezCandidate(*canon, *direct, cat))) {
-                    return canon;
+                    direct = canon;
+                }
+            }
+            // Match ISO filename typo "models/weapons/raillgun.jpg" when querying railgun.
+            if (canonicalWeaponStem == "railgun" || unprefixed == "railgun") {
+                const UprezTextureEntry* typo = resolve("raillgun", cat);
+                if (typo != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*typo, *direct, cat))) {
+                    direct = typo;
+                }
+            }
+        } else if (cat == TextureVisualCategory::MuzzleFlash) {
+            // Match ISO filename typo "models/weapons/flash_tranqulizer.jpg".
+            if (baseStem == "flash_tranquilizer") {
+                const UprezTextureEntry* typo = resolve("flash_tranqulizer", cat);
+                if (typo != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*typo, *direct, cat))) {
+                    direct = typo;
+                }
+            } else if (baseStem == "flash_tranqulizer") {
+                const UprezTextureEntry* canon = resolve("flash_tranquilizer", cat);
+                if (canon != nullptr &&
+                    (direct == nullptr ||
+                     detail::isBetterUprezCandidate(*canon, *direct, cat))) {
+                    direct = canon;
                 }
             }
         }
