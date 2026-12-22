@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 #ifdef _WIN32
@@ -743,6 +744,12 @@ inline LiveGameHostResult RunLiveGameHostWithWindow(
 #else
     (void)windowConfig;
     adapter.attachHost(host);
+#endif
+
+#ifdef _WIN32
+    if (!host.homeDir().empty() && !adapter.hasAuthenticCursor()) {
+        adapter.loadAuthenticCursor(std::filesystem::u8path(host.homeDir()));
+    }
 #endif
 
     const std::size_t limit = config.maxFrames;

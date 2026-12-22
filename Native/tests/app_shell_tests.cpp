@@ -58048,6 +58048,49 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(startHost.host().startupSummary().find("play=1") == std::string::npos);
         CHECK(startHost.host().startupSummary().find("home=") == std::string::npos);
         startHost.shutdown(false);
+
+        // 15. RunLiveGameHostWithWindow with --home (containing magenta-keyed
+        // c_menu.bmp) and --play succeeds cleanly, auto-loads/destroys the
+        // authentic menu cursor without leaking errors, and records flags in
+        // startupSummary.
+        const fs::path cursorDir = spacedHome / "2d art" / "Interface" / "cursors";
+        fs::create_directories(cursorDir, ec);
+        {
+            const std::uint32_t w = 2u;
+            const std::uint32_t h = 2u;
+            const std::uint32_t rowStride = 8u; // 2*3 = 6 padded to 8
+            const std::uint32_t pixelBytes = rowStride * h;
+            const std::uint32_t fileSize = 54u + pixelBytes;
+            std::vector<std::uint8_t> bmp(fileSize, 0u);
+            bmp[0] = 'B';
+            bmp[1] = 'M';
+            bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+            bmp[10] = 54u;
+            bmp[14] = 40u;
+            bmp[18] = static_cast<std::uint8_t>(w);
+            bmp[22] = static_cast<std::uint8_t>(h);
+            bmp[26] = 1u;
+            bmp[28] = 24u;
+            // Bottom row: magenta (transparent), black (opaque outline)
+            bmp[54 + 0] = 255u; bmp[54 + 1] = 0u; bmp[54 + 2] = 255u;
+            bmp[54 + 3] = 0u;   bmp[54 + 4] = 0u; bmp[54 + 5] = 0u;
+            // Top row: white (opaque), magenta (transparent)
+            bmp[54 + 8] = 255u;  bmp[54 + 9] = 255u; bmp[54 + 10] = 255u;
+            bmp[54 + 11] = 255u; bmp[54 + 12] = 0u;  bmp[54 + 13] = 255u;
+            std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+            CHECK(out.good());
+        }
+        LiveGameHostConfig winStartCfg = startCfg;
+        winStartCfg.maxFrames = 1;
+        const LiveGameHostResult winStartRes = RunLiveGameHostWithWindow(winStartCfg);
+        CHECK(winStartRes.exitCode == 0);
+        CHECK(winStartRes.started);
+        CHECK(!winStartRes.exitEarly);
+        CHECK(winStartRes.framesExecuted == 1u);
+        CHECK(winStartRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(winStartRes.startupSummary.find("home=" + spacedHomeStr) != std::string::npos);
     }
 
     fs::remove_all(baseTmp, ec);
