@@ -130,6 +130,10 @@ inline std::string decodeUtf16Be(const std::uint8_t* data, std::size_t byteLen) 
                 continue;
             }
         }
+        if (w1 >= 0xD800u && w1 <= 0xDFFFu) {
+            out.push_back('?');
+            continue;
+        }
         appendUtf8(out, w1);
     }
     return out;

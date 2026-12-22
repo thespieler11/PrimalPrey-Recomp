@@ -57298,6 +57298,20 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
         std::string oddErr;
         CHECK(!oddJolietIso.open(bootIsoPath, &oddErr));
         CHECK(oddErr.find("UTF-16BE") != std::string::npos);
+
+        // Unpaired UTF-16BE surrogates must decode to '?' instead of invalid CESU-8 bytes.
+        const std::uint8_t badSurrogate[] = {
+            0xD8u, 0x00u, // unpaired high surrogate
+            0x00u, 'A',
+            0xDCu, 0x00u, // unpaired low surrogate
+            0x00u, 'B',
+        };
+        CHECK(pp::app::iso_setup::detail::decodeUtf16Be(badSurrogate, sizeof(badSurrogate)) == "?A?B");
+        const std::uint8_t validPair[] = {
+            0xD8u, 0x3Du, 0xDEu, 0x00u, // U+1F600
+        };
+        CHECK(pp::app::iso_setup::detail::decodeUtf16Be(validPair, sizeof(validPair)) ==
+              "\xF0\x9F\x98\x80");
     }
 
     // Overlay pre-scan skips /Crack/ subdirectories once while applying valid uprez files.
