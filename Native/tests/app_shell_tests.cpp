@@ -56911,6 +56911,68 @@ void testIsoSetupSyntheticIsoAndFolders() {
         CHECK(!fs::exists(crackOpts.destRoot / "Crack"));
     }
 
+    // 10. ISO whose /Setup/ contains only an empty /Home/ dir and nested /Crack/ fails cleanly
+    {
+        constexpr std::size_t kSec = 2048u;
+        constexpr std::uint32_t kTotalSectors = 25u;
+        std::vector<std::uint8_t> emptyHomeImg(kTotalSectors * kSec, 0u);
+        auto secPtr = [&](std::uint32_t lba) -> std::uint8_t* {
+            return emptyHomeImg.data() + static_cast<std::size_t>(lba) * kSec;
+        };
+        std::uint8_t* pvd = secPtr(16);
+        pvd[0] = 1u;
+        std::memcpy(&pvd[1], "CD001", 5);
+        pvd[6] = 1u;
+        std::memcpy(&pvd[40], "EMPTY_HOME", 10);
+        writeLe16Buf(&pvd[128], static_cast<std::uint16_t>(kSec));
+        pvd[156] = 34u;
+        writeBoth32Buf(&pvd[156 + 2], 18u);
+        writeBoth32Buf(&pvd[156 + 10], static_cast<std::uint32_t>(kSec));
+        pvd[156 + 25] = 0x02u;
+        pvd[156 + 32] = 1u;
+        std::uint8_t* term = secPtr(17);
+        term[0] = 255u;
+        std::memcpy(&term[1], "CD001", 5);
+        term[6] = 1u;
+
+        const std::string crackPayload = "NO_EXTRACT";
+        std::copy(crackPayload.begin(), crackPayload.end(), secPtr(22));
+
+        auto writeAsciiDir = [&](std::uint32_t selfLba, std::uint32_t parentLba,
+                                 const std::vector<std::tuple<std::uint32_t, std::uint32_t, bool, std::string>>& kids) {
+            std::vector<std::uint8_t> sec(kSec, 0u);
+            std::size_t cur = 0;
+            appendDirRecord(sec, cur, selfLba, static_cast<std::uint32_t>(kSec), true, {0x00u});
+            appendDirRecord(sec, cur, parentLba, static_cast<std::uint32_t>(kSec), true, {0x01u});
+            for (const auto& [lba, sz, isDir, name] : kids) {
+                std::vector<std::uint8_t> id(name.begin(), name.end());
+                appendDirRecord(sec, cur, lba, sz, isDir, id);
+            }
+            std::copy(sec.begin(), sec.end(), secPtr(selfLba));
+        };
+        writeAsciiDir(18, 18, {{19u, static_cast<std::uint32_t>(kSec), true, "SETUP"}});
+        writeAsciiDir(19, 18, {{20u, static_cast<std::uint32_t>(kSec), true, "HOME"}});
+        writeAsciiDir(20, 19, {{21u, static_cast<std::uint32_t>(kSec), true, "CRACK"}});
+        writeAsciiDir(21, 20, {{22u, static_cast<std::uint32_t>(crackPayload.size()), false, "BAD.EXE;1"}});
+
+        const fs::path emptyHomeIso = baseTmp / "empty_home_crack_setup.iso";
+        {
+            std::ofstream out(emptyHomeIso, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(emptyHomeImg.data()),
+                      static_cast<std::streamsize>(emptyHomeImg.size()));
+        }
+        SetupPrepareOptions emptyHomeOpts{};
+        emptyHomeOpts.sourcePath = emptyHomeIso;
+        emptyHomeOpts.destRoot = baseTmp / "out_empty_home_crack";
+        const auto emptyHomeRes = prepareGameData(emptyHomeOpts);
+        CHECK(!emptyHomeRes.ok);
+        CHECK(emptyHomeRes.filesExtracted == 0u);
+        CHECK(emptyHomeRes.filesSkipped == 1u);
+        CHECK(emptyHomeRes.error.find("non-crack") != std::string::npos);
+        CHECK(!fs::exists(emptyHomeOpts.destRoot / "HOME" / "CRACK"));
+    }
+
     fs::remove_all(baseTmp, ec);
 }
 

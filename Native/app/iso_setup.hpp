@@ -938,7 +938,6 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 ++res.filesSkipped;
                 continue;
             }
-            foundNonCrackSetupEntry = true;
             if (opts.shouldSkip && opts.shouldSkip(relStr)) {
                 if (e.isDirectory) {
                     skippedDirPrefixes.push_back(relLower + "/");
@@ -958,6 +957,7 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
                 }
                 continue;
             }
+            foundNonCrackSetupEntry = true;
             std::error_code existsEc;
             if (opts.preserveExisting && std::filesystem::exists(dstPath, existsEc) && !existsEc) {
                 ++res.filesSkipped;
