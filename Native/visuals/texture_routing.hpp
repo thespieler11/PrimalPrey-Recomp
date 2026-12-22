@@ -415,7 +415,8 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         low == "crosshair_cross_a" ||
         low == "crosshair_green_a" || low == "crosshair_red_a" ||
         low == "crosshair_reticle_green_a" || low == "crosshair_reticle_red_a" ||
-        low == "crosshair_reticle_cross_a") {
+        low == "crosshair_reticle_cross_a" ||
+        low == "crosshair_binoculars" || low == "crosshair_scope") {
         return {TextureVisualCategory::CrosshairOverlay, VisualDrawPass::Overlay, "crosshair", true, true, true};
     }
 

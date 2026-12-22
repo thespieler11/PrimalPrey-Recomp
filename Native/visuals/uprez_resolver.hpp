@@ -356,6 +356,9 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         if (normBaseStem == "thermal" || normBaseStem == "night_vision_overlay") {
             return TextureVisualCategory::OpticsOverlay;
         }
+        if (normBaseStem == "crosshair_binoculars" || normBaseStem == "crosshair_scope") {
+            return TextureVisualCategory::CrosshairOverlay;
+        }
         return TextureVisualCategory::Equipment;
     }
     if (normRelStem.find("models/world models/trophy signs/") != std::string_view::npos) {
@@ -1044,6 +1047,17 @@ public:
                 tryAlias("crosshair_red_a");
                 tryAlias("crosshair_reticle_green_a");
                 tryAlias("crosshair_reticle_red_a");
+            } else if ((baseStem == "crosshair_binoculars" || baseStem == "crosshair_scope") &&
+                       (best == nullptr || !best->isUprez())) {
+                const std::string_view equipStem =
+                    (baseStem == "crosshair_binoculars") ? "binoculars" : "scope";
+                const UprezTextureEntry* cand =
+                    resolve(equipStem, TextureVisualCategory::Equipment);
+                if (cand != nullptr &&
+                    (best == nullptr || (!best->isUprez() && cand->isUprez()) ||
+                     detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                    best = cand;
+                }
             }
         } else if (cat == TextureVisualCategory::HudOverlay) {
             if (baseStem == "hud_compass") {

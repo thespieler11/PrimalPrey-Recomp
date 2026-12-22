@@ -28864,6 +28864,32 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               nvgEntry->dimensions.width == 1024u && nvgEntry->dimensions.height == 768u,
           "resolveHudOverlay resolves night_vision_overlay to full uprez PNG dimensions");
 
+    // Authentic optics overlay stems (crosshair_binoculars / crosshair_scope).
+    const TextureVisualRoute binocCrossRoute = resolveTextureVisualRoute("crosshair_binoculars");
+    const TextureVisualRoute scopeCrossRoute = resolveTextureVisualRoute("crosshair_scope");
+    check(binocCrossRoute.category == TextureVisualCategory::CrosshairOverlay &&
+              binocCrossRoute.pass == VisualDrawPass::Overlay && binocCrossRoute.isHudOrOverlay,
+          "crosshair_binoculars classifies as CrosshairOverlay on Overlay pass");
+    check(scopeCrossRoute.category == TextureVisualCategory::CrosshairOverlay &&
+              scopeCrossRoute.pass == VisualDrawPass::Overlay && scopeCrossRoute.isHudOrOverlay,
+          "crosshair_scope classifies as CrosshairOverlay on Overlay pass");
+    const fs::path opticsCrossHome = tempRoot / "iso_optics_cross_home";
+    writeFakePng(opticsCrossHome / "models" / "equipment" / "crosshair_binoculars.png", 1024u, 768u);
+    writeFakePng(opticsCrossHome / "models" / "equipment" / "scope.png", 1280u, 960u);
+    UprezTextureIndex opticsCrossIdx;
+    opticsCrossIdx.buildFromDirectories(opticsCrossHome);
+    const UprezTextureEntry* binocCrossEntry = opticsCrossIdx.resolveHudOverlay("crosshair_binoculars");
+    const UprezTextureEntry* scopeCrossEntry = opticsCrossIdx.resolveHudOverlay("crosshair_scope");
+    check(binocCrossEntry != nullptr && binocCrossEntry->isUprez() &&
+              binocCrossEntry->category == TextureVisualCategory::CrosshairOverlay &&
+              binocCrossEntry->dimensions.width == 1024u && binocCrossEntry->dimensions.height == 768u,
+          "resolveHudOverlay resolves crosshair_binoculars under models/equipment to full uprez PNG");
+    check(scopeCrossEntry != nullptr && scopeCrossEntry->isUprez() &&
+              scopeCrossEntry->category == TextureVisualCategory::Equipment &&
+              scopeCrossEntry->normalizedBaseStem == "scope" &&
+              scopeCrossEntry->dimensions.width == 1280u && scopeCrossEntry->dimensions.height == 960u,
+          "resolveHudOverlay falls back crosshair_scope to uprez Equipment scope.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
