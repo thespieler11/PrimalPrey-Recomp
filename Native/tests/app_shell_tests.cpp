@@ -58105,6 +58105,21 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(missingHomeRes.framesExecuted == 1u);
         CHECK(missingHomeRes.startupSummary.find("play=1") != std::string::npos);
         CHECK(missingHomeRes.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+
+        // 17. LiveGameHost::startup refreshes startupSummary after applying
+        // displayModeOverride / targetRefreshHz so logs match effective config.
+        LiveGameHost overrideHost;
+        LiveGameHostConfig overrideCfg = startCfg;
+        overrideCfg.cliArgs = {"pp_test", "--home", missingHomeStr, "--play", "--refresh", "60", "--mode", "windowed"};
+        overrideCfg.displayModeOverride = DisplayMode::BorderlessFullscreen;
+        overrideCfg.targetRefreshHz = 144;
+        std::string overrideErr;
+        CHECK(overrideHost.startup(overrideCfg, &overrideErr));
+        const LiveGameHostResult overrideRes = overrideHost.shutdown(false);
+        CHECK(overrideRes.startupSummary.find("@144Hz") != std::string::npos);
+        CHECK(overrideRes.startupSummary.find("mode=BorderlessFullscreen") != std::string::npos);
+        CHECK(overrideRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(overrideRes.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
     }
 
     fs::remove_all(baseTmp, ec);

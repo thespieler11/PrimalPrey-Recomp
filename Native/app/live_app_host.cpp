@@ -307,6 +307,9 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
         }
         host_.driver().controller().shell().setDisplay(sanitizeDisplayConfig(disp));
         host_.syncFrameLimiterFromDisplay();
+        startupSummary_ = formatShellStartupSummary(
+            host_.hostSession().startup,
+            host_.driver().controller().shell().display());
     }
 
     audioCueTracker_.setMaxHistory(config_.maxAudioCueHistory);
