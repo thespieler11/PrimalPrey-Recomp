@@ -1044,6 +1044,20 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
         }
     }
 
+    // Pre-scan optional uprez overlay before creating destRoot or extracting base
+    // files so an unreadable/unsafe overlay never leaves partial state behind.
+    std::vector<detail::FolderEntryToCopy> overlayEntriesToCopy;
+    std::size_t overlaySkippedPreScan = 0;
+    if (!opts.uprezOverlayDir.empty()) {
+        bool overlayHasNonCrackFile = false;
+        if (!detail::scanDirectoryTree(opts.uprezOverlayDir, {},
+                                       overlayEntriesToCopy, overlaySkippedPreScan,
+                                       overlayHasNonCrackFile, res.error)) {
+            return res;
+        }
+        res.filesSkipped += overlaySkippedPreScan;
+    }
+
     if (!opts.dryRun) {
         std::error_code ec;
         std::filesystem::create_directories(opts.destRoot, ec);
@@ -1106,20 +1120,31 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
 
     // Apply optional uprez asset overlay AFTER base extraction so Clint's
     // full-resolution uprez assets override stock textures/art cleanly.
-    if (!opts.uprezOverlayDir.empty()) {
-        std::error_code ec;
-        if (std::filesystem::is_directory(opts.uprezOverlayDir, ec) && !ec) {
-            std::size_t overlaySkipped = 0;
-            std::uint64_t overlayBytes = 0;
-            if (!detail::copyDirectoryTree(opts.uprezOverlayDir, opts.destRoot,
-                                           false, opts.dryRun, {},
-                                           res.uprezFilesApplied, overlaySkipped,
-                                           overlayBytes, res.error)) {
+    if (!overlayEntriesToCopy.empty()) {
+        std::size_t overlaySkipped = 0;
+        std::uint64_t overlayBytes = 0;
+        for (const auto& fe : overlayEntriesToCopy) {
+            const std::filesystem::path dstPath = opts.destRoot / fe.relPath;
+            if (fe.isDir) {
+                if (!opts.dryRun) {
+                    std::error_code typeEc;
+                    std::filesystem::create_directories(dstPath, typeEc);
+                    if (typeEc) {
+                        res.error = "Failed to create destination directory.";
+                        return res;
+                    }
+                }
+                continue;
+            }
+            if (!detail::copyFileChecked(fe.srcPath, dstPath,
+                                         false, opts.dryRun,
+                                         res.uprezFilesApplied, overlaySkipped,
+                                         overlayBytes, res.error)) {
                 return res;
             }
-            res.filesSkipped += overlaySkipped;
-            res.bytesExtracted += overlayBytes;
         }
+        res.filesSkipped += overlaySkipped;
+        res.bytesExtracted += overlayBytes;
     }
 
     res.resolvedGameRoot = opts.destRoot;

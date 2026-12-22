@@ -57117,12 +57117,35 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     const auto okRes = prepareGameData(okOpts);
     CHECK(okRes.ok);
 
-    // Non-existent uprezOverlayDir must fail loudly instead of silently skipping.
+    // Non-existent uprezOverlayDir must fail loudly without creating destRoot.
     SetupPrepareOptions missingOverlayOpts = okOpts;
+    missingOverlayOpts.dryRun = false;
+    missingOverlayOpts.destRoot = baseTmp / "missing_overlay_out";
     missingOverlayOpts.uprezOverlayDir = baseTmp / "does_not_exist_uprez";
     const auto missingOverlayRes = prepareGameData(missingOverlayOpts);
     CHECK(!missingOverlayRes.ok);
     CHECK(missingOverlayRes.error.find("does not exist") != std::string::npos);
+    CHECK(!fs::exists(missingOverlayOpts.destRoot, ec));
+
+    // Overlay pre-scan skips /Crack/ subdirectories once while applying valid uprez files.
+    const fs::path crackOverlay = baseTmp / "crack_uprez";
+    fs::create_directories(crackOverlay / "Home", ec);
+    fs::create_directories(crackOverlay / "Crack", ec);
+    {
+        std::ofstream(crackOverlay / "Home" / "hud.tga", std::ios::binary) << "UPREZ2";
+        std::ofstream(crackOverlay / "Crack" / "nocd.exe", std::ios::binary) << "BAD";
+    }
+    const fs::path crackOverlayOut = baseTmp / "crack_overlay_out";
+    SetupPrepareOptions crackOverlayOpts{};
+    crackOverlayOpts.sourcePath = srcDir;
+    crackOverlayOpts.destRoot = crackOverlayOut;
+    crackOverlayOpts.uprezOverlayDir = crackOverlay;
+    const auto crackOverlayRes = prepareGameData(crackOverlayOpts);
+    CHECK(crackOverlayRes.ok);
+    CHECK(crackOverlayRes.filesExtracted == 1u);
+    CHECK(crackOverlayRes.uprezFilesApplied == 1u);
+    CHECK(crackOverlayRes.filesSkipped == 1u);
+    CHECK(!fs::exists(crackOverlayOut / "Crack", ec));
 
     // Read-only source files copied from an extracted ISO/folder must be writable in destRoot
     // so re-prepare and uprez overlay overwrites succeed without permission_denied.
