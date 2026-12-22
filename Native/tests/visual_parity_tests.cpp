@@ -28938,6 +28938,28 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               crossRedEntry->dimensions.width == 256u && crossRedEntry->dimensions.height == 256u,
           "resolveHudOverlay falls back crosshair_red to uprez HudOverlay reticle_red.png");
 
+    // models/equipment/ TSU alpha masks (tsu_compass_a, tsu_map_a) must classify
+    // as TsuOverlay matching texture_routing.hpp, not Equipment.
+    const fs::path tsuMaskHome = tempRoot / "iso_tsu_mask_home";
+    touch(tsuMaskHome / "models" / "equipment" / "tsu_compass_a.stx");
+    writeFakePng(tsuMaskHome / "models" / "equipment" / "tsu_compass_a.png", 512u, 512u);
+    touch(tsuMaskHome / "models" / "equipment" / "tsu_map_a.stx");
+    writeFakePng(tsuMaskHome / "models" / "equipment" / "tsu_map_a.png", 1024u, 1024u);
+    UprezTextureIndex tsuMaskIdx;
+    tsuMaskIdx.buildFromDirectories(tsuMaskHome);
+    const UprezTextureEntry* tsuCompassMask = tsuMaskIdx.resolveHudOverlay("tsu_compass_a");
+    check(tsuCompassMask != nullptr && tsuCompassMask->isUprez() &&
+              tsuCompassMask->category == TextureVisualCategory::TsuOverlay &&
+              tsuCompassMask->normalizedBaseStem == "tsu_compass_a" &&
+              tsuCompassMask->dimensions.width == 512u && tsuCompassMask->dimensions.height == 512u,
+          "resolveHudOverlay classifies models/equipment/tsu_compass_a.png as uprez TsuOverlay");
+    const UprezTextureEntry* tsuMapMask = tsuMaskIdx.resolveHudOverlay("tsu_map_a");
+    check(tsuMapMask != nullptr && tsuMapMask->isUprez() &&
+              tsuMapMask->category == TextureVisualCategory::TsuOverlay &&
+              tsuMapMask->normalizedBaseStem == "tsu_map_a" &&
+              tsuMapMask->dimensions.width == 1024u && tsuMapMask->dimensions.height == 1024u,
+          "resolveHudOverlay classifies models/equipment/tsu_map_a.png as uprez TsuOverlay");
+
     fs::remove_all(tempRoot, ec);
 }
 

@@ -341,11 +341,7 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
         return TextureVisualCategory::HudOverlay;
     }
     if (normRelStem.find("models/equipment/") != std::string_view::npos) {
-        if (normBaseStem.find("tsu_blip_") == 0u ||
-            normBaseStem == "tsu_compass" ||
-            normBaseStem == "tsu_key" ||
-            normBaseStem.find("tsu_key_") == 0u ||
-            normBaseStem == "tsu_map") {
+        if (isStockTsuOverlayStem(normBaseStem)) {
             return TextureVisualCategory::TsuOverlay;
         }
         if (normBaseStem == "tsu_beam" ||
