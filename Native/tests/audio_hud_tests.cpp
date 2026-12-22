@@ -560,6 +560,20 @@ void testHudReticleCompassAndLayout() {
         check(near(findW(lay640Radar, "compass_blip_dino_ahead"), 8.0f) &&
                   near(findW(lay1280Radar, "compass_blip_dino_ahead"), 12.0f),
               "compass blips scale proportionally from 640x480 to 1280x720 when M radar tool is active");
+        int compassLayer = -1;
+        int blipLayer = -1;
+        for (const auto& s : lay640Radar.sprites) {
+            if (s.id == "hud_compass_strip") compassLayer = s.layer;
+            if (s.id == "compass_blip_dino_ahead") blipLayer = s.layer;
+        }
+        check(compassLayer == 4 && blipLayer > compassLayer,
+              "active compass blips render above the compass half-dial layer");
+        HudSnapshot rearSnap = snap;
+        rearSnap.viewerYawDeg = 0.0f;
+        rearSnap.blips.push_back({"dino_behind", CompassBlipKind::Dino, 0.0f, -30.0f});
+        const HudLayout layRearRadar = computeHudLayout(cfg640Radar, rearSnap);
+        check(near(findW(layRearRadar, "compass_blip_dino_behind"), 0.0f),
+              "compass blips behind the bottom-center half-dial edge are clipped");
     }
     {
         HudSnapshot noScentSnap = snap;

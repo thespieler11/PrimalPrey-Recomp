@@ -686,14 +686,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             const float relRad = p.relativeBearingDeg * kDegToRad;
             const double bx = compassCx + std::sin(relRad) * compassBlipRadius;
             const double by = compassCy - std::cos(relRad) * compassBlipRadius;
-            HudSpriteCommand b;
-            b.id = "compass_blip_" + p.id;
-            b.textureStem = blipSpriteStem(p.kind);
-            b.rect = {clampToFloat(bx - blipSizeD * 0.5),
-                      clampToFloat(by - blipSizeD * 0.5),
-                      blipSize, blipSize};
-            b.layer = 3;
-            layout.sprites.push_back(std::move(b));
+            if (by <= static_cast<double>(h) - blipSizeD * 0.25) {
+                HudSpriteCommand b;
+                b.id = "compass_blip_" + p.id;
+                b.textureStem = blipSpriteStem(p.kind);
+                b.rect = {clampToFloat(bx - blipSizeD * 0.5),
+                          clampToFloat(by - blipSizeD * 0.5),
+                          blipSize, blipSize};
+                b.layer = 5;
+                layout.sprites.push_back(std::move(b));
+            }
         }
         layout.projectedBlips.push_back(std::move(p));
     }
@@ -915,7 +917,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                       clampToFloat(stripY + (stripH - static_cast<double>(scentSize)) * 0.5),
                       scentSize, scentSize};
         scent.fillFraction = clampf(snapshot.vitals.coverScentRemaining, 0.0f, 1.0f);
-        scent.layer = 3;
+        scent.layer = 4;
         layout.sprites.push_back(std::move(scent));
     }
 
