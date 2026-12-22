@@ -28896,6 +28896,29 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               binocFallbackEntry->dimensions.width == 1024u && binocFallbackEntry->dimensions.height == 768u,
           "resolveHudOverlay falls back binoculars to uprez CrosshairOverlay crosshair_binoculars.png");
 
+    // Symmetric night_vision (Equipment) <-> night_vision_overlay (OpticsOverlay) fallback.
+    const fs::path nvgFallbackHome = tempRoot / "iso_nvg_fallback_home";
+    writeFakePng(nvgFallbackHome / "models" / "equipment" / "night_vision_overlay.png", 1024u, 768u);
+    UprezTextureIndex nvgOverlayOnlyIdx;
+    nvgOverlayOnlyIdx.buildFromDirectories(nvgFallbackHome);
+    const UprezTextureEntry* nvgFromEquip = nvgOverlayOnlyIdx.resolveHudOverlay("night_vision");
+    check(nvgFromEquip != nullptr && nvgFromEquip->isUprez() &&
+              nvgFromEquip->category == TextureVisualCategory::OpticsOverlay &&
+              nvgFromEquip->normalizedBaseStem == "night_vision_overlay" &&
+              nvgFromEquip->dimensions.width == 1024u && nvgFromEquip->dimensions.height == 768u,
+          "resolveHudOverlay falls back night_vision to uprez OpticsOverlay night_vision_overlay.png");
+
+    const fs::path nvgEquipOnlyHome = tempRoot / "iso_nvg_equip_only_home";
+    writeFakePng(nvgEquipOnlyHome / "models" / "equipment" / "night_vision.png", 1280u, 960u);
+    UprezTextureIndex nvgEquipOnlyIdx;
+    nvgEquipOnlyIdx.buildFromDirectories(nvgEquipOnlyHome);
+    const UprezTextureEntry* nvgFromOverlay = nvgEquipOnlyIdx.resolveHudOverlay("night_vision_overlay");
+    check(nvgFromOverlay != nullptr && nvgFromOverlay->isUprez() &&
+              nvgFromOverlay->category == TextureVisualCategory::Equipment &&
+              nvgFromOverlay->normalizedBaseStem == "night_vision" &&
+              nvgFromOverlay->dimensions.width == 1280u && nvgFromOverlay->dimensions.height == 960u,
+          "resolveHudOverlay falls back night_vision_overlay to uprez Equipment night_vision.png");
+
     fs::remove_all(tempRoot, ec);
 }
 

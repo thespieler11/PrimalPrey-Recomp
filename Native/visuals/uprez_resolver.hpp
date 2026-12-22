@@ -1008,6 +1008,25 @@ public:
                      detail::isBetterUprezCandidate(*cand, *best, cat))) {
                     best = cand;
                 }
+            } else if (canonicalEquipStem == "night_vision" &&
+                       (best == nullptr || !best->isUprez())) {
+                const UprezTextureEntry* cand =
+                    resolve("night_vision_overlay", TextureVisualCategory::OpticsOverlay);
+                if (cand != nullptr &&
+                    (best == nullptr || (!best->isUprez() && cand->isUprez()) ||
+                     detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                    best = cand;
+                }
+            }
+        } else if (cat == TextureVisualCategory::OpticsOverlay &&
+                   baseStem == "night_vision_overlay" &&
+                   (best == nullptr || !best->isUprez())) {
+            const UprezTextureEntry* cand =
+                resolve("night_vision", TextureVisualCategory::Equipment);
+            if (cand != nullptr &&
+                (best == nullptr || (!best->isUprez() && cand->isUprez()) ||
+                 detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                best = cand;
             }
         } else if (cat == TextureVisualCategory::OpticsOverlay && isThermalOpticsQuery) {
             tryAlias("thermal");
