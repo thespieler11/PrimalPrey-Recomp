@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/authentic_ui_layout.hpp"
 #include "app/frame_limiter.hpp"
 #include "app/shell_host_entry.hpp"
 #include "app/shell_hud_bridge.hpp"
@@ -522,6 +523,14 @@ public:
         hostSession_.frameLimiter.configureFromDisplay(
             driver_.controller().shell().display(),
             hostSession_.startup.effectiveFpsCap);
+    }
+
+    HudScaleTransform hudScaleTransform() const noexcept {
+        if (lastClientWidth_ > 0 && lastClientHeight_ > 0) {
+            return computeHudScaleTransform(lastClientWidth_, lastClientHeight_);
+        }
+        const DisplayConfig& d = driver_.controller().shell().display();
+        return computeHudScaleTransform(d.width, d.height);
     }
 
     bool applyWorkingSettings() noexcept {

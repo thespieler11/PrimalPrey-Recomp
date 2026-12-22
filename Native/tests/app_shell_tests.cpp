@@ -57312,6 +57312,54 @@ void testHudScaleTransformAcrossResolutions() {
         CHECK(approxEq(hooks.hudScaleTransform().centerX, 960.0f));
         CHECK(approxEq(hooks.hudScaleTransform().bottomY, 1080.0f));
     }
+
+    // AppShellWin32Host::hudScaleTransform() and LiveGameHost::hudScaleTransform() track
+    // initial display size and WM_SIZE resizes, and ignore minimize.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig lcfg{};
+        lcfg.headless = true;
+        lcfg.enableCursorClip = false;
+        lcfg.enableRawMouse = false;
+        lcfg.enableXInput = false;
+        lcfg.attachDefaultFlatField = false;
+        lcfg.cliArgs = {
+            "pp_test",
+            "--mode=windowed",
+            "--width=640",
+            "--height=480",
+            "--headless",
+        };
+        std::string err;
+        CHECK(host.startup(lcfg, &err));
+        CHECK(approxEq(host.host().hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(host.hudScaleTransform().scale, 1.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 480.0f));
+
+        const std::intptr_t lp720 = static_cast<std::intptr_t>(1280u | (720u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp720);
+        CHECK(approxEq(host.host().hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(host.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(host.hudScaleTransform().centerX, 640.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 720.0f));
+
+        // Minimize must not collapse HUD scale back to 640x480 / 1.0x.
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(approxEq(host.hudScaleTransform().scale, 1.5f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 720.0f));
+
+        const std::intptr_t lp960 = static_cast<std::intptr_t>(1280u | (960u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lp960);
+        CHECK(approxEq(host.hudScaleTransform().scale, 2.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 960.0f));
+
+        const std::intptr_t lp1080 = static_cast<std::intptr_t>(1920u | (1080u << 16));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, lp1080);
+        CHECK(approxEq(host.hudScaleTransform().scale, 2.25f));
+        CHECK(approxEq(host.hudScaleTransform().centerX, 960.0f));
+        CHECK(approxEq(host.hudScaleTransform().bottomY, 1080.0f));
+        host.shutdown(false);
+    }
 }
 
 void testShellCliAndHostPrepareSourceFromIso() {

@@ -276,6 +276,7 @@ public:
 
     AppShellWin32Host& host() noexcept { return host_; }
     const AppShellWin32Host& host() const noexcept { return host_; }
+    HudScaleTransform hudScaleTransform() const noexcept { return host_.hudScaleTransform(); }
 
     FieldRuntime* fieldRuntime() noexcept { return fieldRuntime_.get(); }
     const FieldRuntime* fieldRuntime() const noexcept { return fieldRuntime_.get(); }
