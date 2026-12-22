@@ -2006,6 +2006,194 @@ void runCorpusTests(int argc, char** argv) {
                                       << " right=" << rightChanged << "(r=" << rightRed << ",y=" << rightYellow << ",g=" << rightGreen << ")\n";
                         }
                     }
+
+                    // Verify 50% partial right-bar drain keeps red anchored next to
+                    // the compass, keeps yellow lit in the middle, and drains green
+                    // from the outer right side (beside the bullet icon).
+                    {
+                        pp::hud::HudSnapshot halfSnap = snap;
+                        halfSnap.vitals.stamina = 50.0f;
+                        halfSnap.vitals.maxStamina = 100.0f;
+                        const pp::hud::HudLayout halfLayout = pp::hud::computeHudLayout(hudCfg, halfSnap);
+                        pp::hud::HudFrameOutput halfFrame{};
+                        halfFrame.baseLayout = halfLayout;
+                        halfFrame.mergedSprites = halfLayout.sprites;
+                        halfFrame.mergedTexts = halfLayout.texts;
+                        const pp::hud::HudOverlayDrawList halfDl =
+                            pp::hud::buildHudOverlayDrawList(halfFrame, 640.0f, 480.0f, false, 0.0f, nullptr, buildOpts);
+                        context->ClearRenderTargetView(rtv.get(), bgColor);
+                        const HRESULT halfHr = overlay.draw(renderer, target, halfDl);
+                        check(SUCCEEDED(halfHr), "priority-A 50% stamina draw succeeded");
+                        if (stageTex) {
+                            context->CopyResource(stageTex.get(), rtTex.get());
+                            D3D11_MAPPED_SUBRESOURCE hm{};
+                            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &hm))) {
+                                const auto* hbase = static_cast<const std::uint8_t*>(hm.pData);
+                                double hRedSumX = 0.0, hYellowSumX = 0.0;
+                                std::size_t hRed = 0u, hYellow = 0u, hOuterGreen = 0u;
+                                for (std::uint32_t y = 452u; y < 478u; ++y) {
+                                    const auto* row = hbase + y * hm.RowPitch;
+                                    for (std::uint32_t x = 345u; x < 452u; ++x) {
+                                        const int r = static_cast<int>(row[x * 4u + 0u]);
+                                        const int g = static_cast<int>(row[x * 4u + 1u]);
+                                        const int b = static_cast<int>(row[x * 4u + 2u]);
+                                        if (r > 120 && g < 80 && b < 80) {
+                                            hRedSumX += static_cast<double>(x);
+                                            ++hRed;
+                                        } else if (r > 160 && g > 140 && b < 110) {
+                                            hYellowSumX += static_cast<double>(x);
+                                            ++hYellow;
+                                        } else if (x >= 415u && g > 150 && r < 110 && b < 110) {
+                                            ++hOuterGreen;
+                                        }
+                                    }
+                                }
+                                context->Unmap(stageTex.get(), 0u);
+                                const double hAvgRedX = hRed > 0u ? (hRedSumX / static_cast<double>(hRed)) : 0.0;
+                                const double hAvgYellowX = hYellow > 0u ? (hYellowSumX / static_cast<double>(hYellow)) : 0.0;
+                                check(hRed > 10u && hYellow > 10u && hAvgRedX < hAvgYellowX && hOuterGreen == 0u,
+                                      "priority-A 50% stamina drains outer-right green while keeping red hugging compass");
+                            }
+                        }
+                    }
+
+                    // Verify 1280x720 widescreen scaling (uiScale=1.5) via WARP pixels.
+                    {
+                        constexpr std::uint32_t kW2 = 1280u;
+                        constexpr std::uint32_t kH2 = 720u;
+                        pp::hud::HudConfig cfg1280 = hudCfg;
+                        cfg1280.viewportWidth = static_cast<float>(kW2);
+                        cfg1280.viewportHeight = static_cast<float>(kH2);
+                        const pp::hud::HudLayout lay1280 = pp::hud::computeHudLayout(cfg1280, snap);
+                        pp::hud::HudFrameOutput frame1280{};
+                        frame1280.baseLayout = lay1280;
+                        frame1280.mergedSprites = lay1280.sprites;
+                        frame1280.mergedTexts = lay1280.texts;
+                        const pp::hud::HudOverlayDrawList dl1280 =
+                            pp::hud::buildHudOverlayDrawList(frame1280, static_cast<float>(kW2), static_cast<float>(kH2),
+                                                             false, 0.0f, nullptr, buildOpts);
+
+                        D3D11_TEXTURE2D_DESC rtDesc2{};
+                        rtDesc2.Width = kW2;
+                        rtDesc2.Height = kH2;
+                        rtDesc2.MipLevels = 1u;
+                        rtDesc2.ArraySize = 1u;
+                        rtDesc2.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                        rtDesc2.SampleDesc.Count = 1u;
+                        rtDesc2.Usage = D3D11_USAGE_DEFAULT;
+                        rtDesc2.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                        pp::d3d11::ComRef<ID3D11Texture2D> rtTex2;
+                        pp::d3d11::ComRef<ID3D11RenderTargetView> rtv2;
+                        if (SUCCEEDED(device->CreateTexture2D(&rtDesc2, nullptr, rtTex2.put())) &&
+                            SUCCEEDED(device->CreateRenderTargetView(rtTex2.get(), nullptr, rtv2.put()))) {
+                            context->ClearRenderTargetView(rtv2.get(), bgColor);
+                            pp::d3d11::OffscreenPassTarget target2{};
+                            target2.colorTarget = rtv2.get();
+                            target2.viewport = {0.0f, 0.0f, static_cast<float>(kW2), static_cast<float>(kH2), 0.0f, 1.0f};
+                            const HRESULT hr2 = overlay.draw(renderer, target2, dl1280);
+                            check(SUCCEEDED(hr2), "priority-A 1280x720 HudD3D11Overlay::draw succeeded");
+
+                            D3D11_TEXTURE2D_DESC stageDesc2 = rtDesc2;
+                            stageDesc2.Usage = D3D11_USAGE_STAGING;
+                            stageDesc2.BindFlags = 0u;
+                            stageDesc2.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                            pp::d3d11::ComRef<ID3D11Texture2D> stageTex2;
+                            if (SUCCEEDED(device->CreateTexture2D(&stageDesc2, nullptr, stageTex2.put()))) {
+                                context->CopyResource(stageTex2.get(), rtTex2.get());
+                                D3D11_MAPPED_SUBRESOURCE m2{};
+                                if (SUCCEEDED(context->Map(stageTex2.get(), 0u, D3D11_MAP_READ, 0u, &m2))) {
+                                    const auto* b2 = static_cast<const std::uint8_t*>(m2.pData);
+                                    auto changed2 = [&](std::uint32_t x0, std::uint32_t y0,
+                                                        std::uint32_t x1, std::uint32_t y1,
+                                                        std::size_t* outR = nullptr,
+                                                        std::size_t* outG = nullptr,
+                                                        std::size_t* outY = nullptr) -> std::size_t {
+                                        std::size_t ch = 0u, rr = 0u, gg = 0u, yy = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            const auto* row = b2 + y * m2.RowPitch;
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const int r = static_cast<int>(row[x * 4u + 0u]);
+                                                const int g = static_cast<int>(row[x * 4u + 1u]);
+                                                const int b = static_cast<int>(row[x * 4u + 2u]);
+                                                if (std::abs(r - 32) + std::abs(g - 64) + std::abs(b - 96) > 6) {
+                                                    ++ch;
+                                                    if (r > 120 && g < 80 && b < 80) ++rr;
+                                                    if (g > 150 && r < 110 && b < 110) ++gg;
+                                                    if (r > 160 && g > 140 && b < 110) ++yy;
+                                                }
+                                            }
+                                        }
+                                        if (outR) *outR = rr;
+                                        if (outG) *outG = gg;
+                                        if (outY) *outY = yy;
+                                        return ch;
+                                    };
+                                    const std::size_t tl2 = changed2(0u, 0u, 240u, 200u);
+                                    const std::size_t tc2 = changed2(520u, 0u, 760u, 140u);
+                                    std::size_t retG2 = 0u;
+                                    const std::size_t ret2 = changed2(604u, 324u, 676u, 396u, nullptr, &retG2, nullptr);
+                                    std::size_t cmpG2 = 0u;
+                                    const std::size_t cmp2 = changed2(560u, 640u, 720u, 720u, nullptr, &cmpG2, nullptr);
+                                    std::size_t lR2 = 0u, lG2 = 0u;
+                                    const std::size_t l2 = changed2(380u, 676u, 595u, 720u, &lR2, &lG2, nullptr);
+                                    std::size_t rR2 = 0u, rG2 = 0u, rY2 = 0u;
+                                    const std::size_t r2 = changed2(685u, 676u, 910u, 720u, &rR2, &rG2, &rY2);
+
+                                    // Write diagnostic BMP for visual inspection.
+                                    {
+                                        const std::filesystem::path capDir = "H:\\PP-scratch\\native\\captures";
+                                        std::error_code capEc;
+                                        if (std::filesystem::is_directory(capDir, capEc)) {
+                                            const std::filesystem::path bmpPath = capDir / "priority_a_warp_1280x720.bmp";
+                                            std::ofstream bmp(bmpPath, std::ios::binary);
+                                            if (bmp) {
+                                                const std::uint32_t rowBytes = kW2 * 3u;
+                                                const std::uint32_t imgBytes = rowBytes * kH2;
+                                                const std::uint32_t fileBytes = 54u + imgBytes;
+                                                std::uint8_t hdr[54] = {};
+                                                hdr[0] = 'B'; hdr[1] = 'M';
+                                                std::memcpy(hdr + 2, &fileBytes, 4);
+                                                const std::uint32_t off = 54u;
+                                                std::memcpy(hdr + 10, &off, 4);
+                                                const std::uint32_t bih = 40u;
+                                                std::memcpy(hdr + 14, &bih, 4);
+                                                const std::int32_t bw = static_cast<std::int32_t>(kW2);
+                                                const std::int32_t bh = static_cast<std::int32_t>(kH2);
+                                                std::memcpy(hdr + 18, &bw, 4);
+                                                std::memcpy(hdr + 22, &bh, 4);
+                                                const std::uint16_t planes = 1u, bpp = 24u;
+                                                std::memcpy(hdr + 26, &planes, 2);
+                                                std::memcpy(hdr + 28, &bpp, 2);
+                                                std::memcpy(hdr + 34, &imgBytes, 4);
+                                                bmp.write(reinterpret_cast<const char*>(hdr), 54);
+                                                std::vector<std::uint8_t> bgr(rowBytes);
+                                                for (std::int32_t y = static_cast<std::int32_t>(kH2) - 1; y >= 0; --y) {
+                                                    const auto* row = b2 + static_cast<std::size_t>(y) * m2.RowPitch;
+                                                    for (std::uint32_t x = 0u; x < kW2; ++x) {
+                                                        bgr[x * 3u + 0u] = row[x * 4u + 2u];
+                                                        bgr[x * 3u + 1u] = row[x * 4u + 1u];
+                                                        bgr[x * 3u + 2u] = row[x * 4u + 0u];
+                                                    }
+                                                    bmp.write(reinterpret_cast<const char*>(bgr.data()),
+                                                              static_cast<std::streamsize>(rowBytes));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stageTex2.get(), 0u);
+
+                                    check(tl2 == 0u && tc2 == 0u,
+                                          "priority-A 1280x720 top-left and top-center corners stay clear");
+                                    check(ret2 > 60u && retG2 > 20u &&
+                                              cmp2 > 200u && cmpG2 > 40u &&
+                                              l2 > 400u && lR2 > 20u && lG2 > 200u &&
+                                              r2 > 400u && rR2 > 40u && rY2 > 40u && rG2 > 40u,
+                                          "priority-A 1280x720 scaled HUD renders reticle, compass, health and stamina strips cleanly");
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
