@@ -28771,9 +28771,13 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     const fs::path hudSymHome = tempRoot / "iso_hud_sym_home";
     const fs::path hudSymDir = hudSymHome / "models" / "weapons" / "crosshair";
     writeFakePng(hudSymDir / "crosshair_reticle_green_a.png", 256u, 256u);
+    writeFakePng(hudSymDir / "bar_a.png", 512u, 128u);
     writeFakePng(hudSymDir / "bar_empty.png", 512u, 128u);
     writeFakePng(hudSymDir / "bar_full.png", 512u, 128u);
+    writeFakePng(hudSymDir / "bar_outline.png", 512u, 128u);
     writeFakePng(hudSymDir / "bar_unavailable.png", 512u, 128u);
+    writeFakePng(hudSymDir / "compass_ring.png", 512u, 512u);
+    writeFakePng(hudSymDir / "compass_indicators.png", 512u, 512u);
     UprezTextureIndex hudSymIdx;
     hudSymIdx.buildFromDirectories(hudSymHome);
     const UprezTextureEntry* crossMask = hudSymIdx.resolveHudOverlay("crosshair_a");
@@ -28782,10 +28786,17 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               crossMask->normalizedBaseStem == "crosshair_reticle_green_a" &&
               crossMask->dimensions.width == 256u && crossMask->dimensions.height == 256u,
           "resolveHudOverlay bridges crosshair_a to uprez crosshair_reticle_green_a.png");
-    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"bars_empty", "bar_empty"},
+    check(resolveTextureVisualRoute("bar_a").category == TextureVisualCategory::HudOverlay &&
+              resolveTextureVisualRoute("bars_outline").category == TextureVisualCategory::HudOverlay,
+          "legacy bar_a and bars_outline classify as HudOverlay");
+    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"bars_a", "bar_a"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_a", "bar_a"},
+                             std::pair<std::string_view, std::string_view>{"bars_empty", "bar_empty"},
                              std::pair<std::string_view, std::string_view>{"hud_bar_empty", "bar_empty"},
                              std::pair<std::string_view, std::string_view>{"bars_full", "bar_full"},
                              std::pair<std::string_view, std::string_view>{"hud_bar_full", "bar_full"},
+                             std::pair<std::string_view, std::string_view>{"bars_outline", "bar_outline"},
+                             std::pair<std::string_view, std::string_view>{"hud_bar_outline", "bar_outline"},
                              std::pair<std::string_view, std::string_view>{"bars_unavailable", "bar_unavailable"},
                              std::pair<std::string_view, std::string_view>{"hud_bar_unavailable", "bar_unavailable"}}) {
         const UprezTextureEntry* entry = hudSymIdx.resolveHudOverlay(pair.first);
@@ -28794,6 +28805,15 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
                   entry->normalizedBaseStem == pair.second &&
                   entry->dimensions.width == 512u && entry->dimensions.height == 128u,
               "resolveHudOverlay bridges bars_*/hud_bar_* to uprez singular bar_*.png");
+    }
+    for (const auto& pair : {std::pair<std::string_view, std::string_view>{"hud_compass_ring", "compass_ring"},
+                             std::pair<std::string_view, std::string_view>{"hud_compass_indicators", "compass_indicators"}}) {
+        const UprezTextureEntry* entry = hudSymIdx.resolveHudOverlay(pair.first);
+        check(entry != nullptr && entry->isUprez() &&
+                  entry->category == TextureVisualCategory::HudOverlay &&
+                  entry->normalizedBaseStem == pair.second &&
+                  entry->dimensions.width == 512u && entry->dimensions.height == 512u,
+              "resolveHudOverlay bridges hud_compass_* to uprez compass_*.png");
     }
 
     fs::remove_all(tempRoot, ec);

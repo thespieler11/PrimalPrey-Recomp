@@ -334,8 +334,9 @@ inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
         lowStem == "icon_tranq" || lowStem == "icon_tranq_a" ||
         lowStem == "icon_battery" || lowStem == "icon_battery_a" ||
         // Legacy ISO /Setup/Home/models/weapons/crosshair/bak_crosshair/ sprites.
-        lowStem == "bar_empty" || lowStem == "bar_full" ||
+        lowStem == "bar_a" || lowStem == "bar_empty" || lowStem == "bar_full" ||
         lowStem == "bar_outline" || lowStem == "bar_unavailable" ||
+        lowStem == "bars_outline" ||
         lowStem == "compass_ring" || lowStem == "compass_indicators") {
         return true;
     }

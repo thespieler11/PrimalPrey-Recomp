@@ -1054,12 +1054,30 @@ public:
                 tryAlias("compass_a");
             } else if (baseStem == "compass_a") {
                 tryAlias("hud_compass_a");
+            } else if (baseStem == "hud_compass_ring") {
+                tryAlias("compass_ring");
+            } else if (baseStem == "compass_ring") {
+                tryAlias("hud_compass_ring");
+            } else if (baseStem == "hud_compass_indicators") {
+                tryAlias("compass_indicators");
+            } else if (baseStem == "compass_indicators") {
+                tryAlias("hud_compass_indicators");
             } else if (baseStem == "hud_bar_a" || baseStem == "hud_bars_a") {
                 tryAlias("bars_a");
+                tryAlias("bar_a");
                 tryAlias(baseStem == "hud_bar_a" ? "hud_bars_a" : "hud_bar_a");
-            } else if (baseStem == "bars_a") {
+            } else if (baseStem == "bars_a" || baseStem == "bar_a") {
                 tryAlias("hud_bar_a");
                 tryAlias("hud_bars_a");
+                tryAlias(baseStem == "bars_a" ? "bar_a" : "bars_a");
+            } else if (baseStem == "hud_bar_outline" || baseStem == "hud_bars_outline") {
+                tryAlias("bar_outline");
+                tryAlias("bars_outline");
+                tryAlias(baseStem == "hud_bar_outline" ? "hud_bars_outline" : "hud_bar_outline");
+            } else if (baseStem == "bar_outline" || baseStem == "bars_outline") {
+                tryAlias("hud_bar_outline");
+                tryAlias("hud_bars_outline");
+                tryAlias(baseStem == "bar_outline" ? "bars_outline" : "bar_outline");
             } else if (baseStem == "hud_bar_empty" || baseStem == "hud_bars_empty" ||
                        baseStem == "hud_bar_back" || baseStem == "hud_bars_back") {
                 tryAlias("bars_empty");
