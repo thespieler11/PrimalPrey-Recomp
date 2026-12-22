@@ -58547,6 +58547,72 @@ void testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach() {
     host.shutdown(false);
 }
 
+void testLiveGameHostAttachFieldResetsToggleAndAimLatches() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = true;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractSelection contract{};
+    contract.contractId = "m_attach_resets_latches";
+    contract.title = "Attach Field Resets Toggle And Aim Latches";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+
+    // First frame establishes toggle latches with neutral input.
+    RawFrameInput input{};
+    input.focused = true;
+    const LiveGameHostFrameResult f1 = host.stepFrame(1.0 / 60.0, 0.001, &input, 0.0f);
+    CHECK(f1.fieldStepped);
+    CHECK(!f1.callBoxTriggered);
+    CHECK(!f1.opticsScopeActive);
+
+    // Hold RMB (SecondaryAim) to engage scope on the first runtime.
+    input.setMouse(AppMouseBtn::Right, true);
+    const LiveGameHostFrameResult f2 = host.stepFrame(1.0 / 60.0, 0.001, &input, 0.0f);
+    CHECK(f2.fieldStepped);
+    CHECK(f2.opticsScopeActive);
+
+    // Flip equipment toggle (Q) in controls to desync against prior prevToggleEquip_,
+    // then immediately replace the field runtime. The new runtime must re-latch
+    // cleanly on frame 1 instead of firing a phantom binoculars toggle or callbox.
+    host.host().driver().controller().shell().controls().update(
+        [&]() {
+            RawFrameInput q{};
+            q.focused = true;
+            q.setKey(AppKey::Q, true);
+            return q;
+        }(),
+        1.0 / 60.0,
+        true);
+    const bool binocBefore = host.lastFrame().opticsBinocActive;
+
+    CHECK(host.attachFlatSyntheticField({}, {}, &err));
+
+    // Step with RMB still held: prevSecondaryAim_ was reset so scope engages cleanly
+    // and no phantom binoculars toggle or callbox trigger fires.
+    const LiveGameHostFrameResult f3 = host.stepFrame(1.0 / 60.0, 0.001, &input, 0.0f);
+    CHECK(f3.fieldStepped);
+    CHECK(f3.opticsScopeActive);
+    CHECK(f3.opticsBinocActive == binocBefore);
+    CHECK(!f3.callBoxTriggered);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59020,6 +59086,7 @@ int main(int argc, char** argv) {
             testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload();
             testWin32WindowAdapterModalExitImplicitCursorSync();
             testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach();
+            testLiveGameHostAttachFieldResetsToggleAndAimLatches();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

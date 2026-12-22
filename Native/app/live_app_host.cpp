@@ -395,6 +395,10 @@ bool LiveGameHost::attachFieldRuntime(const ZoneWalkSampler& sampler,
 
         zoneWalk_ = std::make_unique<ZoneWalkSession>(std::move(session));
         fieldRuntime_ = std::make_unique<FieldRuntime>(std::move(rt));
+        prevSecondaryAim_ = false;
+        prevToggleEquip_ = false;
+        prevToggleRadar_ = false;
+        hasPrevToggleState_ = false;
         clearCarriedInput();
         return true;
     } catch (const std::exception& e) {
