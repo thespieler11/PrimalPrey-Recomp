@@ -57203,6 +57203,43 @@ void testIsoSetupNestedCrackAndUprezOverlaySelfDestGuard() {
     CHECK(missingOverlayRes.error.find("does not exist") != std::string::npos);
     CHECK(!fs::exists(missingOverlayOpts.destRoot, ec));
 
+    // Bootable ISO9660 image with Boot Record (type 0) at sector 16 and PVD (type 1)
+    // at sector 17 must pass detectGameSource just like IsoImage::open.
+    {
+        const fs::path bootIsoPath = baseTmp / "boot_record_first.iso";
+        std::vector<std::uint8_t> img(19u * kDefaultIsoBlockSize, 0u);
+        auto writeVdHdr = [&](std::size_t sector, std::uint8_t type) {
+            std::uint8_t* p = img.data() + sector * kDefaultIsoBlockSize;
+            p[0] = type;
+            p[1] = 'C';
+            p[2] = 'D';
+            p[3] = '0';
+            p[4] = '0';
+            p[5] = '1';
+        };
+        writeVdHdr(16u, 0u);
+        writeVdHdr(17u, 1u);
+        writeVdHdr(18u, 255u);
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto bootInfo = detectGameSource(bootIsoPath);
+        CHECK(bootInfo.valid);
+        CHECK(bootInfo.kind == SourceKind::IsoFile);
+
+        // Boot Record without a following PVD/SVD must still be rejected.
+        writeVdHdr(17u, 255u);
+        {
+            std::ofstream out(bootIsoPath, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(img.data()),
+                      static_cast<std::streamsize>(img.size()));
+        }
+        const auto noPvdInfo = detectGameSource(bootIsoPath);
+        CHECK(!noPvdInfo.valid);
+    }
+
     // Overlay pre-scan skips /Crack/ subdirectories once while applying valid uprez files.
     const fs::path crackOverlay = baseTmp / "crack_uprez";
     fs::create_directories(crackOverlay / "Home", ec);

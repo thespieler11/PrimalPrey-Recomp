@@ -241,15 +241,25 @@ inline bool findChildCaseInsensitive(const std::filesystem::path& dir,
 inline bool hasIsoMagicAtSector16(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in.is_open()) return false;
-    const std::uint64_t off =
-        static_cast<std::uint64_t>(kVolumeDescriptorStartSector) * kDefaultIsoBlockSize;
-    in.seekg(static_cast<std::streamoff>(off), std::ios::beg);
-    if (!in.good()) return false;
     std::array<char, 6> hdr{};
-    if (!in.read(hdr.data(), static_cast<std::streamsize>(hdr.size()))) return false;
-    const unsigned char type = static_cast<unsigned char>(hdr[0]);
-    if (type != 1u && type != 2u) return false;
-    return hdr[1] == 'C' && hdr[2] == 'D' && hdr[3] == '0' && hdr[4] == '0' && hdr[5] == '1';
+    for (std::uint32_t i = 0; i < kMaxVolumeDescriptors; ++i) {
+        const std::uint64_t off =
+            static_cast<std::uint64_t>(kVolumeDescriptorStartSector + i) * kDefaultIsoBlockSize;
+        in.seekg(static_cast<std::streamoff>(off), std::ios::beg);
+        if (!in.good()) return false;
+        if (!in.read(hdr.data(), static_cast<std::streamsize>(hdr.size()))) return false;
+        if (hdr[1] != 'C' || hdr[2] != 'D' || hdr[3] != '0' || hdr[4] != '0' || hdr[5] != '1') {
+            return false;
+        }
+        const unsigned char type = static_cast<unsigned char>(hdr[0]);
+        if (type == 1u || type == 2u) {
+            return true;
+        }
+        if (type == 255u) {
+            return false;
+        }
+    }
+    return false;
 }
 
 inline void stripTrailingSlashesKeepRoot(std::string& p) noexcept {
