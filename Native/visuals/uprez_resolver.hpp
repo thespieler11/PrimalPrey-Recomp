@@ -1334,7 +1334,8 @@ public:
             tryWorldAlias("footprint_utahraptor");
         } else if (baseStem == "footprint_utahraptor") {
             tryWorldAlias("footprint_utah");
-        } else if (baseStem.rfind("trophy_sign_", 0u) == 0u) {
+        } else if (baseStem.rfind("trophy_sign_", 0u) == 0u ||
+                   baseStem.rfind("sign_", 0u) == 0u) {
             const std::string_view signStem = resolveTrophySignTextureStem(baseStem);
             if (!signStem.empty()) {
                 tryWorldAlias(signStem);

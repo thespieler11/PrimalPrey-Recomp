@@ -28243,6 +28243,12 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               signGasRes->dimensions.width == 512u && signGasRes->dimensions.height == 512u &&
               signGasRes->normalizedBaseStem == "sign_gas",
           "resolveWorldTexture aliases trophy_sign_gas to uprez sign_gas.png");
+    const UprezTextureEntry* signGastoniaRes = trexAliasIdx.resolveWorldTexture("sign_gastonia");
+    check(signGastoniaRes != nullptr && signGastoniaRes->isUprez() &&
+              signGastoniaRes->category == TextureVisualCategory::TrophySign &&
+              signGastoniaRes->dimensions.width == 512u && signGastoniaRes->dimensions.height == 512u &&
+              signGastoniaRes->normalizedBaseStem == "sign_gas",
+          "resolveWorldTexture aliases sign_gastonia to uprez sign_gas.png");
 
     fs::remove_all(tempRoot, ec);
 }
