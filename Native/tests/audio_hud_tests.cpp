@@ -552,28 +552,140 @@ void testHudReticleCompassAndLayout() {
                   near(findW(lay1280, "hud_compass_strip"), 144.0f) &&
                   near(findW(lay640, "reticle_primary"), 32.0f) &&
                   near(findW(lay1280, "reticle_primary"), 48.0f) &&
-                  near(findW(lay640, "compass_blip_dino_ahead"), 8.0f) &&
-                  near(findW(lay1280, "compass_blip_dino_ahead"), 12.0f),
-              "bottom-center compass, reticle, and compass blips scale proportionally from 640x480 to 1280x720");
+                  near(findW(lay640, "compass_blip_dino_ahead"), 0.0f) &&
+                  near(findW(lay1280, "compass_blip_dino_ahead"), 0.0f),
+              "bottom-center compass and reticle scale proportionally from 640x480 to 1280x720 with no default compass blips");
+        HudConfig cfg640Radar = cfg640;
+        cfg640Radar.showRadarDisc = true;
+        HudConfig cfg1280Radar = cfg1280;
+        cfg1280Radar.showRadarDisc = true;
+        const HudLayout lay640Radar = computeHudLayout(cfg640Radar, scaleSnap);
+        const HudLayout lay1280Radar = computeHudLayout(cfg1280Radar, scaleSnap);
+        check(near(findW(lay640Radar, "compass_blip_dino_ahead"), 8.0f) &&
+                  near(findW(lay1280Radar, "compass_blip_dino_ahead"), 12.0f),
+              "compass blips scale proportionally from 640x480 to 1280x720 when M radar tool is active");
+        int compassLayer = -1;
+        int blipLayer = -1;
+        for (const auto& s : lay640Radar.sprites) {
+            if (s.id == "hud_compass_strip") compassLayer = s.layer;
+            if (s.id == "compass_blip_dino_ahead") blipLayer = s.layer;
+        }
+        check(compassLayer == 4 && blipLayer > compassLayer,
+              "active compass blips render above the compass half-dial layer");
+        HudSnapshot rearSnap = snap;
+        rearSnap.viewerYawDeg = 0.0f;
+        rearSnap.blips.push_back({"dino_behind", CompassBlipKind::Dino, 0.0f, -30.0f});
+        const HudLayout layRearRadar = computeHudLayout(cfg640Radar, rearSnap);
+        check(near(findW(layRearRadar, "compass_blip_dino_behind"), 0.0f),
+              "compass blips behind the bottom-center half-dial edge are clipped");
     }
     {
         HudSnapshot noScentSnap = snap;
         noScentSnap.vitals.coverScentActive = false;
-        noScentSnap.vitals.stamina = 60.0f;
+        noScentSnap.weapon.ammoInMag = 4;
+        noScentSnap.weapon.maxMag = 5;
+        noScentSnap.vitals.stamina = 0.0f;
         noScentSnap.vitals.maxStamina = 100.0f;
         std::string staminaStemActive;
+        float rightFillFrac = -1.0f;
+        float rightUvOffset = -1.0f;
+        float rightUvWidth = -1.0f;
         for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
-            if (sp.id == "hud_stamina_bar_fill") staminaStemActive = sp.textureStem;
+            if (sp.id == "hud_stamina_bar_fill") {
+                staminaStemActive = sp.textureStem;
+                rightFillFrac = sp.fillFraction;
+                rightUvOffset = sp.uvOffsetU;
+                rightUvWidth = sp.uvWidth;
+            }
         }
-        check(staminaStemActive == "hud_bar_full",
-              "hud_stamina_bar_fill stays hud_bar_full when coverScentActive is false and stamina > 0");
-        noScentSnap.vitals.stamina = 0.0f;
+        check(staminaStemActive == "hud_bar_full" &&
+                  near(rightFillFrac, 0.8f) &&
+                  near(rightUvOffset, 0.2f) &&
+                  near(rightUvWidth, 0.8f),
+              "hud_stamina_bar_fill binds to weapon ammoInMag/maxMag when maxMag > 0 (ignoring stamina=0)");
+        noScentSnap.weapon.ammoInMag = 0;
         std::string staminaStemEmpty;
+        float rightEmptyFrac = -1.0f;
         for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
-            if (sp.id == "hud_stamina_bar_fill") staminaStemEmpty = sp.textureStem;
+            if (sp.id == "hud_stamina_bar_fill") {
+                staminaStemEmpty = sp.textureStem;
+                rightEmptyFrac = sp.fillFraction;
+            }
         }
-        check(staminaStemEmpty == "hud_bar_empty",
-              "hud_stamina_bar_fill uses hud_bar_empty when stamina == 0");
+        check(staminaStemEmpty == "hud_bar_empty" && near(rightEmptyFrac, 0.0f),
+              "hud_stamina_bar_fill uses hud_bar_empty when weapon ammoInMag == 0");
+        noScentSnap.weapon.maxMag = 0;
+        noScentSnap.vitals.stamina = 60.0f;
+        std::string staminaStemFallback;
+        float rightFallbackFrac = -1.0f;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                staminaStemFallback = sp.textureStem;
+                rightFallbackFrac = sp.fillFraction;
+            }
+        }
+        check(staminaStemFallback == "hud_bar_full" && near(rightFallbackFrac, 0.6f),
+              "hud_stamina_bar_fill falls back to stamina ratio when weapon.maxMag == 0");
+
+        // Energy/charge weapon mode matching SDW*::vt[6]() (0x0045F194):
+        // [this+0x174] != 1 uses normalized charge [0..1] for the right-side bar
+        // and trunc(charge * 10.0f) for the right-side numeric digit readout.
+        noScentSnap.weapon.chargeMode = true;
+        noScentSnap.weapon.charge = 0.75f;
+        noScentSnap.weapon.ammoInMag = 2;
+        noScentSnap.weapon.maxMag = 6;
+        std::string chargeStem;
+        float chargeFrac = -1.0f;
+        float chargeUvOff = -1.0f;
+        bool chargeFlipX = false;
+        std::vector<std::string> chargeDigits;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                chargeStem = sp.textureStem;
+                chargeFrac = sp.fillFraction;
+                chargeUvOff = sp.uvOffsetU;
+                chargeFlipX = sp.flipX;
+            } else if (sp.id.rfind("hud_ammo_digit", 0) == 0) {
+                chargeDigits.push_back(sp.textureStem);
+            }
+        }
+        check(chargeStem == "hud_bar_full" && near(chargeFrac, 0.75f) &&
+                  chargeFlipX && near(chargeUvOff, 0.25f),
+              "hud_stamina_bar_fill binds to weapon.charge when chargeMode is true");
+        check(chargeDigits.size() == 1u && chargeDigits[0] == "hud_icon_7",
+              "chargeMode digit readout displays trunc(charge * 10) = 7");
+
+        noScentSnap.weapon.charge = std::numeric_limits<float>::quiet_NaN();
+        std::string nanChargeStem;
+        float nanChargeFrac = -1.0f;
+        std::vector<std::string> nanChargeDigits;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                nanChargeStem = sp.textureStem;
+                nanChargeFrac = sp.fillFraction;
+            } else if (sp.id.rfind("hud_ammo_digit", 0) == 0) {
+                nanChargeDigits.push_back(sp.textureStem);
+            }
+        }
+        check(nanChargeStem == "hud_bar_empty" && near(nanChargeFrac, 0.0f) &&
+                  nanChargeDigits.size() == 1u && nanChargeDigits[0] == "hud_icon_0",
+              "chargeMode sanitizes NaN charge to 0.0f and displays 0");
+
+        noScentSnap.weapon.charge = 1.5f;
+        float clampedChargeFrac = -1.0f;
+        std::vector<std::string> clampedChargeDigits;
+        for (const auto& sp : computeHudLayout(cfg, noScentSnap).sprites) {
+            if (sp.id == "hud_stamina_bar_fill") {
+                clampedChargeFrac = sp.fillFraction;
+            } else if (sp.id.rfind("hud_ammo_digit", 0) == 0) {
+                clampedChargeDigits.push_back(sp.textureStem);
+            }
+        }
+        check(near(clampedChargeFrac, 1.0f) &&
+                  clampedChargeDigits.size() == 2u &&
+                  clampedChargeDigits[0] == "hud_icon_1" &&
+                  clampedChargeDigits[1] == "hud_icon_0",
+              "chargeMode clamps charge > 1.0f to 1.0f and displays 10");
     }
     {
         HudSnapshot longCbSnap = snap;
@@ -680,12 +792,16 @@ void testHudReticleCompassAndLayout() {
             check(minDigitLeft > iconRect.right(),
                   "hud_ammo_digit sits cleanly to the right of hud_ammo_icon without overlap");
             bool foundLeftBg = false;
+            bool foundHealthIcon = false;
             bool foundRightBg = false;
-            HudRect leftBgRect{}, healthBarRect{}, rightBgRect{}, staminaBarRect{};
+            HudRect leftBgRect{}, healthIconRect{}, healthBarRect{}, rightBgRect{}, staminaBarRect{};
             for (const auto& sp : ammoLayout.sprites) {
                 if (sp.id == "hud_health_icon_bg" && sp.textureStem == "hud_icon_back" && sp.layer == 2) {
                     foundLeftBg = true;
                     leftBgRect = sp.rect;
+                } else if (sp.id == "hud_health_icon") {
+                    foundHealthIcon = true;
+                    healthIconRect = sp.rect;
                 } else if (sp.id == "hud_health_bar_bg") {
                     healthBarRect = sp.rect;
                 } else if (sp.id == "hud_ammo_strip_bg" && sp.textureStem == "hud_icon_back" && sp.layer == 2) {
@@ -697,9 +813,23 @@ void testHudReticleCompassAndLayout() {
             }
             check(foundLeftBg && near(leftBgRect.right(), healthBarRect.x, 1.0f),
                   "hud_health_icon_bg uses hud_icon_back and meets left health bar flush");
+            check(foundLeftBg && foundHealthIcon &&
+                      healthIconRect.y >= leftBgRect.y &&
+                      healthIconRect.bottom() <= leftBgRect.bottom(),
+                  "hud_health_icon fits vertically inside hud_health_icon_bg");
             check(foundRightBg && near(rightBgRect.x, staminaBarRect.right(), 1.0f) &&
                       rightBgRect.right() > iconRect.right(),
                   "hud_ammo_strip_bg uses hud_icon_back and meets right bar flush behind icon and digits");
+            check(foundLeftBg && foundRightBg &&
+                      near(leftBgRect.y, rightBgRect.y, 0.05f) &&
+                      near(leftBgRect.h, rightBgRect.h, 0.05f) &&
+                      near(leftBgRect.y, healthBarRect.y + healthBarRect.h * (17.0f / 128.0f), 0.2f) &&
+                      near(leftBgRect.h, healthBarRect.h * (94.0f / 128.0f), 0.2f),
+                  "left and right strip backings match original bars_a.jpg opaque band [17..111)/128");
+            check(foundLeftBg && foundHealthIcon &&
+                      near((healthIconRect.y + healthIconRect.bottom()) * 0.5f,
+                           (leftBgRect.y + leftBgRect.bottom()) * 0.5f, 0.2f),
+                  "hud_health_icon is vertically centered in hud_health_icon_bg");
         }
     }
     {
@@ -2002,6 +2132,202 @@ void runCorpusTests(int argc, char** argv) {
                                       << " compass=" << compassChanged << "(g=" << cmpGreen << ")"
                                       << " left=" << leftChanged << "(r=" << leftRed << ",g=" << leftGreen << ")"
                                       << " right=" << rightChanged << "(r=" << rightRed << ",y=" << rightYellow << ",g=" << rightGreen << ")\n";
+                        }
+                    }
+
+                    // Verify 50% partial right-bar drain keeps red anchored next to
+                    // the compass, keeps yellow lit in the middle, and drains green
+                    // from the outer right side (beside the bullet icon).
+                    {
+                        pp::hud::HudSnapshot halfSnap = snap;
+                        halfSnap.vitals.stamina = 50.0f;
+                        halfSnap.vitals.maxStamina = 100.0f;
+                        const pp::hud::HudLayout halfLayout = pp::hud::computeHudLayout(hudCfg, halfSnap);
+                        pp::hud::HudFrameOutput halfFrame{};
+                        halfFrame.baseLayout = halfLayout;
+                        halfFrame.mergedSprites = halfLayout.sprites;
+                        halfFrame.mergedTexts = halfLayout.texts;
+                        const pp::hud::HudOverlayDrawList halfDl =
+                            pp::hud::buildHudOverlayDrawList(halfFrame, 640.0f, 480.0f, false, 0.0f, nullptr, buildOpts);
+                        context->ClearRenderTargetView(rtv.get(), bgColor);
+                        const HRESULT halfHr = overlay.draw(renderer, target, halfDl);
+                        check(SUCCEEDED(halfHr), "priority-A 50% stamina draw succeeded");
+                        if (stageTex) {
+                            context->CopyResource(stageTex.get(), rtTex.get());
+                            D3D11_MAPPED_SUBRESOURCE hm{};
+                            if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &hm))) {
+                                const auto* hbase = static_cast<const std::uint8_t*>(hm.pData);
+                                double hRedSumX = 0.0, hYellowSumX = 0.0;
+                                std::size_t hRed = 0u, hYellow = 0u, hOuterGreen = 0u, hOuterYellow = 0u;
+                                for (std::uint32_t y = 452u; y < 478u; ++y) {
+                                    const auto* row = hbase + y * hm.RowPitch;
+                                    for (std::uint32_t x = 345u; x < 452u; ++x) {
+                                        const int r = static_cast<int>(row[x * 4u + 0u]);
+                                        const int g = static_cast<int>(row[x * 4u + 1u]);
+                                        const int b = static_cast<int>(row[x * 4u + 2u]);
+                                        if (r > 120 && g < 80 && b < 80) {
+                                            hRedSumX += static_cast<double>(x);
+                                            ++hRed;
+                                        } else if (r > 160 && g > 140 && b < 110) {
+                                            if (x >= 415u) {
+                                                ++hOuterYellow;
+                                            }
+                                            hYellowSumX += static_cast<double>(x);
+                                            ++hYellow;
+                                        } else if (x >= 415u && g > 150 && r < 110 && b < 110) {
+                                            ++hOuterGreen;
+                                        }
+                                    }
+                                }
+                                context->Unmap(stageTex.get(), 0u);
+                                const double hAvgRedX = hRed > 0u ? (hRedSumX / static_cast<double>(hRed)) : 0.0;
+                                const double hAvgYellowX = hYellow > 0u ? (hYellowSumX / static_cast<double>(hYellow)) : 0.0;
+                                std::cout << "HUD_PRIORITY_A_50PCT red=" << hRed << "(avgX=" << hAvgRedX
+                                          << ") yellow=" << hYellow << "(avgX=" << hAvgYellowX
+                                          << ") outerGreen=" << hOuterGreen
+                                          << " outerYellow=" << hOuterYellow << "\n";
+                                check(hRed > 10u && hYellow > 10u && hAvgRedX < hAvgYellowX &&
+                                          hOuterGreen == 0u && hOuterYellow == 0u,
+                                      "priority-A 50% stamina drains outer-right green/yellow to dim empty slots while keeping red hugging compass");
+                            }
+                        }
+                    }
+
+                    // Verify 1280x720 widescreen scaling (uiScale=1.5) via WARP pixels.
+                    {
+                        constexpr std::uint32_t kW2 = 1280u;
+                        constexpr std::uint32_t kH2 = 720u;
+                        pp::hud::HudConfig cfg1280 = hudCfg;
+                        cfg1280.viewportWidth = static_cast<float>(kW2);
+                        cfg1280.viewportHeight = static_cast<float>(kH2);
+                        const pp::hud::HudLayout lay1280 = pp::hud::computeHudLayout(cfg1280, snap);
+                        pp::hud::HudFrameOutput frame1280{};
+                        frame1280.baseLayout = lay1280;
+                        frame1280.mergedSprites = lay1280.sprites;
+                        frame1280.mergedTexts = lay1280.texts;
+                        const pp::hud::HudOverlayDrawList dl1280 =
+                            pp::hud::buildHudOverlayDrawList(frame1280, static_cast<float>(kW2), static_cast<float>(kH2),
+                                                             false, 0.0f, nullptr, buildOpts);
+
+                        D3D11_TEXTURE2D_DESC rtDesc2{};
+                        rtDesc2.Width = kW2;
+                        rtDesc2.Height = kH2;
+                        rtDesc2.MipLevels = 1u;
+                        rtDesc2.ArraySize = 1u;
+                        rtDesc2.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                        rtDesc2.SampleDesc.Count = 1u;
+                        rtDesc2.Usage = D3D11_USAGE_DEFAULT;
+                        rtDesc2.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                        pp::d3d11::ComRef<ID3D11Texture2D> rtTex2;
+                        pp::d3d11::ComRef<ID3D11RenderTargetView> rtv2;
+                        if (SUCCEEDED(device->CreateTexture2D(&rtDesc2, nullptr, rtTex2.put())) &&
+                            SUCCEEDED(device->CreateRenderTargetView(rtTex2.get(), nullptr, rtv2.put()))) {
+                            context->ClearRenderTargetView(rtv2.get(), bgColor);
+                            pp::d3d11::OffscreenPassTarget target2{};
+                            target2.colorTarget = rtv2.get();
+                            target2.viewport = {0.0f, 0.0f, static_cast<float>(kW2), static_cast<float>(kH2), 0.0f, 1.0f};
+                            const HRESULT hr2 = overlay.draw(renderer, target2, dl1280);
+                            check(SUCCEEDED(hr2), "priority-A 1280x720 HudD3D11Overlay::draw succeeded");
+
+                            D3D11_TEXTURE2D_DESC stageDesc2 = rtDesc2;
+                            stageDesc2.Usage = D3D11_USAGE_STAGING;
+                            stageDesc2.BindFlags = 0u;
+                            stageDesc2.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                            pp::d3d11::ComRef<ID3D11Texture2D> stageTex2;
+                            if (SUCCEEDED(device->CreateTexture2D(&stageDesc2, nullptr, stageTex2.put()))) {
+                                context->CopyResource(stageTex2.get(), rtTex2.get());
+                                D3D11_MAPPED_SUBRESOURCE m2{};
+                                if (SUCCEEDED(context->Map(stageTex2.get(), 0u, D3D11_MAP_READ, 0u, &m2))) {
+                                    const auto* b2 = static_cast<const std::uint8_t*>(m2.pData);
+                                    auto changed2 = [&](std::uint32_t x0, std::uint32_t y0,
+                                                        std::uint32_t x1, std::uint32_t y1,
+                                                        std::size_t* outR = nullptr,
+                                                        std::size_t* outG = nullptr,
+                                                        std::size_t* outY = nullptr) -> std::size_t {
+                                        std::size_t ch = 0u, rr = 0u, gg = 0u, yy = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            const auto* row = b2 + y * m2.RowPitch;
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const int r = static_cast<int>(row[x * 4u + 0u]);
+                                                const int g = static_cast<int>(row[x * 4u + 1u]);
+                                                const int b = static_cast<int>(row[x * 4u + 2u]);
+                                                if (std::abs(r - 32) + std::abs(g - 64) + std::abs(b - 96) > 6) {
+                                                    ++ch;
+                                                    if (r > 120 && g < 80 && b < 80) ++rr;
+                                                    if (g > 150 && r < 110 && b < 110) ++gg;
+                                                    if (r > 160 && g > 140 && b < 110) ++yy;
+                                                }
+                                            }
+                                        }
+                                        if (outR) *outR = rr;
+                                        if (outG) *outG = gg;
+                                        if (outY) *outY = yy;
+                                        return ch;
+                                    };
+                                    const std::size_t tl2 = changed2(0u, 0u, 240u, 200u);
+                                    const std::size_t tc2 = changed2(520u, 0u, 760u, 140u);
+                                    std::size_t retG2 = 0u;
+                                    const std::size_t ret2 = changed2(604u, 324u, 676u, 396u, nullptr, &retG2, nullptr);
+                                    std::size_t cmpG2 = 0u;
+                                    const std::size_t cmp2 = changed2(560u, 640u, 720u, 720u, nullptr, &cmpG2, nullptr);
+                                    std::size_t lR2 = 0u, lG2 = 0u;
+                                    const std::size_t l2 = changed2(380u, 676u, 595u, 720u, &lR2, &lG2, nullptr);
+                                    std::size_t rR2 = 0u, rG2 = 0u, rY2 = 0u;
+                                    const std::size_t r2 = changed2(685u, 676u, 910u, 720u, &rR2, &rG2, &rY2);
+
+                                    // Write diagnostic BMP for visual inspection.
+                                    {
+                                        const std::filesystem::path capDir = "H:\\PP-scratch\\native\\captures";
+                                        std::error_code capEc;
+                                        if (std::filesystem::is_directory(capDir, capEc)) {
+                                            const std::filesystem::path bmpPath = capDir / "priority_a_warp_1280x720.bmp";
+                                            std::ofstream bmp(bmpPath, std::ios::binary);
+                                            if (bmp) {
+                                                const std::uint32_t rowBytes = kW2 * 3u;
+                                                const std::uint32_t imgBytes = rowBytes * kH2;
+                                                const std::uint32_t fileBytes = 54u + imgBytes;
+                                                std::uint8_t hdr[54] = {};
+                                                hdr[0] = 'B'; hdr[1] = 'M';
+                                                std::memcpy(hdr + 2, &fileBytes, 4);
+                                                const std::uint32_t off = 54u;
+                                                std::memcpy(hdr + 10, &off, 4);
+                                                const std::uint32_t bih = 40u;
+                                                std::memcpy(hdr + 14, &bih, 4);
+                                                const std::int32_t bw = static_cast<std::int32_t>(kW2);
+                                                const std::int32_t bh = static_cast<std::int32_t>(kH2);
+                                                std::memcpy(hdr + 18, &bw, 4);
+                                                std::memcpy(hdr + 22, &bh, 4);
+                                                const std::uint16_t planes = 1u, bpp = 24u;
+                                                std::memcpy(hdr + 26, &planes, 2);
+                                                std::memcpy(hdr + 28, &bpp, 2);
+                                                std::memcpy(hdr + 34, &imgBytes, 4);
+                                                bmp.write(reinterpret_cast<const char*>(hdr), 54);
+                                                std::vector<std::uint8_t> bgr(rowBytes);
+                                                for (std::int32_t y = static_cast<std::int32_t>(kH2) - 1; y >= 0; --y) {
+                                                    const auto* row = b2 + static_cast<std::size_t>(y) * m2.RowPitch;
+                                                    for (std::uint32_t x = 0u; x < kW2; ++x) {
+                                                        bgr[x * 3u + 0u] = row[x * 4u + 2u];
+                                                        bgr[x * 3u + 1u] = row[x * 4u + 1u];
+                                                        bgr[x * 3u + 2u] = row[x * 4u + 0u];
+                                                    }
+                                                    bmp.write(reinterpret_cast<const char*>(bgr.data()),
+                                                              static_cast<std::streamsize>(rowBytes));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    context->Unmap(stageTex2.get(), 0u);
+
+                                    check(tl2 == 0u && tc2 == 0u,
+                                          "priority-A 1280x720 top-left and top-center corners stay clear");
+                                    check(ret2 > 60u && retG2 > 20u &&
+                                              cmp2 > 200u && cmpG2 > 40u &&
+                                              l2 > 400u && lR2 > 20u && lG2 > 200u &&
+                                              r2 > 400u && rR2 > 40u && rY2 > 40u && rG2 > 40u,
+                                          "priority-A 1280x720 scaled HUD renders reticle, compass, health and stamina strips cleanly");
+                                }
+                            }
                         }
                     }
                 }
@@ -12515,8 +12841,20 @@ void testLiveAudioHudIntegration() {
                   near(chargeNanSnap.vitals.maxStamina, 10.0f),
               "live bridge handles non-finite charge value safely as 0/10");
     }
+    {
+        pp::audio::LiveAudioHudFrameInputs chargeInputs = in1;
+        chargeInputs.weaponName = "railgun";
+        chargeInputs.ammoIcon = pp::hud::HudAmmoIcon::Battery;
+        chargeInputs.weaponChargeMode = true;
+        chargeInputs.weaponCharge = 0.65f;
+        const auto chargeSnap = pp::audio::buildHudSnapshotFromFieldTick(tick1, actors, chargeInputs);
+        check(chargeSnap.weapon.chargeMode && near(chargeSnap.weapon.charge, 0.65f) &&
+                  chargeSnap.weapon.ammoIcon == pp::hud::HudAmmoIcon::Battery,
+              "live bridge forwards weaponChargeMode and weaponCharge into HudSnapshot");
+    }
     check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
-    check(r1.overlay.radarVisible, "live bridge emits radar/TSU overlay quads");
+    check(!r1.overlay.radarVisible && r1.overlay.radarQuadCount == 0u,
+          "live bridge keeps radar/TSU blips hidden by default until M map tool is active");
     check(r1.overlay.ammoQuadCount > 0u, "live bridge emits ammo counter overlay quads");
     check(!r1.overlay.quads.empty(), "live bridge emits non-empty NDC overlay draw list");
     bool layersSorted = true;
@@ -14553,6 +14891,10 @@ void testAudioHudGameLoopHook() {
     check(near(hook.integration().config().viewportWidth, 1024.0f) &&
               near(hook.integration().config().viewportHeight, 768.0f),
           "AudioHudGameLoopHook::onInit syncs viewport dimensions");
+    check(!hook.integration().session().hud().config().clShowWind &&
+              !hook.integration().session().hud().config().clAmmoString &&
+              !hook.integration().session().hud().config().showRadarDisc,
+          "AudioHudGameLoopHook::onInit defaults live hunt HUD to uncluttered bottom-center layout");
 
     registry.forEach([](pp::IGameLoopHooks& h) { h.onResize(1280u, 720u); });
     check(near(hook.integration().config().viewportWidth, 1280.0f) &&
@@ -17829,6 +18171,8 @@ void testAudioHudGameLoopHook() {
                                     fullVitalsSnap.vitals.maxHealth = 100.0f;
                                     fullVitalsSnap.vitals.stamina = 100.0f;
                                     fullVitalsSnap.vitals.maxStamina = 100.0f;
+                                    fullVitalsSnap.weapon.ammoInMag = 4;
+                                    fullVitalsSnap.weapon.maxMag = 4;
                                     fullVitalsSnap.vitals.coverScentActive = false;
                                     fullVitalsSnap.vitals.windDirDeg = 0.0f;
                                     fullVitalsSnap.vitals.windSpeedMps = 4.0f;
@@ -17836,7 +18180,7 @@ void testAudioHudGameLoopHook() {
                                     pp::hud::HudSnapshot lowHealthSnap = fullVitalsSnap;
                                     lowHealthSnap.vitals.health = 25.0f;
                                     pp::hud::HudSnapshot lowStaminaSnap = fullVitalsSnap;
-                                    lowStaminaSnap.vitals.stamina = 25.0f;
+                                    lowStaminaSnap.weapon.ammoInMag = 1;
                                     pp::hud::HudSnapshot scentOnSnap = fullVitalsSnap;
                                     scentOnSnap.vitals.coverScentActive = true;
                                     scentOnSnap.vitals.coverScentRemaining = 0.75f;
@@ -17895,7 +18239,7 @@ void testAudioHudGameLoopHook() {
                                     check(SUCCEEDED(hrFv) && SUCCEEDED(hrLh) && hpDelta > 50u,
                                           "Health bar fill visibly crops pixels when health drops from 100% to 25% at 640x480");
                                     check(SUCCEEDED(hrFv) && SUCCEEDED(hrLs) && stamDelta > 50u,
-                                          "Stamina bar fill visibly crops pixels when stamina drops from 100% to 25% at 640x480");
+                                          "Right-side weapon bar fill visibly crops pixels when ammoInMag drops from 4/4 to 1/4 at 640x480");
                                     check(SUCCEEDED(hrSc) && scentDelta > 20u,
                                           "Cover scent indicator renders readable TGA text pixels when active at 640x480");
                                     check(SUCCEEDED(hrW0) && SUCCEEDED(hrW180) && windDelta > 20u,
@@ -19681,7 +20025,9 @@ void testAudioHudGameLoopHook() {
                                                 callboxIn.coverScentActive = true;
                                                 callboxIn.coverScentRemaining = 42.0f;
                                                 SoftwareAudioMixer callboxMixer(44100u);
-                                                AudioHudGameLoopHook callboxHook(callboxMixer, cleanHook.hookConfig());
+                                                AudioHudHookConfig callboxCfg = cleanHook.hookConfig();
+                                                callboxCfg.defaultClShowWind = true;
+                                                AudioHudGameLoopHook callboxHook(callboxMixer, callboxCfg);
                                                 callboxHook.onInit(callboxCtx);
                                                 callboxHook.setFrameInputs(callboxIn);
                                                 callboxHook.onAfterStep(callboxCtx);

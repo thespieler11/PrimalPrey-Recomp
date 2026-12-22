@@ -143,14 +143,31 @@ ReticleLayout computeReticleLayout(float viewportW,
 // SDECrosshair::vtable[1] (0x0043FB67) sets model scale 0x41800000 (16.0f) at 0x0043FBF2.
 inline constexpr float kSdeCrosshairModelScale = 16.0f;
 
-// SDECrosshair::vtable[2] (0x00441116) "showweapon" rule:
-// returns false when binocular flag (+0xb4) == 1 or scope flag (+0xb0) == 1.
+// SDECrosshair::vtable[2] (0x00441116) command flags:
+//   "setscope"     -> [this+0xb0] (0x004412D9)
+//   "setbinoc"     -> [this+0xb4] (0x00441245)
+//   "setsolidbar"  -> [this+0xb8] (0x0044128F)
+//   "setlethal"    -> [this+0xac] (0x00441323)
+// "showweapon" returns false when binocular flag (+0xb4) == 1 or scope flag (+0xb0) == 1.
 constexpr bool crosshairShowsWeapon(bool binocularActive, bool scopeActive) noexcept {
     return !binocularActive && !scopeActive;
 }
 
 // 10-segment bar model matching SDECrosshair::vtable[4] (0x0044010A, vt=0x005C1B30):
 //   bar_right_10 (0x005F1BDC), bar_right_20 (0x005F1BEC), ...
+//   Right bar ([this+0xa4], int) is set via SDECrosshair::vtable[7] (0x00441880)
+//   from activeWeapon->vt[6]() at 0x004B2215 -> 0x004B27E9 (player + 0x220[slot]).
+//   All SDW* weapons (SDWFoam, SDWRail, SDWRifle, SDWShrink, SDWStasis, SDWTranq,
+//   SDWTranqR) inherit vt[6] = 0x0045F194:
+//     if ([this+0x174] == 1) return max(0, [this+0x170]);         // discrete ammo
+//     else                   return (int)([this+0x138] * 10.0f);  // 0..10 charge (0x005C0FBC=10.0f)
+//   SDW base ctor (0x0045ED43..0x0045ED84) initializes [this+0x138]=1.0f,
+//   [this+0x170]=6, [this+0x174]=1. SDWRail canFire (0x0046410B) checks
+//   [this+0x138] >= [this+0x12c] when [this+0x174] != 1.
+//   Left bar ([this+0xa8], float) is set via SDECrosshair::vtable[9] (0x004418A0)
+//   from player->0x451290() ([player+0xdc], health) at 0x004B27F9 -> 0x004B281E.
+//   [this+0xbc] is zero-initialized at 0x0043F949 / 0x0044197A and not written elsewhere
+//   inside SDECrosshair.
 //   thresholds 0.1..0.9 from floats_and_tables.txt VAs:
 //   0x005C1710 (0.1), 0x005C10B0 (0.2), 0x005C16F8 (0.3), 0x005C1B88 (0.4),
 //   0x005C18F0 (0.5), 0x005C1B80 (0.6), 0x005C1A28 (0.7), 0x005C1B78 (0.8),
@@ -258,6 +275,11 @@ struct HudWeaponState {
     int ammoReserve = 0;
     bool reloading = false;
     float reloadProgress = 0.0f; // [0..1]
+    // Energy/charge mode matching SDW*::vt[6]() (0x0045F194): when chargeMode
+    // is true ([this+0x174] != 1), the right-side bar and digit readout track
+    // normalized weapon charge [0..1] (display count trunc(charge * 10)).
+    bool chargeMode = false;
+    float charge = 1.0f; // [0..1]
 };
 
 struct HudEquipmentSlot {

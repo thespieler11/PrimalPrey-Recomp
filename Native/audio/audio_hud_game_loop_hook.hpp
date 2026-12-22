@@ -30,6 +30,11 @@ struct AudioHudHookConfig {
     bool renderWhenPaused = true;
     bool autoLoadCorpus = true;
     bool autoStartOutput = true;
+    // Keep the default live hunt HUD uncluttered to match the authentic
+    // bottom-center layout (no top-left wind readout or extra weapon/ammo
+    // text string unless explicitly toggled via cl_showwind / cl_ammostring).
+    bool defaultClShowWind = false;
+    bool defaultClAmmoString = false;
     // Optional default ambient weather loop element when frame inputs leave weatherElement empty.
     std::string defaultWeatherElement;
     float defaultWeatherIntensity = 0.0f;
@@ -94,8 +99,14 @@ public:
         frameInputs_.weaponName = std::move(label);
         frameInputs_.ammoIcon = icon;
     }
+    void setActiveWeaponCharge(bool chargeMode, float charge = 1.0f) noexcept {
+        frameInputs_.weaponChargeMode = chargeMode;
+        frameInputs_.weaponCharge = charge;
+    }
     const std::string& activeWeaponLabel() const noexcept { return frameInputs_.weaponName; }
     pp::hud::HudAmmoIcon activeAmmoIcon() const noexcept { return frameInputs_.ammoIcon; }
+    bool activeWeaponChargeMode() const noexcept { return frameInputs_.weaponChargeMode; }
+    float activeWeaponCharge() const noexcept { return frameInputs_.weaponCharge; }
 
     // Optional per-frame inputs (weather, wind, optics, callbox, extra triggers).
     void setFrameInputs(LiveAudioHudFrameInputs inputs);

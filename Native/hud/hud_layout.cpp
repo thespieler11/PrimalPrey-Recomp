@@ -678,7 +678,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             config.compassFovDeg,
             blip);
 
-        if (p.visibleOnCompassStrip) {
+        // tsu_blip_* art belongs to the M map/radar tool; keep the default
+        // bottom-center half-dial compass clean when the radar disc is closed.
+        if (config.showRadarDisc && p.visibleOnCompassStrip) {
             const double blipSizeD = 8.0 * uiScale;
             const float blipSize = clampToFloat(blipSizeD);
             const float relRad = p.relativeBearingDeg * kDegToRad;
@@ -776,7 +778,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const double innerPad = 3.0 * uiScale;
     const double barH = stripH - innerPad * 2.0;
     const double barW = 92.0 * uiScale;
-    const double healthIconSize = barH * 0.85;
+    const double healthIconSize = barH * 0.68;
     const double healthIconGap = 4.0 * uiScale;
     // Original hud_icon_bullet/shell/tranq/battery art occupies the left half
     // of its 1:1 square cell (u ~ 0.05..0.42) while hud_icon_0..9 occupy the
@@ -805,33 +807,55 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         (std::isfinite(snapshot.vitals.maxHealth) && snapshot.vitals.maxHealth > 0.0f)
             ? clampf(snapshot.vitals.health / snapshot.vitals.maxHealth, 0.0f, 1.0f)
             : 0.0f;
+    // Right bar (bar_right_10..100) is bound in original binary to
+    // activeWeapon->vt[6]() (0x0045F194): discrete ammo [this+0x170] when
+    // [this+0x174]==1, or quantized weapon charge [this+0x138]*10.0f otherwise.
+    // Normalize ammoInMag/maxMag when magazine capacity is known so firing
+    // drains the mirrored RYG strip symmetrically; fall back to stamina ratio
+    // only for callers that leave weapon.maxMag == 0.
     const float staminaFrac =
-        (std::isfinite(snapshot.vitals.maxStamina) && snapshot.vitals.maxStamina > 0.0f)
-            ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
-            : 0.0f;
+        snapshot.weapon.chargeMode
+            ? (std::isfinite(snapshot.weapon.charge)
+                   ? clampf(snapshot.weapon.charge, 0.0f, 1.0f)
+                   : 0.0f)
+            : ((snapshot.weapon.maxMag > 0)
+                   ? clampf(static_cast<float>(std::max(0, snapshot.weapon.ammoInMag)) /
+                                static_cast<float>(snapshot.weapon.maxMag),
+                            0.0f, 1.0f)
+                   : ((std::isfinite(snapshot.vitals.maxStamina) && snapshot.vitals.maxStamina > 0.0f)
+                          ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
+                          : 0.0f));
 
     // Left strip: dark green translucent backing behind the red '+' cross,
     // meeting the segmented health bar flush so the left HUD is one strip.
+    // Original bars_a.jpg (256x128) has its opaque green band at rows [17, 111)
+    // (top = 17/128, height = 94/128, center = 0.5). Match both backing strips
+    // to those exact ratios so top/bottom edges line up pixel-for-pixel.
+    constexpr double kBarStripTopFrac = 17.0 / 128.0;
+    constexpr double kBarStripHeightFrac = 94.0 / 128.0;
     const double iconStripPadX = 4.0 * uiScale;
+    const double iconStripBgY = stripY + innerPad + barH * kBarStripTopFrac;
+    const double iconStripBgH = barH * kBarStripHeightFrac;
     {
         HudSpriteCommand healthIconBg;
         healthIconBg.id = "hud_health_icon_bg";
         healthIconBg.textureStem = "hud_icon_back";
         healthIconBg.rect = {clampToFloat(healthIconX - iconStripPadX),
-                             clampToFloat(stripY + innerPad + barH * 0.13),
+                             clampToFloat(iconStripBgY),
                              clampToFloat(leftBarX - (healthIconX - iconStripPadX)),
-                             clampToFloat(barH * 0.71)};
+                             clampToFloat(iconStripBgH)};
         healthIconBg.tint = {255, 255, 255, 190};
         healthIconBg.layer = 2;
         layout.sprites.push_back(std::move(healthIconBg));
     }
 
-    // Left strip: red '+' cross on the far left.
+    // Left strip: red '+' cross on the far left, centered inside the dark green backing strip.
+    const double iconStripCenterY = iconStripBgY + iconStripBgH * 0.5;
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
     healthIcon.textureStem = "hud_icon_health";
     healthIcon.rect = {clampToFloat(healthIconX),
-                       clampToFloat(stripY + (stripH - healthIconSize) * 0.5),
+                       clampToFloat(iconStripCenterY - healthIconSize * 0.5),
                        clampToFloat(healthIconSize),
                        clampToFloat(healthIconSize)};
     healthIcon.tint = {255, 48, 48, 255};
@@ -868,7 +892,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(stripY + innerPad),
                       clampToFloat(barW), clampToFloat(barH)};
     staminaBg.flipX = true;
-    staminaBg.tint = {255, 255, 255, 230};
+    // Tint gold bars_empty.jpg to dim dark green to match healthBg so drained
+    // outer-right segments read clearly as empty slots instead of bright amber.
+    staminaBg.tint = {40, 120, 50, 210};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 
@@ -930,7 +956,10 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         snapshot.reticleMode == ReticleMode::Scope);
     const float ammoIconY = clampToFloat(stripY + (stripH - ammoIconSize) * 0.5);
     const float ammoIconX = clampToFloat(rightBarRight + ammoGap);
-    const int clampedAmmo = std::max(0, snapshot.weapon.ammoInMag);
+    const int clampedAmmo =
+        snapshot.weapon.chargeMode
+            ? static_cast<int>(staminaFrac * 10.0f)
+            : std::max(0, snapshot.weapon.ammoInMag);
     const std::size_t digitCount = std::to_string(clampedAmmo).size();
     const double digitsTotalW =
         static_cast<double>(digitCount) * digitW +
@@ -946,9 +975,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         ammoStripBg.id = "hud_ammo_strip_bg";
         ammoStripBg.textureStem = "hud_icon_back";
         ammoStripBg.rect = {clampToFloat(rightBarRight),
-                            clampToFloat(stripY + innerPad + barH * 0.13),
+                            clampToFloat(iconStripBgY),
                             clampToFloat((static_cast<double>(ammoRight) + iconStripPadX) - rightBarRight),
-                            clampToFloat(barH * 0.71)};
+                            clampToFloat(iconStripBgH)};
         ammoStripBg.tint = {255, 255, 255, 190};
         ammoStripBg.layer = 2;
         layout.sprites.push_back(std::move(ammoStripBg));

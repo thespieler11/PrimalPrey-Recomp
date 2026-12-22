@@ -176,6 +176,8 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
     snap.weapon.ammoReserve = static_cast<int>(tick.reserveAmmo);
     snap.weapon.reloading = tick.reloading;
     snap.weapon.reloadProgress = tick.reloadProgress;
+    snap.weapon.chargeMode = inputs.weaponChargeMode;
+    snap.weapon.charge = inputs.weaponCharge;
 
     snap.vitals.health = tick.sim.playerHealth;
     snap.vitals.maxHealth = (std::isfinite(playerMaxHealth) && playerMaxHealth > 0.0f)

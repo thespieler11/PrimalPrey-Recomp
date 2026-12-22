@@ -37,6 +37,10 @@ struct LiveAudioHudFrameInputs {
     std::string callboxText;
     std::string weaponName;
     pp::hud::HudAmmoIcon ammoIcon = pp::hud::HudAmmoIcon::Bullet;
+    // Optional energy/charge weapon state matching SDW*::vt[6]() (0x0045F194)
+    // for Rail/Shrink/Stasis weapons until FieldTickResult exposes it directly.
+    bool weaponChargeMode = false;
+    float weaponCharge = 1.0f;
     float windDirDeg = 0.0f;
     float windSpeedMps = 0.0f;
     bool coverScentActive = false;
