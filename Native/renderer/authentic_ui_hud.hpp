@@ -1967,6 +1967,12 @@ public:
                                     }
                                     if (equipDescLines.size() + 1u == kMaxLines &&
                                         pos < desc.size() && line.size() + 3u <= lineLimit + 3u) {
+                                        while (!line.empty() &&
+                                               (line.back() == '.' || line.back() == ',' ||
+                                                line.back() == ';' || line.back() == ':' ||
+                                                line.back() == ' ')) {
+                                            line.pop_back();
+                                        }
                                         line += "...";
                                     }
                                     equipDescLines.push_back(std::move(line));
