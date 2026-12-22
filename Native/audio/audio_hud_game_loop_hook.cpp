@@ -181,6 +181,10 @@ bool AudioHudGameLoopHook::onInit(const pp::GameLoopFrameContext& ctx) {
             static_cast<float>(ctx.viewportHeight));
     }
 
+    auto& hudCfg = integration_.session().hud().config();
+    hudCfg.clShowWind = config_.defaultClShowWind;
+    hudCfg.clAmmoString = config_.defaultClAmmoString;
+
     lastLoadErrors_.clear();
     if (config_.autoLoadCorpus && !corpusLoaded_ &&
         (!config_.audioDir.empty() || !config_.scriptsDir.empty() || !config_.stxDir.empty())) {

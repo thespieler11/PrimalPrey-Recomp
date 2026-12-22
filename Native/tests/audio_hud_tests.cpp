@@ -14632,6 +14632,10 @@ void testAudioHudGameLoopHook() {
     check(near(hook.integration().config().viewportWidth, 1024.0f) &&
               near(hook.integration().config().viewportHeight, 768.0f),
           "AudioHudGameLoopHook::onInit syncs viewport dimensions");
+    check(!hook.integration().session().hud().config().clShowWind &&
+              !hook.integration().session().hud().config().clAmmoString &&
+              !hook.integration().session().hud().config().showRadarDisc,
+          "AudioHudGameLoopHook::onInit defaults live hunt HUD to uncluttered bottom-center layout");
 
     registry.forEach([](pp::IGameLoopHooks& h) { h.onResize(1280u, 720u); });
     check(near(hook.integration().config().viewportWidth, 1280.0f) &&
@@ -19783,7 +19787,9 @@ void testAudioHudGameLoopHook() {
                                                 callboxIn.coverScentActive = true;
                                                 callboxIn.coverScentRemaining = 42.0f;
                                                 SoftwareAudioMixer callboxMixer(44100u);
-                                                AudioHudGameLoopHook callboxHook(callboxMixer, cleanHook.hookConfig());
+                                                AudioHudHookConfig callboxCfg = cleanHook.hookConfig();
+                                                callboxCfg.defaultClShowWind = true;
+                                                AudioHudGameLoopHook callboxHook(callboxMixer, callboxCfg);
                                                 callboxHook.onInit(callboxCtx);
                                                 callboxHook.setFrameInputs(callboxIn);
                                                 callboxHook.onAfterStep(callboxCtx);
