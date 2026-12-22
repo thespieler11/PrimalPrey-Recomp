@@ -27641,6 +27641,27 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
     check(reticleCross == nullptr,
           "resolveHudOverlay does not alias crosshair_reticle_cross to alpha mask crosshair_cross_a");
 
+    // Flat Topaz uprez dir (no models/weapons/crosshair/ path hint):
+    // bars_solid_empty must classify as HudOverlay so hud_bar_solid_empty resolves.
+    const fs::path flatTopazDir = tempRoot / "topaz_flat";
+    writeFakePng(flatTopazDir / "bars_solid_empty.png", 512u, 128u);
+    touch(crosshairDir / "hud_bar_solid_empty.stx");
+
+    UprezTextureIndex flatHudIdx;
+    flatHudIdx.buildFromDirectories(homeDir, flatTopazDir);
+
+    const UprezTextureEntry* solidEmpty =
+        flatHudIdx.resolveHudOverlay("hud_bar_solid_empty");
+    check(solidEmpty != nullptr && solidEmpty->isUprez() &&
+              solidEmpty->category == TextureVisualCategory::HudOverlay &&
+              solidEmpty->dimensions.width == 512u &&
+              solidEmpty->dimensions.height == 128u &&
+              solidEmpty->normalizedBaseStem == "bars_solid_empty",
+          "resolveHudOverlay resolves hud_bar_solid_empty to flat uprez bars_solid_empty.png");
+    check(resolveTextureVisualRoute("bars_solid_empty").category ==
+              TextureVisualCategory::HudOverlay,
+          "resolveTextureVisualRoute classifies bars_solid_empty as HudOverlay");
+
     fs::remove_all(tempRoot, ec);
 }
 
