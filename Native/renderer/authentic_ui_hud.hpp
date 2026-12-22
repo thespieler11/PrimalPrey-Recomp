@@ -1102,7 +1102,14 @@ public:
                low == "contracts" || low == "loadout" || low == "trophy_room" ||
                low == "briefing" || low == "select_contract" || low == "launch" ||
                low == "launch_hunt" || low == "start_hunt" || low == "continue" ||
-               low == "choose_mission" || low == "delete_hunter";
+               low == "choose_mission" || low == "delete_hunter" || low == "delete";
+    }
+
+    static std::string formatSpeciesDisplayName(std::string_view species) {
+        if (species.empty()) return {};
+        const std::string low = detail::toLowerAscii(species);
+        if (low == "t_rex" || low == "trex") return "T-Rex";
+        return std::string(species);
     }
 
     static bool matchesLoadoutTab(const pp::ui::CareerCatalog* catalog,
@@ -2268,7 +2275,7 @@ public:
                     }
                     if (outcome->trophy.has_value()) {
                         const auto& tr = *outcome->trophy;
-                        std::string trophyLine = "Trophy: " + (tr.species.empty() ? "Unknown" : tr.species);
+                        std::string trophyLine = "Trophy: " + (tr.species.empty() ? std::string("Unknown") : formatSpeciesDisplayName(tr.species));
                         if (!tr.sex.empty() && detail::toLowerAscii(tr.sex) != "unknown") {
                             trophyLine += " (" + tr.sex + ")";
                         }
@@ -2314,8 +2321,8 @@ public:
                     if (low.find("lambe") != std::string::npos) return tryStem("lambeosaurus");
                     if (low.find("quetz") != std::string::npos) return tryStem("quetzalcoatlus");
                     if (low.find("styr") != std::string::npos) return tryStem("styrachosaurus");
-                    if (low.find("t-rex") != std::string::npos || low.find("trex") != std::string::npos ||
-                        low.find("tyrann") != std::string::npos) return tryStem("trex");
+                    if (low.find("t-rex") != std::string::npos || low.find("t_rex") != std::string::npos ||
+                        low.find("trex") != std::string::npos || low.find("tyrann") != std::string::npos) return tryStem("trex");
                     if (low.find("tricer") != std::string::npos) return tryStem("triceratops");
                     if (low.find("trood") != std::string::npos) return tryStem("troodon");
                     if (low.find("utahraptor") != std::string::npos || low.find("raptor") != std::string::npos) {
@@ -2423,7 +2430,7 @@ public:
                     float ty = 374.0f;
                     for (std::size_t ti = 0u; ti < maxRows; ++ti) {
                         const auto& tr = prof->trophies[ti];
-                        std::string line = tr.species;
+                        std::string line = formatSpeciesDisplayName(tr.species);
                         if (!tr.sex.empty() && detail::toLowerAscii(tr.sex) != "unknown") {
                             line += " (" + tr.sex + ")";
                         }
