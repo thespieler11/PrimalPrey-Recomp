@@ -1,18 +1,28 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "name": "Primal Prey Recomp (local development)",
+  "name": "Primal Prey Recomp",
   "inputs": [
     {
       "id": "game",
-      "label": "Your installed Primal Prey 1.0.0.1 folder",
-      "help": "Select the folder containing PrimalPrey.exe and Home. The remaster reads the original files in place.",
-      "formats": [{ "type": "folder" }],
-      "check": { "file": "PrimalPrey.exe" }
+      "label": "Primal Prey 1.0.0.1 ISO image or game folder",
+      "help": "Select Primal-Prey-V100.iso, an extracted/mounted ISO folder containing /Setup/Home, or an installed folder containing PrimalPrey.exe and Home. Your source is never modified and no 2001 installer or dgVoodoo is used.",
+      "formats": [
+        { "type": "file", "extensions": ["iso"] },
+        { "type": "folder" }
+      ]
     }
   ],
+  "prepare": {
+    "description": "Reads ISO9660/Joliet directly (no mount/AutoPlay), copies /Setup/* (excluding /Crack/) into {data} so Home sits alongside the game root, keeps uprez assets at full resolution, and never modifies the source.",
+    "program": ["PrimalPreyRecomp.exe"],
+    "args": ["--prepare-source", "{input:game}", "--data-dir", "{data}"],
+    "outputs": [
+      "{data}/Home"
+    ]
+  },
   "start": {
     "program": ["PrimalPreyRecomp.exe"],
-    "args": ["--game-dir", "{input:game}", "--play"]
+    "args": ["--home", "{data}/Home", "--play"]
   }
 }
