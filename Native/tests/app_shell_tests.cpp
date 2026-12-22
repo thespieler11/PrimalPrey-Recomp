@@ -57312,6 +57312,8 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!parseShellCliArgs(3, bad3).ok);
         const char* bad4[] = {"app_shell", "--prepare-dry-run=true"};
         CHECK(!parseShellCliArgs(2, bad4).ok);
+        const char* bad5[] = {"app_shell", "--prepare-preserve-existing=true"};
+        CHECK(!parseShellCliArgs(2, bad5).ok);
     }
 
     // 3. Usage string mentions the new prepare flags
@@ -57320,6 +57322,7 @@ void testShellCliAndHostPrepareSourceFromIso() {
     CHECK(usage.find("--data-dir") != std::string::npos);
     CHECK(usage.find("--uprez-dir") != std::string::npos);
     CHECK(usage.find("--prepare-dry-run") != std::string::npos);
+    CHECK(usage.find("--prepare-preserve-existing") != std::string::npos);
 
     const fs::path baseTmp = fs::temp_directory_path() / "pp_cli_prepare_test";
     std::error_code ec;
@@ -57376,6 +57379,12 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(!r3.ok);
         CHECK(r3.exitEarly);
         CHECK(r3.message.find("--prepare-source") != std::string::npos);
+
+        const char* argv4[] = {"pp_test", "--prepare-preserve-existing"};
+        const auto r4 = initializeShellHost(session, 2, argv4);
+        CHECK(!r4.ok);
+        CHECK(r4.exitEarly);
+        CHECK(r4.message.find("--prepare-source") != std::string::npos);
     }
 
     // 5. Dry-run succeeds without creating output directory
@@ -57547,6 +57556,41 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(res.message.find("uprez=1") != std::string::npos);
         CHECK(res.message.find("dry-run") != std::string::npos);
         CHECK(!fs::exists(dryUprezDest, ec));
+    }
+
+    // 11b. --prepare-preserve-existing keeps existing base files while still applying uprez overlay
+    {
+        const fs::path preserveDest = baseTmp / "preserve_out";
+        fs::create_directories(preserveDest / "Home" / "2d art", ec);
+        {
+            std::ofstream(preserveDest / "Dino.cat", std::ios::binary | std::ios::trunc)
+                << "EXISTING_BASE_CAT";
+            std::ofstream(preserveDest / "Home" / "2d art" / "Crosshair_Green.jpg",
+                          std::ios::binary | std::ios::trunc)
+                << "OLD_CROSSHAIR";
+        }
+        ShellHostSession session{};
+        const std::string isoStr = isoPath.generic_u8string();
+        const std::string destStr = preserveDest.generic_u8string();
+        const std::string uprezStr = uprezDir.generic_u8string();
+        const char* argv[] = {
+            "pp_test",
+            "--prepare-source", isoStr.c_str(),
+            "--data-dir", destStr.c_str(),
+            "--uprez-dir", uprezStr.c_str(),
+            "--prepare-preserve-existing",
+        };
+        const auto res = initializeShellHost(session, 8, argv);
+        CHECK(res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.preparedGameData);
+        CHECK(res.preparedFilesExtracted == 0u);
+        CHECK(res.preparedFilesSkipped >= 2u);
+        CHECK(res.preparedUprezFilesApplied == 1u);
+        CHECK(res.message.find("skipped=") != std::string::npos);
+        CHECK(readWholeTextFile(preserveDest / "Dino.cat") == "EXISTING_BASE_CAT");
+        CHECK(readWholeTextFile(preserveDest / "Home" / "2d art" / "Crosshair_Green.jpg") ==
+              "CLI_UPREZ_ASSET");
     }
 
     // 12. Missing --uprez-dir fails early without creating destRoot

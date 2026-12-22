@@ -32,6 +32,7 @@ struct ShellHostStartupResult {
     bool selectedInitialContract = false;
     bool preparedGameData = false;
     std::size_t preparedFilesExtracted = 0;
+    std::size_t preparedFilesSkipped = 0;
     std::size_t preparedUprezFilesApplied = 0;
     std::string preparedSourceKind;
     std::string preparedHomeDir;
@@ -93,10 +94,10 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
 
     if (session.cli.prepareSourcePath.empty() &&
         (!session.cli.dataDirPath.empty() || !session.cli.uprezDirPath.empty() ||
-         session.cli.prepareDryRun)) {
+         session.cli.prepareDryRun || session.cli.preparePreserveExisting)) {
         result.ok = false;
         result.exitEarly = true;
-        result.message = "Requested --data-dir, --uprez-dir, or --prepare-dry-run without --prepare-source";
+        result.message = "Requested --data-dir, --uprez-dir, --prepare-dry-run, or --prepare-preserve-existing without --prepare-source";
         session.startup = result;
         return result;
     }
@@ -116,6 +117,7 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
             prepOpts.uprezOverlayDir = std::filesystem::u8path(session.cli.uprezDirPath);
         }
         prepOpts.dryRun = session.cli.prepareDryRun;
+        prepOpts.preserveExisting = session.cli.preparePreserveExisting;
         const iso_setup::SetupPrepareResult prepRes = iso_setup::prepareGameData(prepOpts);
         result.preparedSourceKind = iso_setup::sourceKindName(prepRes.detectedKind);
         if (!prepRes.ok) {
@@ -129,13 +131,15 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         result.ok = true;
         result.preparedGameData = true;
         result.preparedFilesExtracted = prepRes.filesExtracted;
+        result.preparedFilesSkipped = prepRes.filesSkipped;
         result.preparedUprezFilesApplied = prepRes.uprezFilesApplied;
         result.preparedHomeDir = prepRes.resolvedHomeDir.generic_u8string();
         result.message = std::string(session.cli.prepareDryRun ? "Prepared (dry-run) " : "Prepared ") +
                          std::to_string(prepRes.filesExtracted) + " file(s) from " +
                          result.preparedSourceKind +
                          (prepRes.volumeId.empty() ? "" : (" [" + prepRes.volumeId + "]")) +
-                         " (uprez=" + std::to_string(prepRes.uprezFilesApplied) +
+                         " (skipped=" + std::to_string(prepRes.filesSkipped) +
+                         ", uprez=" + std::to_string(prepRes.uprezFilesApplied) +
                          ") -> " + result.preparedHomeDir;
         session.startup = result;
         return result;
