@@ -287,6 +287,9 @@ inline bool isStockHudDigitIconStem(std::string_view lowStem) noexcept {
 inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
     if (lowStem.rfind("hud_bar_", 0) == 0 || lowStem.rfind("hud_bars_", 0) == 0 ||
         lowStem.rfind("hud_icon_", 0) == 0 ||
+        lowStem.rfind("reticle_", 0) == 0 ||
+        lowStem.rfind("bar_right_", 0) == 0 ||
+        lowStem.rfind("bar_left_", 0) == 0 ||
         lowStem == "hud_compass" || lowStem == "hud_compass_a") {
         return true;
     }

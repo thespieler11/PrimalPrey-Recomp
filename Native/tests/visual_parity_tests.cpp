@@ -27401,6 +27401,25 @@ static void testAuthenticIsoHudRoutingAndUprez() {
               tsuBlipAlt.materialStem == "tsu",
           "resolveTextureVisualRoute classifies tsu_blip_* variants as TsuOverlay");
 
+    // Verify texture_routing.hpp classifies SDECrosshair reticle_* and bar_left/right_*
+    // HUD stems consistently with uprez_resolver.hpp.
+    const TextureVisualRoute reticleGreen = resolveTextureVisualRoute("reticle_green");
+    check(reticleGreen.category == TextureVisualCategory::HudOverlay &&
+              reticleGreen.pass == VisualDrawPass::Overlay &&
+              reticleGreen.materialStem == "no_fog" &&
+              reticleGreen.isHudOrOverlay,
+          "resolveTextureVisualRoute classifies reticle_green as HudOverlay");
+    const TextureVisualRoute barRight10 = resolveTextureVisualRoute("bar_right_10");
+    check(barRight10.category == TextureVisualCategory::HudOverlay &&
+              barRight10.pass == VisualDrawPass::Overlay &&
+              barRight10.isHudOrOverlay,
+          "resolveTextureVisualRoute classifies bar_right_10 as HudOverlay");
+    const TextureVisualRoute barLeft10 = resolveTextureVisualRoute("bar_left_10");
+    check(barLeft10.category == TextureVisualCategory::HudOverlay &&
+              barLeft10.pass == VisualDrawPass::Overlay &&
+              barLeft10.isHudOrOverlay,
+          "resolveTextureVisualRoute classifies bar_left_10 as HudOverlay");
+
     fs::remove_all(tempRoot, ec);
 }
 
