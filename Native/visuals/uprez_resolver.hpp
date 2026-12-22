@@ -1448,6 +1448,26 @@ public:
             if (!signStem.empty()) {
                 tryWorldAlias(signStem);
             }
+        } else if (cat == TextureVisualCategory::SkyboxFace &&
+                   (best == nullptr || !best->isUprez())) {
+            // ISO skyboxes ship shared side faces (*_side.jpg) alongside
+            // per-face *.stx files (notably night_* and night2_* which have
+            // no per-face .jpg). Prefer an exact per-face uprez if present;
+            // only fall back to <prefix>_side when the exact match is absent
+            // or still an embedded .stx fallback.
+            for (const std::string_view sideSuffix :
+                 {std::string_view{"_front"}, std::string_view{"_back"},
+                  std::string_view{"_left"}, std::string_view{"_right"}}) {
+                if (baseStem.size() > sideSuffix.size() &&
+                    baseStem.compare(baseStem.size() - sideSuffix.size(),
+                                     sideSuffix.size(), sideSuffix) == 0) {
+                    std::string sideAlias =
+                        baseStem.substr(0u, baseStem.size() - sideSuffix.size());
+                    sideAlias += "_side";
+                    tryWorldAlias(sideAlias);
+                    break;
+                }
+            }
         }
         return best;
     }

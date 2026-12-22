@@ -28634,6 +28634,45 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               resolveTextureVisualRoute("ground4").category == TextureVisualCategory::Terrain,
           "ISO skybox *_side faces and detail texture mips classify accurately");
 
+    // Verify ISO skybox *_side fallback in resolveWorldTexture: night_* and
+    // night2_* fall back to *_side uprez when per-face images are .stx-only,
+    // while dawn2_front keeps its exact per-face uprez over dawn2_side.
+    const fs::path skySideHome = tempRoot / "iso_sky_side_home";
+    const fs::path skySideDir = skySideHome / "2d art" / "Skyboxes";
+    fs::create_directories(skySideDir, ec);
+    touch(skySideDir / "night_front.stx");
+    touch(skySideDir / "night_back.stx");
+    touch(skySideDir / "night_left.stx");
+    touch(skySideDir / "night_right.stx");
+    writeFakePng(skySideDir / "night_side.png", 2048u, 1024u);
+    touch(skySideDir / "night2_front.stx");
+    writeFakePng(skySideDir / "night2_side.png", 1024u, 512u);
+    touch(skySideDir / "dawn2_front.stx");
+    writeFakePng(skySideDir / "dawn2_front.png", 1024u, 1024u);
+    writeFakePng(skySideDir / "dawn2_side.png", 2048u, 1024u);
+
+    UprezTextureIndex skySideIdx;
+    skySideIdx.buildFromDirectories(skySideHome);
+    for (const std::string_view face :
+         {std::string_view{"night_front.stx"}, std::string_view{"night_back.stx"},
+          std::string_view{"night_left.stx"}, std::string_view{"night_right.stx"}}) {
+        const UprezTextureEntry* r = skySideIdx.resolveWorldTexture(face);
+        check(r != nullptr && r->isUprez() &&
+                  r->normalizedBaseStem == "night_side" &&
+                  r->dimensions.width == 2048u && r->dimensions.height == 1024u,
+              "resolveWorldTexture bridges ISO night per-face .stx to uprez night_side.png");
+    }
+    const UprezTextureEntry* night2Front = skySideIdx.resolveWorldTexture("night2_front.stx");
+    check(night2Front != nullptr && night2Front->isUprez() &&
+              night2Front->normalizedBaseStem == "night2_side" &&
+              night2Front->dimensions.width == 1024u && night2Front->dimensions.height == 512u,
+          "resolveWorldTexture bridges ISO night2_front.stx to uprez night2_side.png");
+    const UprezTextureEntry* dawn2Front = skySideIdx.resolveWorldTexture("dawn2_front.stx");
+    check(dawn2Front != nullptr && dawn2Front->isUprez() &&
+              dawn2Front->normalizedBaseStem == "dawn2_front" &&
+              dawn2Front->dimensions.width == 1024u && dawn2Front->dimensions.height == 1024u,
+          "resolveWorldTexture prefers exact per-face dawn2_front.png over dawn2_side.png");
+
     fs::remove_all(tempRoot, ec);
 }
 
