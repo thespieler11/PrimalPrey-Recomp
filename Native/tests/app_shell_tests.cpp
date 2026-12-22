@@ -58091,6 +58091,20 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(winStartRes.framesExecuted == 1u);
         CHECK(winStartRes.startupSummary.find("play=1") != std::string::npos);
         CHECK(winStartRes.startupSummary.find("home=" + spacedHomeStr) != std::string::npos);
+
+        // 16. RunLiveGameHostWithWindow with a missing --home directory falls
+        // back gracefully to the OS cursor and still completes cleanly.
+        const std::string missingHomeStr = (baseTmp / "does_not_exist_home").generic_u8string();
+        LiveGameHostConfig missingHomeCfg = startCfg;
+        missingHomeCfg.maxFrames = 1;
+        missingHomeCfg.cliArgs = {"pp_test", "--home", missingHomeStr, "--play"};
+        const LiveGameHostResult missingHomeRes = RunLiveGameHostWithWindow(missingHomeCfg);
+        CHECK(missingHomeRes.exitCode == 0);
+        CHECK(missingHomeRes.started);
+        CHECK(!missingHomeRes.exitEarly);
+        CHECK(missingHomeRes.framesExecuted == 1u);
+        CHECK(missingHomeRes.startupSummary.find("play=1") != std::string::npos);
+        CHECK(missingHomeRes.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
     }
 
     fs::remove_all(baseTmp, ec);
