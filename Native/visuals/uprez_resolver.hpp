@@ -845,17 +845,30 @@ public:
                       : TextureVisualCategory::HudOverlay;
         }
         const UprezTextureEntry* best = resolve(stemOrRelPath, cat);
-        if (cat == TextureVisualCategory::HudOverlay) {
-            auto tryAlias = [&](std::string_view alias) noexcept {
-                if (alias.empty() || alias == baseStem) {
-                    return;
-                }
-                const UprezTextureEntry* cand = resolve(alias, cat);
-                if (cand != nullptr &&
-                    (best == nullptr || detail::isBetterUprezCandidate(*cand, *best, cat))) {
-                    best = cand;
-                }
-            };
+        auto tryAlias = [&](std::string_view alias) noexcept {
+            if (alias.empty() || alias == baseStem) {
+                return;
+            }
+            const UprezTextureEntry* cand = resolve(alias, cat);
+            if (cand != nullptr &&
+                (best == nullptr || detail::isBetterUprezCandidate(*cand, *best, cat))) {
+                best = cand;
+            }
+        };
+        if (cat == TextureVisualCategory::CrosshairOverlay) {
+            // Bridge hud_layout.cpp reticle stems with authentic ISO
+            // /Setup/Home/models/weapons/crosshair/ color textures (never aliasing
+            // RGB queries to grayscale *_a alpha masks).
+            if (baseStem == "crosshair_reticle_green") {
+                tryAlias("crosshair_green");
+            } else if (baseStem == "crosshair_green") {
+                tryAlias("crosshair_reticle_green");
+            } else if (baseStem == "crosshair_reticle_red") {
+                tryAlias("crosshair_red");
+            } else if (baseStem == "crosshair_red") {
+                tryAlias("crosshair_reticle_red");
+            }
+        } else if (cat == TextureVisualCategory::HudOverlay) {
             if (baseStem == "hud_compass") {
                 tryAlias("compass");
             } else if (baseStem == "compass") {

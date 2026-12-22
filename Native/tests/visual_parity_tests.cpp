@@ -27606,6 +27606,41 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
               tranqFlash->normalizedBaseStem == "flash_tranqulizer",
           "resolveWeaponOrViewmodel resolves flash_tranquilizer to uprez flash_tranqulizer.png");
 
+    // Crosshair reticle aliases: hud_layout.cpp queries crosshair_reticle_green/red
+    // while ISO /Setup/Home/models/weapons/crosshair/ ships crosshair_green/red.jpg.
+    const fs::path crosshairDir = homeDir / "models" / "weapons" / "crosshair";
+    touch(crosshairDir / "crosshair_reticle_green.stx");
+    touch(crosshairDir / "crosshair_reticle_red.stx");
+    writeFakePng(crosshairDir / "crosshair_green.png", 512u, 512u);
+    writeFakePng(crosshairDir / "crosshair_red.png", 512u, 512u);
+    writeFakePng(crosshairDir / "crosshair_cross_a.png", 512u, 512u);
+
+    UprezTextureIndex hudIdx;
+    hudIdx.buildFromDirectories(homeDir, {});
+
+    const UprezTextureEntry* reticleGreen =
+        hudIdx.resolveHudOverlay("crosshair_reticle_green");
+    check(reticleGreen != nullptr && reticleGreen->isUprez() &&
+              reticleGreen->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleGreen->dimensions.width == 512u &&
+              reticleGreen->dimensions.height == 512u &&
+              reticleGreen->normalizedBaseStem == "crosshair_green",
+          "resolveHudOverlay resolves crosshair_reticle_green to uprez crosshair_green.png");
+
+    const UprezTextureEntry* reticleRed =
+        hudIdx.resolveHudOverlay("crosshair_reticle_red");
+    check(reticleRed != nullptr && reticleRed->isUprez() &&
+              reticleRed->category == TextureVisualCategory::CrosshairOverlay &&
+              reticleRed->dimensions.width == 512u &&
+              reticleRed->dimensions.height == 512u &&
+              reticleRed->normalizedBaseStem == "crosshair_red",
+          "resolveHudOverlay resolves crosshair_reticle_red to uprez crosshair_red.png");
+
+    const UprezTextureEntry* reticleCross =
+        hudIdx.resolveHudOverlay("crosshair_reticle_cross");
+    check(reticleCross == nullptr,
+          "resolveHudOverlay does not alias crosshair_reticle_cross to alpha mask crosshair_cross_a");
+
     fs::remove_all(tempRoot, ec);
 }
 
