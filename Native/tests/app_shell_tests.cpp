@@ -58140,6 +58140,38 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(overrideRes.startupSummary.find("mode=BorderlessFullscreen") != std::string::npos);
         CHECK(overrideRes.startupSummary.find("play=1") != std::string::npos);
         CHECK(overrideRes.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+
+        // 18. Early-exit catalog/contract failures still preserve homeDir,
+        // startPlay, and startupSummary flags for host diagnostics.
+        {
+            ShellHostSession errSession{};
+            const std::string missingSss = (baseTmp / "missing_Missions.sss").generic_u8string();
+            const char* argvSss[] = {
+                "pp_test", "--home", missingHomeStr.c_str(), "--play",
+                "--sss", missingSss.c_str(),
+            };
+            const auto errResSss = initializeShellHost(errSession, 6, argvSss);
+            CHECK(!errResSss.ok);
+            CHECK(errResSss.exitEarly);
+            CHECK(errResSss.homeDir == missingHomeStr);
+            CHECK(errResSss.startPlay);
+            CHECK(errResSss.startupSummary.find("play=1") != std::string::npos);
+            CHECK(errResSss.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+        }
+        {
+            ShellHostSession errSession{};
+            const char* argvContract[] = {
+                "pp_test", "--home", missingHomeStr.c_str(), "--play",
+                "--contract", "E1M1",
+            };
+            const auto errResContract = initializeShellHost(errSession, 6, argvContract);
+            CHECK(!errResContract.ok);
+            CHECK(errResContract.exitEarly);
+            CHECK(errResContract.homeDir == missingHomeStr);
+            CHECK(errResContract.startPlay);
+            CHECK(errResContract.startupSummary.find("play=1") != std::string::npos);
+            CHECK(errResContract.startupSummary.find("home=" + missingHomeStr) != std::string::npos);
+        }
     }
 
     fs::remove_all(baseTmp, ec);

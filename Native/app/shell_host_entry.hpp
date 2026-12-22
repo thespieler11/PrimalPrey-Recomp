@@ -200,6 +200,9 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
     result.effectiveFpsCap = fpsCap;
     applySettings(session.controller.shell(), session.settings);
 
+    result.homeDir = session.cli.homePath;
+    result.startPlay = session.cli.startPlay;
+
     session.frameLimiter.configureFromDisplay(session.controller.shell().display(), fpsCap);
 
     if (!session.cli.sssPath.empty()) {
@@ -238,8 +241,6 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         result.selectedInitialContract = true;
     }
 
-    result.homeDir = session.cli.homePath;
-    result.startPlay = session.cli.startPlay;
     result.startupSummary = formatShellStartupSummary(result, session.controller.shell().display());
     session.startup = result;
     return result;
