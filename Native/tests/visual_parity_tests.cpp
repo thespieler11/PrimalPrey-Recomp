@@ -27597,6 +27597,33 @@ void testWeaponIsoTypoUprezResolutionSynthetic() {
         resolveTextureVisualRoute("models/weapons/flash_tranqulizer.jpg");
     check(tranqTypoRoute.category == TextureVisualCategory::MuzzleFlash,
           "flash_tranqulizer.jpg routes as MuzzleFlash");
+    const auto tranqPistolSpaceRoute =
+        resolveTextureVisualRoute("models/weapons/tranquilizer pistol.jpg");
+    check(tranqPistolSpaceRoute.category == TextureVisualCategory::Weapon &&
+              tranqPistolSpaceRoute.pass == VisualDrawPass::WorldOpaque &&
+              tranqPistolSpaceRoute.materialStem == "bark",
+          "tranquilizer pistol.jpg routes as Weapon");
+    const auto campiRoute =
+        resolveTextureVisualRoute("models/animals/campitisaurus.jpg");
+    check(campiRoute.category == TextureVisualCategory::DinoSkin &&
+              campiRoute.pass == VisualDrawPass::WorldOpaque &&
+              campiRoute.materialStem == "bark",
+          "campitisaurus.jpg routes as DinoSkin");
+    for (std::string_view hudStem : {
+             "models/weapons/crosshair/bak_crosshair/bar_empty.jpg",
+             "models/weapons/crosshair/bak_crosshair/bar_full.jpg",
+             "models/weapons/crosshair/bak_crosshair/bar_outline.jpg",
+             "models/weapons/crosshair/bak_crosshair/bar_unavailable.jpg",
+             "models/weapons/crosshair/bak_crosshair/compass_ring.jpg",
+             "models/weapons/crosshair/bak_crosshair/compass_indicators.jpg",
+         }) {
+        const auto r = resolveTextureVisualRoute(hudStem);
+        check(r.category == TextureVisualCategory::HudOverlay &&
+                  r.pass == VisualDrawPass::Overlay &&
+                  r.materialStem == "no_fog" &&
+                  r.isAlphaMask,
+              "ISO bak_crosshair HUD sprite routes as HudOverlay");
+    }
 
     std::error_code ec;
     const fs::path tempRoot = fs::temp_directory_path(ec) / "pp_weapon_iso_typo_uprez_test";

@@ -161,7 +161,7 @@ inline bool isStockSkyboxFaceStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockDinoSkinStem(std::string_view lowStem) noexcept {
-    if (lowStem == "stys_c_a") {
+    if (lowStem == "stys_c_a" || lowStem == "campitisaurus") {
         return true;
     }
     for (const auto& entry : kStockDinoSkinPrefixes) {
@@ -264,7 +264,7 @@ inline bool isStockRailTrailStem(std::string_view lowStem) noexcept {
 }
 
 inline bool isStockWeaponStem(std::string_view lowStem) noexcept {
-    if (lowStem == "raillgun") {
+    if (lowStem == "raillgun" || lowStem == "tranquilizer pistol") {
         return true;
     }
     for (std::string_view stem : kStockWeaponTextureStems) {
@@ -331,7 +331,11 @@ inline bool isStockHudOverlayStem(std::string_view lowStem) noexcept {
         lowStem == "icon_bullet" || lowStem == "icon_bullet_a" ||
         lowStem == "icon_shell" || lowStem == "icon_shell_a" ||
         lowStem == "icon_tranq" || lowStem == "icon_tranq_a" ||
-        lowStem == "icon_battery" || lowStem == "icon_battery_a") {
+        lowStem == "icon_battery" || lowStem == "icon_battery_a" ||
+        // Legacy ISO /Setup/Home/models/weapons/crosshair/bak_crosshair/ sprites.
+        lowStem == "bar_empty" || lowStem == "bar_full" ||
+        lowStem == "bar_outline" || lowStem == "bar_unavailable" ||
+        lowStem == "compass_ring" || lowStem == "compass_indicators") {
         return true;
     }
     return isStockHudDigitIconStem(lowStem);
