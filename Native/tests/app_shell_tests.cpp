@@ -59055,6 +59055,29 @@ void testShellControllerMenuResumeRelatchesControls() {
     CHECK(reloaded.frame.input.reloadPressed);
 }
 
+void testControlsWheelNotchesIntMinWrap() {
+    using namespace pp::app;
+
+    ControlsState controls;
+    CHECK(controls.activeWeaponSlot() == 1);
+
+    // Default bindings: NextWeapon=WheelUp, PrevWeapon=WheelDown.
+    RawFrameInput raw{};
+    raw.focused = true;
+    raw.wheelNotches = (std::numeric_limits<std::int32_t>::min)();
+    raw.setMouse(AppMouseBtn::WheelDown, true);
+    const auto s1 = controls.update(raw, 1.0 / 60.0, true);
+    // -2147483648 % 6 == -2; slot 1 + (-2) wrapped in [1..6] == 5.
+    CHECK(s1.activeWeaponSlot == 5);
+
+    // Inverted wheel bindings exercise the negated branch without signed overflow UB.
+    controls.bindings().bindMouse(AppAction::NextWeapon, AppMouseBtn::WheelDown);
+    controls.bindings().bindMouse(AppAction::PrevWeapon, AppMouseBtn::WheelUp);
+    const auto s2 = controls.update(raw, 1.0 / 60.0, true);
+    // -(-2) == +2; slot 5 + 2 wrapped in [1..6] == 1.
+    CHECK(s2.activeWeaponSlot == 1);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -59535,6 +59558,7 @@ int main(int argc, char** argv) {
             testMenuNavEdgeTrackerSyncHeldAndShellTransitionLatch();
             testShellControllerHeldCancelAndHooksMenuRoutingMatrix();
             testShellControllerMenuResumeRelatchesControls();
+            testControlsWheelNotchesIntMinWrap();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
