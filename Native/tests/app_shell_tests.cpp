@@ -58026,6 +58026,21 @@ void testShellCliAndHostPrepareSourceFromIso() {
         CHECK(startHost.isInitialized());
         CHECK(startHost.host().hostSession().startup.homeDir == spacedHomeStr);
         CHECK(startHost.host().hostSession().startup.startPlay);
+        CHECK(startHost.host().homeDir() == spacedHomeStr);
+        CHECK(startHost.host().startPlay());
+        CHECK(startHost.homeDir() == spacedHomeStr);
+        CHECK(startHost.startPlay());
+        startHost.shutdown(false);
+
+        LiveGameHostConfig plainCfg = startCfg;
+        plainCfg.cliArgs = {"pp_test"};
+        err.clear();
+        CHECK(startHost.startup(plainCfg, &err));
+        CHECK(err.empty());
+        CHECK(startHost.homeDir().empty());
+        CHECK(!startHost.startPlay());
+        CHECK(startHost.host().homeDir().empty());
+        CHECK(!startHost.host().startPlay());
         startHost.shutdown(false);
     }
 

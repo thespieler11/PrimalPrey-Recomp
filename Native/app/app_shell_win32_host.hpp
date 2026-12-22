@@ -379,6 +379,12 @@ public:
     const std::string& startupSummary() const noexcept {
         return hostSession_.startup.startupSummary;
     }
+    const std::string& homeDir() const noexcept {
+        return hostSession_.startup.homeDir;
+    }
+    bool startPlay() const noexcept {
+        return hostSession_.startup.startPlay;
+    }
 
     ShellHudViewState buildOverlayViewState(
         PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {

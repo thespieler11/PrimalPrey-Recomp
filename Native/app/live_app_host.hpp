@@ -277,6 +277,8 @@ public:
 
     AppShellWin32Host& host() noexcept { return host_; }
     const AppShellWin32Host& host() const noexcept { return host_; }
+    const std::string& homeDir() const noexcept { return host_.homeDir(); }
+    bool startPlay() const noexcept { return host_.startPlay(); }
     CanvasViewport640x480 canvasViewport() const noexcept { return host_.canvasViewport(); }
     HudScaleTransform hudScaleTransform() const noexcept { return host_.hudScaleTransform(); }
 
