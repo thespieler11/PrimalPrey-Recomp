@@ -58494,6 +58494,59 @@ void testWin32WindowAdapterModalExitImplicitCursorSync() {
     host.shutdown(false);
 }
 
+void testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach() {
+    using namespace pp::app;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.enableCursorClip = false;
+    cfg.enableXInput = false;
+    cfg.attachDefaultFlatField = false;
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    ContractSelection contract{};
+    contract.contractId = "m_carried_no_field";
+    contract.title = "Carried Input No Field Test";
+    contract.zoneFile = "flat.zon";
+    contract.missionIndex = 0;
+    CHECK(host.host().driver().controller().shell().router().selectContract(contract) ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().startLoad() ==
+          TransitionResult::Ok);
+    CHECK(host.host().driver().controller().shell().router().completeLoad() ==
+          TransitionResult::Ok);
+    host.host().driver().controller().syncAfterExternalTransition();
+
+    // Step in LiveHunt before any FieldRuntime is attached with large look/reload/zoom inputs.
+    RawFrameInput stale{};
+    stale.focused = true;
+    stale.mouseDeltaX = 500.0f;
+    stale.mouseDeltaY = -200.0f;
+    stale.setKey(AppKey::R, true);
+    host.stepFrame(1.0 / 60.0, 0.001, &stale, 4.0f);
+    stale.setKey(AppKey::R, false);
+    stale.mouseDeltaX = 0.0f;
+    stale.mouseDeltaY = 0.0f;
+    host.stepFrame(1.0 / 60.0, 0.001, &stale, 0.0f);
+
+    // Attaching a flat synthetic field afterwards must NOT inherit the pre-attach camera spin.
+    CHECK(host.attachFlatSyntheticField({}, {}, &err));
+    const float initialYaw = host.zoneWalk()->controller().state().yaw;
+    const float initialPitch = host.zoneWalk()->controller().state().pitch;
+
+    RawFrameInput neutral{};
+    neutral.focused = true;
+    const LiveGameHostFrameResult step = host.stepFrame(1.0 / 60.0, 0.001, &neutral, 0.0f);
+    CHECK(step.fieldStepped);
+    CHECK(std::fabs(host.zoneWalk()->controller().state().yaw - initialYaw) < 1e-4f);
+    CHECK(std::fabs(host.zoneWalk()->controller().state().pitch - initialPitch) < 1e-4f);
+    CHECK(!step.fieldTick.sim.weapon.reloadStarted);
+
+    host.shutdown(false);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -58966,6 +59019,7 @@ int main(int argc, char** argv) {
             testShellCliAndHostPrepareSourceFromIso();
             testSetPausedFalseLatchesHeldKeysNoSpuriousRepauseOrReload();
             testWin32WindowAdapterModalExitImplicitCursorSync();
+            testLiveGameHostClearsCarriedInputWithoutFieldAndOnAttach();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

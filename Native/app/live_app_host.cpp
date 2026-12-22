@@ -395,6 +395,7 @@ bool LiveGameHost::attachFieldRuntime(const ZoneWalkSampler& sampler,
 
         zoneWalk_ = std::make_unique<ZoneWalkSession>(std::move(session));
         fieldRuntime_ = std::make_unique<FieldRuntime>(std::move(rt));
+        clearCarriedInput();
         return true;
     } catch (const std::exception& e) {
         if (outError != nullptr) {
@@ -775,7 +776,8 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
             }
         }
     }
-    if (combinedInput.focused &&
+    const bool canDriveField = fieldRuntime_ != nullptr && fieldRuntime_->hasSession() && zoneWalk_ != nullptr;
+    if (canDriveField && combinedInput.focused &&
         out.stateBefore == AppState::LiveHunt &&
         !host_.driver().controller().isSettingsOpen()) {
         const float nextCarryZoom = carriedZoomDelta_ + frameZoomDelta;
@@ -784,8 +786,6 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         clearCarriedInput();
     }
     const float effectiveZoomDelta = carriedZoomDelta_;
-
-    const bool canDriveField = fieldRuntime_ != nullptr && fieldRuntime_->hasSession() && zoneWalk_ != nullptr;
     float zoomFactor = 1.0f;
     float extSensScale = 1.0f;
     if (canDriveField) {
@@ -918,7 +918,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     out.hostReport.shouldQuit = host_.shouldQuit();
 
     out.stateAfter = out.hostReport.session.controller.stateAfter;
-    if (out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
+    if (!canDriveField || out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
         host_.driver().controller().isSettingsOpen()) {
         prevSecondaryAim_ = false;
         hasPrevToggleState_ = false;
