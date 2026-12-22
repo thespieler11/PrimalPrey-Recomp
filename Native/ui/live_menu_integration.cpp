@@ -2988,11 +2988,26 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
     const ScreenTransform640 t = computeScreenTransform640(dl.viewportW, dl.viewportH);
     // Exact screens.scr:credits layout ("credits:credits_bg" 572x296 at 33,152).
     // credits:credits_bg already contains the baked-in credits text, so do not
-    // overlay vm.summaryLines on top of it.
+    // overlay vm.summaryLines on top of it, and right-align BACK clear of the
+    // bottom-left producer name on the baked bitmap.
     emitAuthShell640(dl, t, "credits:credits_bg", vm.title, 152.0f, 296.0f);
 
-    emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
-                       nav_.selectedIndex(), hoveredIndex_);
+    const float btnW = 78.0f;
+    const float btnH = 21.0f;
+    float bx = 33.0f + 572.0f - btnW;
+    for (std::size_t i = vm.actions.size(); i > 0; --i) {
+        const auto& a = vm.actions[i - 1u];
+        const int navIdx = static_cast<int>(vm.rows.size() + i - 1u);
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        pushAuthTextButton(dl, t, bx, 425.0f, btnW, btnH,
+                           compactBottomRailLabel(a.id, a.label),
+                           a.id, navIdx, focused, hovered, a.enabled);
+        if (focused && !a.tooltip.empty()) {
+            dl.activeTooltip = a.tooltip;
+        }
+        bx -= (btnW + 8.0f);
+    }
 }
 
 UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) const {

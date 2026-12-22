@@ -19597,11 +19597,21 @@ void testLiveMenuEndToEndPlayableLoop() {
 
         pp::require(reloaded.openCredits(), "reloaded openCredits failed");
         const UiDrawList narrowCredits = reloaded.buildDrawList(640.0f, 480.0f);
+        pp::require(narrowCredits.creditsBadge.empty(),
+                    "Credits must omit creditsBadge over baked credits_bg");
+        for (const auto& p : narrowCredits.primitives) {
+            pp::require(p.text != "Primal Prey",
+                        "Credits must not draw 'Primal Prey' summary over baked credits_bg");
+        }
         for (const auto& h : narrowCredits.hitRegions) {
             pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
                             h.rect.x + h.rect.w <= 640.0f &&
                             h.rect.y + h.rect.h <= 458.0f,
                         "Credits hit regions must fit cleanly above tooltip/footer at 640x480");
+            if (h.itemId == "back") {
+                pp::require(h.rect.x >= 400.0f,
+                            "Credits back button must be right-aligned clear of bottom-left producer name");
+            }
         }
         pp::require(reloaded.returnToMainMenu(), "reloaded returnToMainMenu from Credits failed");
 
