@@ -551,8 +551,8 @@ void testHudReticleCompassAndLayout() {
         };
         const HudLayout lay640 = computeHudLayout(cfg640, scaleSnap);
         const HudLayout lay1280 = computeHudLayout(cfg1280, scaleSnap);
-        check(near(findW(lay640, "hud_compass_strip"), 88.0f, 0.05f) &&
-                  near(findW(lay1280, "hud_compass_strip"), 88.0f * 1.5f, 0.05f) &&
+        check(near(findW(lay640, "hud_compass_strip"), 63.1f, 0.05f) &&
+                  near(findW(lay1280, "hud_compass_strip"), 63.1f * 1.5f, 0.05f) &&
                   near(findW(lay640, "reticle_primary"), 32.0f) &&
                   near(findW(lay1280, "reticle_primary"), 48.0f) &&
                   near(findW(lay640, "compass_blip_dino_ahead"), 0.0f) &&
@@ -609,9 +609,9 @@ void testHudReticleCompassAndLayout() {
             const double cy = compass->rect.centerY();
             const double tol = 0.05 * s + 0.05;
             proportions = proportions &&
-                std::fabs(dia - 88.0 * s) <= tol &&
+                std::fabs(dia - 63.1 * s) <= tol &&
                 std::fabs(compass->rect.h - dia) <= tol &&
-                std::fabs((cy - r.h) - 9.0 * s) <= tol &&
+                std::fabs((cy - r.h) - 10.8 * s) <= tol &&
                 std::fabs(health->rect.w - 153.1 * s) <= tol &&
                 std::fabs(health->rect.h - 37.1 * s) <= tol &&
                 std::fabs(ammo->rect.w - 153.1 * s) <= tol &&
@@ -639,9 +639,11 @@ void testHudReticleCompassAndLayout() {
                 rightGaps[i] = std::sqrt(dxr * dxr + (cy - y) * (cy - y)) - ringR;
             }
             for (int i = 0; i < 13; ++i) {
-                // Positive gap: taper stays just outside the ring, never inside.
-                curveHug = curveHug && leftGaps[i] > -4.5 * s && leftGaps[i] < 8.0 * s &&
-                           rightGaps[i] > -4.5 * s && rightGaps[i] < 8.0 * s;
+                // Clint (Dec 23): in the original the compass sits lower and
+                // smaller inside the arch, with a clear dark gap (~8.7..13.1
+                // units at 640x480) between the ring and the bar tapers.
+                curveHug = curveHug && leftGaps[i] > 6.0 * s && leftGaps[i] < 16.0 * s &&
+                           rightGaps[i] > 6.0 * s && rightGaps[i] < 16.0 * s;
                 mirrored = mirrored && std::fabs(leftGaps[i] - rightGaps[i]) < 1.0 * s;
             }
             // The gap stays nearly constant along the inner half of the taper
@@ -652,13 +654,14 @@ void testHudReticleCompassAndLayout() {
         check(proportions,
               "compass and health/ammo bars match original Primal Prey GUI proportions at 640x480, 1024x768, 1280x960, 1280x720 and 1920x1080");
         check(curveHug,
-              "health and ammo bar curved inner tapers hug the compass ring outer arc across resolutions");
+              "health and ammo bar curved inner tapers keep the original dark gap around the lowered compass ring across resolutions");
         check(mirrored,
               "mirrored right ammo bar hugs the compass curve symmetrically with the left health bar");
-        // Clint (Dec 22): the compass top caret "^" sits centered in the gap
-        // between the narrow inner tips of the health and ammo bars.
-        // The caret center is 35.7 (640 units) above the compass sprite center;
-        // the gap between the narrow tips is centered 29.4 above the bottom edge.
+        // Clint (Dec 23): "Look at the original. See the placement of the
+        // compass by the health and ammo?" The original compass ring top
+        // reaches only about halfway up the bar height, tucked under the arch,
+        // and the pointer arrow stays part of the ring, well below the bar top
+        // (the earlier caret-between-tips placement pushed it up to the top).
         bool caretCentered = true;
         struct CaretRes { float w; float h; };
         const CaretRes caretResolutions[] = {{640.0f, 480.0f}, {1024.0f, 768.0f},
@@ -685,16 +688,22 @@ void testHudReticleCompassAndLayout() {
                 continue;
             }
             const double cx = static_cast<double>(r.w) * 0.5;
-            const double caretCenterY = compass->rect.centerY() - 40.39 * s;
-            const double gapCenterY = static_cast<double>(r.h) - 31.4 * s;
+            // Visible bar band: bars_a opaque band rows 17..111 of 128.
+            const double visTop = health->rect.y + 17.0 / 128.0 * health->rect.h;
+            const double visBot = health->rect.y + 111.0 / 128.0 * health->rect.h;
+            const double visH = visBot - visTop;
+            const double ringTopY = compass->rect.centerY() - compass->rect.w * 110.5 / 256.0;
+            const double pointerTopY = compass->rect.centerY() - compass->rect.w * 123.5 / 256.0;
+            const double ringFrac = (ringTopY - visTop) / visH;
             const double gapMidX = (health->rect.right() + ammo->rect.x) * 0.5;
             caretCentered = caretCentered &&
-                std::fabs(caretCenterY - gapCenterY) < 1.5 * s &&
+                ringFrac > 0.40 && ringFrac < 0.65 &&
+                pointerTopY > visTop + 0.25 * visH &&
                 std::fabs(gapMidX - cx) < 1.0 * s &&
                 (ammo->rect.x - health->rect.right()) > 10.0 * s;
         }
         check(caretCentered,
-              "compass top caret is centered in the gap between the narrow inner tips of the health and ammo bars");
+              "compass ring top sits about halfway up the bar height under the arch and the pointer stays below the bar tops, as in the original");
     }
         int compassLayer = -1;
         int blipLayer = -1;
