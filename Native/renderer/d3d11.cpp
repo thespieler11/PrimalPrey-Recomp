@@ -1076,6 +1076,7 @@ void D3D11Renderer::reset() noexcept {
     for (auto& state : depthStates_) state.reset();
     for (auto& state : samplers_) state.reset();
     for (auto& state : anisoSamplers_) state.reset();
+    staticGeoCache_.clear();
     modernConstantBuffer_.reset();
     shadowSampler_.reset();
     shadowVertexShader_.reset();
@@ -1690,9 +1691,20 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (!isValidBlendMode(blendMode)) {
         return E_INVALIDARG;
     }
+    const bool useStaticCache =
+        (batch.staticGeometryKey != 0u) &&
+        !shouldSortTransparentModelTriangles(batch, blendMode);
+    const bool staticCacheHit = useStaticCache && [&]() noexcept {
+        const auto it = staticGeoCache_.find(batch.staticGeometryKey);
+        return it != staticGeoCache_.end() &&
+               it->second.vertexCount == batch.vertices.size() &&
+               it->second.indexCount == batch.indices.size();
+    }();
     try {
         validateViewport(target.viewport);
-        validateDrawBatch(batch, true);
+        if (!staticCacheHit) {
+            validateDrawBatch(batch, true);
+        }
     } catch (const std::exception&) {
         return E_INVALIDARG;
     }
@@ -1796,29 +1808,40 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     }
 
     const bool useBoundaryFog = (target.boundaryFog != nullptr);
-    hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
-                             D3D11_BIND_VERTEX_BUFFER);
-    if (FAILED(hr)) {
-        return hr;
-    }
-    hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes,
-                             D3D11_BIND_INDEX_BUFFER);
-    if (FAILED(hr)) {
-        return hr;
+    ID3D11Buffer* activeVb = nullptr;
+    ID3D11Buffer* activeIb = nullptr;
+    if (useStaticCache) {
+        hr = getOrCreateStaticGeometry(batch, activeVb, activeIb);
+        if (FAILED(hr)) {
+            return hr;
+        }
+    } else {
+        hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
+                                 D3D11_BIND_VERTEX_BUFFER);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes,
+                                 D3D11_BIND_INDEX_BUFFER);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes, true);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = uploadDynamicBuffer(indexBuffer_.get(), uploadIndicesPtr, indexBytes, true);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        activeVb = vertexBuffer_.get();
+        activeIb = indexBuffer_.get();
     }
     if (useBoundaryFog) {
         hr = ensureBoundaryEdgeBuffer(boundaryEdges.size());
         if (FAILED(hr)) {
             return hr;
         }
-    }
-    hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes, true);
-    if (FAILED(hr)) {
-        return hr;
-    }
-    hr = uploadDynamicBuffer(indexBuffer_.get(), uploadIndicesPtr, indexBytes, true);
-    if (FAILED(hr)) {
-        return hr;
     }
     if (useBoundaryFog) {
         hr = uploadDynamicBuffer(boundaryEdgeBuffer_.get(), boundaryEdges.data(),
@@ -1864,11 +1887,11 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
 
     const UINT stride = static_cast<UINT>(sizeof(SceneVertex));
     const UINT offset = 0u;
-    ID3D11Buffer* vb = vertexBuffer_.get();
+    ID3D11Buffer* vb = activeVb;
     context_->IASetInputLayout(inputLayout_.get());
     context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context_->IASetVertexBuffers(0u, 1u, &vb, &stride, &offset);
-    context_->IASetIndexBuffer(indexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
+    context_->IASetIndexBuffer(activeIb, DXGI_FORMAT_R32_UINT, 0u);
 
     ID3D11VertexShader* activeVs = useBoundaryFog ? boundaryVertexShader_.get() : vertexShader_.get();
     ID3D11PixelShader* activePs = useBoundaryFog ? boundaryPixelShader_.get() : pixelShader_.get();
@@ -3494,7 +3517,7 @@ HRESULT D3D11Renderer::bindModernGraphics(const DrawBatch& batch, bool waterPass
     const bool receiver = shadowActive && kind != pp::modern::kSurfaceWeapon &&
                           (mg.shadowReceiver || batch.source == BatchSourceKind::ZoneTerrain ||
                            batch.source == BatchSourceKind::Model);
-    c.misc = {receiver ? 1.f : 0.f, 0.f, 0.f, 0.f};
+    c.misc = {receiver ? 1.f : 0.f, mg.sceneLightTint[0], mg.sceneLightTint[1], mg.sceneLightTint[2]};
     hr = uploadDynamicBuffer(modernConstantBuffer_.get(), &c, sizeof(c));
     if (FAILED(hr)) return hr;
     ID3D11Buffer* cb = modernConstantBuffer_.get();
@@ -3627,16 +3650,26 @@ HRESULT D3D11Renderer::submitShadowCaster(const DrawBatch& batch, ID3D11ShaderRe
                                batch.state.alpha == AlphaMode::AlphaTestAndBlend;
         constants.fogParams = {0.f, 0.f, 0.f, batch.state.alphaReference};
         constants.flags = {0u, 0u, alphaTest ? 1u : 0u, 0u};
-        const std::size_t vertexBytes = batch.vertices.size() * sizeof(SceneVertex);
-        const std::size_t indexBytes = batch.indices.size() * sizeof(std::uint32_t);
-        HRESULT hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes, D3D11_BIND_VERTEX_BUFFER);
-        if (FAILED(hr)) return hr;
-        hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes, D3D11_BIND_INDEX_BUFFER);
-        if (FAILED(hr)) return hr;
-        hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes, true);
-        if (FAILED(hr)) return hr;
-        hr = uploadDynamicBuffer(indexBuffer_.get(), batch.indices.data(), indexBytes, true);
-        if (FAILED(hr)) return hr;
+        ID3D11Buffer* activeVb = nullptr;
+        ID3D11Buffer* activeIb = nullptr;
+        HRESULT hr = S_OK;
+        if (batch.staticGeometryKey != 0u) {
+            hr = getOrCreateStaticGeometry(batch, activeVb, activeIb);
+            if (FAILED(hr)) return hr;
+        } else {
+            const std::size_t vertexBytes = batch.vertices.size() * sizeof(SceneVertex);
+            const std::size_t indexBytes = batch.indices.size() * sizeof(std::uint32_t);
+            hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes, D3D11_BIND_VERTEX_BUFFER);
+            if (FAILED(hr)) return hr;
+            hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes, D3D11_BIND_INDEX_BUFFER);
+            if (FAILED(hr)) return hr;
+            hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes, true);
+            if (FAILED(hr)) return hr;
+            hr = uploadDynamicBuffer(indexBuffer_.get(), batch.indices.data(), indexBytes, true);
+            if (FAILED(hr)) return hr;
+            activeVb = vertexBuffer_.get();
+            activeIb = indexBuffer_.get();
+        }
         hr = uploadDynamicBuffer(constantBuffer_.get(), &constants, sizeof(constants));
         if (FAILED(hr)) return hr;
         hr = ensureModernResources();
@@ -3649,11 +3682,11 @@ HRESULT D3D11Renderer::submitShadowCaster(const DrawBatch& batch, ID3D11ShaderRe
 
         const UINT stride = static_cast<UINT>(sizeof(SceneVertex));
         const UINT offset = 0u;
-        ID3D11Buffer* vb = vertexBuffer_.get();
+        ID3D11Buffer* vb = activeVb;
         context_->IASetInputLayout(inputLayout_.get());
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->IASetVertexBuffers(0u, 1u, &vb, &stride, &offset);
-        context_->IASetIndexBuffer(indexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
+        context_->IASetIndexBuffer(activeIb, DXGI_FORMAT_R32_UINT, 0u);
         ID3D11Buffer* cb0 = constantBuffer_.get();
         ID3D11Buffer* cb5 = modernConstantBuffer_.get();
         context_->VSSetShader(shadowVertexShader_.get(), nullptr, 0u);
@@ -3677,6 +3710,59 @@ HRESULT D3D11Renderer::submitShadowCaster(const DrawBatch& batch, ID3D11ShaderRe
     } catch (...) {
         return E_FAIL;
     }
+}
+
+HRESULT D3D11Renderer::getOrCreateStaticGeometry(const DrawBatch& batch,
+                                                 ID3D11Buffer*& outVb,
+                                                 ID3D11Buffer*& outIb) noexcept {
+    if (!device_ || batch.vertices.empty() || batch.indices.empty()) {
+        return E_INVALIDARG;
+    }
+    const auto it = staticGeoCache_.find(batch.staticGeometryKey);
+    if (it != staticGeoCache_.end() &&
+        it->second.vertexCount == batch.vertices.size() &&
+        it->second.indexCount == batch.indices.size() &&
+        it->second.vb && it->second.ib) {
+        outVb = it->second.vb.get();
+        outIb = it->second.ib.get();
+        return S_OK;
+    }
+    const std::size_t vertexBytes = batch.vertices.size() * sizeof(SceneVertex);
+    const std::size_t indexBytes = batch.indices.size() * sizeof(std::uint32_t);
+    if (vertexBytes > static_cast<std::size_t>(UINT_MAX) ||
+        indexBytes > static_cast<std::size_t>(UINT_MAX)) {
+        return E_INVALIDARG;
+    }
+    StaticGpuGeometry entry{};
+    entry.vertexCount = batch.vertices.size();
+    entry.indexCount = batch.indices.size();
+
+    D3D11_BUFFER_DESC vbDesc{};
+    vbDesc.ByteWidth = static_cast<UINT>(vertexBytes);
+    vbDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    vbDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA vbInit{};
+    vbInit.pSysMem = batch.vertices.data();
+    HRESULT hr = device_->CreateBuffer(&vbDesc, &vbInit, entry.vb.put());
+    if (FAILED(hr) || !entry.vb) {
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    D3D11_BUFFER_DESC ibDesc{};
+    ibDesc.ByteWidth = static_cast<UINT>(indexBytes);
+    ibDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    ibDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA ibInit{};
+    ibInit.pSysMem = batch.indices.data();
+    hr = device_->CreateBuffer(&ibDesc, &ibInit, entry.ib.put());
+    if (FAILED(hr) || !entry.ib) {
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    outVb = entry.vb.get();
+    outIb = entry.ib.get();
+    staticGeoCache_[batch.staticGeometryKey] = std::move(entry);
+    return S_OK;
 }
 
 HRESULT ProductionD3D11Submitter::ensureShadowMap(UINT size) noexcept { return renderer_.ensureShadowMap(size); }

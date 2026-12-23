@@ -140,6 +140,7 @@ struct DrawBatch {
     std::vector<std::uint32_t> indices;
     std::vector<std::uint32_t> sourceVertexIndices; // original vertex ID per emitted vertex
     std::vector<std::uint32_t> sourceFaceIndices;   // original face ID per emitted triangle
+    std::uint64_t staticGeometryKey = 0u;           // non-zero => cache immutable GPU VB/IB in D3D11Renderer
 };
 
 struct SceneBuildStats {

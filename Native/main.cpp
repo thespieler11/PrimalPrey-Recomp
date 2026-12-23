@@ -582,6 +582,50 @@ d3d11::ComRef<ID3D11ShaderResourceView> createFallbackTerrainSrv(ID3D11Device* d
     return srv;
 }
 
+d3d11::ComRef<ID3D11ShaderResourceView> createPureWhiteSrv(ID3D11Device* device) noexcept {
+    d3d11::ComRef<ID3D11ShaderResourceView> srv;
+    if (!device) return srv;
+    const std::uint32_t pixels[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 2u; desc.Height = 2u; desc.MipLevels = 1u; desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = pixels;
+    init.SysMemPitch = 2u * sizeof(std::uint32_t);
+    d3d11::ComRef<ID3D11Texture2D> tex;
+    if (FAILED(device->CreateTexture2D(&desc, &init, tex.put())) || !tex) return srv;
+    (void)device->CreateShaderResourceView(tex.get(), nullptr, srv.put());
+    return srv;
+}
+
+d3d11::ComRef<ID3D11ShaderResourceView> createRgbaTextureSrv(
+    ID3D11Device* device,
+    std::uint32_t width,
+    std::uint32_t height,
+    const std::vector<std::uint8_t>& rgba) noexcept {
+    d3d11::ComRef<ID3D11ShaderResourceView> srv;
+    if (!device || width == 0u || height == 0u ||
+        rgba.size() < static_cast<std::size_t>(width) * height * 4u) {
+        return srv;
+    }
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width; desc.Height = height; desc.MipLevels = 1u; desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = rgba.data();
+    init.SysMemPitch = width * 4u;
+    d3d11::ComRef<ID3D11Texture2D> tex;
+    if (FAILED(device->CreateTexture2D(&desc, &init, tex.put())) || !tex) return srv;
+    (void)device->CreateShaderResourceView(tex.get(), nullptr, srv.put());
+    return srv;
+}
+
 static bool isWaterTerrainBatch(const DrawBatch& batch) {
     return batch.source == BatchSourceKind::ZoneTerrain &&
            batch.layerOrdinal == 0u &&
@@ -699,6 +743,12 @@ struct LiveGameApp {
     std::size_t timePortalDraws = 0, claimPortalDraws = 0;
     std::vector<StaticPropChunkBounds> staticPropChunkBounds{};
     TsuHologramTerrainCache tsuTerrainCache{};
+    d3d11::ComRef<ID3D11ShaderResourceView> pureWhiteSrv;
+    d3d11::ComRef<ID3D11ShaderResourceView> tsuCompassSrv;
+    d3d11::ComRef<ID3D11ShaderResourceView> tsuMapSrv;
+    d3d11::ComRef<ID3D11ShaderResourceView> tsuBeamSrv;
+    d3d11::ComRef<ID3D11ShaderResourceView> tsuDeviceSrv;
+    std::uint64_t nextStaticGeoKey = 1u;
     EpisodeAtmosphere activeEpisodeAtmosphere{};
     bool hasEpisodeAtmosphere = false;
     d3d11::PlacedModelGpuCache placedModelGpuCache{};
@@ -957,7 +1007,13 @@ struct LiveGameApp {
         fieldCfg.session.emitWildlifeFootstepAudioCues = true;
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
+        submitter.clearStaticGeometryCache();
         terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
+        for (DrawBatch& tb : terrainScene.batches) {
+            if (!isWaterTerrainBatch(tb)) {
+                tb.staticGeometryKey = nextStaticGeoKey++;
+            }
+        }
 
         // Assemble authored static props/flora placements and animated hunt dinosaurs
         // when SSM/STX corpus exists.
@@ -1349,6 +1405,11 @@ struct LiveGameApp {
                     }
                     // Merge static props/trees into 96m spatial chunks for fast GPU submission & distance culling.
                     staticPropChunkBounds = mergeStaticPropsIntoSpatialChunks(placedModelScene, 96.0f);
+                    for (PlacedModelBatch& pmb : placedModelScene.batches) {
+                        if (pmb.pass != ModelRenderPass::AlphaBlend) {
+                            pmb.batch.staticGeometryKey = nextStaticGeoKey++;
+                        }
+                    }
                 }
                 if (liveChosenMission.has_value() && liveDinos.has_value() &&
                     !huntSpawnResult.spawns.empty()) {
@@ -1446,7 +1507,10 @@ struct LiveGameApp {
                     const int epMinute = liveChosenMission.has_value()
                         ? (liveChosenMission->timeOfDayHour * 60 + liveChosenMission->timeOfDayMinute)
                         : 720;
-                    activeEpisodeAtmosphere = resolveEpisodeMissionAtmosphere(epMap, epMinute, homePath);
+                    const std::string epMissionName = liveChosenMission.has_value()
+                        ? liveChosenMission->displayName
+                        : std::string{};
+                    activeEpisodeAtmosphere = resolveEpisodeMissionAtmosphere(epMap, epMinute, homePath, epMissionName);
                     hasEpisodeAtmosphere = true;
                     config.clearColor = {
                         activeEpisodeAtmosphere.fogRgb[0],
@@ -2910,9 +2974,9 @@ const float sx = maxP.x - minP.x;
     void renderDynamicShadowMap(const Point& cameraEye, float activeFogEnd = 160.0f) {
         auto& mg = pp::modern::liveModernGraphicsRef();
         mg.shadowMapValid = false;
-        if (mg.shadows != 2) return;
+        if (mg.shadows != 2 || mg.shadowStrength <= 0.10f) return;
         if (FAILED(submitter.ensureShadowMap(2048u)) || !submitter.shadowMapReady()) return;
-        const float radius = std::clamp(activeFogEnd * 0.85f, 70.0f, 180.0f);
+        const float radius = std::clamp(activeFogEnd * 0.72f, 55.0f, 115.0f);
         Point center = cameraEye;
         buildLightViewProj(mg.sunDirection, center, radius, mg.lightViewProj);
         if (FAILED(submitter.beginShadowPass())) return;
@@ -2957,6 +3021,114 @@ const float sx = maxP.x - minP.x;
         fallbackTerrainSrv = createFallbackTerrainSrv(device.get());
         if (!fallbackTerrainSrv) {
             return false;
+        }
+        pureWhiteSrv = createPureWhiteSrv(device.get());
+        if (!homePath.empty()) {
+            const fs::path equipDir = homePath / "models" / "equipment";
+            // 1. tsu_compass.jpg -> smooth dark translucent black compass ring with crisp green N & white E/S/W/ticks
+            {
+                std::uint32_t w = 0u, h = 0u;
+                std::vector<std::uint8_t> rgba;
+                if (decodeExternalRgbJpegWic(equipDir / "tsu_compass.jpg", w, h, rgba) && w > 0u && h > 0u) {
+                    const float cx = 0.5f * static_cast<float>(w);
+                    const float cy = 0.5f * static_cast<float>(h);
+                    const float maxR = 0.5f * static_cast<float>((std::min)(w, h));
+                    for (std::uint32_t y = 0u; y < h; ++y) {
+                        for (std::uint32_t x = 0u; x < w; ++x) {
+                            const float dx = (static_cast<float>(x) + 0.5f - cx) / maxR;
+                            const float dy = (static_cast<float>(y) + 0.5f - cy) / maxR;
+                            const float r = std::sqrt(dx * dx + dy * dy);
+                            const std::size_t p = (static_cast<std::size_t>(y) * w + x) * 4u;
+                            const std::uint8_t lum = (std::max)(rgba[p], (std::max)(rgba[p + 1u], rgba[p + 2u]));
+                            if (r > 0.995f || r < 0.44f) {
+                                rgba[p + 3u] = 0u;
+                            } else if (lum > 48u) {
+                                rgba[p + 3u] = 255u;
+                            } else {
+                                // Smooth dark translucent ring body with crisp feathered inner/outer edges.
+                                float edge = 1.0f;
+                                if (r < 0.48f) edge = (r - 0.44f) / 0.04f;
+                                else if (r > 0.96f) edge = (0.995f - r) / 0.035f;
+                                rgba[p + 0u] = 16u;
+                                rgba[p + 1u] = 18u;
+                                rgba[p + 2u] = 16u;
+                                rgba[p + 3u] = static_cast<std::uint8_t>(std::clamp(edge * 195.0f, 0.0f, 255.0f));
+                            }
+                        }
+                    }
+                    tsuCompassSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
+                }
+            }
+            // 2. tsu_map.jpg -> authentic earthy terrain + light blue water + crisp green grid texture
+            {
+                std::uint32_t w = 0u, h = 0u;
+                std::vector<std::uint8_t> rgba;
+                if (decodeExternalRgbJpegWic(equipDir / "tsu_map.jpg", w, h, rgba) && w > 0u && h > 0u) {
+                    tsuMapSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
+                }
+            }
+            // 3. tsu_beam.jpg -> radiant projector light fan (alpha from brightness)
+            {
+                std::uint32_t w = 0u, h = 0u;
+                std::vector<std::uint8_t> rgba;
+                if (decodeExternalRgbJpegWic(equipDir / "tsu_beam.jpg", w, h, rgba) && w > 0u && h > 0u) {
+                    for (std::size_t p = 0u; p + 3u < rgba.size(); p += 4u) {
+                        const std::uint8_t lum = (std::max)(rgba[p], (std::max)(rgba[p + 1u], rgba[p + 2u]));
+                        rgba[p + 3u] = static_cast<std::uint8_t>((std::min)(255, static_cast<int>(lum) * 2));
+                    }
+                    tsuBeamSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
+                }
+            }
+            // 4. tsu.jpg -> handheld TSU projector front face (right half of tsu.jpg, black border keyed out)
+            {
+                std::uint32_t w = 0u, h = 0u;
+                std::vector<std::uint8_t> rgba;
+                if (decodeExternalRgbJpegWic(equipDir / "tsu.jpg", w, h, rgba) && w >= 128u && h >= 128u) {
+                    const std::uint32_t x0 = static_cast<std::uint32_t>(w * 0.485f);
+                    const std::uint32_t x1 = static_cast<std::uint32_t>(w * 0.955f);
+                    const std::uint32_t y0 = 0u;
+                    const std::uint32_t y1 = static_cast<std::uint32_t>(h * 0.62f);
+                    const std::uint32_t cw = x1 - x0;
+                    const std::uint32_t ch = y1 - y0;
+                    std::vector<std::uint8_t> crop(static_cast<std::size_t>(cw) * ch * 4u, 0u);
+                    for (std::uint32_t y = 0u; y < ch; ++y) {
+                        for (std::uint32_t x = 0u; x < cw; ++x) {
+                            const std::size_t sp = (static_cast<std::size_t>(y0 + y) * w + (x0 + x)) * 4u;
+                            const std::size_t dp = (static_cast<std::size_t>(y) * cw + x) * 4u;
+                            crop[dp + 0u] = rgba[sp + 0u];
+                            crop[dp + 1u] = rgba[sp + 1u];
+                            crop[dp + 2u] = rgba[sp + 2u];
+                            crop[dp + 3u] = 255u;
+                        }
+                    }
+                    // Flood-fill near-black background from left/right/top borders to transparent.
+                    std::vector<std::uint8_t> visited(static_cast<std::size_t>(cw) * ch, 0u);
+                    std::vector<std::uint32_t> stack;
+                    auto trySeed = [&](std::uint32_t sx, std::uint32_t sy) {
+                        const std::size_t idx = static_cast<std::size_t>(sy) * cw + sx;
+                        if (visited[idx]) return;
+                        const std::size_t dp = idx * 4u;
+                        if (crop[dp] < 24u && crop[dp + 1u] < 24u && crop[dp + 2u] < 24u) {
+                            visited[idx] = 1u;
+                            crop[dp + 3u] = 0u;
+                            stack.push_back(static_cast<std::uint32_t>(idx));
+                        }
+                    };
+                    for (std::uint32_t x = 0u; x < cw; ++x) { trySeed(x, 0u); }
+                    for (std::uint32_t y = 0u; y < ch; ++y) { trySeed(0u, y); trySeed(cw - 1u, y); }
+                    while (!stack.empty()) {
+                        const std::uint32_t cur = stack.back();
+                        stack.pop_back();
+                        const std::uint32_t cx = cur % cw;
+                        const std::uint32_t cy = cur / cw;
+                        if (cx > 0u) trySeed(cx - 1u, cy);
+                        if (cx + 1u < cw) trySeed(cx + 1u, cy);
+                        if (cy > 0u) trySeed(cx, cy - 1u);
+                        if (cy + 1u < ch) trySeed(cx, cy + 1u);
+                    }
+                    tsuDeviceSrv = createRgbaTextureSrv(device.get(), cw, ch, crop);
+                }
+            }
         }
         bindTerrainTextures();
 
@@ -4593,6 +4765,9 @@ const float sx = maxP.x - minP.x;
                         mg.sunDirection = activeEpisodeAtmosphere.sunDirection;
                         mg.shadowStrength = activeEpisodeAtmosphere.shadowStrength;
                         mg.horizonColor = activeEpisodeAtmosphere.fogRgb;
+                        mg.sceneLightTint = activeEpisodeAtmosphere.sceneLightTint;
+                    } else {
+                        mg.sceneLightTint = {1.0f, 1.0f, 1.0f};
                     }
                     mg.surfaceKind = pp::modern::kSurfaceNormal;
                     const float activeFogEnd = frameBoundaryFog
@@ -5033,7 +5208,7 @@ const float sx = maxP.x - minP.x;
                 // Uses W4's buildViewmodelCameraSpaceMvp so barrel axis+sign map cleanly
                 // to +Z forward with buttstock anchored at the bottom-right shoulder/hip
                 // and live recoil/reload/sway animation applied.
-                if (has3dWeapon && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
+                if (has3dWeapon && !mappingDeviceOpen && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
                     if (sceneDepthDsv()) {
                         context->ClearDepthStencilView(sceneDepthDsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
                     }
@@ -5123,11 +5298,18 @@ const float sx = maxP.x - minP.x;
                     const float holoAspect = (swapChain.height() > 0u)
                         ? (static_cast<float>(swapChain.width()) / static_cast<float>(swapChain.height()))
                         : (4.0f / 3.0f);
+                    ID3D11ShaderResourceView* whiteSrv = pureWhiteSrv ? pureWhiteSrv.get() : fallbackTerrainSrv.get();
+                    const bool hasCompassTex = static_cast<bool>(tsuCompassSrv);
+                    const bool hasMapTex = static_cast<bool>(tsuMapSrv);
+                    const bool hasBeamTex = static_cast<bool>(tsuBeamSrv);
                     TsuHologramDrawBatches holoSet = buildTsuHologramBatches(
                         tsuTerrainCache,
                         wf.flyPose.yaw,
                         holoAspect,
-                        holoPins);
+                        holoPins,
+                        hasCompassTex,
+                        hasMapTex,
+                        hasBeamTex);
                     if (passTarget.depthTarget != nullptr) {
                         context->ClearDepthStencilView(
                             passTarget.depthTarget,
@@ -5140,17 +5322,77 @@ const float sx = maxP.x - minP.x;
                     auto& mgHolo = pp::modern::liveModernGraphicsRef();
                     const auto prevSurface = mgHolo.surfaceKind;
                     const bool prevShadowValid = mgHolo.shadowMapValid;
+                    const auto prevTint = mgHolo.sceneLightTint;
                     mgHolo.surfaceKind = pp::modern::kSurfaceWeapon;
                     mgHolo.shadowMapValid = false;
-                    ID3D11ShaderResourceView* whiteSrv = fallbackTerrainSrv.get();
+                    mgHolo.sceneLightTint = {1.0f, 1.0f, 1.0f};
                     if (whiteSrv != nullptr) {
-                        if (!holoSet.beamBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.beamBatch, whiteSrv);
-                        if (!holoSet.compassRingBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.compassRingBatch, whiteSrv);
-                        if (!holoSet.terrainBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.terrainBatch, whiteSrv);
-                        if (!holoSet.gridAndPinsBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.gridAndPinsBatch, whiteSrv);
+                        if (!holoSet.beamBatch.vertices.empty()) {
+                            (void)submitter.submitBatch(
+                                holoTarget,
+                                holoSet.beamBatch,
+                                whiteSrv,
+                                d3d11::BlendMode::Additive);
+                        }
+                        if (!holoSet.compassRingBatch.vertices.empty()) {
+                            (void)submitter.submitBatch(
+                                holoTarget,
+                                holoSet.compassRingBatch,
+                                hasCompassTex ? tsuCompassSrv.get() : whiteSrv,
+                                d3d11::BlendMode::Standard);
+                        }
+                        if (!holoSet.terrainBatch.vertices.empty()) {
+                            (void)submitter.submitBatch(
+                                holoTarget,
+                                holoSet.terrainBatch,
+                                hasMapTex ? tsuMapSrv.get() : whiteSrv,
+                                d3d11::BlendMode::Standard);
+                        }
+                        if (!holoSet.gridAndPinsBatch.vertices.empty()) {
+                            (void)submitter.submitBatch(
+                                holoTarget,
+                                holoSet.gridAndPinsBatch,
+                                whiteSrv,
+                                d3d11::BlendMode::Standard);
+                        }
+                        // Handheld TSU projector device peeking up at bottom-center (matching original reference).
+                        if (static_cast<bool>(tsuDeviceSrv)) {
+                            DrawBatch devBatch{};
+                            devBatch.source = BatchSourceKind::Custom;
+                            devBatch.texture.bound = true;
+                            devBatch.world = identityMatrix();
+                            devBatch.viewProjection = identityMatrix();
+                            devBatch.fog.enabled = false;
+                            devBatch.state.alpha = AlphaMode::AlphaBlend;
+                            devBatch.state.depth = DepthMode::Disabled;
+                            devBatch.state.cull = CullMode::None;
+                            devBatch.state.vertexColor = VertexColorMode::ModulateRgba;
+                            devBatch.state.addressU = AddressMode::Clamp;
+                            devBatch.state.addressV = AddressMode::Clamp;
+                            devBatch.state.filter = FilterMode::Linear;
+                            const float halfW = 0.088f / (std::max)(0.6f, holoAspect * 0.75f);
+                            const float yBot = -1.01f;
+                            const float yTop = -0.70f;
+                            auto mkDv = [](float x, float y, float u, float v) {
+                                SceneVertex sv{};
+                                sv.position = Point{x, y, 0.2f};
+                                sv.u = u; sv.v = v;
+                                sv.color = {255u, 255u, 255u}; sv.alpha = 255u;
+                                return sv;
+                            };
+                            devBatch.vertices = {
+                                mkDv(-halfW, yBot, 0.0f, 1.0f),
+                                mkDv( halfW, yBot, 1.0f, 1.0f),
+                                mkDv( halfW, yTop, 1.0f, 0.0f),
+                                mkDv(-halfW, yTop, 0.0f, 0.0f),
+                            };
+                            devBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                            (void)submitter.submitBatch(holoTarget, devBatch, tsuDeviceSrv.get(), d3d11::BlendMode::Standard);
+                        }
                     }
                     mgHolo.surfaceKind = prevSurface;
                     mgHolo.shadowMapValid = prevShadowValid;
+                    mgHolo.sceneLightTint = prevTint;
                 }
                 // MSAA: resolve the multisampled scene into the back buffer before HUD/menu overlays.
                 resolveMsaaFrame();
@@ -8931,6 +9173,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             const std::uint32_t frameCount = (cli.headlessFrames > 0u) ? cli.headlessFrames : 1u;
             for (std::uint32_t i = 0u; i < frameCount; ++i) {
                 app.stepOneFrame(app.config.fixedDtSeconds);
+            }
+            if (!cli.smokeCaptureDir.empty()) {
+                std::vector<std::uint8_t> bgra;
+                std::uint32_t bw = 0u, bh = 0u;
+                if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), bgra, bw, bh)) {
+                    std::error_code ec;
+                    const fs::path outDir(cli.smokeCaptureDir);
+                    fs::create_directories(outDir, ec);
+                    (void)saveBgraBmp(outDir / "headless_frame.bmp", bgra, bw, bh);
+                }
             }
         }
         app.shutdown();

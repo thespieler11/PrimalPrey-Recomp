@@ -9,28 +9,35 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace pp {
 
-// Authentic per-episode / per-mission skybox & fog atmosphere extracted from
-// Home/2d art/Skyboxes/*_top.stx FOG-ColorRGB / FOG-RangeNear / FOG-RangeFar tags
-// and Missions.sss timeofday + mapname (cretaceous13.zon vs cretaceous24.zon).
+// Hardcoded authentic per-level / per-mission atmosphere & lighting vibes
+// matching the original Primal Prey episodes, Missions.sss schedule, and
+// original skybox/fog visual references across all 32 missions.
 struct EpisodeAtmosphere {
     std::string skyboxStem = "day";
-    std::array<float, 3> fogRgb{188.0f / 255.0f, 246.0f / 255.0f, 255.0f / 255.0f};
-    std::array<float, 3> skyZenithRgb{115.0f / 255.0f, 185.0f / 255.0f, 245.0f / 255.0f};
-    std::array<float, 3> sunDirection{0.35f, 0.85f, 0.35f};
-    float fogStartMeters = 32.0f;
-    float fogEndMeters = 125.0f;
-    float customFogStartMeters = 90.0f;
-    float customFogEndMeters = 340.0f;
-    float shadowStrength = 0.32f;
+    std::string presetName = "ep1_day";
+    std::array<float, 3> fogRgb{178.0f / 255.0f, 218.0f / 255.0f, 226.0f / 255.0f};
+    std::array<float, 3> skyZenithRgb{130.0f / 255.0f, 192.0f / 255.0f, 222.0f / 255.0f};
+    std::array<float, 3> sceneLightTint{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> sunDirection{0.32f, 0.88f, 0.34f};
+    float fogStartMeters = 28.0f;
+    float fogEndMeters = 135.0f;
+    float customFogStartMeters = 85.0f;
+    float customFogEndMeters = 330.0f;
+    float shadowStrength = 0.30f;
     bool isNight = false;
     bool loadedFromStx = false;
+};
+
+struct HardcodedMissionAtmosphereEntry {
+    const char* missionName;
+    const char* mapName;
+    int minuteOfDay;
+    const char* skyboxStem;
 };
 
 namespace detail {
@@ -41,6 +48,17 @@ inline std::string toLower(std::string_view sv) {
     out.reserve(sv.size());
     for (unsigned char c : sv) {
         out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+inline std::string normalizeMissionKey(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char c : sv) {
+        if (std::isalnum(c)) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+        }
     }
     return out;
 }
@@ -72,160 +90,172 @@ inline std::string resolveSkyboxStemForMission(std::string_view mapName,
     return stem;
 }
 
-inline bool tryReadStxFogTags(const std::filesystem::path& stxPath,
-                              std::array<float, 3>& outFogRgb,
-                              float& outRangeNear,
-                              float& outRangeFar) {
-    std::error_code ec;
-    if (stxPath.empty() || !std::filesystem::is_regular_file(stxPath, ec)) {
-        return false;
-    }
-    std::ifstream in(stxPath, std::ios::binary);
-    if (!in) return false;
-    // Header tags live in the first 4 KB of every stock skybox .stx.
-    std::string buf(4096u, '\0');
-    in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-    const std::streamsize got = in.gcount();
-    if (got <= 0) return false;
-    buf.resize(static_cast<std::size_t>(got));
+// Explicit hardcoded table covering every stock Primal Prey mission from Missions.sss.
+inline constexpr HardcodedMissionAtmosphereEntry kHardcodedMissions[] = {
+    // Episode 1 (cretaceous13.zon)
+    {"Art Research",             "cretaceous13.zon", 12 * 60, "day"},
+    {"Styracosaurus Rodeo",      "cretaceous13.zon", 12 * 60, "day"},
+    {"Styracosaurus Fume",       "cretaceous13.zon",  6 * 60, "dawn"},
+    {"Raptor Research",          "cretaceous13.zon", 18 * 60, "dusk"},
+    {"Styracosaurus Eggs",       "cretaceous13.zon", 12 * 60, "day"},
+    {"Twin Raptors",             "cretaceous13.zon",  6 * 60, "dawn"},
+    {"Episode 1 Trophy Hunt",    "cretaceous13.zon", 12 * 60, "day"},
+    // Episode 2 (cretaceous24.zon)
+    {"Iguanodon Trap",           "cretaceous24.zon", 18 * 60, "dusk2"},
+    {"Iguanodon Pair",           "cretaceous24.zon",  0 * 60, "night2"},
+    {"Wounding Teeth",           "cretaceous24.zon",  6 * 60, "dawn2"},
+    {"Iquanodon Autopsy",        "cretaceous24.zon",  0 * 60, "night2"},
+    {"Iguanodon Autopsy",        "cretaceous24.zon",  0 * 60, "night2"},
+    {"Troodon Trophies",         "cretaceous24.zon",  0 * 60, "night2"},
+    {"Multispecies Multikill",   "cretaceous24.zon",  6 * 60, "dawn2"},
+    {"Episode 2 Trophy Hunt",    "cretaceous24.zon",  0 * 60, "night2"},
+    // Episode 3 (cretaceous13.zon)
+    {"Aero Research",            "cretaceous13.zon", 18 * 60, "dusk"},
+    {"Triceratops Wager",        "cretaceous13.zon",  0 * 60, "night"},
+    {"Wing Lizard",              "cretaceous13.zon", 12 * 60, "day"},
+    {"Quetzalcoatlus Pair",      "cretaceous13.zon",  6 * 60, "dawn"},
+    {"Triceratops Luau",         "cretaceous13.zon", 18 * 60, "dusk"},
+    {"Triceratops Multikill",    "cretaceous13.zon",  0 * 60, "night"},
+    {"Episode 3 Trophy Hunt",    "cretaceous13.zon", 18 * 60, "dusk"},
+    // Episode 4 (cretaceous24.zon)
+    {"Live Lambeosaurus",        "cretaceous24.zon", 12 * 60, "day2"},
+    {"Lambeosaurus Trophy",      "cretaceous24.zon",  6 * 60, "dawn2"},
+    {"Lambeosaurus Multikill",   "cretaceous24.zon", 18 * 60, "dusk2"},
+    {"Trophy T-Rex",             "cretaceous24.zon", 12 * 60, "day2"},
+    {"T-Rex Capture",            "cretaceous24.zon", 18 * 60, "dusk2"},
+    {"T-Rex Theory",             "cretaceous24.zon",  6 * 60, "dawn2"},
+    {"Episode 4 Trophy Hunt",    "cretaceous24.zon",  6 * 60, "dawn2"},
+    // Special / Free-roam
+    {"Fun With Missions",        "cretaceous13.zon", 12 * 60, "day"},
+    {"Random Mission",           "cretaceous13.zon", 12 * 60, "day"},
+    {"Trophy Gallery",           "trophy_gallery.zon", 12 * 60, "day"},
+};
 
-    // Replace non-printable bytes with spaces so token scanning is trivial.
-    for (char& ch : buf) {
-        const unsigned char u = static_cast<unsigned char>(ch);
-        if (u < 32u || u > 126u) ch = ' ';
+inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
+    EpisodeAtmosphere out{};
+    out.skyboxStem = std::string(stem);
+    out.loadedFromStx = false;
+
+    if (stem == "day") {
+        // Cool misty pale cyan-blue-grey haze (matches original Ep1/Ep3 daylight reference).
+        out.presetName = "cool_misty_day";
+        out.fogRgb = {178.0f / 255.0f, 218.0f / 255.0f, 226.0f / 255.0f};
+        out.skyZenithRgb = {128.0f / 255.0f, 192.0f / 255.0f, 224.0f / 255.0f};
+        out.sceneLightTint = {0.98f, 1.00f, 1.00f};
+        out.sunDirection = {0.32f, 0.88f, 0.34f};
+        out.fogStartMeters = 28.0f;
+        out.fogEndMeters = 135.0f;
+        out.shadowStrength = 0.30f;
+        out.isNight = false;
+    } else if (stem == "dawn") {
+        // Soft cool lavender-mist morning (Ep1/Ep3 dawn).
+        out.presetName = "misty_lavender_dawn";
+        out.fogRgb = {206.0f / 255.0f, 190.0f / 255.0f, 216.0f / 255.0f};
+        out.skyZenithRgb = {162.0f / 255.0f, 144.0f / 255.0f, 196.0f / 255.0f};
+        out.sceneLightTint = {0.92f, 0.88f, 0.96f};
+        out.sunDirection = {0.72f, 0.45f, 0.52f};
+        out.fogStartMeters = 18.0f;
+        out.fogEndMeters = 115.0f;
+        out.shadowStrength = 0.25f;
+        out.isNight = false;
+    } else if (stem == "dusk") {
+        // Golden-amber sunlit haze (matches original golden-amber sunset reference).
+        out.presetName = "golden_amber_dusk";
+        out.fogRgb = {242.0f / 255.0f, 174.0f / 255.0f, 40.0f / 255.0f};
+        out.skyZenithRgb = {248.0f / 255.0f, 198.0f / 255.0f, 58.0f / 255.0f};
+        out.sceneLightTint = {1.00f, 0.88f, 0.68f};
+        out.sunDirection = {-0.78f, 0.34f, 0.52f};
+        out.fogStartMeters = 28.0f;
+        out.fogEndMeters = 132.0f;
+        out.shadowStrength = 0.28f;
+        out.isNight = false;
+    } else if (stem == "night") {
+        // Pitch-black sky & dark fog with dim ambient ground (matches original night reference).
+        out.presetName = "pitch_black_night";
+        out.fogRgb = {4.0f / 255.0f, 4.0f / 255.0f, 8.0f / 255.0f};
+        out.skyZenithRgb = {2.0f / 255.0f, 2.0f / 255.0f, 5.0f / 255.0f};
+        out.sceneLightTint = {0.28f, 0.30f, 0.36f};
+        out.sunDirection = {0.20f, 0.92f, 0.34f};
+        out.fogStartMeters = 10.0f;
+        out.fogEndMeters = 76.0f;
+        out.shadowStrength = 0.08f;
+        out.isNight = true;
+    } else if (stem == "dawn2") {
+        // Rich yellow-olive hazy morning (matches original yellow-olive haze reference, no neon lime).
+        out.presetName = "yellow_olive_dawn2";
+        out.fogRgb = {172.0f / 255.0f, 178.0f / 255.0f, 76.0f / 255.0f};
+        out.skyZenithRgb = {226.0f / 255.0f, 234.0f / 255.0f, 94.0f / 255.0f};
+        out.sceneLightTint = {0.84f, 0.86f, 0.66f};
+        out.sunDirection = {0.72f, 0.48f, 0.50f};
+        out.fogStartMeters = 16.0f;
+        out.fogEndMeters = 105.0f;
+        out.shadowStrength = 0.24f;
+        out.isNight = false;
+    } else if (stem == "day2") {
+        // Warm golden-ochre Cretaceous midday haze (Ep4 daytime).
+        out.presetName = "golden_ochre_day2";
+        out.fogRgb = {206.0f / 255.0f, 174.0f / 255.0f, 76.0f / 255.0f};
+        out.skyZenithRgb = {218.0f / 255.0f, 182.0f / 255.0f, 78.0f / 255.0f};
+        out.sceneLightTint = {0.98f, 0.92f, 0.78f};
+        out.sunDirection = {0.35f, 0.86f, 0.36f};
+        out.fogStartMeters = 22.0f;
+        out.fogEndMeters = 122.0f;
+        out.shadowStrength = 0.28f;
+        out.isNight = false;
+    } else if (stem == "dusk2") {
+        // Fiery crimson-orange sunset (matches original fiery crimson dusk reference).
+        out.presetName = "crimson_sunset_dusk2";
+        out.fogRgb = {196.0f / 255.0f, 62.0f / 255.0f, 22.0f / 255.0f};
+        out.skyZenithRgb = {216.0f / 255.0f, 74.0f / 255.0f, 22.0f / 255.0f};
+        out.sceneLightTint = {0.84f, 0.54f, 0.42f};
+        out.sunDirection = {-0.80f, 0.28f, 0.53f};
+        out.fogStartMeters = 15.0f;
+        out.fogEndMeters = 108.0f;
+        out.shadowStrength = 0.24f;
+        out.isNight = false;
+    } else if (stem == "night2") {
+        // Deep eerie dark night (Ep2 night missions).
+        out.presetName = "deep_dark_night2";
+        out.fogRgb = {6.0f / 255.0f, 3.0f / 255.0f, 5.0f / 255.0f};
+        out.skyZenithRgb = {3.0f / 255.0f, 2.0f / 255.0f, 4.0f / 255.0f};
+        out.sceneLightTint = {0.25f, 0.24f, 0.30f};
+        out.sunDirection = {0.20f, 0.92f, 0.34f};
+        out.fogStartMeters = 8.0f;
+        out.fogEndMeters = 68.0f;
+        out.shadowStrength = 0.08f;
+        out.isNight = true;
     }
 
-    auto findTokenAfter = [&](std::string_view key, std::size_t& posOut) -> bool {
-        const std::size_t pos = buf.find(key);
-        if (pos == std::string::npos) return false;
-        posOut = pos + key.size();
-        return true;
-    };
-
-    std::size_t pos = 0u;
-    if (!findTokenAfter("FOG-ColorRGB", pos)) {
-        return false;
-    }
-    const char* p = buf.c_str() + pos;
-    char* end = nullptr;
-    const double r = std::strtod(p, &end);
-    if (end == p) return false;
-    p = end;
-    const double g = std::strtod(p, &end);
-    if (end == p) return false;
-    p = end;
-    const double b = std::strtod(p, &end);
-    if (end == p) return false;
-    outFogRgb = {
-        static_cast<float>(std::clamp(r / 255.0, 0.0, 1.0)),
-        static_cast<float>(std::clamp(g / 255.0, 0.0, 1.0)),
-        static_cast<float>(std::clamp(b / 255.0, 0.0, 1.0)),
-    };
-
-    if (findTokenAfter("FOG-RangeNear", pos)) {
-        const double rn = std::strtod(buf.c_str() + pos, &end);
-        if (end != buf.c_str() + pos && std::isfinite(rn) && rn >= 0.0) {
-            outRangeNear = static_cast<float>(rn);
-        }
-    }
-    if (findTokenAfter("FOG-RangeFar", pos)) {
-        const double rf = std::strtod(buf.c_str() + pos, &end);
-        if (end != buf.c_str() + pos && std::isfinite(rf) && rf > 0.0) {
-            outRangeFar = static_cast<float>(rf);
-        }
-    }
-    return true;
+    out.customFogStartMeters = std::max(out.fogStartMeters + 24.0f, out.fogEndMeters * 0.75f);
+    out.customFogEndMeters = std::max(out.customFogStartMeters + 120.0f, out.fogEndMeters * 2.65f);
+    return out;
 }
 
 } // namespace episode_atmo
 } // namespace detail
 
+inline EpisodeAtmosphere resolveHardcodedMissionAtmosphere(
+    std::string_view missionName,
+    std::string_view mapName,
+    std::int32_t minuteOfDay) {
+    const std::string key = detail::episode_atmo::normalizeMissionKey(missionName);
+    if (!key.empty()) {
+        for (const auto& entry : detail::episode_atmo::kHardcodedMissions) {
+            if (detail::episode_atmo::normalizeMissionKey(entry.missionName) == key) {
+                return detail::episode_atmo::buildPresetForSkyboxStem(entry.skyboxStem);
+            }
+        }
+    }
+    const std::string stem = detail::episode_atmo::resolveSkyboxStemForMission(mapName, minuteOfDay);
+    return detail::episode_atmo::buildPresetForSkyboxStem(stem);
+}
+
 inline EpisodeAtmosphere resolveEpisodeMissionAtmosphere(
     std::string_view mapName,
     std::int32_t minuteOfDay,
-    const std::filesystem::path& homePath = {}) {
-    EpisodeAtmosphere out{};
-    out.skyboxStem = detail::episode_atmo::resolveSkyboxStemForMission(mapName, minuteOfDay);
-
-    // Verified authentic stock values from Home/2d art/Skyboxes/*_top.stx:
-    float rawNear = 250.0f;
-    float rawFar = 2000.0f;
-    if (out.skyboxStem == "day") {
-        out.fogRgb = {188.0f / 255.0f, 246.0f / 255.0f, 255.0f / 255.0f};
-        out.skyZenithRgb = {118.0f / 255.0f, 196.0f / 255.0f, 246.0f / 255.0f};
-        out.sunDirection = {0.32f, 0.88f, 0.34f};
-        rawNear = 250.0f; rawFar = 2000.0f;
-        out.shadowStrength = 0.30f;
-    } else if (out.skyboxStem == "dawn") {
-        out.fogRgb = {247.0f / 255.0f, 215.0f / 255.0f, 255.0f / 255.0f};
-        out.skyZenithRgb = {186.0f / 255.0f, 156.0f / 255.0f, 224.0f / 255.0f};
-        out.sunDirection = {0.72f, 0.45f, 0.52f};
-        rawNear = 0.0f; rawFar = 1500.0f;
-        out.shadowStrength = 0.26f;
-    } else if (out.skyboxStem == "dusk") {
-        // Golden-amber sunset matching reference screenshot Fog_1.
-        out.fogRgb = {255.0f / 255.0f, 177.0f / 255.0f, 25.0f / 255.0f};
-        out.skyZenithRgb = {242.0f / 255.0f, 138.0f / 255.0f, 18.0f / 255.0f};
-        out.sunDirection = {-0.78f, 0.34f, 0.52f};
-        rawNear = 500.0f; rawFar = 2000.0f;
-        out.shadowStrength = 0.28f;
-    } else if (out.skyboxStem == "night") {
-        out.fogRgb = {2.0f / 255.0f, 0.0f / 255.0f, 4.0f / 255.0f};
-        out.skyZenithRgb = {2.0f / 255.0f, 2.0f / 255.0f, 6.0f / 255.0f};
-        out.sunDirection = {0.20f, 0.92f, 0.34f};
-        rawNear = 0.0f; rawFar = 1000.0f;
-        out.shadowStrength = 0.10f;
-        out.isNight = true;
-    } else if (out.skyboxStem == "dawn2") {
-        // Vivid yellow-olive haze matching reference screenshot Fog_2.
-        out.fogRgb = {230.0f / 255.0f, 245.0f / 255.0f, 92.0f / 255.0f};
-        out.skyZenithRgb = {205.0f / 255.0f, 225.0f / 255.0f, 68.0f / 255.0f};
-        out.sunDirection = {0.72f, 0.48f, 0.50f};
-        rawNear = 0.0f; rawFar = 750.0f;
-        out.shadowStrength = 0.24f;
-    } else if (out.skyboxStem == "day2") {
-        // Golden-ochre Cretaceous haze.
-        out.fogRgb = {215.0f / 255.0f, 179.0f / 255.0f, 59.0f / 255.0f};
-        out.skyZenithRgb = {196.0f / 255.0f, 152.0f / 255.0f, 42.0f / 255.0f};
-        out.sunDirection = {0.35f, 0.86f, 0.36f};
-        rawNear = 0.0f; rawFar = 1000.0f;
-        out.shadowStrength = 0.28f;
-    } else if (out.skyboxStem == "dusk2") {
-        // Fiery crimson-orange sunset matching reference screenshot Fog_3.
-        out.fogRgb = {214.0f / 255.0f, 72.0f / 255.0f, 26.0f / 255.0f};
-        out.skyZenithRgb = {182.0f / 255.0f, 46.0f / 255.0f, 14.0f / 255.0f};
-        out.sunDirection = {-0.80f, 0.30f, 0.52f};
-        rawNear = 0.0f; rawFar = 1000.0f;
-        out.shadowStrength = 0.26f;
-    } else if (out.skyboxStem == "night2") {
-        out.fogRgb = {8.0f / 255.0f, 0.0f / 255.0f, 0.0f / 255.0f};
-        out.skyZenithRgb = {4.0f / 255.0f, 1.0f / 255.0f, 2.0f / 255.0f};
-        out.sunDirection = {0.20f, 0.92f, 0.34f};
-        rawNear = 0.0f; rawFar = 250.0f;
-        out.shadowStrength = 0.08f;
-        out.isNight = true;
-    }
-
-    if (!homePath.empty()) {
-        const std::filesystem::path topStx =
-            homePath / "2d art" / "Skyboxes" / (out.skyboxStem + "_top.stx");
-        if (detail::episode_atmo::tryReadStxFogTags(topStx, out.fogRgb, rawNear, rawFar)) {
-            out.loadedFromStx = true;
-        }
-    }
-
-    // Stock FOG-RangeNear/Far are in 1/16 world units (2000 raw = 125.0 m).
-    // BoundaryFogPolicy requires fogStart > 0 and fogEnd > fogStart.
-    constexpr float kStockRawToMeters = 1.0f / 16.0f;
-    const float scaledNear = std::max(out.isNight ? 4.0f : 10.0f, rawNear * kStockRawToMeters);
-    const float scaledFar = std::max(scaledNear + (out.isNight ? 40.0f : 65.0f), rawFar * kStockRawToMeters * 1.45f);
-    out.fogStartMeters = scaledNear;
-    out.fogEndMeters = scaledFar;
-    // Extended/custom fog mode preserves the same per-episode density ratio at longer range.
-    const float customScale = out.isNight ? 1.8f : 2.6f;
-    out.customFogStartMeters = std::max(scaledNear * customScale, out.isNight ? 4.0f : 35.0f);
-    out.customFogEndMeters = std::max(out.customFogStartMeters + 45.0f, scaledFar * customScale);
-    return out;
+    const std::filesystem::path& /*homePath*/ = {},
+    std::string_view missionName = {}) {
+    return resolveHardcodedMissionAtmosphere(missionName, mapName, minuteOfDay);
 }
 
 } // namespace pp

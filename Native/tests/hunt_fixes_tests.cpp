@@ -139,6 +139,24 @@ void testEpisodeAtmosphere() {
     check(ep2Dusk.fogRgb[0] > 0.75f && ep2Dusk.fogRgb[2] < 0.2f, "dusk2 fog is fiery crimson-orange");
     check(ep2Dawn.fogStartMeters > 0.0f && ep2Dawn.fogEndMeters > ep2Dawn.fogStartMeters,
           "dawn2 fog range satisfies BoundaryFogPolicy fogStart > 0 && fogEnd > fogStart");
+
+    // Verify hardcoded per-mission atmosphere table lookups across all 4 episodes.
+    const auto mArt = pp::resolveHardcodedMissionAtmosphere("Art Research", "cretaceous13.zon", 12 * 60);
+    const auto mRaptor = pp::resolveHardcodedMissionAtmosphere("Raptor Research", "cretaceous13.zon", 18 * 60);
+    const auto mIguTrap = pp::resolveHardcodedMissionAtmosphere("Iguanodon Trap", "cretaceous24.zon", 18 * 60);
+    const auto mIguPair = pp::resolveHardcodedMissionAtmosphere("Iguanodon Pair", "cretaceous24.zon", 0);
+    const auto mWound = pp::resolveHardcodedMissionAtmosphere("Wounding Teeth", "cretaceous24.zon", 6 * 60);
+    const auto mWager = pp::resolveHardcodedMissionAtmosphere("Triceratops Wager", "cretaceous13.zon", 0);
+    const auto mTRex = pp::resolveHardcodedMissionAtmosphere("Trophy T-Rex", "cretaceous24.zon", 12 * 60);
+    check(mArt.skyboxStem == "day" && !mArt.isNight, "Art Research hardcoded day");
+    check(mRaptor.skyboxStem == "dusk" && !mRaptor.isNight, "Raptor Research hardcoded golden dusk");
+    check(mIguTrap.skyboxStem == "dusk2" && !mIguTrap.isNight, "Iguanodon Trap hardcoded crimson dusk2");
+    check(mIguPair.skyboxStem == "night2" && mIguPair.isNight && mIguPair.sceneLightTint[0] < 0.4f,
+          "Iguanodon Pair hardcoded dark night2 with dim ambient");
+    check(mWound.skyboxStem == "dawn2" && mWound.fogRgb[1] < 0.80f,
+          "Wounding Teeth hardcoded muted yellow-olive dawn2 (not oversaturated neon)");
+    check(mWager.skyboxStem == "night" && mWager.isNight, "Triceratops Wager hardcoded night");
+    check(mTRex.skyboxStem == "day2" && !mTRex.isNight, "Trophy T-Rex hardcoded golden-ochre day2");
 }
 
 void testTsuHologramAndSpatialChunking() {

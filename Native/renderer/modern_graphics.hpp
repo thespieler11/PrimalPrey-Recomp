@@ -142,6 +142,7 @@ struct ModernGraphicsConfig {
     std::array<float, 16> lightViewProj{};
     float shadowTexel = 1.0f / 2048.0f;
     float shadowStrength = 0.55f;
+    std::array<float, 3> sceneLightTint{1.0f, 1.0f, 1.0f};
 
     bool operator==(const ModernGraphicsConfig& o) const noexcept {
         return msaa == o.msaa && aniso == o.aniso && drawDistance == o.drawDistance &&
