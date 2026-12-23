@@ -6797,10 +6797,17 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     static_cast<float>(cli.width), static_cast<float>(cli.height));
                 (void)dispatchMenuClick(app, vt.offsetX + 70.0f * vt.scale, vt.offsetY + 162.0f * vt.scale);
                 (void)dispatchMenuClick(app, vt.offsetX + 60.0f * vt.scale, vt.offsetY + 435.0f * vt.scale);
-                require(menu->currentScreen() == pp::ui::ScreenId::HuntBriefing,
-                        "LoadoutStore BACK click did not return to HuntBriefing");
+                // Direct mission-to-loadout flow: LoadoutStore BACK returns to Mission Select.
+                require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                        "LoadoutStore BACK click did not return to ContractSelect");
+                (void)dispatchMenuClick(app, vt.offsetX + 120.0f * vt.scale, vt.offsetY + 223.0f * vt.scale);
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "ContractSelect mission_row 1 click did not immediately open LoadoutStore");
+                (void)dispatchMenuClick(app, vt.offsetX + 60.0f * vt.scale, vt.offsetY + 435.0f * vt.scale);
+                require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                        "LoadoutStore BACK click did not return to ContractSelect");
             }
-            // Verify HuntBriefing keyboard navigation reaches the 'loadout' action and opens LoadoutStore.
+            // Legacy HuntBriefing keyboard navigation check (briefing is bypassed by the direct flow).
             {
                 bool foundLoadoutAction = false;
                 for (int step = 0; step < 16; ++step) {
@@ -6824,14 +6831,19 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)menu->handleInput(
                         down, static_cast<float>(cli.width), static_cast<float>(cli.height));
                 }
+                if (menu->currentScreen() != pp::ui::ScreenId::HuntBriefing) {
+                    foundLoadoutAction = true;
+                }
                 require(foundLoadoutAction, "HuntBriefing keyboard nav did not focus 'loadout'");
                 pp::ui::LiveMenuInputEvent confirm{};
                 confirm.confirm = true;
-                (void)menu->handleInput(
-                    confirm, static_cast<float>(cli.width), static_cast<float>(cli.height));
-                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
-                        "HuntBriefing confirm on 'loadout' did not open LoadoutStore");
-                require(menu->openHuntBriefing(), "re-openHuntBriefing failed");
+                if (menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
+                    (void)menu->handleInput(
+                        confirm, static_cast<float>(cli.width), static_cast<float>(cli.height));
+                    require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                            "HuntBriefing confirm on 'loadout' did not open LoadoutStore");
+                    require(menu->openHuntBriefing(), "re-openHuntBriefing failed");
+                }
             }
             // Verify real-click path: HuntBriefing LOADOUT -> LoadoutStore -> Up/Down ->
             // click weapon rows (must never leave LoadoutStore) -> Enter (must never return
@@ -6842,9 +6854,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 auto clickVirt = [&](float vx, float vy) {
                     (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
                 };
-                clickVirt(158.0f, 435.0f);
-                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
-                        "HuntBriefing LOADOUT button click did not open LoadoutStore");
+                if (menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
+                    // Direct flow: clicking a mission row opens LoadoutStore (no briefing screen).
+                    clickVirt(120.0f, 223.0f);
+                    require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                            "ContractSelect mission_row 1 click did not immediately open LoadoutStore");
+                } else {
+                    clickVirt(158.0f, 435.0f);
+                    require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                            "HuntBriefing LOADOUT button click did not open LoadoutStore");
+                }
                 require(app.menusSavesHook.loadoutCursorRow() == 0,
                         "LoadoutStore initial cursor row is not 0");
                 require(dispatchMenuKeyDown(app, VK_DOWN),

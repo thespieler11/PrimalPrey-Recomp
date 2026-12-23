@@ -1884,7 +1884,7 @@ public:
             case pp::ui::ScreenId::ContractSelect: {
                 // Authentic screens.scr:choosemission layout matching original Primal Prey 1:1.
                 drawCommonChrome("choose_mission:mission_bg");
-                drawText(fTitle, "Choose Mission", 320.0f, 108.0f, true, 0.80f);
+                drawText(fTitle, "Choose Mission", 320.0f, 108.0f, true, 1.0f);
 
                 // Resolve active contract (hovered row takes immediate preview precedence).
                 const pp::ui::ContractEntry* activeContract = nullptr;
@@ -2055,7 +2055,7 @@ public:
                     }};
                     for (const auto& sr : kStats) {
                         if (hasKey(sr.starKey)) {
-                            drawImg(sr.starKey, 224.0f, sr.y - 3.0f, 18.0f, 18.0f);
+                            drawImg(sr.starKey, 222.0f, sr.y - 5.0f, 22.0f, 22.0f);
                         }
                         drawText(fSmall, sr.label, 252.0f, sr.y, false, 0.96f);
                         const float vw = fSmall.measureWidth(sr.value) * 0.96f;
@@ -2135,13 +2135,15 @@ public:
                             drawText(fSmall, "Trophy", 45.0f, ry + 3.0f, false, 0.90f);
                             drawText(fSmall, "Trophy Hunt", 45.0f, ry + 16.0f, false, 0.72f);
                             const std::size_t trophyCount = activeProfile.has_value() ? activeProfile->trophies.size() : 0u;
-                            for (int ti = 0; ti < 10; ++ti) {
-                                const int col = ti % 5;
-                                const int trow = ti / 5;
+                            // Original Trophy Hunt: 9 stars, 5 on the top row and 4 centered underneath.
+                            for (int ti = 0; ti < 9; ++ti) {
+                                const bool topRow = ti < 5;
+                                const int col = topRow ? ti : (ti - 5);
+                                const float rowX = topRow ? 142.0f : 147.0f;
                                 const std::string_view sk = (static_cast<std::size_t>(ti) < trophyCount) ? smallHi : smallLo;
                                 if (hasKey(sk)) {
-                                    drawImg(sk, 144.0f + static_cast<float>(col) * 9.0f,
-                                            ry + 4.0f + static_cast<float>(trow) * 10.0f, 8.0f, 8.0f);
+                                    drawImg(sk, rowX + static_cast<float>(col) * 10.0f,
+                                            ry + 3.0f + (topRow ? 0.0f : 10.0f), 16.0f, 16.0f);
                                 }
                             }
                         } else {
@@ -2150,7 +2152,7 @@ public:
                             for (int si = 0; si < 3; ++si) {
                                 const std::string_view sk = (si == 0 && rowDone) ? smallHi : smallLo;
                                 if (hasKey(sk)) {
-                                    drawImg(sk, 156.0f + static_cast<float>(si) * 11.0f, ry + 4.0f, 10.0f, 10.0f);
+                                    drawImg(sk, 155.0f + static_cast<float>(si) * 11.0f, ry + 2.0f, 16.0f, 16.0f);
                                 }
                             }
                             const std::string subLabel = p.text.substr(0u, 28u);
@@ -2171,13 +2173,15 @@ public:
                     drawText(fSmall, "Trophy", 45.0f, ry + 3.0f, false, 0.90f, 0.55f, 0.85f, 0.55f, 0.75f);
                     drawText(fSmall, "Trophy Hunt", 45.0f, ry + 16.0f, false, 0.72f, 0.55f, 0.85f, 0.55f, 0.75f);
                     const std::size_t trophyCount = activeProfile.has_value() ? activeProfile->trophies.size() : 0u;
-                    for (int ti = 0; ti < 10; ++ti) {
-                        const int col = ti % 5;
-                        const int trow = ti / 5;
+                    // Original Trophy Hunt: 9 stars, 5 on the top row and 4 centered underneath.
+                    for (int ti = 0; ti < 9; ++ti) {
+                        const bool topRow = ti < 5;
+                        const int col = topRow ? ti : (ti - 5);
+                        const float rowX = topRow ? 142.0f : 147.0f;
                         const std::string_view sk = (static_cast<std::size_t>(ti) < trophyCount) ? smallHi : smallLo;
                         if (hasKey(sk)) {
-                            drawImg(sk, 144.0f + static_cast<float>(col) * 9.0f,
-                                    ry + 4.0f + static_cast<float>(trow) * 10.0f, 8.0f, 8.0f);
+                            drawImg(sk, rowX + static_cast<float>(col) * 10.0f,
+                                    ry + 3.0f + (topRow ? 0.0f : 10.0f), 16.0f, 16.0f);
                         }
                     }
                 }
