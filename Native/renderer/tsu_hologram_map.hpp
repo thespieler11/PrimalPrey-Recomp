@@ -279,7 +279,10 @@ struct TsuHologramDrawBatches {
     //  just the hologram map that spins live according to the players direction".)
     DrawBatch terrainBatch;       // Shaded 3D heightmap terrain mesh (uses tsu_map.jpg or procedural biome+water)
     DrawBatch gridAndPinsBatch;   // Crisp thin bright-green grid lines + 3D sphere pin stalks (uses pure white texture)
-    DrawBatch glowBatch;          // Subtle translucent holographic rim glow around the terrain slab edges
+    DrawBatch glowBatch;          // Intentionally empty: Clint 2026-12-23 - hologram edges must end cleanly
+                                  // with no glowing border/frame around the terrain mesh.
+    static constexpr float kHoloScale = 0.86f;   // Slightly smaller so diagonal corners clear the handheld TSU.
+    static constexpr float kHoloLift = 0.17f;    // Raise the floating hologram above the handheld TSU emitter.
 };
 
 inline TsuHologramDrawBatches buildTsuHologramBatches(
@@ -320,97 +323,101 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         b.state.filter = FilterMode::Linear;
     };
 
-    // 1. Holographic projection cone fanning upward from the top emitter lens of the handheld TSU
-    //    device (drawn as a bottom-center screen quad in main.cpp, sitting just above the bottom HUD
-    //    bar) to the four bottom corners / edges of the floating 3D terrain hologram.
+    // 1. Soft volumetric projection light fan. Camera-facing (screen-space) and anchored to the
+    //    bright emitter lens at the top of the handheld TSU, fanning upward/outward into the
+    //    underside of the floating 3D hologram. It does NOT follow the rotating slab corners, so it
+    //    stays rock-solid, symmetric and luminous at every yaw angle while the terrain + pins spin.
     initBatch(out.beamBatch, DepthMode::Disabled, false, AlphaMode::AlphaBlend);
+    out.beamBatch.viewProjection = identityMatrix();
     {
         (void)hasBeamTexture;
-        // Emitter apex: projects to the red emitter lens at the top of the handheld TSU sprite
-        // (screen NDC y ~= -0.55 at 16:9).
-        const Vec3 emitter{0.0f, -0.045f, -0.56f};
-        const float slabY = -0.012f;
-        const float half = 0.50f;
-        // Rotate the slab corners with the terrain so the cone always lands on the hologram's
-        // bottom corners as the map spins with the player's facing direction.
-        const float cy = std::cos(-playerYawRad);
-        const float sy = std::sin(-playerYawRad);
-        auto rotY = [&](Vec3 p) { return Vec3{p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy}; };
-        const Vec3 corners[4] = {
-            rotY(Vec3{-half, slabY, -half}),  // front-left
-            rotY(Vec3{ half, slabY, -half}),  // front-right
-            rotY(Vec3{ half, slabY,  half}),  // back-right
-            rotY(Vec3{-half, slabY,  half}),  // back-left
-        };
-        auto mkV = [](Vec3 p, std::uint32_t col) {
+        auto mkV = [](float x, float y, float u, float v, std::uint32_t col) {
             SceneVertex sv{};
-            sv.position = Point{p.x, p.y, p.z};
-            sv.u = 0.5f; sv.v = 0.5f;
+            sv.position = Point{x, y, 0.5f};
+            sv.u = u; sv.v = v;
             sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
             return sv;
         };
-        auto pushTri = [&](Vec3 a, std::uint32_t ca, Vec3 b, std::uint32_t cb, Vec3 c, std::uint32_t cc) {
+        auto pushTri = [&](float ax, float ay, std::uint32_t ca, float bx, float by, std::uint32_t cb,
+                           float cx, float cy, std::uint32_t cc) {
             const std::uint32_t base = static_cast<std::uint32_t>(out.beamBatch.vertices.size());
-            out.beamBatch.vertices.push_back(mkV(a, ca));
-            out.beamBatch.vertices.push_back(mkV(b, cb));
-            out.beamBatch.vertices.push_back(mkV(c, cc));
+            out.beamBatch.vertices.push_back(mkV(ax, ay, 0.5f, 0.5f, ca));
+            out.beamBatch.vertices.push_back(mkV(bx, by, 0.5f, 0.5f, cb));
+            out.beamBatch.vertices.push_back(mkV(cx, cy, 0.5f, 0.5f, cc));
             out.beamBatch.indices.push_back(base);
             out.beamBatch.indices.push_back(base + 1u);
             out.beamBatch.indices.push_back(base + 2u);
         };
-        const std::uint32_t cApexSoft = packRgba(0.86f, 1.00f, 0.92f, 0.20f);
-        const std::uint32_t cTopSoft = packRgba(0.62f, 0.98f, 0.74f, 0.05f);
-        const std::uint32_t cApexRay = packRgba(0.92f, 1.00f, 0.95f, 0.62f);
-        const std::uint32_t cTopRay = packRgba(0.70f, 1.00f, 0.80f, 0.16f);
-        // Four translucent cone faces from the emitter to each bottom edge of the hologram slab.
-        for (int e = 0; e < 4; ++e) {
-            const Vec3 a = corners[e];
-            const Vec3 b = corners[(e + 1) % 4];
-            constexpr int kSeg = 10;
-            for (int i = 0; i < kSeg; ++i) {
-                const float t0 = static_cast<float>(i) / static_cast<float>(kSeg);
-                const float t1 = static_cast<float>(i + 1) / static_cast<float>(kSeg);
-                const Vec3 p0 = a + (b - a) * t0;
-                const Vec3 p1 = a + (b - a) * t1;
-                // Slightly brighter toward the middle of each edge, faint light-ray striping.
-                const float mid0 = 1.0f - std::fabs(t0 * 2.0f - 1.0f);
-                const float stripe = (i % 2 == 0) ? 1.0f : 0.55f;
-                const float w = (0.55f + 0.45f * mid0) * stripe;
-                const std::uint32_t ca = packRgba(0.86f, 1.00f, 0.92f, 0.22f * w + 0.04f);
-                const std::uint32_t ct = packRgba(0.62f, 0.98f, 0.74f, 0.06f * w + 0.02f);
-                (void)cApexSoft; (void)cTopSoft;
-                pushTri(emitter, ca, p0, ct, p1, ct);
+        const float aspect = std::max(0.5f, aspectRatio);
+        // Emitter lens of the handheld TSU sprite (screen NDC ~ (0, -0.575) at 16:9).
+        const float ex = 0.0f;
+        const float ey = -0.575f;
+        // Fan reaches up into the underside of the raised hologram; lowest diagonal corner of the
+        // hologram sits near NDC -0.33, so the fan top overlaps the underside softly.
+        const float fanTop = -0.13f;
+        const float fanHalfWpx = 0.50f;          // in units of screen height
+        const float fanH = fanTop - ey;
+
+        auto smooth = [](float a, float b, float x) {
+            const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        };
+        // Soft fan body: radial rings x angular segments, feathered toward the sides and the top.
+        constexpr int kRings = 12;
+        constexpr int kSegs = 72;
+        const float halfAngle = 62.0f * (kPi / 180.0f);
+        auto fanPoint = [&](float t, float s, float& px, float& py) {
+            // t: 0 at emitter .. 1 at top; s: -1..1 across the fan.
+            const float ang = s * halfAngle;
+            const float spread = std::sin(ang) / std::sin(halfAngle);
+            px = ex + spread * fanHalfWpx * (0.06f + 0.94f * std::pow(t, 0.85f)) / aspect;
+            py = ey + fanH * t * (0.80f + 0.20f * std::cos(ang));
+        };
+        auto fanAlpha = [&](float t, float s) {
+            const float side = 1.0f - smooth(0.45f, 1.0f, std::fabs(s));
+            const float rise = smooth(0.0f, 0.10f, t);
+            const float fade = 1.0f - smooth(0.62f, 1.0f, t);
+            const float core = 1.0f - 0.55f * std::fabs(s);
+            // Subtle radial light-ray striping.
+            const float ray = 0.78f + 0.22f * std::cos(s * 9.0f * kPi);
+            return 0.62f * side * rise * fade * core * ray + 0.12f * side * fade * (1.0f - t);
+        };
+        auto fanColor = [&](float t, float s) {
+            const float a = std::clamp(fanAlpha(t, s), 0.0f, 1.0f);
+            const float warm = 1.0f - t;
+            return packRgba(0.70f + 0.28f * warm, 1.00f, 0.80f + 0.16f * warm, a);
+        };
+        for (int r = 0; r < kRings; ++r) {
+            const float t0 = static_cast<float>(r) / static_cast<float>(kRings);
+            const float t1 = static_cast<float>(r + 1) / static_cast<float>(kRings);
+            for (int i = 0; i < kSegs; ++i) {
+                const float s0 = -1.0f + 2.0f * static_cast<float>(i) / static_cast<float>(kSegs);
+                const float s1 = -1.0f + 2.0f * static_cast<float>(i + 1) / static_cast<float>(kSegs);
+                float ax, ay, bx, by, cx, cy, dx, dy;
+                fanPoint(t0, s0, ax, ay);
+                fanPoint(t0, s1, bx, by);
+                fanPoint(t1, s1, cx, cy);
+                fanPoint(t1, s0, dx, dy);
+                const std::uint32_t ca = fanColor(t0, s0);
+                const std::uint32_t cb = fanColor(t0, s1);
+                const std::uint32_t cc = fanColor(t1, s1);
+                const std::uint32_t cd = fanColor(t1, s0);
+                pushTri(ax, ay, ca, bx, by, cb, cx, cy, cc);
+                pushTri(ax, ay, ca, cx, cy, cc, dx, dy, cd);
             }
         }
-        // Crisp bright projection rays from the emitter lens to the four bottom corners.
-        for (int e = 0; e < 4; ++e) {
-            const Vec3 c = corners[e];
-            Vec3 d = c - emitter;
-            // Perpendicular in the plane roughly facing the camera: use horizontal side vector.
-            Vec3 side{-d.z, 0.0f, d.x};
-            side = normalize(side);
-            const float wApex = 0.004f;
-            const float wTop = 0.016f;
-            const Vec3 a0 = emitter - side * wApex;
-            const Vec3 a1 = emitter + side * wApex;
-            const Vec3 b0 = c - side * wTop;
-            const Vec3 b1 = c + side * wTop;
-            pushTri(a0, cApexRay, b0, cTopRay, b1, cTopRay);
-            pushTri(a0, cApexRay, b1, cTopRay, a1, cApexRay);
-        }
-        // Bright glow at the emitter lens itself.
+        // Bright warm-white emitter core glow at the lens.
         {
-            constexpr int kGlow = 14;
-            const float gr = 0.035f;
-            const std::uint32_t cCore = packRgba(1.0f, 1.0f, 0.96f, 0.85f);
-            const std::uint32_t cEdge = packRgba(0.70f, 1.00f, 0.80f, 0.0f);
+            constexpr int kGlow = 28;
+            const float gr = 0.050f;
+            const std::uint32_t cCore = packRgba(1.0f, 1.0f, 0.94f, 0.92f);
+            const std::uint32_t cEdge = packRgba(0.78f, 1.00f, 0.84f, 0.0f);
             for (int i = 0; i < kGlow; ++i) {
                 const float a0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kGlow);
                 const float a1 = 2.0f * kPi * static_cast<float>(i + 1) / static_cast<float>(kGlow);
-                // Billboard facing camera: offset in x and in the view-up direction approximated by y.
-                const Vec3 g0{emitter.x + std::cos(a0) * gr, emitter.y + std::sin(a0) * gr * 0.8f, emitter.z};
-                const Vec3 g1{emitter.x + std::cos(a1) * gr, emitter.y + std::sin(a1) * gr * 0.8f, emitter.z};
-                pushTri(emitter, cCore, g0, cEdge, g1, cEdge);
+                pushTri(ex, ey, cCore,
+                        ex + std::cos(a0) * gr / aspect, ey + std::sin(a0) * gr, cEdge,
+                        ex + std::cos(a1) * gr / aspect, ey + std::sin(a1) * gr, cEdge);
             }
         }
     }
@@ -562,46 +569,18 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         }
     }
 
-    // 5. Subtle translucent holographic rim glow: soft pale-green edge halo around the terrain slab
-    //    perimeter plus thin side walls dropping slightly below the surface, giving the floating
-    //    hologram a projected-light edge feel while keeping the relief shading crisp.
+    // 5. No rim glow / border frame: the shaded, gridded terrain mesh ends cleanly at its own
+    //    perimeter (Clint 2026-12-23: "doesn't look good on the edges"). glowBatch stays empty.
     initBatch(out.glowBatch, DepthMode::Disabled, true, AlphaMode::AlphaBlend);
-    {
-        const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
-        const std::uint32_t stride = res + 1u;
-        const float heightScale = 0.17f;
-        const std::uint32_t cEdge = packRgba(0.55f, 1.00f, 0.68f, 0.55f);
-        const std::uint32_t cHalo = packRgba(0.45f, 1.00f, 0.62f, 0.0f);
-        const std::uint32_t cWallTop = packRgba(0.50f, 1.00f, 0.66f, 0.30f);
-        const std::uint32_t cWallBot = packRgba(0.40f, 0.95f, 0.60f, 0.0f);
-        auto edgePt = [&](int side, std::uint32_t k) {
-            std::uint32_t gx = 0u, gz = 0u;
-            switch (side) {
-                case 0: gx = k; gz = 0u; break;        // front (z min)
-                case 1: gx = res; gz = k; break;       // right (x max)
-                case 2: gx = res - k; gz = res; break; // back (z max)
-                default: gx = 0u; gz = res - k; break; // left (x min)
-            }
-            const float tx = static_cast<float>(gx) / static_cast<float>(res);
-            const float tz = static_cast<float>(gz) / static_cast<float>(res);
-            const float h = terrain.normHeights[static_cast<std::size_t>(gz) * stride + gx];
-            return Vec3{tx - 0.5f, h * heightScale, tz - 0.5f};
-        };
-        const Vec3 outward[4] = {Vec3{0.0f, 0.0f, -1.0f}, Vec3{1.0f, 0.0f, 0.0f},
-                                 Vec3{0.0f, 0.0f, 1.0f}, Vec3{-1.0f, 0.0f, 0.0f}};
-        const float haloW = 0.035f;
-        const float wallD = 0.045f;
-        for (int side = 0; side < 4; ++side) {
-            for (std::uint32_t k = 0u; k < res; ++k) {
-                const Vec3 p0 = edgePt(side, k);
-                const Vec3 p1 = edgePt(side, k + 1u);
-                const Vec3 o = outward[side] * haloW;
-                // Outer halo fading to transparent.
-                pushQuad(out.glowBatch, p0, p1, p1 + o, p0 + o, cEdge, cEdge, cHalo, cHalo);
-                // Side wall fading downward.
-                const Vec3 dn{0.0f, -wallD, 0.0f};
-                pushQuad(out.glowBatch, p0 + dn, p1 + dn, p1, p0, cWallBot, cWallBot, cWallTop, cWallTop);
-            }
+
+    // 6. Placement: scale about the hologram center and lift it so that even at diagonal yaw
+    //    angles the lowest rotated corner stays clearly above the handheld TSU emitter lens,
+    //    leaving room for the projection fan.
+    for (DrawBatch* b : {&out.terrainBatch, &out.gridAndPinsBatch}) {
+        for (SceneVertex& v : b->vertices) {
+            v.position.x *= TsuHologramDrawBatches::kHoloScale;
+            v.position.y = v.position.y * TsuHologramDrawBatches::kHoloScale + TsuHologramDrawBatches::kHoloLift;
+            v.position.z *= TsuHologramDrawBatches::kHoloScale;
         }
     }
 
