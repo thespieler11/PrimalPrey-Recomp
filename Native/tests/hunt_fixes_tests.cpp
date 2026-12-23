@@ -179,11 +179,63 @@ void testTsuHologramAndSpatialChunking() {
     };
     const auto holo = pp::buildTsuHologramBatches(cache, 0.5f, 16.0f / 9.0f, pins);
     check(!holo.beamBatch.vertices.empty(), "TSU hologram builds projection beam fan");
-    check(!holo.compassRingBatch.vertices.empty(), "TSU hologram builds 3D compass ring");
+    check(!holo.glowBatch.vertices.empty(), "TSU hologram builds subtle holographic rim glow");
     check(!holo.terrainBatch.vertices.empty(), "TSU hologram builds 3D heightmap terrain mesh");
     check(!holo.gridAndPinsBatch.vertices.empty(), "TSU hologram builds green wireframe grid + pin stalks");
     check(holo.terrainBatch.texture.bound && holo.terrainBatch.state.vertexColor == pp::VertexColorMode::ModulateRgba,
           "TSU hologram batches have texture.bound=true and ModulateRgba vertex colors");
+
+    // Clint 2026-12-23: no compass ring around the map; the hologram (terrain + pins) spins live
+    // with the player's facing direction.
+    const auto holoA = pp::buildTsuHologramBatches(cache, 0.0f, 16.0f / 9.0f, pins);
+    const auto holoB = pp::buildTsuHologramBatches(cache, 1.5707963f, 16.0f / 9.0f, pins);
+    check(holoA.terrainBatch.vertices.size() == holoB.terrainBatch.vertices.size() &&
+              !holoA.terrainBatch.vertices.empty(),
+          "TSU hologram terrain mesh is present at both facing angles");
+    auto worldDiffers = [](const pp::DrawBatch& a, const pp::DrawBatch& b) {
+        float d = 0.0f;
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                d += std::fabs(a.world[r][c] - b.world[r][c]);
+            }
+        }
+        return d > 0.5f;
+    };
+    check(worldDiffers(holoA.terrainBatch, holoB.terrainBatch),
+          "TSU hologram terrain rotates live when player yaw changes by 90 degrees");
+    check(worldDiffers(holoA.gridAndPinsBatch, holoB.gridAndPinsBatch),
+          "TSU hologram pins/grid rotate live with the terrain when player yaw changes");
+    check(worldDiffers(holoA.glowBatch, holoB.glowBatch),
+          "TSU hologram rim glow rotates live with the terrain");
+    // Terrain corner (0,0) local (-0.5, h, -0.5) mapped through the yaw world matrix must move.
+    auto xform = [](const pp::Point& p, const pp::DrawBatch& b) {
+        return pp::Point{
+            p.x * b.world[0][0] + p.y * b.world[1][0] + p.z * b.world[2][0] + b.world[3][0],
+            p.x * b.world[0][1] + p.y * b.world[1][1] + p.z * b.world[2][1] + b.world[3][1],
+            p.x * b.world[0][2] + p.y * b.world[1][2] + p.z * b.world[2][2] + b.world[3][2]};
+    };
+    {
+        const pp::Point corner = holoA.terrainBatch.vertices[0].position;
+        const pp::Point a = xform(corner, holoA.terrainBatch);
+        const pp::Point b = xform(corner, holoB.terrainBatch);
+        const float moved = std::fabs(a.x - b.x) + std::fabs(a.z - b.z);
+        check(moved > 0.2f, "TSU hologram terrain corner vertex moves when the player turns");
+        // 90 degree turn keeps the corner at the same radius from the hologram center.
+        const float ra = std::sqrt(a.x * a.x + a.z * a.z);
+        const float rb = std::sqrt(b.x * b.x + b.z * b.z);
+        check(std::fabs(ra - rb) < 1e-3f, "TSU hologram rotation preserves terrain corner radius");
+    }
+    // The projection beam apex stays anchored at the handheld emitter while its top corners follow
+    // the rotating hologram slab.
+    check(holoA.beamBatch.vertices.size() == holoB.beamBatch.vertices.size() &&
+              !holoA.beamBatch.vertices.empty(),
+          "TSU projection beam present at both facing angles");
+    check(std::fabs(holoA.beamBatch.vertices[0].position.x - holoB.beamBatch.vertices[0].position.x) < 1e-5f &&
+              std::fabs(holoA.beamBatch.vertices[0].position.z - holoB.beamBatch.vertices[0].position.z) < 1e-5f,
+          "TSU projection beam apex stays anchored on the handheld emitter while turning");
+    check(std::fabs(holoA.beamBatch.vertices[1].position.x - holoB.beamBatch.vertices[1].position.x) +
+              std::fabs(holoA.beamBatch.vertices[1].position.z - holoB.beamBatch.vertices[1].position.z) > 0.1f,
+          "TSU projection beam top corners follow the rotating hologram slab");
 
     // 2. Static prop spatial chunk merging
     pp::PlacedModelScene scene{};

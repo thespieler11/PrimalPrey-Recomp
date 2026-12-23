@@ -3084,10 +3084,10 @@ const float sx = maxP.x - minP.x;
                 std::uint32_t w = 0u, h = 0u;
                 std::vector<std::uint8_t> rgba;
                 if (decodeExternalRgbJpegWic(equipDir / "tsu.jpg", w, h, rgba) && w >= 128u && h >= 128u) {
-                    const std::uint32_t x0 = static_cast<std::uint32_t>(w * 0.485f);
-                    const std::uint32_t x1 = static_cast<std::uint32_t>(w * 0.955f);
+                    const std::uint32_t x0 = static_cast<std::uint32_t>(w * 0.609f);
+                    const std::uint32_t x1 = std::min<std::uint32_t>(w, static_cast<std::uint32_t>(w * 0.992f));
                     const std::uint32_t y0 = 0u;
-                    const std::uint32_t y1 = static_cast<std::uint32_t>(h * 0.62f);
+                    const std::uint32_t y1 = h;
                     const std::uint32_t cw = x1 - x0;
                     const std::uint32_t ch = y1 - y0;
                     std::vector<std::uint8_t> crop(static_cast<std::size_t>(cw) * ch * 4u, 0u);
@@ -5299,7 +5299,6 @@ const float sx = maxP.x - minP.x;
                         ? (static_cast<float>(swapChain.width()) / static_cast<float>(swapChain.height()))
                         : (4.0f / 3.0f);
                     ID3D11ShaderResourceView* whiteSrv = pureWhiteSrv ? pureWhiteSrv.get() : fallbackTerrainSrv.get();
-                    const bool hasCompassTex = static_cast<bool>(tsuCompassSrv);
                     const bool hasMapTex = static_cast<bool>(tsuMapSrv);
                     const bool hasBeamTex = static_cast<bool>(tsuBeamSrv);
                     TsuHologramDrawBatches holoSet = buildTsuHologramBatches(
@@ -5307,7 +5306,6 @@ const float sx = maxP.x - minP.x;
                         wf.flyPose.yaw,
                         holoAspect,
                         holoPins,
-                        hasCompassTex,
                         hasMapTex,
                         hasBeamTex);
                     if (passTarget.depthTarget != nullptr) {
@@ -5332,13 +5330,14 @@ const float sx = maxP.x - minP.x;
                                 holoTarget,
                                 holoSet.beamBatch,
                                 whiteSrv,
-                                d3d11::BlendMode::Additive);
+                                d3d11::BlendMode::Standard);
                         }
-                        if (!holoSet.compassRingBatch.vertices.empty()) {
+                        // No compass ring around the hologram (Clint 2026-12-23).
+                        if (!holoSet.glowBatch.vertices.empty()) {
                             (void)submitter.submitBatch(
                                 holoTarget,
-                                holoSet.compassRingBatch,
-                                hasCompassTex ? tsuCompassSrv.get() : whiteSrv,
+                                holoSet.glowBatch,
+                                whiteSrv,
                                 d3d11::BlendMode::Standard);
                         }
                         if (!holoSet.terrainBatch.vertices.empty()) {
@@ -5355,7 +5354,9 @@ const float sx = maxP.x - minP.x;
                                 whiteSrv,
                                 d3d11::BlendMode::Standard);
                         }
-                        // Handheld TSU projector device peeking up at bottom-center (matching original reference).
+                        // Handheld TSU projector device held in the player's hand at bottom-center,
+                        // sitting cleanly above the bottom HUD health/ammo bar; the hologram beam
+                        // fans upward from its top emitter lens to the floating 3D terrain hologram.
                         if (static_cast<bool>(tsuDeviceSrv)) {
                             DrawBatch devBatch{};
                             devBatch.source = BatchSourceKind::Custom;
@@ -5370,9 +5371,13 @@ const float sx = maxP.x - minP.x;
                             devBatch.state.addressU = AddressMode::Clamp;
                             devBatch.state.addressV = AddressMode::Clamp;
                             devBatch.state.filter = FilterMode::Linear;
-                            const float halfW = 0.088f / (std::max)(0.6f, holoAspect * 0.75f);
-                            const float yBot = -1.01f;
-                            const float yTop = -0.70f;
+                            // Sprite aspect (crop ~98x256). Keep the device bottom just above the HUD bar
+                            // (HUD top ~ NDC -0.87) and its emitter lens near NDC -0.55.
+                            const float devBot = -0.845f;
+                            const float devTop = -0.505f;
+                            const float devAspect = 98.0f / 256.0f;
+                            const float halfH = 0.5f * (devTop - devBot);
+                            const float halfW = halfH * devAspect / (std::max)(0.5f, holoAspect);
                             auto mkDv = [](float x, float y, float u, float v) {
                                 SceneVertex sv{};
                                 sv.position = Point{x, y, 0.2f};
@@ -5381,10 +5386,10 @@ const float sx = maxP.x - minP.x;
                                 return sv;
                             };
                             devBatch.vertices = {
-                                mkDv(-halfW, yBot, 0.0f, 1.0f),
-                                mkDv( halfW, yBot, 1.0f, 1.0f),
-                                mkDv( halfW, yTop, 1.0f, 0.0f),
-                                mkDv(-halfW, yTop, 0.0f, 0.0f),
+                                mkDv(-halfW, devBot, 0.0f, 1.0f),
+                                mkDv( halfW, devBot, 1.0f, 1.0f),
+                                mkDv( halfW, devTop, 1.0f, 0.0f),
+                                mkDv(-halfW, devTop, 0.0f, 0.0f),
                             };
                             devBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
                             (void)submitter.submitBatch(holoTarget, devBatch, tsuDeviceSrv.get(), d3d11::BlendMode::Standard);

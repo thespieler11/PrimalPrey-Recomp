@@ -275,9 +275,11 @@ struct TsuHologramTerrainCache {
 
 struct TsuHologramDrawBatches {
     DrawBatch beamBatch;          // Radiant white-pale-green projector cone (uses tsu_beam.jpg / additive)
-    DrawBatch compassRingBatch;   // Crisp translucent black compass ring (uses tsu_compass.jpg)
+    // (Compass ring intentionally omitted: Clint 2026-12-23 - "No compass around the map,
+    //  just the hologram map that spins live according to the players direction".)
     DrawBatch terrainBatch;       // Shaded 3D heightmap terrain mesh (uses tsu_map.jpg or procedural biome+water)
     DrawBatch gridAndPinsBatch;   // Crisp thin bright-green grid lines + 3D sphere pin stalks (uses pure white texture)
+    DrawBatch glowBatch;          // Subtle translucent holographic rim glow around the terrain slab edges
 };
 
 inline TsuHologramDrawBatches buildTsuHologramBatches(
@@ -285,7 +287,6 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     float playerYawRad,
     float aspectRatio,
     const std::vector<TsuHologramPin>& pins,
-    bool hasCompassTexture = false,
     bool hasMapTexture = false,
     bool hasBeamTexture = false) {
     using namespace detail::tsu_holo;
@@ -294,8 +295,8 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         return out;
     }
 
-    // Match the original Primal Prey TSU hologram camera framing (~34 deg pitch, floating right above
-    // the bottom-center handheld TSU projector, with the square terrain slightly overhanging the compass ring).
+    // TSU hologram camera framing (~34 deg pitch): the floating square 3D terrain hologram hovers
+    // above the bottom-center handheld TSU device held in the player's hand, with no compass ring.
     const Vec3 eye{0.0f, 1.08f, -1.48f};
     const Vec3 target{0.0f, -0.10f, 0.02f};
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
@@ -319,101 +320,97 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         b.state.filter = FilterMode::Linear;
     };
 
-    // 1. Bright white-glowing radial projector light cone fanning from handheld TSU emitter to compass ring.
+    // 1. Holographic projection cone fanning upward from the top emitter lens of the handheld TSU
+    //    device (drawn as a bottom-center screen quad in main.cpp, sitting just above the bottom HUD
+    //    bar) to the four bottom corners / edges of the floating 3D terrain hologram.
     initBatch(out.beamBatch, DepthMode::Disabled, false, AlphaMode::AlphaBlend);
     {
         (void)hasBeamTexture;
-        // Radiant white-pale-green light rays fanning upward from the top emitter of the handheld TSU
-        // to the underside of the compass ring (matching original reference screenshot).
-        const Vec3 emitter{0.0f, -0.56f, -0.50f};
-        constexpr int kRays = 28;
-        const float fanRadius = 0.68f;
-        const float ringY = -0.05f;
-        for (int i = 0; i < kRays; ++i) {
-            const float t0 = -1.0f + 2.0f * static_cast<float>(i) / static_cast<float>(kRays);
-            const float t1 = -1.0f + 2.0f * static_cast<float>(i + 1) / static_cast<float>(kRays);
-            const float a0 = t0 * 1.12f;
-            const float a1 = t1 * 1.12f;
-            const Vec3 top0{std::sin(a0) * fanRadius, ringY, -0.18f - std::cos(a0) * 0.30f};
-            const Vec3 top1{std::sin(a1) * fanRadius, ringY, -0.18f - std::cos(a1) * 0.30f};
-            const float midT = std::fabs(0.5f * (t0 + t1));
-            const float centerWeight = std::pow(1.0f - 0.72f * midT, 1.4f);
-            const float rayMod = (i % 2 == 0) ? 1.0f : 0.32f;
-            const std::uint32_t cApex = packRgba(0.95f, 1.00f, 0.96f, 0.48f * centerWeight * rayMod);
-            const std::uint32_t cTop = packRgba(0.84f, 0.96f, 0.88f, 0.0f);
+        // Emitter apex: projects to the red emitter lens at the top of the handheld TSU sprite
+        // (screen NDC y ~= -0.55 at 16:9).
+        const Vec3 emitter{0.0f, -0.045f, -0.56f};
+        const float slabY = -0.012f;
+        const float half = 0.50f;
+        // Rotate the slab corners with the terrain so the cone always lands on the hologram's
+        // bottom corners as the map spins with the player's facing direction.
+        const float cy = std::cos(-playerYawRad);
+        const float sy = std::sin(-playerYawRad);
+        auto rotY = [&](Vec3 p) { return Vec3{p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy}; };
+        const Vec3 corners[4] = {
+            rotY(Vec3{-half, slabY, -half}),  // front-left
+            rotY(Vec3{ half, slabY, -half}),  // front-right
+            rotY(Vec3{ half, slabY,  half}),  // back-right
+            rotY(Vec3{-half, slabY,  half}),  // back-left
+        };
+        auto mkV = [](Vec3 p, std::uint32_t col) {
+            SceneVertex sv{};
+            sv.position = Point{p.x, p.y, p.z};
+            sv.u = 0.5f; sv.v = 0.5f;
+            sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
+            return sv;
+        };
+        auto pushTri = [&](Vec3 a, std::uint32_t ca, Vec3 b, std::uint32_t cb, Vec3 c, std::uint32_t cc) {
             const std::uint32_t base = static_cast<std::uint32_t>(out.beamBatch.vertices.size());
-            auto mkV = [](Vec3 p, std::uint32_t col) {
-                SceneVertex sv{};
-                sv.position = Point{p.x, p.y, p.z};
-                sv.u = 0.5f; sv.v = 0.5f;
-                sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
-                return sv;
-            };
-            out.beamBatch.vertices.push_back(mkV(emitter, cApex));
-            out.beamBatch.vertices.push_back(mkV(top0, cTop));
-            out.beamBatch.vertices.push_back(mkV(top1, cTop));
+            out.beamBatch.vertices.push_back(mkV(a, ca));
+            out.beamBatch.vertices.push_back(mkV(b, cb));
+            out.beamBatch.vertices.push_back(mkV(c, cc));
             out.beamBatch.indices.push_back(base);
             out.beamBatch.indices.push_back(base + 1u);
             out.beamBatch.indices.push_back(base + 2u);
+        };
+        const std::uint32_t cApexSoft = packRgba(0.86f, 1.00f, 0.92f, 0.20f);
+        const std::uint32_t cTopSoft = packRgba(0.62f, 0.98f, 0.74f, 0.05f);
+        const std::uint32_t cApexRay = packRgba(0.92f, 1.00f, 0.95f, 0.62f);
+        const std::uint32_t cTopRay = packRgba(0.70f, 1.00f, 0.80f, 0.16f);
+        // Four translucent cone faces from the emitter to each bottom edge of the hologram slab.
+        for (int e = 0; e < 4; ++e) {
+            const Vec3 a = corners[e];
+            const Vec3 b = corners[(e + 1) % 4];
+            constexpr int kSeg = 10;
+            for (int i = 0; i < kSeg; ++i) {
+                const float t0 = static_cast<float>(i) / static_cast<float>(kSeg);
+                const float t1 = static_cast<float>(i + 1) / static_cast<float>(kSeg);
+                const Vec3 p0 = a + (b - a) * t0;
+                const Vec3 p1 = a + (b - a) * t1;
+                // Slightly brighter toward the middle of each edge, faint light-ray striping.
+                const float mid0 = 1.0f - std::fabs(t0 * 2.0f - 1.0f);
+                const float stripe = (i % 2 == 0) ? 1.0f : 0.55f;
+                const float w = (0.55f + 0.45f * mid0) * stripe;
+                const std::uint32_t ca = packRgba(0.86f, 1.00f, 0.92f, 0.22f * w + 0.04f);
+                const std::uint32_t ct = packRgba(0.62f, 0.98f, 0.74f, 0.06f * w + 0.02f);
+                (void)cApexSoft; (void)cTopSoft;
+                pushTri(emitter, ca, p0, ct, p1, ct);
+            }
         }
-    }
-
-    // 2. Crisp translucent black compass ring (using original tsu_compass.jpg with green N & white E/S/W).
-    initBatch(out.compassRingBatch, DepthMode::ReadWrite, true, AlphaMode::AlphaBlend);
-    {
-        const float ringY = -0.025f;
-        const float outerR = 0.77f;
-        if (hasCompassTexture) {
-            // Smooth 48-segment circular disc with exact [0,1] UV mapping onto tsu_compass.jpg.
-            // UV (0.5, 0.0) = North (+Z in hologram space).
-            constexpr int kSegs = 48;
-            const std::uint32_t cWhite = packRgba(1.0f, 1.0f, 1.0f, 0.92f);
-            const std::uint32_t centerIdx = static_cast<std::uint32_t>(out.compassRingBatch.vertices.size());
-            SceneVertex cv{};
-            cv.position = Point{0.0f, ringY, 0.0f};
-            cv.u = 0.5f;
-            cv.v = 0.5f;
-            cv.color = {255u, 255u, 255u}; cv.alpha = 235u;
-            out.compassRingBatch.vertices.push_back(cv);
-            for (int i = 0; i <= kSegs; ++i) {
-                const float a = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(kSegs);
-                const float sx = std::sin(a);
-                const float cz = std::cos(a);
-                SceneVertex sv{};
-                sv.position = Point{sx * outerR, ringY, cz * outerR};
-                sv.u = 0.5f + sx * 0.5f;
-                sv.v = 0.5f - cz * 0.5f;
-                sv.color = {255u, 255u, 255u}; sv.alpha = 235u;
-                out.compassRingBatch.vertices.push_back(sv);
-            }
-            for (int i = 0; i < kSegs; ++i) {
-                out.compassRingBatch.indices.push_back(centerIdx);
-                out.compassRingBatch.indices.push_back(centerIdx + 1u + static_cast<std::uint32_t>(i));
-                out.compassRingBatch.indices.push_back(centerIdx + 2u + static_cast<std::uint32_t>(i));
-            }
-        } else {
-            // Clean procedural translucent black ring fallback with white ticks.
-            constexpr int kSegs = 64;
-            const float innerR = 0.44f;
-            const std::uint32_t cRing = packRgba(0.06f, 0.07f, 0.06f, 0.72f);
-            const std::uint32_t cTick = packRgba(0.88f, 0.90f, 0.88f, 0.95f);
-            for (int i = 0; i < kSegs; ++i) {
-                const float a0 = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(kSegs);
-                const float a1 = (2.0f * kPi * static_cast<float>(i + 1)) / static_cast<float>(kSegs);
-                const Vec3 p0{std::sin(a0) * innerR, ringY, std::cos(a0) * innerR};
-                const Vec3 p1{std::sin(a1) * innerR, ringY, std::cos(a1) * innerR};
-                const Vec3 p2{std::sin(a1) * outerR, ringY, std::cos(a1) * outerR};
-                const Vec3 p3{std::sin(a0) * outerR, ringY, std::cos(a0) * outerR};
-                pushQuad(out.compassRingBatch, p0, p1, p2, p3, cRing, cRing, cRing, cRing);
-            }
-            for (int i = 0; i < 16; ++i) {
-                if (i % 4 == 0) continue;
-                const float a = (2.0f * kPi * static_cast<float>(i)) / 16.0f;
-                const Vec3 d{std::sin(a), 0.0f, std::cos(a)};
-                pushLineRibbon(out.compassRingBatch,
-                               Vec3{d.x * 0.56f, ringY + 0.002f, d.z * 0.56f},
-                               Vec3{d.x * 0.66f, ringY + 0.002f, d.z * 0.66f},
-                               0.008f, cTick);
+        // Crisp bright projection rays from the emitter lens to the four bottom corners.
+        for (int e = 0; e < 4; ++e) {
+            const Vec3 c = corners[e];
+            Vec3 d = c - emitter;
+            // Perpendicular in the plane roughly facing the camera: use horizontal side vector.
+            Vec3 side{-d.z, 0.0f, d.x};
+            side = normalize(side);
+            const float wApex = 0.004f;
+            const float wTop = 0.016f;
+            const Vec3 a0 = emitter - side * wApex;
+            const Vec3 a1 = emitter + side * wApex;
+            const Vec3 b0 = c - side * wTop;
+            const Vec3 b1 = c + side * wTop;
+            pushTri(a0, cApexRay, b0, cTopRay, b1, cTopRay);
+            pushTri(a0, cApexRay, b1, cTopRay, a1, cApexRay);
+        }
+        // Bright glow at the emitter lens itself.
+        {
+            constexpr int kGlow = 14;
+            const float gr = 0.035f;
+            const std::uint32_t cCore = packRgba(1.0f, 1.0f, 0.96f, 0.85f);
+            const std::uint32_t cEdge = packRgba(0.70f, 1.00f, 0.80f, 0.0f);
+            for (int i = 0; i < kGlow; ++i) {
+                const float a0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kGlow);
+                const float a1 = 2.0f * kPi * static_cast<float>(i + 1) / static_cast<float>(kGlow);
+                // Billboard facing camera: offset in x and in the view-up direction approximated by y.
+                const Vec3 g0{emitter.x + std::cos(a0) * gr, emitter.y + std::sin(a0) * gr * 0.8f, emitter.z};
+                const Vec3 g1{emitter.x + std::cos(a1) * gr, emitter.y + std::sin(a1) * gr * 0.8f, emitter.z};
+                pushTri(emitter, cCore, g0, cEdge, g1, cEdge);
             }
         }
     }
@@ -458,17 +455,17 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
                     const float r = std::min(1.0f, relief * (water ? 1.05f : 1.02f));
                     const float g = std::min(1.0f, relief * (water ? 1.06f : 1.03f));
                     const float b = std::min(1.0f, relief * (water ? 1.08f : 1.00f));
-                    col = packRgba(r, g, b, water ? 0.90f : 0.95f);
+                    col = packRgba(r, g, b, water ? 0.80f : 0.86f);
                 } else if (water) {
                     // Smooth light blue-grey translucent water plane matching original reference.
-                    col = packRgba(0.56f, 0.68f, 0.76f, 0.88f);
+                    col = packRgba(0.56f, 0.68f, 0.76f, 0.80f);
                 } else {
                     // Earthy brown-olive hills, sandy/tan lowlands, dark olive ridges.
                     const float slope = 1.0f - std::clamp(n.y, 0.0f, 1.0f);
                     float cr = 0.40f + 0.24f * (1.0f - h) + 0.14f * slope;
                     float cg = 0.39f + 0.18f * (1.0f - h) + 0.06f * slope;
                     float cb = 0.25f + 0.12f * (1.0f - h);
-                    col = packRgba(cr * relief, cg * relief, cb * relief, 0.94f);
+                    col = packRgba(cr * relief, cg * relief, cb * relief, 0.86f);
                 }
 
                 SceneVertex sv{};
@@ -562,6 +559,49 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
                 case TsuPinKind::TaggedDino: cr = 0.98f; cg = 0.14f; cb = 0.14f; break;
             }
             pushSphere(out.gridAndPinsBatch, Vec3{pTop.x, pTop.y + 0.015f, pTop.z}, 0.019f, cr, cg, cb, 1.0f);
+        }
+    }
+
+    // 5. Subtle translucent holographic rim glow: soft pale-green edge halo around the terrain slab
+    //    perimeter plus thin side walls dropping slightly below the surface, giving the floating
+    //    hologram a projected-light edge feel while keeping the relief shading crisp.
+    initBatch(out.glowBatch, DepthMode::Disabled, true, AlphaMode::AlphaBlend);
+    {
+        const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
+        const std::uint32_t stride = res + 1u;
+        const float heightScale = 0.17f;
+        const std::uint32_t cEdge = packRgba(0.55f, 1.00f, 0.68f, 0.55f);
+        const std::uint32_t cHalo = packRgba(0.45f, 1.00f, 0.62f, 0.0f);
+        const std::uint32_t cWallTop = packRgba(0.50f, 1.00f, 0.66f, 0.30f);
+        const std::uint32_t cWallBot = packRgba(0.40f, 0.95f, 0.60f, 0.0f);
+        auto edgePt = [&](int side, std::uint32_t k) {
+            std::uint32_t gx = 0u, gz = 0u;
+            switch (side) {
+                case 0: gx = k; gz = 0u; break;        // front (z min)
+                case 1: gx = res; gz = k; break;       // right (x max)
+                case 2: gx = res - k; gz = res; break; // back (z max)
+                default: gx = 0u; gz = res - k; break; // left (x min)
+            }
+            const float tx = static_cast<float>(gx) / static_cast<float>(res);
+            const float tz = static_cast<float>(gz) / static_cast<float>(res);
+            const float h = terrain.normHeights[static_cast<std::size_t>(gz) * stride + gx];
+            return Vec3{tx - 0.5f, h * heightScale, tz - 0.5f};
+        };
+        const Vec3 outward[4] = {Vec3{0.0f, 0.0f, -1.0f}, Vec3{1.0f, 0.0f, 0.0f},
+                                 Vec3{0.0f, 0.0f, 1.0f}, Vec3{-1.0f, 0.0f, 0.0f}};
+        const float haloW = 0.035f;
+        const float wallD = 0.045f;
+        for (int side = 0; side < 4; ++side) {
+            for (std::uint32_t k = 0u; k < res; ++k) {
+                const Vec3 p0 = edgePt(side, k);
+                const Vec3 p1 = edgePt(side, k + 1u);
+                const Vec3 o = outward[side] * haloW;
+                // Outer halo fading to transparent.
+                pushQuad(out.glowBatch, p0, p1, p1 + o, p0 + o, cEdge, cEdge, cHalo, cHalo);
+                // Side wall fading downward.
+                const Vec3 dn{0.0f, -wallD, 0.0f};
+                pushQuad(out.glowBatch, p0 + dn, p1 + dn, p1, p0, cWallBot, cWallBot, cWallTop, cWallTop);
+            }
         }
     }
 
