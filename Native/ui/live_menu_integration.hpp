@@ -175,6 +175,17 @@ public:
 
     bool isPauseMenuOpen() const noexcept { return pauseMenuOpen_; }
     bool isSettingsOpen() const noexcept { return settingsOpen_; }
+    // Options tabs (Clint, Dec 22): GRAPHICS / AUDIO / CONTROLS / KEYS keep the
+    // crowded single-column Options list readable while keeping the authentic look.
+    enum class SettingsTab : std::uint8_t { Graphics = 0, Audio = 1, Controls = 2, Keys = 3 };
+    SettingsTab settingsTab() const noexcept { return settingsTab_; }
+    void setSettingsTab(SettingsTab tab) {
+        if (settingsTab_ != tab) {
+            settingsTab_ = tab;
+            syncNavigation(false);
+        }
+    }
+    static int settingsTabForItem(std::string_view id) noexcept;
     enum class LoadoutTab : std::uint8_t { Weapons = 0, Equipment = 1 };
     LoadoutTab loadoutTab() const noexcept { return loadoutTab_; }
     void setLoadoutTab(LoadoutTab tab) {
@@ -342,6 +353,7 @@ private:
     bool pauseMenuOpen_ = false;
     bool settingsOpen_ = false;
     LoadoutTab loadoutTab_ = LoadoutTab::Weapons;
+    SettingsTab settingsTab_ = SettingsTab::Graphics;
     ScreenId settingsReturnScreen_ = ScreenId::MainMenu;
     bool settingsReturnToPause_ = false;
     int hoveredIndex_ = -1;

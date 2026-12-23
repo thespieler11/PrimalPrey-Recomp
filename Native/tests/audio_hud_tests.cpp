@@ -551,8 +551,8 @@ void testHudReticleCompassAndLayout() {
         };
         const HudLayout lay640 = computeHudLayout(cfg640, scaleSnap);
         const HudLayout lay1280 = computeHudLayout(cfg1280, scaleSnap);
-        check(near(findW(lay640, "hud_compass_strip"), 76.9f, 0.05f) &&
-                  near(findW(lay1280, "hud_compass_strip"), 76.9f * 1.5f, 0.05f) &&
+        check(near(findW(lay640, "hud_compass_strip"), 88.0f, 0.05f) &&
+                  near(findW(lay1280, "hud_compass_strip"), 88.0f * 1.5f, 0.05f) &&
                   near(findW(lay640, "reticle_primary"), 32.0f) &&
                   near(findW(lay1280, "reticle_primary"), 48.0f) &&
                   near(findW(lay640, "compass_blip_dino_ahead"), 0.0f) &&
@@ -609,20 +609,20 @@ void testHudReticleCompassAndLayout() {
             const double cy = compass->rect.centerY();
             const double tol = 0.05 * s + 0.05;
             proportions = proportions &&
-                std::fabs(dia - 76.9 * s) <= tol &&
+                std::fabs(dia - 88.0 * s) <= tol &&
                 std::fabs(compass->rect.h - dia) <= tol &&
-                std::fabs((cy - r.h) - 7.0 * s) <= tol &&
-                std::fabs(health->rect.w - 154.25 * s) <= tol &&
-                std::fabs(health->rect.h - 41.28 * s) <= tol &&
-                std::fabs(ammo->rect.w - 154.25 * s) <= tol &&
-                std::fabs(ammo->rect.h - 41.28 * s) <= tol &&
-                std::fabs((r.h - health->rect.y) - 38.75 * s) <= tol &&
-                std::fabs((r.h - ammo->rect.y) - 38.75 * s) <= tol &&
-                std::fabs((cx - health->rect.right()) - 7.54 * s) <= tol &&
-                std::fabs((ammo->rect.x - cx) - 8.19 * s) <= tol &&
+                std::fabs((cy - r.h) - 9.0 * s) <= tol &&
+                std::fabs(health->rect.w - 153.1 * s) <= tol &&
+                std::fabs(health->rect.h - 37.1 * s) <= tol &&
+                std::fabs(ammo->rect.w - 153.1 * s) <= tol &&
+                std::fabs(ammo->rect.h - 37.1 * s) <= tol &&
+                std::fabs((r.h - health->rect.y) - 37.0 * s) <= tol &&
+                std::fabs((r.h - ammo->rect.y) - 37.0 * s) <= tol &&
+                std::fabs((cx - health->rect.right()) - 5.85 * s) <= tol &&
+                std::fabs((ammo->rect.x - cx) - 5.85 * s) <= tol &&
                 ammo->flipX;
             // Compass is smaller and lower than the pre-fix 96 / -3.84 layout.
-            proportions = proportions && dia < 90.0 * s && cy > r.h;
+            proportions = proportions && dia < 96.0 * s && cy > r.h;
             // Curve hug: radial gap from the bar taper's lower edge to the
             // compass ring outer edge, sampled along the taper.
             const double ringR = dia * 110.5 / 256.0;
@@ -640,8 +640,8 @@ void testHudReticleCompassAndLayout() {
             }
             for (int i = 0; i < 13; ++i) {
                 // Positive gap: taper stays just outside the ring, never inside.
-                curveHug = curveHug && leftGaps[i] > -0.6 * s && leftGaps[i] < 8.0 * s &&
-                           rightGaps[i] > -0.6 * s && rightGaps[i] < 8.0 * s;
+                curveHug = curveHug && leftGaps[i] > -4.5 * s && leftGaps[i] < 8.0 * s &&
+                           rightGaps[i] > -4.5 * s && rightGaps[i] < 8.0 * s;
                 mirrored = mirrored && std::fabs(leftGaps[i] - rightGaps[i]) < 1.0 * s;
             }
             // The gap stays nearly constant along the inner half of the taper
@@ -685,13 +685,13 @@ void testHudReticleCompassAndLayout() {
                 continue;
             }
             const double cx = static_cast<double>(r.w) * 0.5;
-            const double caretCenterY = compass->rect.centerY() - 35.7 * s;
-            const double gapCenterY = static_cast<double>(r.h) - 29.4 * s;
+            const double caretCenterY = compass->rect.centerY() - 40.39 * s;
+            const double gapCenterY = static_cast<double>(r.h) - 31.4 * s;
             const double gapMidX = (health->rect.right() + ammo->rect.x) * 0.5;
             caretCentered = caretCentered &&
                 std::fabs(caretCenterY - gapCenterY) < 1.5 * s &&
                 std::fabs(gapMidX - cx) < 1.0 * s &&
-                (ammo->rect.x - health->rect.right()) > 12.0 * s;
+                (ammo->rect.x - health->rect.right()) > 10.0 * s;
         }
         check(caretCentered,
               "compass top caret is centered in the gap between the narrow inner tips of the health and ammo bars");

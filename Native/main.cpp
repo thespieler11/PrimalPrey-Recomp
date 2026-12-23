@@ -5204,6 +5204,14 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 res.returnedToMenu = true;
             } else if (hitId == "pause_options") {
                 (void)menu->openSettings();
+            } else if (hitId == "settings_tab_graphics" || hitId == "settings_tab_audio" ||
+                       hitId == "settings_tab_controls" || hitId == "settings_tab_keys") {
+                // Options tab strip: switch the visible settings tab.
+                using STab = pp::ui::LiveMenuIntegration::SettingsTab;
+                menu->setSettingsTab(hitId == "settings_tab_audio" ? STab::Audio
+                                     : hitId == "settings_tab_controls" ? STab::Controls
+                                     : hitId == "settings_tab_keys" ? STab::Keys
+                                     : STab::Graphics);
             } else if (hitId == "settings_row" && hitIdx >= 0) {
                 // Clicking a Graphics/Options row selects and activates exactly that row.
                 pp::ui::LiveMenuInputEvent clickEv{};

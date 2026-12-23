@@ -525,6 +525,17 @@ std::vector<ScreenRow> LiveMenuIntegration::filterLoadoutRows(
     return filtered;
 }
 
+int LiveMenuIntegration::settingsTabForItem(std::string_view id) noexcept {
+    // -1: shown on every tab (footer). 0 GRAPHICS, 1 AUDIO, 2 CONTROLS, 3 KEYS (read-only list).
+    if (id == "apply_settings" || id == "apply" || id == "save_settings" ||
+        id == "back" || id == "cancel") return -1;
+    if (id == "volume_slider" || id == "toggle_sound3d" || id == "toggle_music" ||
+        id == "toggle_ambient" || id == "toggle_interfacemusic") return 1;
+    if (id == "sensitivity_slider" || id == "toggle_inverty" || id == "toggle_autoreload" ||
+        id == "toggle_fastscopes") return 2;
+    return 0;
+}
+
 std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentView() const {
     if (pauseMenuOpen_) {
         return {
@@ -537,7 +548,7 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
     }
 
     if (settingsOpen_) {
-        return {
+        std::vector<pp::app::MenuNavItem> all = {
             {"display_mode", "Display Mode", true},
             {"resolution", "Resolution", true},
             {"toggle_vsync", "VSync", true},
@@ -558,6 +569,13 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
             {"apply_settings", "Apply Settings", true},
             {"back", "Back", true},
         };
+        std::vector<pp::app::MenuNavItem> shown;
+        const int tab = static_cast<int>(settingsTab_);
+        for (auto& it : all) {
+            const int t = settingsTabForItem(it.id);
+            if (t < 0 || t == tab) shown.push_back(std::move(it));
+        }
+        return shown;
     }
 
     const ScreenViewModel vm = menu_.buildCurrentView();
@@ -868,6 +886,7 @@ bool LiveMenuIntegration::openSettings() {
     settingsReturnToPause_ = pauseMenuOpen_;
     pauseMenuOpen_ = false;
     settingsOpen_ = true;
+    settingsTab_ = SettingsTab::Graphics;
     lastStatus_ = "Settings";
     syncNavigation();
     return true;
@@ -1971,6 +1990,16 @@ LiveMenuStepResult LiveMenuIntegration::handleInputImpl(const LiveMenuInputEvent
         if (ev.mouseClick && hit != nullptr && hit->enabled &&
             (hit->itemId == "tab_weapons" || hit->itemId == "tab_equipment")) {
             return activateItem(hit->itemId);
+        }
+        if (ev.mouseClick && settingsOpen_ && hit != nullptr &&
+            hit->itemId.rfind("settings_tab_", 0) == 0) {
+            if (hit->itemId == "settings_tab_graphics") setSettingsTab(SettingsTab::Graphics);
+            else if (hit->itemId == "settings_tab_audio") setSettingsTab(SettingsTab::Audio);
+            else if (hit->itemId == "settings_tab_controls") setSettingsTab(SettingsTab::Controls);
+            else if (hit->itemId == "settings_tab_keys") setSettingsTab(SettingsTab::Keys);
+            out.handled = true;
+            out.stateChanged = true;
+            return out;
         }
         if (hit != nullptr && hit->enabled && hit->itemIndex >= 0) {
             hoveredIndex_ = hit->itemIndex;
@@ -3115,6 +3144,15 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
                        nav_.selectedIndex(), hoveredIndex_);
 }
 
+// Tabbed Options layout in 640x480 units (shared with AuthenticUiRenderer + hit tests).
+static constexpr float kSettingsTabX0 = 44.0f;
+static constexpr float kSettingsTabY = 152.0f;
+static constexpr float kSettingsTabW = 138.0f;
+static constexpr float kSettingsTabH = 20.0f;
+static constexpr float kSettingsTabRowsTop = 186.0f;
+static constexpr float kSettingsTabRowStep = 22.0f;
+static constexpr float kSettingsTabSliderX = 330.0f;
+
 void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
     const ScreenTransform640 t = computeScreenTransform640(dl.viewportW, dl.viewportH);
     // Exact screens.scr:options layout ("options_screen:Options_bg" 572x296 at 33,152).
@@ -3128,10 +3166,16 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
             ++rowCount;
         }
     }
-    const float rowStep = rowCount == 0u
-        ? 20.0f
-        : std::min(14.0f, 236.0f / static_cast<float>(rowCount)); // matches AuthenticUiRenderer::settingsRowStep
+    const float rowStep = kSettingsTabRowStep; // tabbed Options: fixed airy spacing
     std::size_t visualRow = 0u;
+    // Tab strip hit regions (GRAPHICS / AUDIO / CONTROLS / KEYS).
+    for (int tb = 0; tb < 4; ++tb) {
+        static constexpr const char* kTabIds[4] = {"settings_tab_graphics", "settings_tab_audio",
+                                                  "settings_tab_controls", "settings_tab_keys"};
+        pushHitRegion(dl, rect640(t, kSettingsTabX0 + static_cast<float>(tb) * kSettingsTabW, kSettingsTabY,
+                                 kSettingsTabW - 4.0f, kSettingsTabH),
+                      kTabIds[tb], -1, true);
+    }
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
@@ -3144,7 +3188,7 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
         } else if (items[i].id == "back" || items[i].id == "cancel") {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", items[i].id, idx, focused, hovered, items[i].enabled);
         } else {
-            const float ry = 178.0f + static_cast<float>(visualRow++) * rowStep;
+            const float ry = kSettingsTabRowsTop + static_cast<float>(visualRow++) * rowStep;
             if (focused || hovered) {
                 const float barY = ry + std::max(0.0f, (rowStep - 11.0f) * 0.5f);
                 pushAuthImage(dl, t, 48.0f, barY, 245.0f, 11.0f, "options_screen:Keys_focused", items[i].id, idx);
@@ -3164,7 +3208,7 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
                 }
                 UiDrawPrimitive sb;
                 sb.kind = UiPrimitiveKind::SliderBar;
-                sb.rect = rect640(t, 320.0f, ry + 4.0f, 240.0f, std::max(8.0f, rowStep - 8.0f));
+                sb.rect = rect640(t, kSettingsTabSliderX, ry + 4.0f, 240.0f, std::max(8.0f, rowStep - 8.0f));
                 sb.color = focused ? UiColor{230, 196, 98, 255} : UiColor{140, 185, 110, 255};
                 sb.borderColor = UiColor{185, 180, 155, 230};
                 sb.progress = frac;
@@ -3174,7 +3218,7 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
                 sb.itemId = items[i].id;
                 sb.itemIndex = idx;
                 dl.primitives.push_back(std::move(sb));
-                pushHitRegion(dl, rect640(t, 320.0f, ry, 240.0f, rowStep), items[i].id, idx, items[i].enabled, true);
+                pushHitRegion(dl, rect640(t, kSettingsTabSliderX, ry, 240.0f, rowStep), items[i].id, idx, items[i].enabled, true);
                 pushHitRegion(dl, rect640(t, 48.0f, ry, 272.0f, rowStep), items[i].id, idx, items[i].enabled, false);
             } else {
                 pushHitRegion(dl, rect640(t, 48.0f, ry, 520.0f, rowStep), items[i].id, idx, items[i].enabled, false);

@@ -652,8 +652,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     //   caret "^" sits centered in the gap between the narrow inner bar tips.
     // The top semicircle and cardinal direction/arrow (e.g. N/E/S/W) sit
     // centered between the left health strip and right ammo/status strip.
-    constexpr double kCompassDia640 = 76.9;
-    constexpr double kCompassCenterBelowBottom640 = 7.0;
+    constexpr double kCompassDia640 = 88.0;
+    constexpr double kCompassCenterBelowBottom640 = 9.0;
     const double compassDiaD = kCompassDia640 * uiScale;
     const double compassRadD = compassDiaD * 0.5;
     const double compassCx = static_cast<double>(w) * 0.5;
@@ -788,11 +788,11 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     // tapers run concentric with the compass ring outer edge.
     // Clint follow-up: both bars moved 3.5 units further out (7.54 / 8.19)
     // so health and ammo sit a little further apart.
-    constexpr double kBarW640 = 154.25;
-    constexpr double kBarH640 = 41.28;
-    constexpr double kBarTopAboveBottom640 = 38.75;
-    constexpr double kLeftBarInnerFromCenter640 = 7.54;
-    constexpr double kRightBarInnerFromCenter640 = 8.19;
+    constexpr double kBarW640 = 153.1;
+    constexpr double kBarH640 = 37.1;
+    constexpr double kBarTopAboveBottom640 = 37.0;
+    constexpr double kLeftBarInnerFromCenter640 = 5.85;
+    constexpr double kRightBarInnerFromCenter640 = 5.85;
     const double barW = kBarW640 * uiScale;
     const double barH = kBarH640 * uiScale;
     const double barTop =

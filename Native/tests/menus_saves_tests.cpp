@@ -21060,12 +21060,23 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
 
     // 1. Settings live apply & persistence (resolution, FOV, volume, sensitivity, invert Y)
     require(integration.openSettings(), "openSettings succeeded");
+    // Tabbed Options: Graphics is the default tab; Audio and Controls rows live on their own tabs.
+    require(integration.settingsTab() == LiveMenuIntegration::SettingsTab::Graphics, "settings opens on GRAPHICS tab");
     const UiDrawList settingsDl = integration.buildDrawList(1280.0f, 720.0f);
+    require(settingsDl.findHitById("settings_tab_graphics") != nullptr, "settings_tab_graphics hit region exists");
+    require(settingsDl.findHitById("settings_tab_audio") != nullptr, "settings_tab_audio hit region exists");
+    require(settingsDl.findHitById("settings_tab_controls") != nullptr, "settings_tab_controls hit region exists");
+    require(settingsDl.findHitById("settings_tab_keys") != nullptr, "settings_tab_keys hit region exists");
+    integration.setSettingsTab(LiveMenuIntegration::SettingsTab::Audio);
+    const UiDrawList settingsAudioDl = integration.buildDrawList(1280.0f, 720.0f);
+    require(settingsAudioDl.findHitById("volume_slider") != nullptr, "volume_slider hit region exists on AUDIO tab");
+    integration.setSettingsTab(LiveMenuIntegration::SettingsTab::Controls);
+    const UiDrawList settingsControlsDl = integration.buildDrawList(1280.0f, 720.0f);
     require(settingsDl.findHitById("resolution") != nullptr, "resolution hit region exists");
-    require(settingsDl.findHitById("volume_slider") != nullptr, "volume_slider hit region exists");
-    require(settingsDl.findHitById("sensitivity_slider") != nullptr,
-            "sensitivity_slider hit region exists");
-    require(settingsDl.findHitById("toggle_inverty") != nullptr, "toggle_inverty hit region exists");
+    require(settingsControlsDl.findHitById("sensitivity_slider") != nullptr,
+            "sensitivity_slider hit region exists on CONTROLS tab");
+    require(settingsControlsDl.findHitById("toggle_inverty") != nullptr, "toggle_inverty hit region exists on CONTROLS tab");
+    integration.setSettingsTab(LiveMenuIntegration::SettingsTab::Graphics);
 
     const int prevResW = integration.workingSettings().resolutionWidth;
     const int prevResH = integration.workingSettings().resolutionHeight;
@@ -21821,12 +21832,22 @@ void testNoOverlappingButtonHitRegions() {
         pp::require(std::fabs(applyHit->rect.y - backHit->rect.y) < 1.0f &&
                         applyHit->rect.x > backHit->rect.x + 200.0f,
                     "Settings apply_settings must align on bottom-right rail opposite back");
-        int sliderBars = 0;
-        for (const auto& p : sDl.primitives) {
-            if (p.kind == UiPrimitiveKind::SliderBar) {
-                ++sliderBars;
+        // Tabbed Options: FOV is on GRAPHICS, Master Volume on AUDIO, Mouse Sensitivity on CONTROLS.
+        auto countSliders = [](const UiDrawList& dl) {
+            int n = 0;
+            for (const auto& p : dl.primitives) {
+                if (p.kind == UiPrimitiveKind::SliderBar) {
+                    ++n;
+                }
             }
-        }
+            return n;
+        };
+        int sliderBars = countSliders(sDl);
+        live.setSettingsTab(LiveMenuIntegration::SettingsTab::Audio);
+        sliderBars += countSliders(live.buildDrawList(640.0f, 480.0f));
+        live.setSettingsTab(LiveMenuIntegration::SettingsTab::Controls);
+        sliderBars += countSliders(live.buildDrawList(640.0f, 480.0f));
+        live.setSettingsTab(LiveMenuIntegration::SettingsTab::Graphics);
         pp::require(sliderBars == 3,
                     "Settings must emit 3 SliderBar primitives (fov, volume, sensitivity)");
     }
