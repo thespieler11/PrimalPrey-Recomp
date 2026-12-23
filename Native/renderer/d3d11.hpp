@@ -15,6 +15,7 @@
 #include "core/scene.hpp"
 #include "core/boundary_fog.hpp"
 #include "renderer/sky_faces.hpp"
+#include "renderer/modern_graphics.hpp"
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -297,6 +298,25 @@ public:
         return nightVisionEffectHandles_.size();
     }
 
+    // ---- Modern graphics options (MSAA is handled by the host; these cover
+    // anisotropic filtering, dynamic shadow mapping and reflections). ----
+    // Creates (or recreates) the directional shadow map. Returns S_OK when ready.
+    HRESULT ensureShadowMap(UINT size = 2048u) noexcept;
+    // Binds the shadow map as depth target and clears it. Scene draws must be re-bound afterwards.
+    HRESULT beginShadowPass() noexcept;
+    // Depth-only caster draw from the light (uses batch world + alpha test state).
+    HRESULT submitShadowCaster(const DrawBatch& batch, ID3D11ShaderResourceView* textureSrv) noexcept;
+    void endShadowPass() noexcept;
+    bool shadowMapReady() const noexcept { return shadowDsv_ && shadowSrv_; }
+    ID3D11Device* devicePtr() const noexcept { return device_.get(); }
+    ID3D11DeviceContext* contextPtr() const noexcept { return context_.get(); }
+
+private:
+    HRESULT bindModernGraphics(const DrawBatch& batch, bool waterPass) noexcept;
+    HRESULT ensureModernResources() noexcept;
+
+public:
+
     // Single textured, depth-tested, fogged indexed submission with explicit state boundaries.
     // Rejects invalid batches, unbound textures, invalid/contradictory blend modes, or missing
     // required surfaces before upload. For non-commutative standard alpha-blended placed models
@@ -427,6 +447,17 @@ private:
 
     // Indexed by (addressU * 4 + addressV * 2 + filter).
     std::array<ComRef<ID3D11SamplerState>, 8> samplers_;
+    // Anisotropic samplers [level 0=4x,1=8x,2=16x][addressU * 2 + addressV]; created lazily.
+    std::array<ComRef<ID3D11SamplerState>, 12> anisoSamplers_;
+    ComRef<ID3D11Buffer> modernConstantBuffer_;
+    ComRef<ID3D11SamplerState> shadowSampler_;
+    ComRef<ID3D11VertexShader> shadowVertexShader_;
+    ComRef<ID3D11PixelShader> shadowPixelShader_;
+    ComRef<ID3D11Texture2D> shadowTexture_;
+    ComRef<ID3D11DepthStencilView> shadowDsv_;
+    ComRef<ID3D11ShaderResourceView> shadowSrv_;
+    ComRef<ID3D11RasterizerState> shadowRasterizer_;
+    UINT shadowSize_ = 0u;
     // Indexed by DepthMode (ReadWrite, ReadOnly, Disabled).
     std::array<ComRef<ID3D11DepthStencilState>, 3> depthStates_;
     // Indexed by blend slot (0 = Opaque, 1 = Standard SrcAlpha/InvSrcAlpha, 2 = Additive One/One).
@@ -467,6 +498,14 @@ public:
     std::size_t activeNightVisionEffectCount() const noexcept {
         return renderer_.activeNightVisionEffectCount();
     }
+
+    HRESULT ensureShadowMap(UINT size = 2048u) noexcept;
+    HRESULT beginShadowPass() noexcept;
+    HRESULT submitShadowCaster(const DrawBatch& batch, ID3D11ShaderResourceView* textureSrv) noexcept;
+    void endShadowPass() noexcept;
+    bool shadowMapReady() const noexcept { return renderer_.shadowMapReady(); }
+    ID3D11Device* devicePtr() const noexcept { return renderer_.devicePtr(); }
+    ID3D11DeviceContext* contextPtr() const noexcept { return renderer_.contextPtr(); }
 
     HRESULT submitBatch(const OffscreenPassTarget& target,
                         const DrawBatch& batch,

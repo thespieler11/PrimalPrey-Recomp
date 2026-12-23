@@ -206,16 +206,19 @@ UINT verifyInterStageVaryingsAndPsTarget(const StageReflection& vs, const StageR
         unsigned components;
         D3D_NAME systemValue;
     };
-    constexpr std::array<ExpectedVsOutput, 4> kExpectedVsOutputs{{
+    // TEXCOORD3 (modernWorld) carries the world position used by the modern
+    // graphics options (dynamic shadows and water/weapon reflections).
+    constexpr std::array<ExpectedVsOutput, 5> kExpectedVsOutputs{{
         {"SV_POSITION", 0u, 4u, D3D_NAME_POSITION},
         {"TEXCOORD", 0u, 2u, D3D_NAME_UNDEFINED},
         {"COLOR", 0u, 4u, D3D_NAME_UNDEFINED},
         {"TEXCOORD", 1u, 1u, D3D_NAME_UNDEFINED},
+        {"TEXCOORD", 3u, 3u, D3D_NAME_UNDEFINED},
     }};
 
-    require(vs.desc.OutputParameters == kExpectedVsOutputs.size(), "expected 4 VS output parameters");
+    require(vs.desc.OutputParameters == kExpectedVsOutputs.size(), "expected 5 VS output parameters");
     std::vector<D3D11_SIGNATURE_PARAMETER_DESC> vsOutputs(vs.desc.OutputParameters);
-    std::array<bool, 4> seenVsOut{};
+    std::array<bool, 5> seenVsOut{};
     for (UINT i = 0u; i < vs.desc.OutputParameters; ++i) {
         require(SUCCEEDED(vs.reflector->GetOutputParameterDesc(i, &vsOutputs[i])),
                 "VS GetOutputParameterDesc failed");
@@ -251,13 +254,14 @@ UINT verifyInterStageVaryingsAndPsTarget(const StageReflection& vs, const StageR
         UINT semanticIndex;
         unsigned components;
     };
-    constexpr std::array<ExpectedConsumedVarying, 3> kExpectedConsumed{{
+    constexpr std::array<ExpectedConsumedVarying, 4> kExpectedConsumed{{
         {"TEXCOORD", 0u, 2u},
         {"COLOR", 0u, 4u},
         {"TEXCOORD", 1u, 1u},
+        {"TEXCOORD", 3u, 3u},
     }};
 
-    std::array<bool, 3> seenConsumed{};
+    std::array<bool, 4> seenConsumed{};
     UINT consumedCount = 0u;
     for (UINT i = 0u; i < ps.desc.InputParameters; ++i) {
         D3D11_SIGNATURE_PARAMETER_DESC psIn{};
@@ -338,20 +342,36 @@ void verifyBoundResources(const StageReflection& vs, const StageReflection& ps) 
                 "VS BatchConstants must bind at b0");
     }
 
-    require(ps.desc.BoundResources == 3u, "expected 3 bound PS resources (b0, s0, t0)");
+    require(ps.desc.BoundResources == 6u,
+            "expected 6 bound PS resources (b0, s0, t0 + modern b5, s1, t3)");
     bool seenB0 = false;
     bool seenS0 = false;
     bool seenT0 = false;
+    bool seenB5 = false;
+    bool seenS1 = false;
+    bool seenT3 = false;
     for (UINT i = 0u; i < ps.desc.BoundResources; ++i) {
         D3D11_SHADER_INPUT_BIND_DESC bind{};
         require(SUCCEEDED(ps.reflector->GetResourceBindingDesc(i, &bind)),
                 "PS GetResourceBindingDesc failed");
         require(bind.Name != nullptr, "PS bound resource missing name");
-        if (bind.Type == D3D_SIT_CBUFFER) {
+        if (bind.Type == D3D_SIT_CBUFFER && bind.BindPoint == 0u) {
             require(!seenB0 && std::strcmp(bind.Name, "BatchConstants") == 0 &&
                         bind.BindPoint == 0u && bind.BindCount == 1u,
                     "PS BatchConstants must bind at b0");
             seenB0 = true;
+        } else if (bind.Type == D3D_SIT_CBUFFER && bind.BindPoint == 5u) {
+            require(!seenB5 && std::strcmp(bind.Name, "ModernGraphicsConstants") == 0 && bind.BindCount == 1u,
+                    "PS ModernGraphicsConstants must bind at b5");
+            seenB5 = true;
+        } else if (bind.Type == D3D_SIT_SAMPLER && bind.BindPoint == 1u) {
+            require(!seenS1 && std::strcmp(bind.Name, "gShadowSampler") == 0 && bind.BindCount == 1u,
+                    "PS gShadowSampler must bind at s1");
+            seenS1 = true;
+        } else if (bind.Type == D3D_SIT_TEXTURE && bind.BindPoint == 3u) {
+            require(!seenT3 && std::strcmp(bind.Name, "gShadowMap") == 0 && bind.BindCount == 1u,
+                    "PS gShadowMap must bind at t3");
+            seenT3 = true;
         } else if (bind.Type == D3D_SIT_SAMPLER) {
             require(!seenS0 && std::strcmp(bind.Name, "gSampler") == 0 &&
                         bind.BindPoint == 0u && bind.BindCount == 1u,
@@ -368,6 +388,7 @@ void verifyBoundResources(const StageReflection& vs, const StageReflection& ps) 
         }
     }
     require(seenB0 && seenS0 && seenT0, "missing required PS resource slot (b0, s0, or t0)");
+    require(seenB5 && seenS1 && seenT3, "missing modern PS resource slot (b5, s1, or t3)");
 }
 
 struct ExpectedConstantMember {
@@ -407,8 +428,19 @@ struct ConstantBufferSummary {
 };
 
 ConstantBufferSummary verifyStageConstantBuffer(const StageReflection& stage, bool isVertexStage) {
-    require(stage.desc.ConstantBuffers == 1u, "expected exactly 1 constant buffer per stage");
+    require(stage.desc.ConstantBuffers == (isVertexStage ? 1u : 2u),
+            "expected 1 VS constant buffer and 2 PS constant buffers (BatchConstants + ModernGraphicsConstants)");
     ID3D11ShaderReflectionConstantBuffer* cb = stage.reflector->GetConstantBufferByIndex(0u);
+    if (!isVertexStage) {
+        for (UINT ci = 0u; ci < stage.desc.ConstantBuffers; ++ci) {
+            ID3D11ShaderReflectionConstantBuffer* cand = stage.reflector->GetConstantBufferByIndex(ci);
+            D3D11_SHADER_BUFFER_DESC candDesc{};
+            if (cand != nullptr && SUCCEEDED(cand->GetDesc(&candDesc)) && candDesc.Name != nullptr &&
+                std::strcmp(candDesc.Name, "BatchConstants") == 0) {
+                cb = cand;
+            }
+        }
+    }
     D3D11_SHADER_BUFFER_DESC cbDesc{};
     require(cb != nullptr && SUCCEEDED(cb->GetDesc(&cbDesc)), "constant buffer GetDesc failed");
     require(cbDesc.Name != nullptr && std::strcmp(cbDesc.Name, "BatchConstants") == 0,

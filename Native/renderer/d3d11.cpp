@@ -1075,6 +1075,16 @@ void D3D11Renderer::reset() noexcept {
     for (auto& state : blendStates_) state.reset();
     for (auto& state : depthStates_) state.reset();
     for (auto& state : samplers_) state.reset();
+    for (auto& state : anisoSamplers_) state.reset();
+    modernConstantBuffer_.reset();
+    shadowSampler_.reset();
+    shadowVertexShader_.reset();
+    shadowPixelShader_.reset();
+    shadowSrv_.reset();
+    shadowDsv_.reset();
+    shadowTexture_.reset();
+    shadowRasterizer_.reset();
+    shadowSize_ = 0u;
     skyboxIndexBuffer_.reset();
     skyboxVertexBuffer_.reset();
     indexBuffer_.reset();
@@ -1887,6 +1897,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     context_->PSSetConstantBuffers(0u, 2u, psCbs);
     context_->PSSetShaderResources(0u, 3u, psSrvs);
     context_->PSSetSamplers(0u, 1u, &sampler);
+    (void)bindModernGraphics(batch, false);
 
     const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
     context_->OMSetDepthStencilState(depthStates_[depthIndex(batch.state.depth)].get(), 0u);
@@ -2231,6 +2242,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     context_->PSSetConstantBuffers(0u, 4u, psCbs);
     context_->PSSetShaderResources(0u, 3u, psSrvs);
     context_->PSSetSamplers(0u, 1u, &sampler);
+    (void)bindModernGraphics(batch, true);
 
     const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
     const UINT indexCount = static_cast<UINT>(batch.indices.size());
@@ -3430,6 +3442,249 @@ OffscreenPassTarget SwapChainTarget::passTarget(
     target.farClipGuard = farClipGuard;
     return target;
 }
+
+
+
+
+// ---------------------------------------------------------------------------
+// Modern graphics options: anisotropic filtering, dynamic shadow map, reflections.
+// ---------------------------------------------------------------------------
+HRESULT D3D11Renderer::ensureModernResources() noexcept {
+    if (!device_) return E_UNEXPECTED;
+    if (!modernConstantBuffer_) {
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = static_cast<UINT>(sizeof(pp::modern::ModernGraphicsConstants));
+        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        const HRESULT hr = device_->CreateBuffer(&desc, nullptr, modernConstantBuffer_.put());
+        if (FAILED(hr)) return hr;
+    }
+    if (!shadowSampler_) {
+        D3D11_SAMPLER_DESC sd{};
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxAnisotropy = 1u;
+        sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        sd.MinLOD = 0.f;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        const HRESULT hr = device_->CreateSamplerState(&sd, shadowSampler_.put());
+        if (FAILED(hr)) return hr;
+    }
+    return S_OK;
+}
+
+HRESULT D3D11Renderer::bindModernGraphics(const DrawBatch& batch, bool waterPass) noexcept {
+    if (!context_) return E_UNEXPECTED;
+    HRESULT hr = ensureModernResources();
+    if (FAILED(hr)) return hr;
+    const auto& mg = pp::modern::liveModernGraphics();
+    pp::modern::ModernGraphicsConstants c{};
+    for (std::size_t i = 0; i < 16u; ++i) c.lightViewProj[i] = mg.lightViewProj[i];
+    const bool shadowActive = (mg.shadows == 2 && mg.shadowMapValid && shadowSrv_);
+    c.params0 = {shadowActive ? 1.f : 0.f, mg.shadowStrength, mg.reflections ? 1.f : 0.f, mg.timeSeconds};
+    c.cameraPos = {mg.cameraPos[0], mg.cameraPos[1], mg.cameraPos[2], 0.f};
+    c.skyColor = {mg.skyColor[0], mg.skyColor[1], mg.skyColor[2], 1.f};
+    c.horizonColor = {mg.horizonColor[0], mg.horizonColor[1], mg.horizonColor[2], mg.shadowTexel};
+    int kind = mg.surfaceKind;
+    if (waterPass && kind == pp::modern::kSurfaceNormal) kind = pp::modern::kSurfaceWater;
+    c.sunDir = {mg.sunDirection[0], mg.sunDirection[1], mg.sunDirection[2], static_cast<float>(kind)};
+    const bool receiver = shadowActive && kind != pp::modern::kSurfaceWeapon &&
+                          (mg.shadowReceiver || batch.source == BatchSourceKind::ZoneTerrain ||
+                           batch.source == BatchSourceKind::Model);
+    c.misc = {receiver ? 1.f : 0.f, 0.f, 0.f, 0.f};
+    hr = uploadDynamicBuffer(modernConstantBuffer_.get(), &c, sizeof(c));
+    if (FAILED(hr)) return hr;
+    ID3D11Buffer* cb = modernConstantBuffer_.get();
+    context_->VSSetConstantBuffers(5u, 1u, &cb);
+    context_->PSSetConstantBuffers(5u, 1u, &cb);
+    ID3D11ShaderResourceView* srv = shadowActive ? shadowSrv_.get() : nullptr;
+    context_->PSSetShaderResources(3u, 1u, &srv);
+    ID3D11SamplerState* ss = shadowSampler_.get();
+    context_->PSSetSamplers(1u, 1u, &ss);
+
+    // Anisotropic filtering for linearly filtered world/model/water textures.
+    const int aniso = pp::modern::sanitizeAniso(mg.aniso);
+    if (aniso >= 4 && batch.state.filter != FilterMode::Point) {
+        const int level = aniso >= 16 ? 2 : (aniso >= 8 ? 1 : 0);
+        const std::size_t au = static_cast<std::size_t>(batch.state.addressU == AddressMode::Clamp ? 1 : 0);
+        const std::size_t av = static_cast<std::size_t>(batch.state.addressV == AddressMode::Clamp ? 1 : 0);
+        auto& slot = anisoSamplers_[static_cast<std::size_t>(level) * 4u + au * 2u + av];
+        if (!slot) {
+            D3D11_SAMPLER_DESC sd{};
+            sd.Filter = D3D11_FILTER_ANISOTROPIC;
+            sd.AddressU = toD3DAddress(batch.state.addressU);
+            sd.AddressV = toD3DAddress(batch.state.addressV);
+            sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sd.MaxAnisotropy = static_cast<UINT>(aniso >= 16 ? 16 : (aniso >= 8 ? 8 : 4));
+            sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            sd.MinLOD = 0.f;
+            sd.MaxLOD = D3D11_FLOAT32_MAX;
+            (void)device_->CreateSamplerState(&sd, slot.put());
+        }
+        if (slot) {
+            ID3D11SamplerState* as = slot.get();
+            context_->PSSetSamplers(0u, 1u, &as);
+        }
+    }
+    return S_OK;
+}
+
+HRESULT D3D11Renderer::ensureShadowMap(UINT size) noexcept {
+    if (!initialized_ || !device_) return E_UNEXPECTED;
+    if (size == 0u) size = 2048u;
+    if (shadowDsv_ && shadowSrv_ && shadowSize_ == size && shadowVertexShader_ && shadowPixelShader_) return S_OK;
+    shadowSrv_.reset();
+    shadowDsv_.reset();
+    shadowTexture_.reset();
+    if (!shadowVertexShader_ || !shadowPixelShader_) {
+        ComRef<ID3DBlob> vsBlob;
+        HRESULT hr = compileInlineShader(kShadowDepthVsEntry, kSceneVsProfile, vsBlob, lastError_);
+        if (FAILED(hr)) return hr;
+        hr = device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr,
+                                         shadowVertexShader_.put());
+        if (FAILED(hr)) return hr;
+        ComRef<ID3DBlob> psBlob;
+        hr = compileInlineShader(kShadowDepthPsEntry, kScenePsProfile, psBlob, lastError_);
+        if (FAILED(hr)) return hr;
+        hr = device_->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr,
+                                        shadowPixelShader_.put());
+        if (FAILED(hr)) return hr;
+    }
+    if (!shadowRasterizer_) {
+        D3D11_RASTERIZER_DESC rd{};
+        rd.FillMode = D3D11_FILL_SOLID;
+        rd.CullMode = D3D11_CULL_NONE;
+        rd.DepthClipEnable = TRUE;
+        rd.DepthBias = 1200;
+        rd.SlopeScaledDepthBias = 2.5f;
+        rd.DepthBiasClamp = 0.0f;
+        const HRESULT hr = device_->CreateRasterizerState(&rd, shadowRasterizer_.put());
+        if (FAILED(hr)) return hr;
+    }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = size;
+    td.Height = size;
+    td.MipLevels = 1u;
+    td.ArraySize = 1u;
+    td.Format = DXGI_FORMAT_R32_TYPELESS;
+    td.SampleDesc.Count = 1u;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    HRESULT hr = device_->CreateTexture2D(&td, nullptr, shadowTexture_.put());
+    if (FAILED(hr)) return hr;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dv{};
+    dv.Format = DXGI_FORMAT_D32_FLOAT;
+    dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    hr = device_->CreateDepthStencilView(shadowTexture_.get(), &dv, shadowDsv_.put());
+    if (FAILED(hr)) return hr;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = DXGI_FORMAT_R32_FLOAT;
+    sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    sv.Texture2D.MipLevels = 1u;
+    hr = device_->CreateShaderResourceView(shadowTexture_.get(), &sv, shadowSrv_.put());
+    if (FAILED(hr)) return hr;
+    shadowSize_ = size;
+    pp::modern::liveModernGraphicsRef().shadowTexel = 1.0f / static_cast<float>(size);
+    return S_OK;
+}
+
+HRESULT D3D11Renderer::beginShadowPass() noexcept {
+    if (!context_ || !shadowDsv_ || !shadowVertexShader_) return E_UNEXPECTED;
+    HRESULT hr = ensureModernResources();
+    if (FAILED(hr)) return hr;
+    ID3D11ShaderResourceView* nullSrv = nullptr;
+    context_->PSSetShaderResources(3u, 1u, &nullSrv);
+    ID3D11RenderTargetView* nullRtv = nullptr;
+    ID3D11DepthStencilView* dsv = shadowDsv_.get();
+    context_->OMSetRenderTargets(1u, &nullRtv, dsv);
+    context_->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 1.0f, 0u);
+    D3D11_VIEWPORT vp{};
+    vp.Width = static_cast<float>(shadowSize_);
+    vp.Height = static_cast<float>(shadowSize_);
+    vp.MinDepth = 0.f;
+    vp.MaxDepth = 1.f;
+    context_->RSSetViewports(1u, &vp);
+    return S_OK;
+}
+
+void D3D11Renderer::endShadowPass() noexcept {
+    if (!context_) return;
+    ID3D11RenderTargetView* nullRtv = nullptr;
+    context_->OMSetRenderTargets(1u, &nullRtv, nullptr);
+}
+
+HRESULT D3D11Renderer::submitShadowCaster(const DrawBatch& batch, ID3D11ShaderResourceView* textureSrv) noexcept {
+    if (!initialized_ || !context_ || !shadowDsv_ || !shadowVertexShader_ || !shadowPixelShader_) return E_UNEXPECTED;
+    if (batch.vertices.empty() || batch.indices.empty() || !textureSrv) return S_FALSE;
+    try {
+        BatchConstants constants{};
+        constants.world = batch.world;
+        constants.viewProjection = batch.world;
+        const bool alphaTest = batch.state.alpha == AlphaMode::AlphaTest ||
+                               batch.state.alpha == AlphaMode::AlphaTestAndBlend;
+        constants.fogParams = {0.f, 0.f, 0.f, batch.state.alphaReference};
+        constants.flags = {0u, 0u, alphaTest ? 1u : 0u, 0u};
+        const std::size_t vertexBytes = batch.vertices.size() * sizeof(SceneVertex);
+        const std::size_t indexBytes = batch.indices.size() * sizeof(std::uint32_t);
+        HRESULT hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes, D3D11_BIND_VERTEX_BUFFER);
+        if (FAILED(hr)) return hr;
+        hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes, D3D11_BIND_INDEX_BUFFER);
+        if (FAILED(hr)) return hr;
+        hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes, true);
+        if (FAILED(hr)) return hr;
+        hr = uploadDynamicBuffer(indexBuffer_.get(), batch.indices.data(), indexBytes, true);
+        if (FAILED(hr)) return hr;
+        hr = uploadDynamicBuffer(constantBuffer_.get(), &constants, sizeof(constants));
+        if (FAILED(hr)) return hr;
+        hr = ensureModernResources();
+        if (FAILED(hr)) return hr;
+        const auto& mg = pp::modern::liveModernGraphics();
+        pp::modern::ModernGraphicsConstants c{};
+        for (std::size_t i = 0; i < 16u; ++i) c.lightViewProj[i] = mg.lightViewProj[i];
+        hr = uploadDynamicBuffer(modernConstantBuffer_.get(), &c, sizeof(c));
+        if (FAILED(hr)) return hr;
+
+        const UINT stride = static_cast<UINT>(sizeof(SceneVertex));
+        const UINT offset = 0u;
+        ID3D11Buffer* vb = vertexBuffer_.get();
+        context_->IASetInputLayout(inputLayout_.get());
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context_->IASetVertexBuffers(0u, 1u, &vb, &stride, &offset);
+        context_->IASetIndexBuffer(indexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
+        ID3D11Buffer* cb0 = constantBuffer_.get();
+        ID3D11Buffer* cb5 = modernConstantBuffer_.get();
+        context_->VSSetShader(shadowVertexShader_.get(), nullptr, 0u);
+        context_->VSSetConstantBuffers(0u, 1u, &cb0);
+        context_->VSSetConstantBuffers(5u, 1u, &cb5);
+        context_->GSSetShader(nullptr, nullptr, 0u);
+        context_->PSSetShader(alphaTest ? shadowPixelShader_.get() : nullptr, nullptr, 0u);
+        context_->PSSetConstantBuffers(0u, 1u, &cb0);
+        ID3D11ShaderResourceView* srv = textureSrv;
+        context_->PSSetShaderResources(0u, 1u, &srv);
+        ID3D11SamplerState* samp = samplers_[samplerIndex(batch.state.addressU, batch.state.addressV, batch.state.filter)].get();
+        context_->PSSetSamplers(0u, 1u, &samp);
+        context_->RSSetState(shadowRasterizer_.get());
+        context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::ReadWrite)].get(), 0u);
+        context_->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        ID3D11RenderTargetView* nullRtv = nullptr;
+        ID3D11DepthStencilView* dsv = shadowDsv_.get();
+        context_->OMSetRenderTargets(1u, &nullRtv, dsv);
+        context_->DrawIndexed(static_cast<UINT>(batch.indices.size()), 0u, 0u);
+        return S_OK;
+    } catch (...) {
+        return E_FAIL;
+    }
+}
+
+HRESULT ProductionD3D11Submitter::ensureShadowMap(UINT size) noexcept { return renderer_.ensureShadowMap(size); }
+HRESULT ProductionD3D11Submitter::beginShadowPass() noexcept { return renderer_.beginShadowPass(); }
+HRESULT ProductionD3D11Submitter::submitShadowCaster(const DrawBatch& batch, ID3D11ShaderResourceView* textureSrv) noexcept {
+    return renderer_.submitShadowCaster(batch, textureSrv);
+}
+void ProductionD3D11Submitter::endShadowPass() noexcept { renderer_.endShadowPass(); }
 
 } // namespace d3d11
 } // namespace pp

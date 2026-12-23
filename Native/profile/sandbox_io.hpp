@@ -2447,6 +2447,16 @@ struct GameConfig {
     void setMenuCrtFilter(bool enabled) {
         upsertSetInt(script, "gfx_menucrt", enabled ? 1 : 0, false);
     }
+    std::optional<std::int32_t> msaaSamples() const { return getLastSetInt(script, "gfx_msaa"); }
+    void setMsaaSamples(std::int32_t v) { upsertSetInt(script, "gfx_msaa", v, false); }
+    std::optional<std::int32_t> anisoLevel() const { return getLastSetInt(script, "gfx_aniso"); }
+    void setAnisoLevel(std::int32_t v) { upsertSetInt(script, "gfx_aniso", v, false); }
+    std::optional<std::int32_t> drawDistance() const { return getLastSetInt(script, "gfx_drawdistance"); }
+    void setDrawDistance(std::int32_t v) { upsertSetInt(script, "gfx_drawdistance", v, false); }
+    std::optional<std::int32_t> shadowMode() const { return getLastSetInt(script, "gfx_shadows"); }
+    void setShadowMode(std::int32_t v) { upsertSetInt(script, "gfx_shadows", v, false); }
+    std::optional<std::int32_t> reflectionsEnabled() const { return getLastSetInt(script, "gfx_reflections"); }
+    void setReflectionsEnabled(bool v) { upsertSetInt(script, "gfx_reflections", v ? 1 : 0, false); }
     std::vector<SetRecord> settings() const {
         return listSetRecords(script);
     }

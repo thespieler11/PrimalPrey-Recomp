@@ -1,5 +1,6 @@
 #include "ui/live_menu_integration.hpp"
 #include "ui/authentic_menu_assets.hpp"
+#include "renderer/modern_graphics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -566,6 +567,11 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
             {"toggle_interfacemusic", "Menu Music", true},
             {"fog_mode", "Fog", true},
             {"toggle_menucrt", "Menu CRT Filter", true},
+            {"msaa_mode", "Anti-Aliasing (MSAA)", true},
+            {"aniso_mode", "Anisotropic Filtering", true},
+            {"draw_distance", "Draw Distance", true},
+            {"shadow_mode", "Dynamic Shadows", true},
+            {"toggle_reflections", "Reflections (Water & Gun)", true},
             {"apply_settings", "Apply Settings", true},
             {"back", "Back", true},
         };
@@ -1524,6 +1530,18 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
             out.message = lastStatus_;
             return out;
         }
+        if (itemId == "msaa_mode" || itemId == "aniso_mode" || itemId == "draw_distance" ||
+            itemId == "shadow_mode" || itemId == "toggle_reflections") {
+            if (itemId == "msaa_mode") workingSettings_.msaaSamples = pp::modern::cycleMsaa(workingSettings_.msaaSamples, 1);
+            else if (itemId == "aniso_mode") workingSettings_.anisoLevel = pp::modern::cycleAniso(workingSettings_.anisoLevel, 1);
+            else if (itemId == "draw_distance") workingSettings_.drawDistance = pp::modern::cycleDrawDistance(workingSettings_.drawDistance, 1);
+            else if (itemId == "shadow_mode") workingSettings_.shadowMode = pp::modern::cycleShadows(workingSettings_.shadowMode, 1);
+            else workingSettings_.reflectionsEnabled = !workingSettings_.reflectionsEnabled;
+            lastStatus_ = buildSettingsRowText(itemId);
+            out.handled = true;
+            out.message = lastStatus_;
+            return out;
+        }
         if (itemId == "toggle_menucrt") {
             workingSettings_.menuCrtFilterEnabled = !workingSettings_.menuCrtFilterEnabled;
             lastStatus_ = buildSettingsRowText("toggle_menucrt");
@@ -1968,6 +1986,29 @@ LiveMenuStepResult LiveMenuIntegration::handleInputImpl(const LiveMenuInputEvent
         }
     }
 
+    // Modern graphics rows: Left/Right step backwards/forwards through the choices.
+    if (settingsOpen_) {
+        const auto* selModern = nav_.selectedItem();
+        if (selModern != nullptr && (ev.moveLeft || ev.moveRight) &&
+            (selModern->id == "msaa_mode" || selModern->id == "aniso_mode" ||
+             selModern->id == "draw_distance" || selModern->id == "shadow_mode" ||
+             selModern->id == "toggle_reflections" || selModern->id == "fog_mode")) {
+            const int dir = ev.moveRight ? 1 : -1;
+            const std::string id = selModern->id;
+            if (id == "msaa_mode") workingSettings_.msaaSamples = pp::modern::cycleMsaa(workingSettings_.msaaSamples, dir);
+            else if (id == "aniso_mode") workingSettings_.anisoLevel = pp::modern::cycleAniso(workingSettings_.anisoLevel, dir);
+            else if (id == "draw_distance") workingSettings_.drawDistance = pp::modern::cycleDrawDistance(workingSettings_.drawDistance, dir);
+            else if (id == "shadow_mode") workingSettings_.shadowMode = pp::modern::cycleShadows(workingSettings_.shadowMode, dir);
+            else if (id == "toggle_reflections") workingSettings_.reflectionsEnabled = !workingSettings_.reflectionsEnabled;
+            else workingSettings_.fogMode = (workingSettings_.fogMode + (dir > 0 ? 1 : 2)) % 3;
+            lastStatus_ = buildSettingsRowText(id);
+            out.handled = true;
+            out.stateChanged = true;
+            out.message = lastStatus_;
+            return out;
+        }
+    }
+
     // Allow keyboard and controller Left/Right to switch LoadoutStore tabs.
     if (!settingsOpen_ && !pauseMenuOpen_ && menu_.currentScreen() == ScreenId::LoadoutStore) {
         if (ev.moveLeft && !ev.moveRight && loadoutTab_ != LoadoutTab::Weapons) {
@@ -2102,6 +2143,11 @@ std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const
         return std::string("Fog: ") + label;
     }
     if (id == "toggle_menucrt") return std::string("Menu CRT Filter: ") + (workingSettings_.menuCrtFilterEnabled ? "ON" : "OFF");
+    if (id == "msaa_mode") return std::string("Anti-Aliasing (MSAA): ") + pp::modern::msaaLabel(workingSettings_.msaaSamples);
+    if (id == "aniso_mode") return std::string("Anisotropic Filtering: ") + pp::modern::anisoLabel(workingSettings_.anisoLevel);
+    if (id == "draw_distance") return std::string("Draw Distance: ") + pp::modern::drawDistanceLabel(workingSettings_.drawDistance);
+    if (id == "shadow_mode") return std::string("Dynamic Shadows: ") + pp::modern::shadowsLabel(workingSettings_.shadowMode);
+    if (id == "toggle_reflections") return std::string("Reflections (Water & Gun): ") + (workingSettings_.reflectionsEnabled ? "ON" : "OFF");
     if (id == "apply_settings") return "Apply Settings";
     if (id == "back") return "Back";
     return std::string(id);
@@ -3166,7 +3212,11 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
             ++rowCount;
         }
     }
-    const float rowStep = kSettingsTabRowStep; // tabbed Options: fixed airy spacing
+    // Tabbed Options: fixed airy spacing, compacted when a tab lists more than 10 rows
+    // (Graphics with the modern options) so every row stays above BACK / APPLY.
+    const float rowStep = (rowCount > 10u)
+        ? std::min(kSettingsTabRowStep, 236.0f / static_cast<float>(rowCount))
+        : kSettingsTabRowStep;
     std::size_t visualRow = 0u;
     // Tab strip hit regions (GRAPHICS / AUDIO / CONTROLS / KEYS).
     for (int tb = 0; tb < 4; ++tb) {

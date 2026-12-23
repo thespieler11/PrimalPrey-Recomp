@@ -17,6 +17,8 @@
 #include "ui/menu_d3d11_rasterizer.hpp"
 #include "ui/menus_saves_hook.hpp"
 #include "ui/screen_models.hpp"
+#include "renderer/modern_graphics.hpp"
+#include "app/home_directory.hpp"
 #include "ui/session_bridge.hpp"
 #include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
@@ -22351,6 +22353,194 @@ void testDec22FidelityEconomyDeathAmmoDamage() {
     }
 }
 
+
+void testModernGraphicsOptionsAndHomeDiscovery() {
+    using namespace pp;
+    using namespace pp::ui;
+    namespace fs = std::filesystem;
+
+    // 1. Sanitisation and cycling of the modern graphics option values.
+    {
+        using namespace pp::modern;
+        require(sanitizeMsaa(-3) == 0 && sanitizeMsaa(1) == 0 && sanitizeMsaa(3) == 2 && sanitizeMsaa(5) == 4 &&
+                    sanitizeMsaa(8) == 8 && sanitizeMsaa(99) == 8,
+                "modern: MSAA sanitises to Off/2/4/8");
+        require(sanitizeAniso(2) == 0 && sanitizeAniso(4) == 4 && sanitizeAniso(9) == 8 && sanitizeAniso(16) == 16 &&
+                    sanitizeAniso(64) == 16,
+                "modern: aniso sanitises to Off/4/8/16");
+        require(sanitizeDrawDistance(-1) == 0 && sanitizeDrawDistance(7) == 3, "modern: draw distance clamps 0..3");
+        require(sanitizeShadows(-1) == 0 && sanitizeShadows(5) == 2, "modern: shadows clamp 0..2");
+        require(cycleMsaa(0, 1) == 2 && cycleMsaa(2, 1) == 4 && cycleMsaa(4, 1) == 8 && cycleMsaa(8, 1) == 0,
+                "modern: MSAA cycles forward");
+        require(cycleMsaa(0, -1) == 8 && cycleMsaa(4, -1) == 2, "modern: MSAA cycles backward");
+        require(cycleAniso(0, 1) == 4 && cycleAniso(16, 1) == 0 && cycleAniso(0, -1) == 16, "modern: aniso cycles");
+        require(cycleDrawDistance(3, 1) == 0 && cycleDrawDistance(0, -1) == 3 && cycleDrawDistance(1, 1) == 2,
+                "modern: draw distance cycles");
+        require(cycleShadows(2, 1) == 0 && cycleShadows(0, -1) == 2 && cycleShadows(0, 1) == 1,
+                "modern: shadows cycle Off/Classic/Dynamic");
+        require(std::string(msaaLabel(4)) == "4x" && std::string(anisoLabel(16)) == "16x" &&
+                    std::string(drawDistanceLabel(0)) == "Original" && std::string(drawDistanceLabel(3)) == "Max" &&
+                    std::string(shadowsLabel(1)) == "Classic" && std::string(shadowsLabel(2)) == "Dynamic",
+                "modern: labels");
+        require(drawDistanceScale(0) == 1.0f && drawDistanceScale(1) > 1.0f &&
+                    drawDistanceScale(2) > drawDistanceScale(1) && drawDistanceScale(3) > drawDistanceScale(2),
+                "modern: draw distance scale grows monotonically");
+        require(chooseMsaaSamples(8, 0x2u | (1u << 2) | (1u << 4)) == 4, "modern: MSAA falls back to 4x");
+        require(chooseMsaaSamples(8, 0x2u) == 1, "modern: MSAA falls back to Off");
+        require(chooseMsaaSamples(4, 0x2u | (1u << 2) | (1u << 4) | (1u << 8)) == 4, "modern: MSAA honours request");
+        require(chooseMsaaSamples(0, 0x2u | (1u << 8)) == 1, "modern: MSAA Off stays off");
+    }
+
+    // 2. Defaults, persistence round trip and sanitisation of bad config values.
+    {
+        ScopedTempDir tmp("modern_gfx_persist");
+        const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+        pp::profile::SandboxProfileStore store(root);
+        const CareerCatalog catalog = MenusSavesGameLoopHook::makeDefaultSyntheticCatalog();
+        MenuController c(store, catalog);
+        SettingsSnapshot s = c.loadSettings();
+        require(s.msaaSamples == 0 && s.anisoLevel == 0 && s.drawDistance == 0 && s.shadowMode == 0 &&
+                    !s.reflectionsEnabled,
+                "modern: graphics options default to the original look");
+        s.msaaSamples = 4;
+        s.anisoLevel = 16;
+        s.drawDistance = 2;
+        s.shadowMode = 2;
+        s.reflectionsEnabled = true;
+        c.saveSettings(s);
+        const SettingsSnapshot r = c.loadSettings();
+        require(r.msaaSamples == 4 && r.anisoLevel == 16 && r.drawDistance == 2 && r.shadowMode == 2 &&
+                    r.reflectionsEnabled,
+                "modern: graphics options persist in config.cfg");
+        const std::string cfgText = [&] {
+            std::ifstream in(tmp.dir / "config.cfg");
+            std::stringstream ss;
+            ss << in.rdbuf();
+            return ss.str();
+        }();
+        require(cfgText.find("gfx_msaa") != std::string::npos && cfgText.find("gfx_aniso") != std::string::npos &&
+                    cfgText.find("gfx_drawdistance") != std::string::npos &&
+                    cfgText.find("gfx_shadows") != std::string::npos &&
+                    cfgText.find("gfx_reflections") != std::string::npos,
+                "modern: config.cfg stores the five gfx_ keys");
+        {
+            std::ofstream out(tmp.dir / "config.cfg", std::ios::trunc);
+            out << "set gfx_msaa 3\nset gfx_aniso 7\nset gfx_drawdistance 42\nset gfx_shadows -4\nset gfx_reflections 1\n";
+        }
+        const SettingsSnapshot bad = c.loadSettings();
+        require(bad.msaaSamples == 2 && bad.anisoLevel == 4 && bad.drawDistance == 3 && bad.shadowMode == 0 &&
+                    bad.reflectionsEnabled,
+                "modern: out-of-range config values are sanitised");
+    }
+
+    // 3. Options screen cycling, live apply, persistence and BACK keeping the applied values.
+    {
+        ScopedTempDir tmp("modern_gfx_options");
+        const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+        pp::profile::SandboxProfileStore store(root);
+        const CareerCatalog catalog = MenusSavesGameLoopHook::makeDefaultSyntheticCatalog();
+        LiveMenuIntegration menu(store, catalog);
+        require(menu.openSettings(), "modern: open Settings");
+        require(menu.settingsTab() == LiveMenuIntegration::SettingsTab::Graphics, "modern: Settings opens on GRAPHICS");
+        require(menu.activateItem("msaa_mode").handled, "modern: MSAA row activates");
+        require(menu.workingSettings().msaaSamples == 2, "modern: MSAA Off -> 2x");
+        require(menu.activateItem("aniso_mode").handled && menu.workingSettings().anisoLevel == 4,
+                "modern: aniso Off -> 4x");
+        require(menu.activateItem("draw_distance").handled && menu.workingSettings().drawDistance == 1,
+                "modern: draw distance Original -> Extended");
+        require(menu.activateItem("shadow_mode").handled && menu.workingSettings().shadowMode == 1,
+                "modern: shadows Off -> Classic");
+        require(menu.activateItem("shadow_mode").handled && menu.workingSettings().shadowMode == 2,
+                "modern: shadows Classic -> Dynamic");
+        require(menu.activateItem("toggle_reflections").handled && menu.workingSettings().reflectionsEnabled,
+                "modern: reflections Off -> On");
+        {
+            MenuController reader(store, catalog);
+            const SettingsSnapshot persisted = reader.loadSettings();
+            require(persisted.msaaSamples == 2 && persisted.anisoLevel == 4 && persisted.drawDistance == 1 &&
+                        persisted.shadowMode == 2 && persisted.reflectionsEnabled,
+                    "modern: Options changes persist immediately");
+        }
+        require(menu.closeSettings(false), "modern: BACK closes Settings");
+        require(menu.openSettings(), "modern: reopen Settings");
+        require(menu.workingSettings().msaaSamples == 2 && menu.workingSettings().shadowMode == 2 &&
+                    menu.workingSettings().reflectionsEnabled,
+                "modern: reopened Settings shows the applied values");
+        const auto applied = menu.activateItem("apply_settings");
+        require(applied.handled && !menu.isSettingsOpen(), "modern: APPLY closes Settings");
+        // Left arrow steps the selected modern row backwards.
+        require(menu.openSettings(), "modern: open Settings again");
+        for (int guard = 0; guard < 20; ++guard) {
+            const auto* sel = menu.navigator().selectedItem();
+            if (sel != nullptr && sel->id == "msaa_mode") break;
+            LiveMenuInputEvent down;
+            down.moveDown = true;
+            menu.handleInput(down, 1280.0f, 720.0f);
+        }
+        const auto* sel = menu.navigator().selectedItem();
+        require(sel != nullptr && sel->id == "msaa_mode", "modern: MSAA row reachable with Down");
+        LiveMenuInputEvent left;
+        left.moveLeft = true;
+        menu.handleInput(left, 1280.0f, 720.0f);
+        require(menu.workingSettings().msaaSamples == 0, "modern: Left steps MSAA 2x -> Off");
+        LiveMenuInputEvent right;
+        right.moveRight = true;
+        menu.handleInput(right, 1280.0f, 720.0f);
+        require(menu.workingSettings().msaaSamples == 2, "modern: Right steps MSAA Off -> 2x");
+        require(menu.closeSettings(false), "modern: close Settings");
+    }
+
+    // 4. Renderer config propagation (settings -> live renderer configuration).
+    {
+        pp::modern::setLiveModernGraphicsOptions(4, 8, 3, 2, true);
+        const auto& mg = pp::modern::liveModernGraphics();
+        require(mg.msaa == 4 && mg.aniso == 8 && mg.drawDistance == 3 && mg.shadows == 2 && mg.reflections,
+                "modern: live renderer config receives settings");
+        pp::modern::setLiveModernGraphicsOptions(3, 5, 9, -1, false);
+        require(mg.msaa == 2 && mg.aniso == 4 && mg.drawDistance == 3 && mg.shadows == 0 && !mg.reflections,
+                "modern: live renderer config sanitises settings");
+        pp::modern::setLiveModernGraphicsOptions(0, 0, 0, 0, false);
+        require(mg.msaa == 0 && mg.aniso == 0 && mg.drawDistance == 0 && mg.shadows == 0 && !mg.reflections,
+                "modern: live renderer config resets to original look");
+    }
+
+    // 5. Home-directory discovery for double-click launches.
+    {
+        ScopedTempDir tmp("home_discovery");
+        const auto makeHome = [](const fs::path& p) {
+            fs::create_directories(p / "maps");
+            fs::create_directories(p / "2d art");
+        };
+        // Packaged layout: <pkg>/build/x64/Release/PreyNative.exe with <pkg>/game-data/Home.
+        const fs::path pkg = tmp.dir / "pkg";
+        const fs::path exeDir = pkg / "build" / "x64" / "Release";
+        fs::create_directories(exeDir);
+        makeHome(pkg / "game-data" / "Home");
+        require(pp::app::findHomeDirectoryUpward(exeDir) == pkg / "game-data" / "Home",
+                "home: finds game-data/Home above build/x64/Release");
+        // Plain Home beside the exe.
+        const fs::path plain = tmp.dir / "plain" / "bin";
+        fs::create_directories(plain);
+        makeHome(tmp.dir / "plain" / "Home");
+        require(pp::app::findHomeDirectoryUpward(plain) == tmp.dir / "plain" / "Home", "home: finds sibling Home");
+        // Legacy layout still wins when present.
+        const fs::path legacy = tmp.dir / "legacy" / "bin";
+        fs::create_directories(legacy);
+        makeHome(tmp.dir / "legacy" / "Primal Prey" / "Home");
+        makeHome(tmp.dir / "legacy" / "game-data" / "Home");
+        require(pp::app::findHomeDirectoryUpward(legacy) == tmp.dir / "legacy" / "Primal Prey" / "Home",
+                "home: legacy Primal Prey/Home keeps priority");
+        // A "Home" folder without game data is ignored.
+        const fs::path empty = tmp.dir / "emptyroot" / "bin";
+        fs::create_directories(empty);
+        fs::create_directories(tmp.dir / "emptyroot" / "Home" / "unrelated");
+        const fs::path foundEmpty = pp::app::findHomeDirectoryUpward(empty);
+        require(foundEmpty != tmp.dir / "emptyroot" / "Home", "home: ignores Home folder without game data");
+        require(!pp::app::isHomeDirectoryCandidate(tmp.dir / "does_not_exist"), "home: missing folder is not a candidate");
+        require(pp::app::isHomeDirectoryCandidate(pkg / "game-data" / "Home"), "home: game-data Home is a candidate");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -22546,6 +22736,7 @@ int main(int argc, char** argv) {
         testBriefingLoadoutTabsAndContractSelection();
         testDec22PlaytestSpecs();
         testDec22FidelityEconomyDeathAmmoDamage();
+        testModernGraphicsOptionsAndHomeDiscovery();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

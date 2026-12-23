@@ -84,6 +84,7 @@ struct GameLoopCliOptions {
     std::wstring zoneName = L"cretaceous13.zon";
     std::wstring missionName;
     std::wstring smokeCaptureDir;
+    std::wstring menuCaptureDir;
     std::wstring prepareSource;
     std::wstring dataDir;
     std::wstring uprezDir;
@@ -132,6 +133,9 @@ inline GameLoopCliOptions parseGameLoopCli(const std::vector<std::wstring>& args
             out.missionName = args[++i];
         } else if (arg == L"--smoke-capture-dir" && i + 1u < args.size()) {
             out.smokeCaptureDir = args[++i];
+        } else if (arg == L"--menu-capture-dir" && i + 1u < args.size()) {
+            out.menuCaptureDir = args[++i];
+            out.mode = GameLoopMode::Headless;
         } else if (arg == L"--prepare-source" && i + 1u < args.size()) {
             out.prepareSource = args[++i];
             if (out.mode != GameLoopMode::Verify) {

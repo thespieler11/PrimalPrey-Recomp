@@ -1164,7 +1164,11 @@ public:
     }
     static float settingsRowStep(int rows) noexcept {
         // Tabbed Options: fixed airy row spacing (matches LiveMenuIntegration::kSettingsTabRowStep).
-        (void)rows;
+        // Compact spacing when a tab lists more than 10 rows (Graphics with modern options).
+        if (rows > 10) {
+            const float compact = 236.0f / static_cast<float>(rows);
+            return compact < 22.0f ? compact : 22.0f;
+        }
         return 22.0f;
     }
 
@@ -1200,7 +1204,8 @@ public:
                                kSettingsTabW - 4.0f, kSettingsTabH, kTabIds[tb], -1});
             }
             const float step = settingsRowStep(settingsRowCount_);
-            for (int r = 0; r < 10; ++r) {
+            const int maxRows = settingsRowCount_ > 10 ? settingsRowCount_ : 10;
+            for (int r = 0; r < maxRows && kSettingsTabRowsTop + static_cast<float>(r + 1) * step <= 424.0f; ++r) {
                 out.push_back({48.0f, kSettingsTabRowsTop + static_cast<float>(r) * step, 520.0f, step, "settings_row", r});
             }
             return out;
@@ -1233,7 +1238,7 @@ public:
                 out.push_back({151.0f, 154.0f, 20.0f, 20.0f, "episode", 2});
                 out.push_back({172.0f, 154.0f, 19.0f, 20.0f, "episode", 3});
                 for (int r = 0; r < 8; ++r) {
-                    out.push_back({39.0f, 180.0f + static_cast<float>(r) * 30.0f, 220.0f, 30.0f, "mission_row", r});
+                    out.push_back({39.0f, 180.0f + static_cast<float>(r) * 30.0f, 154.0f, 30.0f, "mission_row", r});
                 }
                 break;
             case pp::ui::ScreenId::LoadoutStore:
@@ -1428,6 +1433,49 @@ public:
                 curX += adv;
             }
         };
+        auto wrapMenuText = [](const AuthenticBitmapFont& font,
+                               std::string_view text,
+                               float maxWidthPx,
+                               float bottomMaxWidthPx,
+                               std::size_t bottomLineStartIdx,
+                               std::size_t maxLines,
+                               float scaleMul = 1.0f) -> std::vector<std::string> {
+            std::vector<std::string> out;
+            if (text.empty() || maxLines == 0u || maxWidthPx <= 8.0f) return out;
+            std::size_t pos = 0u;
+            while (pos < text.size() && out.size() < maxLines) {
+                while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n')) {
+                    ++pos;
+                }
+                if (pos >= text.size()) break;
+                const float limitPx = (out.size() >= bottomLineStartIdx && bottomMaxWidthPx > 8.0f)
+                                          ? bottomMaxWidthPx
+                                          : maxWidthPx;
+                std::string line;
+                while (pos < text.size()) {
+                    if (text[pos] == '\n' || text[pos] == '\r') {
+                        ++pos;
+                        break;
+                    }
+                    std::size_t wordEnd = pos;
+                    while (wordEnd < text.size() && text[wordEnd] != ' ' && text[wordEnd] != '\t' &&
+                           text[wordEnd] != '\r' && text[wordEnd] != '\n') {
+                        ++wordEnd;
+                    }
+                    const std::string_view word = text.substr(pos, wordEnd - pos);
+                    std::string cand = line.empty() ? std::string(word) : (line + " " + std::string(word));
+                    if (font.measureWidth(cand) * scaleMul <= limitPx || line.empty()) {
+                        line = std::move(cand);
+                        pos = wordEnd;
+                        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t')) ++pos;
+                    } else {
+                        break;
+                    }
+                }
+                if (!line.empty()) out.push_back(std::move(line));
+            }
+            return out;
+        };
 
         const AuthenticBitmapFont& fTitle = font25_.isLoaded() ? font25_ : (font16_.isLoaded() ? font16_ : fontInfo14_);
         const AuthenticBitmapFont& fBody = fontInfo14_.isLoaded() ? fontInfo14_ : (font12_.isLoaded() ? font12_ : font11_);
@@ -1592,6 +1640,18 @@ public:
             drawImg("main_menu:pp_screen_01", 33.0f, 106.0f);
             drawImg(centerKey, 33.0f, centerY);
             drawImg("main_menu:pp_screen_03", 33.0f, 448.0f);
+            // Authentic top green status strip directly under screen title on all framed menu screens:
+            // Left: NAME: <active hunter> (default "Dino Hunter"), Right: CREDIT: $<credits>.
+            const auto& prof = menu.flow().activeProfile();
+            const std::string hunterName =
+                (prof.has_value() && !prof->name.empty()) ? prof->name : std::string("Dino Hunter");
+            const std::int64_t credits = prof.has_value() ? prof->credits : 0;
+            const std::string leftStatus = "NAME: " + hunterName;
+            const std::string rightStatus = "CREDIT: $" + std::to_string(credits);
+            const float statusScale = 0.90f;
+            drawText(fSmall, leftStatus, 42.0f, 137.0f, false, statusScale);
+            const float rw = fSmall.measureWidth(rightStatus) * statusScale;
+            drawText(fSmall, rightStatus, 596.0f - rw, 137.0f, false, statusScale);
         };
 
         auto drawBasicTextButton = [&](std::string_view label, float vx, float vy, bool isHi) {
@@ -1602,7 +1662,7 @@ public:
         // Dedicated authentic screens.scr:options overlay (also reachable from pause quickquitdialog).
         if (menu.isSettingsOpen()) {
             drawCommonChrome("options_screen:options_bg");
-            drawText(fTitle, "Options", 320.0f, 114.0f, true, 0.85f);
+            drawText(fTitle, "Options", 320.0f, 108.0f, true, 0.80f);
             // Options_bg.bmp has baked "GAME SETTINGS" / "KEYS" headers and static
             // left-column labels. Mask the whole panel interior (both columns and the
             // baked headers) with the matching dark green-black fill, then draw the
@@ -1633,7 +1693,29 @@ public:
                                     lit ? 0.05f : 0.015f, lit ? 0.30f : 0.12f, lit ? 0.05f : 0.015f, 1.0f);
                     }
                     drawText(fSmall, kTabLabels[tb], tx + tw * 0.5f, kSettingsTabY + 4.0f, true, 1.0f,
-                             active ? 0.85f : 0.62f, 1.0f, active ? 0.75f : 0.55f, 1.0f);
+                             active ? 0.92f : 0.50f, 1.0f, active ? 0.80f : 0.45f, 1.0f);
+                }
+                // Active tab highlight in the authentic CRT green: bright outline, a soft
+                // green wash over the plate and a bright underline, so the selected tab
+                // reads clearly against the dim idle tabs.
+                if (activeTab >= 0 && activeTab < 4) {
+                    const float ax = kSettingsTabX0 + static_cast<float>(activeTab) * kSettingsTabW;
+                    const float aw = kSettingsTabW - 4.0f;
+                    const float ay = kSettingsTabY;
+                    const float ah = kSettingsTabH;
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay), vt.toPxW(aw), vt.toPxH(ah),
+                                0, 0, 1, 1, 0.10f, 0.55f, 0.12f, 0.35f);
+                    const float bw = 1.5f;
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay), vt.toPxW(aw), vt.toPxH(bw),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay + ah - bw), vt.toPxW(aw), vt.toPxH(bw),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay), vt.toPxW(bw), vt.toPxH(ah),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax + aw - bw), vt.toPxY(ay), vt.toPxW(bw), vt.toPxH(ah),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay + ah + 2.0f), vt.toPxW(aw), vt.toPxH(3.0f),
+                                0, 0, 1, 1, 0.40f, 1.0f, 0.35f, 1.0f);
                 }
                 // Underline strip beneath the tabs, tying them to the panel.
                 drawQuadNdc(whiteSrv_.get(), vt.toPxX(kSettingsTabX0), vt.toPxY(kSettingsTabY + kSettingsTabH + 3.0f),
@@ -1760,7 +1842,7 @@ public:
             case pp::ui::ScreenId::MainMenu: {
                 // Exact screens.scr:main coordinates.
                 drawCommonChrome("main_menu:pp_screen_02");
-                drawText(fTitle, "Welcome To Primal Prey", 320.0f, 114.0f, true, 0.90f);
+                drawText(fTitle, "Welcome To Primal Prey", 320.0f, 108.0f, true, 0.82f);
                 static constexpr std::array<std::pair<const char*, float>, 5> kBtns = {{
                     {"hunt", 189.0f},
                     {"newhunter", 181.0f},
@@ -1773,9 +1855,11 @@ public:
                 // Hide the main-menu buttons while quickExitDialogOpen_ is active so they do not bleed
                 // through or below the modal dialog.
                 if (!quickExitDialogOpen_) {
+                    const bool anyMainHover = !hoveredBtnId.empty();
                     for (std::size_t i = 0u; i < 5u; ++i) {
-                        const bool hi = ((focused == static_cast<int>(i)) || (hovered == static_cast<int>(i)) ||
-                                         (hoveredBtnId == kBtns[i].first));
+                        const bool hi = anyMainHover
+                                            ? (hoveredBtnId == kBtns[i].first)
+                                            : (focused == static_cast<int>(i));
                         const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
                         drawImg(key, kBtns[i].second, kBtnY[i]);
                     }
@@ -1798,16 +1882,41 @@ public:
                 break;
             }
             case pp::ui::ScreenId::ContractSelect: {
-                // Exact screens.scr:choosemission coordinates.
+                // Authentic screens.scr:choosemission layout matching original Primal Prey 1:1.
                 drawCommonChrome("choose_mission:mission_bg");
-                drawText(fTitle, "Choose Mission", 320.0f, 114.0f, true, 0.85f);
+                drawText(fTitle, "Choose Mission", 320.0f, 108.0f, true, 1.0f);
 
-                // Resolve active contract, preferring the selected row (so clicking a
-                // mission row immediately updates the preview/summary even when keyboard
-                // focus stays on row 0), then falling back to menu selectedContract / focused.
+                // Resolve active contract (hovered row takes immediate preview precedence).
                 const pp::ui::ContractEntry* activeContract = nullptr;
                 int activeRowIdx = -1;
                 bool anyRowSelected = false;
+                if (hoveredBtnId == "mission_row" && hoveredBtnIdx >= 0) {
+                    int hCheck = 0;
+                    bool hSawRandom = false;
+                    for (const auto& p : uiFallback.primitives) {
+                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                            p.itemIndex >= 0 && hCheck < 8 && !p.text.empty() &&
+                            !isNavButtonItemId(p.itemId)) {
+                            const pp::ui::ContractEntry* hc = nullptr;
+                            if (catalog && !p.itemId.empty()) hc = catalog->findContract(p.itemId);
+                            if (!hc && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
+                                hc = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                            }
+                            const bool isRand = (hc && hc->isRandom) ||
+                                                (detail::toLowerAscii(p.text) == "random mission");
+                            if (isRand) {
+                                if (hSawRandom) continue;
+                                hSawRandom = true;
+                            }
+                            if (hCheck == hoveredBtnIdx) {
+                                activeRowIdx = hCheck;
+                                activeContract = hc;
+                                break;
+                            }
+                            ++hCheck;
+                        }
+                    }
+                }
                 int rowCheck = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
@@ -1815,14 +1924,13 @@ public:
                         !isNavButtonItemId(p.itemId)) {
                         if (p.selected) {
                             anyRowSelected = true;
-                            activeRowIdx = rowCheck;
-                            if (catalog && !p.itemId.empty()) {
-                                activeContract = catalog->findContract(p.itemId);
+                            if (!activeContract) {
+                                activeRowIdx = rowCheck;
+                                if (catalog && !p.itemId.empty()) activeContract = catalog->findContract(p.itemId);
+                                if (!activeContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
+                                    activeContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                                }
                             }
-                            if (!activeContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
-                                activeContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
-                            }
-                            break;
                         }
                         ++rowCheck;
                     }
@@ -1831,41 +1939,36 @@ public:
                     activeContract = &(*menu.flow().selectedContract());
                 }
                 if (!activeContract) {
-                    rowCheck = 0;
+                    int rowIdx = 0;
                     for (const auto& p : uiFallback.primitives) {
                         if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                            p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty() &&
+                            p.itemIndex >= 0 && rowIdx < 8 && !p.text.empty() &&
                             !isNavButtonItemId(p.itemId)) {
-                            if (p.focused || p.hovered) {
-                                activeRowIdx = rowCheck;
-                                if (catalog && !p.itemId.empty()) {
-                                    activeContract = catalog->findContract(p.itemId);
-                                }
+                            if (p.focused || activeContract == nullptr) {
+                                activeRowIdx = rowIdx;
+                                if (catalog && !p.itemId.empty()) activeContract = catalog->findContract(p.itemId);
                                 if (!activeContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
                                     activeContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
                                 }
-                                break;
+                                if (p.focused) break;
                             }
-                            ++rowCheck;
+                            ++rowIdx;
                         }
                     }
                 }
-                if (!activeContract && catalog && !catalog->contracts.empty()) {
-                    activeContract = &catalog->contracts.front();
-                }
-
-                // Episode tabs (e1..e4) at screens.scr coordinates (112/132/151/172, 154)
-                // with active episode highlight (episode_hi.bmp).
                 const int activeEp = activeContract
                     ? std::clamp(activeContract->requiredBaseEpisode, 1, 4)
                     : 1;
+                // Episode strip: "EPISODE: 1 2 3 4" across top of left sidebar (active bright, others dim).
                 static constexpr std::array<float, 4> kEpX = {112.0f, 132.0f, 151.0f, 172.0f};
-                drawImg("choose_mission:e1", kEpX[0], 154.0f);
-                drawImg("choose_mission:e2", kEpX[1], 154.0f);
-                drawImg("choose_mission:e3", kEpX[2], 154.0f);
-                drawImg("choose_mission:e4", kEpX[3], 154.0f);
-                if (hasKey("choose_mission:episode_hi")) {
-                    drawImg("choose_mission:episode_hi", kEpX[static_cast<std::size_t>(activeEp - 1)], 154.0f);
+                static constexpr std::array<const char*, 4> kEpKeys = {
+                    "choose_mission:e1", "choose_mission:e2", "choose_mission:e3", "choose_mission:e4"
+                };
+                for (int ei = 0; ei < 4; ++ei) {
+                    const bool isCurEp = ((ei + 1) == activeEp);
+                    const float epAlpha = isCurEp ? 1.0f : 0.35f;
+                    drawImg(kEpKeys[static_cast<std::size_t>(ei)], kEpX[static_cast<std::size_t>(ei)], 154.0f,
+                            0.0f, 0.0f, epAlpha);
                 }
 
                 // Dynamic mission preview thumbnail (e1_m1..e4_m6, random, trophy).
@@ -1895,53 +1998,101 @@ public:
                         }
                         const std::string cand =
                             "preview:e" + std::to_string(activeEp) + "_m" + std::to_string(missionInEp);
-                        if (hasKey(cand)) {
-                            previewKey = cand;
-                        }
+                        if (hasKey(cand)) previewKey = cand;
                     }
                 }
-                if (hasKey(previewKey)) {
-                    drawImg(previewKey, 315.0f, 178.0f, 260.0f, 140.0f);
-                }
 
-                // Helper: case-insensitive check against active profile's completedMissions.
                 const auto& activeProfile = menu.flow().activeProfile();
                 auto isMissionCompleted = [&](std::string_view objName) -> bool {
                     if (!activeProfile.has_value() || objName.empty()) return false;
                     const std::string needle = detail::toLowerAscii(objName);
                     for (const std::string& done : activeProfile->completedMissions) {
-                        if (detail::toLowerAscii(done) == needle) {
-                            return true;
-                        }
+                        if (detail::toLowerAscii(done) == needle) return true;
                     }
                     return false;
                 };
+                auto formatMmSs = [](std::int32_t totalSec) -> std::string {
+                    const std::int32_t s = std::max<std::int32_t>(0, totalSec);
+                    const std::int32_t m = s / 60;
+                    const std::int32_t r = s % 60;
+                    return std::to_string(m) + ":" + (r < 10 ? "0" : "") + std::to_string(r);
+                };
 
-                // Authentic big/small star badges and active contract summary text.
+                // Right panel (x=216..594): matches original Mission Select 1:1.
                 if (activeContract) {
-                    const std::string label = activeContract->displayName.substr(0u, 32u);
-                    drawText(fBody, label, 315.0f, 324.0f, false);
-                    std::string payLine = "PAY: $" + std::to_string(activeContract->rewardCredits);
-                    if (activeContract->winWeight > 0) {
-                        payLine += "  WT: " + std::to_string(activeContract->winWeight);
-                    }
-                    if (activeContract->winTime > 0) {
-                        payLine += "  T: " + std::to_string(activeContract->winTime) + "s";
-                    }
-                    drawText(fSmall, payLine, 315.0f, 344.0f, false);
+                    // Header row: Mission title on left, PAYS: $<amount> on right.
+                    const std::string titleStr = activeContract->displayName.substr(0u, 32u);
+                    drawText(fBody, titleStr, 220.0f, 159.0f, false, 0.95f);
+                    const std::string paysStr = "PAYS: $" + std::to_string(activeContract->rewardCredits);
+                    const float paysW = fBody.measureWidth(paysStr) * 0.95f;
+                    drawText(fBody, paysStr, 592.0f - paysW, 159.0f, false, 0.95f);
+
+                    // Middle band left column: 3 stat rows with big star icons (COMPLETED, WEIGHT, TIME).
                     const bool activeDone = isMissionCompleted(activeContract->objectName);
-                    const std::string_view bigStarKey =
+                    const std::string_view starDoneKey =
                         (activeDone && hasKey("choose_mission:big_star_hi"))
                             ? "choose_mission:big_star_hi"
                             : "choose_mission:big_star_lo";
-                    if (hasKey(bigStarKey)) {
-                        drawImg(bigStarKey, 315.0f, 368.0f);
-                        drawImg(bigStarKey, 345.0f, 368.0f);
+                    const std::string_view starDimKey =
+                        hasKey("choose_mission:big_star_lo")
+                            ? "choose_mission:big_star_lo"
+                            : starDoneKey;
+
+                    const std::string compVal = activeDone ? "YES" : "NO";
+                    const std::string weightVal = "0 / " + std::to_string(std::max<std::int32_t>(0, activeContract->winWeight));
+                    const std::string timeVal = "0:00 / " + formatMmSs(activeContract->winTime);
+
+                    struct StatRowSpec {
+                        std::string_view starKey;
+                        const char* label;
+                        std::string value;
+                        float y;
+                    };
+                    const std::array<StatRowSpec, 3> kStats = {{
+                        {starDoneKey, "COMPLETED", compVal, 198.0f},
+                        {starDimKey,  "WEIGHT",    weightVal, 227.0f},
+                        {starDimKey,  "TIME",      timeVal, 256.0f},
+                    }};
+                    for (const auto& sr : kStats) {
+                        if (hasKey(sr.starKey)) {
+                            drawImg(sr.starKey, 222.0f, sr.y - 5.0f, 22.0f, 22.0f);
+                        }
+                        drawText(fSmall, sr.label, 252.0f, sr.y, false, 0.96f);
+                        const float vw = fSmall.measureWidth(sr.value) * 0.96f;
+                        drawText(fSmall, sr.value, 412.0f - vw, sr.y, false, 0.96f);
                     }
+
+                    // Middle band right column: dinosaur preview image cleanly framed without overlapping stats.
+                    if (hasKey(previewKey)) {
+                        drawImg(previewKey, 424.0f, 186.0f, 162.0f, 102.0f);
+                    }
+
+                    // Bottom band (full width of right panel): full wrapped mission briefing.
+                    if (!activeContract->description.empty()) {
+                        const auto descLines = wrapMenuText(fSmall, activeContract->description,
+                                                            366.0f, 366.0f, 99u, 8u, 0.92f);
+                        float dy = 300.0f;
+                        for (const auto& dl : descLines) {
+                            drawText(fSmall, dl, 220.0f, dy, false, 0.92f);
+                            dy += 13.0f;
+                        }
+                    }
+                } else if (hasKey(previewKey)) {
+                    drawImg(previewKey, 424.0f, 186.0f, 162.0f, 102.0f);
                 }
 
+                // Left mission sidebar (x=39..193, width 154, matching mission_select.bmp & vertical divider):
+                // Rows 0..5: "Mission N" + 3 small stars on line 1, mission title on line 2.
+                // Row 6: "Random Hunt" + completed count on line 1, "Random Mission" on line 2.
+                // Row 7: "Trophy" + 2x5 star grid on line 1, "Trophy Hunt" on line 2.
                 int row = 0;
                 bool sawRandomRow = false;
+                bool sawTrophyRow = false;
+                const std::string_view smallHi = hasKey("choose_mission:small_star_hi")
+                    ? "choose_mission:small_star_hi" : "choose_mission:small_star_lo";
+                const std::string_view smallLo = hasKey("choose_mission:small_star_lo")
+                    ? "choose_mission:small_star_lo" : smallHi;
+
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 8 && !p.text.empty() &&
@@ -1955,11 +2106,14 @@ public:
                         }
                         const bool isRandRow = (rowContract && rowContract->isRandom) ||
                                                (detail::toLowerAscii(p.text) == "random mission");
+                        const bool isTrophyRow = (rowContract && rowContract->isTrophyHunt) ||
+                                                 (detail::toLowerAscii(p.text).find("trophy") != std::string::npos);
                         if (isRandRow) {
-                            if (sawRandomRow) {
-                                continue;
-                            }
+                            if (sawRandomRow) continue;
                             sawRandomRow = true;
+                        }
+                        if (isTrophyRow) {
+                            sawTrophyRow = true;
                         }
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
                         const bool isRowHighlighted =
@@ -1971,23 +2125,67 @@ public:
                             drawImg("choose_mission:mission_select", 39.0f, ry);
                         }
                         const bool rowDone = rowContract && isMissionCompleted(rowContract->objectName);
-                        const std::string_view smallStarKey =
-                            (rowDone && hasKey("choose_mission:small_star_hi"))
-                                ? "choose_mission:small_star_hi"
-                                : "choose_mission:small_star_lo";
-                        if (hasKey(smallStarKey)) {
-                            drawImg(smallStarKey, 248.0f, ry + 6.0f);
+                        if (isRandRow) {
+                            drawText(fSmall, "Random Hunt", 45.0f, ry + 3.0f, false, 0.90f);
+                            const std::string randCount = "0";
+                            const float cw = fSmall.measureWidth(randCount) * 0.90f;
+                            drawText(fSmall, randCount, 188.0f - cw, ry + 3.0f, false, 0.90f);
+                            drawText(fSmall, "Random Mission", 45.0f, ry + 16.0f, false, 0.72f);
+                        } else if (isTrophyRow) {
+                            drawText(fSmall, "Trophy", 45.0f, ry + 3.0f, false, 0.90f);
+                            drawText(fSmall, "Trophy Hunt", 45.0f, ry + 16.0f, false, 0.72f);
+                            const std::size_t trophyCount = activeProfile.has_value() ? activeProfile->trophies.size() : 0u;
+                            // Original Trophy Hunt: 9 stars, 5 on the top row and 4 centered underneath.
+                            for (int ti = 0; ti < 9; ++ti) {
+                                const bool topRow = ti < 5;
+                                const int col = topRow ? ti : (ti - 5);
+                                const float rowX = topRow ? 142.0f : 147.0f;
+                                const std::string_view sk = (static_cast<std::size_t>(ti) < trophyCount) ? smallHi : smallLo;
+                                if (hasKey(sk)) {
+                                    drawImg(sk, rowX + static_cast<float>(col) * 10.0f,
+                                            ry + 3.0f + (topRow ? 0.0f : 10.0f), 16.0f, 16.0f);
+                                }
+                            }
+                        } else {
+                            const std::string topLine = "Mission " + std::to_string(row + 1);
+                            drawText(fSmall, topLine, 45.0f, ry + 3.0f, false, 0.90f);
+                            for (int si = 0; si < 3; ++si) {
+                                const std::string_view sk = (si == 0 && rowDone) ? smallHi : smallLo;
+                                if (hasKey(sk)) {
+                                    drawImg(sk, 155.0f + static_cast<float>(si) * 11.0f, ry + 2.0f, 16.0f, 16.0f);
+                                }
+                            }
+                            const std::string subLabel = p.text.substr(0u, 28u);
+                            const float subW = fSmall.measureWidth(subLabel);
+                            const float maxSubW = 142.0f;
+                            const float subScale = (subW > 1.0f)
+                                ? std::min(0.72f, std::max(0.58f, maxSubW / subW))
+                                : 0.72f;
+                            drawText(fSmall, subLabel, 45.0f, ry + 16.0f, false, subScale);
                         }
-                        const std::string rowLabel = p.text.substr(0u, 24u);
-                        const float rowTextW = fSmall.measureWidth(rowLabel);
-                        const float maxRowTextW = 144.0f;
-                        const float rowScale = (rowTextW > maxRowTextW && rowTextW > 1.0f)
-                            ? std::clamp(maxRowTextW / rowTextW, 0.75f, 1.0f)
-                            : 1.0f;
-                        drawText(fSmall, rowLabel, 44.0f, ry + 6.0f, false, rowScale);
                         ++row;
                     }
                 }
+                // If catalog emitted 7 rows (6 missions + Random Hunt), render the 8th Trophy Hunt slot
+                // cleanly matching the original left sidebar layout.
+                if (!sawTrophyRow && row < 8) {
+                    const float ry = 180.0f + static_cast<float>(row) * 30.0f;
+                    drawText(fSmall, "Trophy", 45.0f, ry + 3.0f, false, 0.90f, 0.55f, 0.85f, 0.55f, 0.75f);
+                    drawText(fSmall, "Trophy Hunt", 45.0f, ry + 16.0f, false, 0.72f, 0.55f, 0.85f, 0.55f, 0.75f);
+                    const std::size_t trophyCount = activeProfile.has_value() ? activeProfile->trophies.size() : 0u;
+                    // Original Trophy Hunt: 9 stars, 5 on the top row and 4 centered underneath.
+                    for (int ti = 0; ti < 9; ++ti) {
+                        const bool topRow = ti < 5;
+                        const int col = topRow ? ti : (ti - 5);
+                        const float rowX = topRow ? 142.0f : 147.0f;
+                        const std::string_view sk = (static_cast<std::size_t>(ti) < trophyCount) ? smallHi : smallLo;
+                        if (hasKey(sk)) {
+                            drawImg(sk, rowX + static_cast<float>(col) * 10.0f,
+                                    ry + 3.0f + (topRow ? 0.0f : 10.0f), 16.0f, 16.0f);
+                        }
+                    }
+                }
+
                 const bool hoverContractFooter = (hoveredBtnId == "back" || hoveredBtnId == "next");
                 drawBasicTextButton("BACK", 33.0f, 425.0f,
                                     hoverContractFooter ? (hoveredBtnId == "back") : (focused == 99));
@@ -1996,18 +2194,16 @@ public:
                 break;
             }
             case pp::ui::ScreenId::LoadoutStore: {
-                // Exact screens.scr:chooseequipment coordinates.
+                // Authentic screens.scr:chooseequipment layout matching original Primal Prey.
                 drawCommonChrome("choose_equipment:pp_02_choose_bg");
-                drawText(fTitle, "Choose Equipment", 320.0f, 114.0f, true, 0.85f);
+                drawText(fTitle, (activeLoadoutTab_ == 0) ? "Choose Weapons" : "Choose Equipment",
+                         320.0f, 108.0f, true, 0.80f);
                 if (activeLoadoutTab_ == 0) {
                     drawImg("choose_equipment:wep_weap_hi", 38.0f, 154.0f);
                 } else {
                     drawImg("choose_equipment:wep_equip_hi", 105.0f, 154.0f);
                 }
-                if (const auto& prof = menu.flow().activeProfile(); prof.has_value()) {
-                    const std::string credText = "CREDITS: $" + std::to_string(prof->credits);
-                    drawText(fSmall, credText, 415.0f, 158.0f, false);
-                }
+                const auto& profRef = menu.flow().activeProfile();
                 int row = 0;
                 const pp::ui::UiDrawPrimitive* infoPrim = nullptr;
                 int infoCount = 0;
@@ -2037,7 +2233,24 @@ public:
                             infoPrim = &p;
                         }
                         drawImg(rowArt, 33.0f, ry);
-                        drawText(fSmall, p.text.substr(0u, 28u), 40.0f, ry + 3.0f, false);
+                        drawText(fSmall, p.text.substr(0u, 22u), 40.0f, ry + 3.0f, false, 0.92f);
+                        // Right-aligned price or OWNED tag on every row (matches original Choose Weapons).
+                        if (catalog) {
+                            const pp::ui::StoreItem* rowItem = (activeLoadoutTab_ == 0)
+                                ? catalog->findWeapon(p.itemId)
+                                : catalog->findEquipment(p.itemId);
+                            if (rowItem) {
+                                const bool rowOwned = profRef.has_value() &&
+                                    ((activeLoadoutTab_ == 0)
+                                        ? (profRef->ownedWeapons.count(rowItem->id) > 0u)
+                                        : (profRef->ownedEquipment.count(rowItem->id) > 0u));
+                                const std::string tag = rowOwned
+                                    ? std::string("OWNED")
+                                    : ("$" + std::to_string(rowItem->price));
+                                const float tw = fSmall.measureWidth(tag) * 0.90f;
+                                drawText(fSmall, tag, 240.0f - tw, ry + 3.0f, false, 0.90f);
+                            }
+                        }
                         ++row;
                     }
                 }
@@ -2047,114 +2260,85 @@ public:
                 if (infoPrim) {
                     lastLoadoutInfoItemId_ = infoPrim->itemId;
                     std::string infoTitle = infoPrim->text;
-                    std::string infoLine1;
-                    std::string infoLine2;
                     std::vector<std::string> equipDescLines;
-                    const auto prof = menu.flow().activeProfile();
+                    const pp::ui::StoreItem* found = nullptr;
                     if (catalog) {
-                        const pp::ui::StoreItem* found =
-                            (activeLoadoutTab_ == 0)
-                                ? catalog->findWeapon(infoPrim->itemId)
-                                : catalog->findEquipment(infoPrim->itemId);
+                        found = (activeLoadoutTab_ == 0)
+                            ? catalog->findWeapon(infoPrim->itemId)
+                            : catalog->findEquipment(infoPrim->itemId);
                         if (found) {
                             if (!found->displayName.empty()) {
                                 infoTitle = found->displayName;
                             }
-                            const bool owned = prof.has_value() &&
-                                ((activeLoadoutTab_ == 0)
-                                    ? (prof->ownedWeapons.count(found->id) > 0u)
-                                    : (prof->ownedEquipment.count(found->id) > 0u));
-                            const bool equipped = prof.has_value() &&
-                                ((activeLoadoutTab_ == 0)
-                                    ? prof->isWeaponEquipped(found->id)
-                                    : (prof->equippedEquipmentIds.count(found->id) > 0u));
-                            if (equipped) infoLine1 = "STATUS: EQUIPPED";
-                            else if (owned) infoLine1 = "STATUS: OWNED";
-                            else infoLine1 = "COST: $" + std::to_string(found->price);
-                            if (activeLoadoutTab_ == 0) {
-                                infoLine2 = pp::ui::formatStoreItemStats(*found);
-                            } else if (!found->description.empty()) {
-                                // Equip.sss stores placeholder 100/100/100 bars for non-weapons;
-                                // display the authentic item description wrapped inside the panel.
-                                constexpr std::size_t kMaxLineChars = 36u;
-                                constexpr std::size_t kMaxLastLineChars = 24u;
-                                constexpr std::size_t kMaxLines = 3u;
-                                std::size_t pos = 0u;
-                                const std::string& desc = found->description;
-                                while (pos < desc.size() && equipDescLines.size() < kMaxLines) {
-                                    while (pos < desc.size() && desc[pos] == ' ') {
-                                        ++pos;
-                                    }
-                                    if (pos >= desc.size()) break;
-                                    const std::size_t lineLimit =
-                                        (equipDescLines.size() + 1u == kMaxLines)
-                                            ? kMaxLastLineChars
-                                            : kMaxLineChars;
-                                    std::size_t end = std::min(pos + lineLimit, desc.size());
-                                    if (end < desc.size()) {
-                                        const std::size_t space = desc.rfind(' ', end);
-                                        if (space != std::string::npos && space > pos) {
-                                            end = space;
-                                        }
-                                    }
-                                    std::string line = desc.substr(pos, end - pos);
-                                    pos = end;
-                                    while (pos < desc.size() && desc[pos] == ' ') {
-                                        ++pos;
-                                    }
-                                    if (equipDescLines.size() + 1u == kMaxLines &&
-                                        pos < desc.size() && line.size() + 3u <= lineLimit + 3u) {
-                                        while (!line.empty() &&
-                                               (line.back() == '.' || line.back() == ',' ||
-                                                line.back() == ';' || line.back() == ':' ||
-                                                line.back() == ' ')) {
-                                            line.pop_back();
-                                        }
-                                        line += "...";
-                                    }
-                                    equipDescLines.push_back(std::move(line));
-                                }
+                            if (!found->description.empty()) {
+                                equipDescLines = wrapMenuText(
+                                    fSmall, found->description, 314.0f, 228.0f, 4u, 6u, 0.92f);
                             }
                         }
                     }
-                    drawText(fBody, infoTitle.substr(0u, 28u), 268.0f, 308.0f, false);
-                    if (!infoLine1.empty()) {
-                        drawText(fSmall, infoLine1.substr(0u, 32u), 268.0f, 334.0f, false);
+                    // Centered weapon/item title at top of INFORMATION panel (matches original screenshots).
+                    drawText(fBody, infoTitle.substr(0u, 34u), 428.0f, 184.0f, true, 0.98f);
+
+                    // Horizontal green RANGE / POWER / AMMO stat bars on the left of the 3D weapon preview.
+                    if (found && activeLoadoutTab_ == 0) {
+                        struct BarSpec { const char* label; std::int64_t val; float y; };
+                        const std::array<BarSpec, 3> kBars = {{
+                            {"RANGE", found->uiRangeBar, 212.0f},
+                            {"POWER", found->uiStunBar,  244.0f},
+                            {"AMMO",  found->uiAmmoBar,  276.0f},
+                        }};
+                        for (const auto& b : kBars) {
+                            drawText(fSmall, b.label, 270.0f, b.y, false, 0.88f);
+                            const float bx = 270.0f;
+                            const float by = b.y + 13.0f;
+                            const float bw = 66.0f;
+                            const float bh = 6.0f;
+                            const float frac = std::clamp(static_cast<float>(b.val) / 100.0f, 0.05f, 1.0f);
+                            // Dark green track
+                            drawQuadNdc(whiteSrv_.get(),
+                                        vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw), vt.toPxH(bh),
+                                        0.0f, 0.0f, 1.0f, 1.0f, 0.04f, 0.16f, 0.04f, 0.90f);
+                            // Bright green fill
+                            drawQuadNdc(whiteSrv_.get(),
+                                        vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw * frac), vt.toPxH(bh),
+                                        0.0f, 0.0f, 1.0f, 1.0f, 0.18f, 0.88f, 0.22f, 1.0f);
+                        }
                     }
-                    if (!infoLine2.empty()) {
-                        drawText(fSmall, infoLine2.substr(0u, 36u), 268.0f, 354.0f, false);
-                    } else if (!equipDescLines.empty()) {
-                        float dy = 354.0f;
+
+                    // Wrapped description below the 3D preview.
+                    if (!equipDescLines.empty()) {
+                        float dy = 314.0f;
                         for (const auto& line : equipDescLines) {
-                            drawText(fSmall, line, 268.0f, dy, false);
+                            drawText(fSmall, line, 268.0f, dy, false, 0.92f);
                             dy += 13.0f;
                         }
                     }
+
                     // Authentic screens.scr:chooseequipment BasicBuyButton at (508, 387).
-                    if (catalog) {
-                        const pp::ui::StoreItem* found =
-                            (activeLoadoutTab_ == 0)
-                                ? catalog->findWeapon(infoPrim->itemId)
-                                : catalog->findEquipment(infoPrim->itemId);
-                        if (found) {
-                            const bool owned = prof.has_value() &&
-                                ((activeLoadoutTab_ == 0)
-                                    ? (prof->ownedWeapons.count(found->id) > 0u)
-                                    : (prof->ownedEquipment.count(found->id) > 0u));
-                            const bool equipped = prof.has_value() &&
-                                ((activeLoadoutTab_ == 0)
-                                    ? prof->isWeaponEquipped(found->id)
-                                    : (prof->equippedEquipmentIds.count(found->id) > 0u));
-                            if (!equipped) {
-                                drawBasicTextButton(owned ? "EQUIP" : "BUY", 508.0f, 387.0f,
-                                                    hoveredBtnId == "buy_item");
-                            }
+                    if (found) {
+                        const bool owned = profRef.has_value() &&
+                            ((activeLoadoutTab_ == 0)
+                                ? (profRef->ownedWeapons.count(found->id) > 0u)
+                                : (profRef->ownedEquipment.count(found->id) > 0u));
+                        const bool equipped = profRef.has_value() &&
+                            ((activeLoadoutTab_ == 0)
+                                ? profRef->isWeaponEquipped(found->id)
+                                : (profRef->equippedEquipmentIds.count(found->id) > 0u));
+                        if (!equipped) {
+                            drawBasicTextButton(owned ? "EQUIP" : "BUY", 508.0f, 387.0f,
+                                                hoveredBtnId == "buy_item");
+                        } else {
+                            drawBasicTextButton("OWNED", 508.0f, 387.0f, false);
                         }
                     }
                 }
                 const bool hoverLoadoutFooter = (hoveredBtnId == "back" || hoveredBtnId == "hunt_now");
                 drawBasicTextButton("BACK", 33.0f, 425.0f,
                                     hoverLoadoutFooter ? (hoveredBtnId == "back") : false);
+                if (activeLoadoutTab_ == 0) {
+                    drawText(fSmall, "Choose any two weapons to take on the hunt.",
+                             320.0f, 430.0f, true, 0.86f, 0.45f, 0.85f, 0.45f, 0.88f);
+                }
                 drawBasicTextButton("HUNT", 527.0f, 425.0f,
                                     hoverLoadoutFooter ? (hoveredBtnId == "hunt_now")
                                                        : (loadoutFocusHunt_ || focused == -1));
@@ -2163,7 +2347,7 @@ public:
             case pp::ui::ScreenId::ProfileSelect: {
                 // Exact screens.scr:createhunter coordinates.
                 drawCommonChrome("create_hunter:pp_02_newhunter");
-                drawText(fTitle, "Select Hunter", 320.0f, 114.0f, true, 0.85f);
+                drawText(fTitle, "Select Hunter", 320.0f, 108.0f, true, 0.80f);
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
@@ -2555,7 +2739,7 @@ public:
             }
             case pp::ui::ScreenId::TrophyRoom: {
                 drawCommonChrome("loading_screen:trophy_bg", 152.0f);
-                drawText(fTitle, "Trophy Room", 320.0f, 114.0f, true, 0.85f);
+                drawText(fTitle, "Trophy Room", 320.0f, 108.0f, true, 0.80f);
                 const auto& prof = menu.flow().activeProfile();
                 if (prof.has_value() && !prof->trophies.empty()) {
                     // Place trophy rows in the dark band beneath trophy_bg (y=152..367)

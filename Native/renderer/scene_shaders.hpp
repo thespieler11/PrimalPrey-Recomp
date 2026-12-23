@@ -32,6 +32,8 @@ inline constexpr char kBoundarySkyVsEntry[] = "VSBoundarySky";
 inline constexpr char kBoundarySkyPsEntry[] = "PSBoundarySky";
 inline constexpr char kBoundarySkyboxVsEntry[] = "VSBoundarySkybox";
 inline constexpr char kBoundarySkyboxPsEntry[] = "PSBoundarySkybox";
+inline constexpr char kShadowDepthVsEntry[] = "VSShadowDepth";
+inline constexpr char kShadowDepthPsEntry[] = "PSShadowDepth";
 
 #if defined(_WIN32)
 inline constexpr UINT kSceneShaderCompileFlags = D3DCOMPILE_ENABLE_STRICTNESS;
@@ -75,6 +77,20 @@ StructuredBuffer<BoundaryEdge> gBoundaryEdges : register(t1);
 Texture2D<float> gSceneDepth : register(t2);
 SamplerState gSampler : register(s0);
 
+// Modern graphics options (shadows / reflections). All-zero defaults keep the
+// original rendering bit-identical when every modern option is Off.
+cbuffer ModernGraphicsConstants : register(b5) {
+    row_major float4x4 gLightViewProj;
+    float4 gModernParams;   // x = dynamic shadow map active, y = shadow strength, z = reflections on, w = time seconds
+    float4 gModernCamera;   // xyz = camera eye (world)
+    float4 gModernSky;      // rgb = sky colour
+    float4 gModernHorizon;  // rgb = horizon/fog colour, w = shadow map texel size
+    float4 gModernSun;      // xyz = direction toward the sun, w = surface kind (0 normal, 1 water, 2 weapon)
+    float4 gModernMisc;     // x = this draw receives shadows
+};
+Texture2D<float> gShadowMap : register(t3);
+SamplerState gShadowSampler : register(s1);
+
 struct VSInput {
     float3 pos   : POSITION;
     float2 uv    : TEXCOORD0;
@@ -86,6 +102,7 @@ struct PSInput {
     float2 uv       : TEXCOORD0;
     float4 color    : COLOR0;
     float  fogDepth : TEXCOORD1;
+    float3 modernWorld : TEXCOORD3;
 };
 
 struct BoundaryPSInput {
@@ -94,6 +111,7 @@ struct BoundaryPSInput {
     float4 color    : COLOR0;
     float  fogDepth : TEXCOORD1;
     float2 worldXZ  : TEXCOORD2;
+    float3 modernWorld : TEXCOORD3;
 };
 
 struct WaterPSInput {
@@ -102,6 +120,7 @@ struct WaterPSInput {
     float4 color    : COLOR0;
     float  fogDepth : TEXCOORD1;
     float3 worldPos : TEXCOORD2;
+    float3 modernWorld : TEXCOORD3;
 };
 
 float safeHypot(float2 v) {
@@ -278,7 +297,85 @@ PSInput VSMain(VSInput input) {
     output.uv = input.uv;
     output.color = input.color;
     output.fogDepth = clipPos.w;
+    output.modernWorld = worldPos.xyz;
     return output;
+}
+
+
+float modernShadowFactor(float3 wp) {
+    if (gModernParams.x < 0.5f || gModernMisc.x < 0.5f) {
+        return 1.0f;
+    }
+    float4 lp = mul(float4(wp, 1.0f), gLightViewProj);
+    if (!(lp.w > 0.0f)) {
+        return 1.0f;
+    }
+    float3 ndc = lp.xyz / lp.w;
+    float2 uv = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+    if (uv.x <= 0.001f || uv.x >= 0.999f || uv.y <= 0.001f || uv.y >= 0.999f || ndc.z <= 0.0f || ndc.z >= 1.0f) {
+        return 1.0f;
+    }
+    float texel = (gModernHorizon.w > 0.0f) ? gModernHorizon.w : (1.0f / 2048.0f);
+    float bias = 0.0012f;
+    float lit = 0.0f;
+    [unroll]
+    for (int y = -1; y <= 1; ++y) {
+        [unroll]
+        for (int x = -1; x <= 1; ++x) {
+            float d = gShadowMap.SampleLevel(gShadowSampler, uv + float2((float)x, (float)y) * texel, 0).r;
+            lit += ((ndc.z - bias) <= d) ? 1.0f : 0.0f;
+        }
+    }
+    lit /= 9.0f;
+    return lerp(1.0f - saturate(gModernParams.y), 1.0f, lit);
+}
+
+float3 modernEnvColor(float3 r) {
+    float up = saturate(r.y);
+    float3 sky = lerp(gModernHorizon.rgb, gModernSky.rgb, pow(up, 0.6f));
+    float3 ground = float3(0.20f, 0.24f, 0.14f);
+    return (r.y >= 0.0f) ? sky : lerp(gModernHorizon.rgb, ground, saturate(-r.y * 2.0f));
+}
+
+float3 applyModernEffects(float3 rgb, float3 wp) {
+    float kind = gModernSun.w;
+    if (gModernParams.z > 0.5f && kind > 0.5f && kind < 1.5f) {
+        // Water: sky/horizon reflection with Fresnel and a subtle animated shimmer.
+        float t = gModernParams.w;
+        float2 p = wp.xz;
+        float nx = 0.070f * sin(p.x * 0.55f + t * 1.30f) + 0.045f * sin((p.x + p.y) * 0.90f - t * 0.80f);
+        float nz = 0.070f * cos(p.y * 0.60f + t * 1.10f) + 0.045f * cos((p.x - p.y) * 0.80f + t * 0.70f);
+        float3 n = normalize(float3(nx, 1.0f, nz));
+        float3 v = normalize(gModernCamera.xyz - wp);
+        float3 r = reflect(-v, n);
+        r.y = abs(r.y);
+        float fres = 0.18f + 0.72f * pow(1.0f - saturate(dot(n, v)), 3.0f);
+        float3 env = modernEnvColor(r);
+        rgb = lerp(rgb, env, saturate(fres * 0.62f));
+        float3 h = normalize(v + normalize(gModernSun.xyz + float3(0.0f, 0.001f, 0.0f)));
+        rgb += pow(saturate(dot(n, h)), 90.0f) * 0.45f;
+    } else if (gModernParams.z > 0.5f && kind > 1.5f) {
+        // First-person weapon: environment sheen on metal plus a specular highlight.
+        float3 fn = cross(ddx(wp), ddy(wp));
+        float len = length(fn);
+        if (len > 1e-8f) {
+            float3 n = fn / len;
+            float3 v = normalize(gModernCamera.xyz - wp);
+            if (dot(n, v) < 0.0f) {
+                n = -n;
+            }
+            float3 r = reflect(-v, n);
+            float fres = 0.10f + 0.50f * pow(1.0f - saturate(dot(n, v)), 3.0f);
+            float3 env = modernEnvColor(r);
+            float lum = dot(rgb, float3(0.299f, 0.587f, 0.114f));
+            float metal = saturate(0.35f + 0.65f * (1.0f - lum));
+            rgb = lerp(rgb, rgb * 0.55f + env * 0.75f, saturate(fres * 0.60f) * metal);
+            float3 h = normalize(v + normalize(gModernSun.xyz + float3(0.0f, 0.001f, 0.0f)));
+            rgb += pow(saturate(dot(n, h)), 40.0f) * 0.30f * metal;
+        }
+    }
+    rgb *= modernShadowFactor(wp);
+    return rgb;
 }
 
 float4 PSMain(PSInput input) : SV_TARGET {
@@ -286,6 +383,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float4 outColor = shadeSceneColor(texel, input.color);
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
@@ -299,6 +397,7 @@ BoundaryPSInput VSBoundaryScene(VSInput input) {
     output.color = input.color;
     output.fogDepth = clipPos.w;
     output.worldXZ = worldPos.xz;
+    output.modernWorld = worldPos.xyz;
     return output;
 }
 
@@ -406,6 +505,7 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     }
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
@@ -732,6 +832,7 @@ WaterPSInput VSWaterScene(VSInput input) {
     output.color = input.color;
     output.fogDepth = clipPos.w;
     output.worldPos = worldPos.xyz;
+    output.modernWorld = worldPos.xyz;
     return output;
 }
 
@@ -749,6 +850,7 @@ float4 PSWaterScene(WaterPSInput input) : SV_TARGET {
     }
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
@@ -784,6 +886,7 @@ float4 PSBoundaryWaterScene(WaterPSInput input) : SV_TARGET {
     }
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
@@ -848,6 +951,27 @@ float4 PSBoundarySkybox(SkyboxPSInput input) : SV_TARGET {
     float skyWeight = saturate(gSkyFogColor.w) * horizonFade;
     float3 color = lerp(gSkyFogColor.rgb, texel.rgb, skyWeight);
     return float4(color, 1.0f);
+}
+)HLSL"
+R"HLSL(
+struct ShadowDepthPSInput {
+    float4 clipPos : SV_POSITION;
+    float2 uv      : TEXCOORD0;
+};
+
+ShadowDepthPSInput VSShadowDepth(VSInput input) {
+    ShadowDepthPSInput output;
+    float4 worldPos = mul(float4(input.pos, 1.0f), gWorld);
+    output.clipPos = mul(worldPos, gLightViewProj);
+    output.uv = input.uv;
+    return output;
+}
+
+void PSShadowDepth(ShadowDepthPSInput input) {
+    float4 texel = gTexture.Sample(gSampler, input.uv);
+    if (gFlags.z != 0u) {
+        clip(texel.a - gFogParams.w);
+    }
 }
 )HLSL";
 
