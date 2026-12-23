@@ -1301,15 +1301,13 @@ std::optional<TrophyRecord> LiveMenuIntegration::buildTrophyRecordFromFieldRunti
                 rec.sex = "unknown";
                 break;
         }
-        const double w = (std::isfinite(bestTake->weight) && bestTake->weight > 0.0f)
-                             ? static_cast<double>(bestTake->weight)
-                             : snap.totalWeightTaken;
-        rec.weight = clampWeight(w);
+        rec.weight = clampWeight(bestTake->weight);
         rec.mapName = resolveMap();
         rec.missionName = resolveMission();
         return rec;
     }
 
+    if (runtime.session().config().requireClaimAndExtract) return std::nullopt;
     // Fall back to a defeated actor first, otherwise the first incapacitated / non-awake actor.
     const pp::FieldActorSyncState* taken = nullptr;
     for (const pp::FieldActorSyncState& fa : runtime.actors()) {

@@ -1559,11 +1559,12 @@ inline WildlifeHitZone classifyWildlifeHitZone(const WildlifeAgent& agent,
 // Applies the Projectiles.sss zone damage range for the hit zone to a copy of the payload.
 // Original exe (SDinosaur::vtable[27] 0x0044BA08..0x0044BA14) applies the head damage roll scaled
 // by the hit part's DamageScale; retail Projectiles.sss leaves DmgKZ/DmgNonKZ at 0, so when a zone
-// range is zero the head roll is scaled instead (kill zone 0.6x, non-kill zone 0.3x).
+// range is zero the head roll uses the material UV region (default 1.0 at 0x0044B933).
 inline ShotPayload wildlifePayloadForHitZone(const ShotPayload& payload,
                                              const FieldWeaponConfig& weapon,
                                              WildlifeHitZone zone,
-                                             float roll01 = 0.5f) noexcept {
+                                             float roll01 = 0.5f,
+                                             float materialScale = kDefaultDamageScale) noexcept {
     if (!weapon.hasZoneDamage) {
         return payload;
     }
@@ -1578,18 +1579,22 @@ inline ShotPayload wildlifePayloadForHitZone(const ShotPayload& payload,
             amount = head;
             break;
         case WildlifeHitZone::KillZone:
-            amount = weapon.dmgKzMax > 0.0f ? lerp(weapon.dmgKzMin, weapon.dmgKzMax) : head * 0.6f;
+            amount = weapon.dmgKzMax > 0.0f ? lerp(weapon.dmgKzMin, weapon.dmgKzMax) : head;
             break;
         case WildlifeHitZone::NonKillZone:
-            amount = weapon.dmgNonKzMax > 0.0f ? lerp(weapon.dmgNonKzMin, weapon.dmgNonKzMax) : head * 0.3f;
+            amount = weapon.dmgNonKzMax > 0.0f ? lerp(weapon.dmgNonKzMin, weapon.dmgNonKzMax) : head;
             break;
     }
     ShotPayload out = payload;
+    // Health applies the scale in applyShotPayload. Shrink divides the scaled
+    // amount by the same material scale (0x44BF87..9F). The type 3/4 paths
+    // at 0x44BD74..44BE79 do not consume the scaled amount.
+    out.damageScale *= materialScale;
     switch (out.mode) {
-        case ShotEffectMode::Sleep: out.sleepDose = amount; break;
+        case ShotEffectMode::Sleep: out.sleepDose = amount * materialScale; break;
         case ShotEffectMode::Stun: out.stunDose = amount; break;
         case ShotEffectMode::Foam: out.foamDose = amount; break;
-        case ShotEffectMode::Shrink: out.shrinkDose = amount; break;
+        case ShotEffectMode::Shrink: out.shrinkDose = amount * materialScale; break;
         default: out.healthDamage = amount; break;
     }
     return out;

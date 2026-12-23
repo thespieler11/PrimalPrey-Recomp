@@ -215,6 +215,7 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
 
     snap.blips.reserve(actors.size());
     for (const pp::FieldActorSyncState& actor : actors) {
+        if (actor.portaledAway) continue;
         pp::hud::RadarBlipInput blip{};
         blip.id = actor.actorName.empty()
                       ? ("actor_" + std::to_string(actor.actorId))
@@ -987,24 +988,11 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
 
     if (tick.sim.animalClaimedThisTick) {
         triggers.vortexClaim = true;
-        combatBannerText_ = tick.sim.extractionReady
-                                ? std::string("TROPHY PORTALED - RETURN TO SPAWN PORTAL")
-                                : std::string("TROPHY CLAIMED & PORTALED");
-        combatBannerRemainingSec_ = 4.0;
-    } else if (tick.sim.inspectingDownedAnimal && !missionOutcomeTriggered) {
-        const std::string sp = tick.sim.inspectedSpecies.empty()
-                                   ? std::string("DINOSAUR")
-                                   : tick.sim.inspectedSpecies;
-        const int wt = static_cast<int>(std::round(std::max(0.0f, tick.sim.inspectedWeightLbs)));
-        combatBannerText_ = sp + " | " +
-                            (tick.sim.inspectedWasTranq ? "TRANQUILIZED" : "KILLED") +
-                            (wt > 0 ? (" | " + std::to_string(wt) + " LBS") : "") +
-                            " | [E] CONFIRM & PORTAL";
-        combatBannerRemainingSec_ = 0.5;
-    } else if (tick.sim.extractionReady && !missionOutcomeTriggered && combatBannerRemainingSec_ <= 0.0) {
-        const int distM = static_cast<int>(std::round(std::max(0.0f, tick.sim.distanceToSpawnPortalMeters)));
-        combatBannerText_ = "RETURN TO SPAWN PORTAL TO EXTRACT (" + std::to_string(distM) + "m)";
-        combatBannerRemainingSec_ = 0.5;
+    }
+    if (tick.sim.animalClaimedThisTick || tick.sim.inspectingDownedAnimal || tick.sim.extractionReady) {
+        // The live overlay uses the original trophy and mission dialogs.
+        combatBannerText_.clear();
+        combatBannerRemainingSec_ = 0.0;
     }
 
     if (downedActor != nullptr) {

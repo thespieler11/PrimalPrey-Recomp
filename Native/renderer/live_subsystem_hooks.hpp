@@ -660,7 +660,11 @@ public:
                    (ctx.phase != GameLoopPhase::Playing) ||
                    menu_->isPauseMenuOpen() ||
                    menu_->isSettingsOpen());
-        if (shouldDrawMenu &&
+        const auto* fieldDialog = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
+            ctx.lastTick && (ctx.lastTick->sim.inspectingDownedAnimal || ctx.lastTick->sim.extractionReady ||
+                             ctx.lastTick->sim.showPortalPrompt) &&
+            authenticUi_.isReady() ? &ctx.lastTick->sim : nullptr;
+        if ((shouldDrawMenu || fieldDialog) &&
             ctx.rendererSubmitter != nullptr &&
             ctx.backBufferRtv != nullptr &&
             ctx.viewportWidth > 0u &&
@@ -679,7 +683,7 @@ public:
                 // Render authentic original Primal Prey 640x480 screens.scr UI & fonts.
                 pp::authentic::AuthenticUiRenderer::setSettingsRowCount(countSettingsRows(*menu_));
                 const HRESULT uiHr =
-                    authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_);
+                    authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_, fieldDialog);
                 lastAuthenticQuadsSubmitted_ = authenticUi_.lastSubmittedQuads();
                 lastAuthenticQuadsRejected_ = authenticUi_.lastRejectedQuads();
                 lastAuthenticSubmitHr_ = uiHr;
@@ -1373,12 +1377,30 @@ public:
             !binocularsActive_;
         in.binocularsActive = binocularsActive_;
         in.nightVisionActive = nightVisionActive_;
+        in.coverScentActive = ctx.field && ctx.field->hasSession() &&
+                              ctx.field->session().player().coverScentActive;
+        in.coverScentRemaining = in.coverScentActive ? 1.0f : 0.0f;
         const bool inMenu = (ctx.phase == GameLoopPhase::Menu);
         const bool inLoading = (ctx.phase == GameLoopPhase::Loading);
         audioHud_->syncPhaseAudio(inMenu, inLoading, menuMusicEnabled_, menuMusicVolume_);
         if (ctx.lastTick && !inMenu && !inLoading) {
             const std::vector<FieldActorSyncState> emptyActors;
             const auto& actors = ctx.field ? ctx.field->actors() : emptyActors;
+            if (ctx.field && ctx.field->hasSession() && ctx.simStepsThisFrame > 0) {
+                const auto& world = ctx.field->session();
+                const auto& inventory = world.deployableEquipment();
+                auto& audio = audioHud_->session();
+                if (inventory.dinoBaitCount < audio.dinoBaitState().remainingCount) {
+                    const auto slot = kDinoBaitMaxCount - inventory.dinoBaitCount - 1;
+                    (void)audio.deployDinoBait(inventory.dinoBaitSlots[slot]);
+                }
+                const auto& mine = world.deployments().back();
+                const pp::audio::Vec3 position{mine.position.x, mine.position.y, mine.position.z};
+                if (mine.active && !audio.stasisMineState().handle)
+                    (void)audio.deployStasisMine(inventory.stasisMineSlot, nullptr, &position);
+                else if (!mine.active && audio.stasisMineState().handle)
+                    (void)audio.detonateStasisMine(position);
+            }
             lastResult_ = audioHud_->updateFromFieldTick(*ctx.lastTick, actors, in);
             audioCuesDispatched_ += lastResult_.fieldSoundEvents.size();
             // Weapon fire/reload/no-ammo cues are dispatched by the HUD snapshot-diff

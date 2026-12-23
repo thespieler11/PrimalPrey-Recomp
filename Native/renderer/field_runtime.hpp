@@ -134,6 +134,9 @@ struct FieldTickInput {
     bool failExtractIfIncomplete = false;
     bool requestAbort = false;
     bool confirmClaimPressed = false;
+    bool baitPressed = false;
+    bool minePressed = false;
+    bool coverScentActive = false;
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell fallback species tuning defaults (bounds, HP, aggression, speeds, slope/water limits).
@@ -1477,7 +1480,10 @@ public:
         sessionIn.requestExtract = input.requestExtract;
         sessionIn.failExtractIfIncomplete = input.failExtractIfIncomplete;
         sessionIn.requestAbort = input.requestAbort;
-        sessionIn.confirmClaimPressed = input.confirmClaimPressed;
+        sessionIn.confirmClaimPressed = input.focused && input.confirmClaimPressed;
+        sessionIn.baitPressed = input.focused && input.baitPressed;
+        sessionIn.minePressed = input.focused && input.minePressed;
+        sessionIn.player.coverScentActive = input.coverScentActive;
 
         ZoneTerrainRayOccluder occ{
             config_.enableTerrainShotOcclusion ? &walkSampler : nullptr,
@@ -1747,6 +1753,7 @@ private:
 
             out.behavior = sim.agent.behavior;
             out.vitalStatus = sim.agent.vitals.status;
+            out.portaledAway = sim.portaledAway;
             out.asleep = (out.vitalStatus == ActorVitalStatus::Asleep);
             out.defeated = (out.vitalStatus == ActorVitalStatus::Defeated);
             out.incapacitated = out.asleep || out.defeated;

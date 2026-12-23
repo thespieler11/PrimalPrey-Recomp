@@ -225,9 +225,14 @@ void testBindingsAndSensitivityControls() {
     util = RawFrameInput{};
     util.setKey(AppKey::M, true);
     util.setKey(AppKey::Q, true);
+    util.setKey(AppKey::C, true);
     snap = controls.update(util, 1.0 / 60.0);
     CHECK(snap.radarEnabled);
-    CHECK(snap.equipmentActive);
+    CHECK(!snap.equipmentActive && snap.crouch); // C must not toggle off the latched crouch.
+    util = RawFrameInput{};
+    util.setKey(AppKey::E, true);
+    snap = controls.update(util, 1.0 / 60.0);
+    CHECK(snap.activeWeaponSlot == 1);
 
     // Focus loss releases held inputs and latched stance.
     RawFrameInput unfocused{};
@@ -240,7 +245,7 @@ void testBindingsAndSensitivityControls() {
     CHECK(!controls.sprintLatched());
     // Persistent radar/weapon slot preferences survive focus loss.
     CHECK(snap.radarEnabled);
-    CHECK(snap.activeWeaponSlot == 6);
+    CHECK(snap.activeWeaponSlot == 1);
 }
 
 void testDisplayAndHighRefreshClock() {
@@ -16422,7 +16427,7 @@ void testFieldSessionBridgeCrouchSprintZoomAndEdgesAt120And240Hz() {
         moveIn.focused = true;
         moveIn.setKey(AppKey::W, true);
         if (crouch) {
-            moveIn.setKey(AppKey::C, true);
+            moveIn.setKey(AppKey::LeftCtrl, true);
         }
         if (sprint) {
             moveIn.setKey(AppKey::LeftShift, true);
@@ -16447,7 +16452,7 @@ void testFieldSessionBridgeCrouchSprintZoomAndEdgesAt120And240Hz() {
             holdIn.focused = true;
             holdIn.setKey(AppKey::W, true);
             if (crouch) {
-                holdIn.setKey(AppKey::C, true);
+                holdIn.setKey(AppKey::LeftCtrl, true);
             }
             if (sprint) {
                 holdIn.setKey(AppKey::LeftShift, true);
@@ -18898,7 +18903,7 @@ void testFieldSessionBridgeCrouchSprintInvertYAndScopeZoomAcrossPause120And240Hz
             RawFrameInput in{};
             in.focused = true;
             in.setKey(AppKey::W, true);
-            in.setKey(AppKey::C, true);
+            in.setKey(AppKey::LeftCtrl, true);
             in.setKey(AppKey::LeftShift, true);
             if (aimZoom) {
                 in.setMouse(AppMouseBtn::Right, true);
@@ -18918,7 +18923,7 @@ void testFieldSessionBridgeCrouchSprintInvertYAndScopeZoomAcrossPause120And240Hz
         RawFrameInput pausedIn{};
         pausedIn.focused = true;
         pausedIn.setKey(AppKey::W, true);
-        pausedIn.setKey(AppKey::C, true);
+        pausedIn.setKey(AppKey::LeftCtrl, true);
         pausedIn.mouseDeltaX = 100.0f;
         pausedIn.mouseDeltaY = 50.0f;
         const auto pausedRes = advanceAppShellWithFieldSession(shell, walkState, session, dt, pausedIn, flatSampler);
@@ -18934,7 +18939,7 @@ void testFieldSessionBridgeCrouchSprintInvertYAndScopeZoomAcrossPause120And240Hz
             RawFrameInput in{};
             in.focused = true;
             in.setKey(AppKey::W, true);
-            in.setKey(AppKey::C, true);
+            in.setKey(AppKey::LeftCtrl, true);
             in.setKey(AppKey::LeftShift, true);
             if (aimZoom) {
                 in.setMouse(AppMouseBtn::Right, true);
@@ -33217,10 +33222,10 @@ static void testLiveGameHostEquipmentAndCallBoxEdges() {
     CHECK(!f1.callBoxTriggered);
     CHECK(!f1.opticsBinocActive);
 
-    // Pressing Q once toggles binoculars ON; releasing leaves ON; pressing Q again toggles OFF.
+    // B toggles binoculars on each press.
     RawFrameInput qDown{};
     qDown.focused = true;
-    qDown.setKey(AppKey::Q, true);
+    qDown.setKey(AppKey::B, true);
     const auto q1 = host.stepFrame(dt, 0.002, &qDown);
     CHECK(q1.opticsBinocActive);
     const auto q1Rel = host.stepFrame(dt, 0.002, &idle);
@@ -58662,14 +58667,14 @@ void testLiveGameHostAttachFieldResetsToggleAndAimLatches() {
     CHECK(f2.fieldStepped);
     CHECK(f2.opticsScopeActive);
 
-    // Flip equipment toggle (Q) in controls to desync against prior prevToggleEquip_,
+    // Flip equipment toggle (B) in controls to desync against prior prevToggleEquip_,
     // then immediately replace the field runtime. The new runtime must re-latch
     // cleanly on frame 1 instead of firing a phantom binoculars toggle or callbox.
     host.host().driver().controller().shell().controls().update(
         [&]() {
             RawFrameInput q{};
             q.focused = true;
-            q.setKey(AppKey::Q, true);
+            q.setKey(AppKey::B, true);
             return q;
         }(),
         1.0 / 60.0,

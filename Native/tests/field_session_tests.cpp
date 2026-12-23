@@ -948,16 +948,57 @@ void testDeterminismResetAndValidation() {
 }
 
 
+void testFieldDeployments() {
+    pp::FieldSessionConfig cfg{};
+    cfg.mission.missionId = "deploy";
+    cfg.mission.autoCompleteOnRequiredMet = false;
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "take";
+    obj.targetCount = 1;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldAnimalSpawn prey{};
+    prey.position = {0,0,10};
+    prey.species = makePreySpecies();
+    prey.species.sightRange = prey.species.hearingRange = 0;
+    prey.species.scentRange = 30;
+    cfg.wildlife.windDirection = {0,0,1};
+    pp::FieldSession session(cfg, {prey});
+    FS_REQUIRE(session.isValid());
+    session.placeAnimals(flatGround);
+    pp::FieldSessionInput in{};
+    in.player.aimDirection = {0,0,1};
+    in.player.eyePosition = {0,1,0};
+    session.step(in, .01f, flatGround);
+    FS_REQUIRE(session.animals()[0].lastStep.scentSignal > 0.f);
+    in.player.coverScentActive = true;
+    in.baitPressed = in.minePressed = true;
+    session.step(in, .01f, flatGround);
+    const auto& bait = session.deployments().front();
+    FS_REQUIRE(bait.active && bait.position.z >= 3 && bait.position.z <= 7);
+    FS_REQUIRE(session.deployments().back().active && session.deployableEquipment().stasisMineCount == 0);
+    FS_REQUIRE(session.animals()[0].lastStep.scentSignal == 0.f);
+    FS_REQUIRE(session.animals()[0].agent.waypoint.z == bait.position.z);
+    for (int i = 0; i < 3; ++i) session.step(in, .01f, flatGround);
+    FS_REQUIRE(session.deployableEquipment().dinoBaitCount == 0);
+    in.baitPressed = in.minePressed = false;
+    for (int i = 0; i < 49; ++i) session.step(in, .1f, flatGround);
+    FS_REQUIRE(session.deployments().back().active);
+    session.step(in, .1f, flatGround);
+    FS_REQUIRE(!session.deployments().back().active);
+    FS_REQUIRE(session.animals()[0].agent.vitals.stunRemainingSeconds > 0.f);
+    session.reset();
+    FS_REQUIRE(!session.deployments().front().active && session.deployableEquipment().stasisMineCount == 1);
+}
+
 void testDec22ClaimAndSpawnPortalLoop() {
     pp::FieldSessionConfig cfg{};
     cfg.requireClaimAndExtract = true;
     cfg.inspectRangeMeters = 8.0f;
-    cfg.spawnPortalRadiusMeters = 8.0f;
     cfg.hasSpawnPortalPosition = true;
     cfg.spawnPortalPosition = pp::Point{0.0f, 0.0f, 0.0f};
     cfg.mission.missionId = "dec22_loop";
     cfg.mission.missionName = "Dec22 Portal Loop";
-    cfg.mission.autoCompleteOnRequiredMet = false;
+    cfg.mission.autoCompleteOnRequiredMet = true; // adapter default must not bypass the portal
     cfg.mission.deduplicationMode = pp::DeduplicationMode::OncePerActor;
 
     pp::FieldObjectiveSpec obj{};
@@ -976,6 +1017,7 @@ void testDec22ClaimAndSpawnPortalLoop() {
     a1.actorId = 501u;
     a1.identity.speciesTag = "Iguanodon";
     a1.identity.weight = 4200.0f;
+    a1.identity.sex = pp::TargetSex::Female;
     a1.position = pp::Point{0.0f, 0.0f, 20.0f};
     a1.species = makePreySpecies(20u);
     a1.species.sleepDurationSeconds = 30.0f;
@@ -1009,6 +1051,8 @@ void testDec22ClaimAndSpawnPortalLoop() {
     const auto rInspect = session.step(in, 0.05f, flatGround);
     FS_REQUIRE(rInspect.inspectingDownedAnimal && rInspect.inspectedWasTranq);
     FS_REQUIRE(rInspect.inspectedSpecies == "Iguanodon");
+    FS_REQUIRE(rInspect.inspectedSex == pp::TargetSex::Female && rInspect.inspectedReward == 500);
+    FS_REQUIRE(rInspect.inspectedWeightLbs == 4200.0f);
     FS_REQUIRE(rInspect.missionStatus == pp::MissionStatus::Active);
 
     // 3. Press confirmClaimPressed -> animal claimed & portaled away, extractionReady, mission STILL Active
@@ -1017,9 +1061,20 @@ void testDec22ClaimAndSpawnPortalLoop() {
     FS_REQUIRE(rClaim.animalClaimedThisTick && rClaim.extractionReady);
     FS_REQUIRE(rClaim.missionStatus == pp::MissionStatus::Active);
     FS_REQUIRE(session.animals()[0].portaledAway);
+    FS_REQUIRE(!session.buildShotTargets()[0].active);
+    FS_REQUIRE(!session.completeExtraction());
+
+    // STimePortal uses strict thresholds, including vertical distance.
+    in.confirmClaimPressed = false;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 20.0f};
+    FS_REQUIRE(!session.step(in, 0.05f, flatGround).showPortalPrompt);
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 4.0f};
+    const auto edge = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(edge.showPortalPrompt && !edge.extractedAtSpawnPortal);
+    in.player.footPosition = pp::Point{0.0f, 5.0f, 1.0f};
+    FS_REQUIRE(!session.step(in, 0.05f, flatGround).extractedAtSpawnPortal);
 
     // 4. Return to starting spawn portal at (0,0,0) -> mission completes!
-    in.confirmClaimPressed = false;
     in.player.footPosition = pp::Point{0.0f, 0.0f, 1.0f};
     in.player.eyePosition = pp::Point{0.0f, 1.5f, 1.0f};
     const auto rExtract = session.step(in, 0.05f, flatGround);
@@ -1037,6 +1092,7 @@ int main() {
         testFailedMissionScenarios();
         testOcclusionGunshotImpulseStealthAndWeaponGates();
         testDeterminismResetAndValidation();
+        testFieldDeployments();
         testDec22ClaimAndSpawnPortalLoop();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << "\n";

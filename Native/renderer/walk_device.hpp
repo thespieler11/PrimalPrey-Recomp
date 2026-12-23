@@ -105,10 +105,10 @@ struct WalkActionConfig {
     bool mouseWheelSwitchesPayload = true;  // Vertical wheel -> payload switch (+1 / -1 edge)
 
     // Keyboard bindings (active when focused; Control::Count disables).
-    pp::input::Control keyFire = pp::input::Control::Count;
+    pp::input::Control keyFire = pp::input::Control::Enter;
     pp::input::Control keyAim = pp::input::Control::Count;
     pp::input::Control keyReload = pp::input::Control::R;
-    pp::input::Control keyPayloadNext = pp::input::Control::Q;
+    pp::input::Control keyPayloadNext = pp::input::Control::E;
     pp::input::Control keyPayloadPrev = pp::input::Control::Count;
     // Original binary command names: "usebinoculars" (0x005FB1D0), "usenightvision" (0x005FB11C).
     pp::input::Control keyBinocularsToggle = pp::input::Control::B;

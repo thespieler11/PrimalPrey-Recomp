@@ -339,6 +339,7 @@ public:
         walk_ = walk;
         boundaryFog_ = boundaryFog;
         accumulator_ = 0.0;
+        pendingClaim_ = pendingBait_ = pendingMine_ = false;
         stats_ = GameLoopStats{};
         phase_ = config_.startInPlaying ? GameLoopPhase::Playing : GameLoopPhase::Menu;
         width_ = config_.width;
@@ -472,6 +473,12 @@ public:
 
         // Fixed-timestep simulation step (only while Playing and not paused).
         std::uint32_t steps = 0u;
+        // A key edge belongs to exactly one fixed tick, even on zero/multi-tick frames.
+        const bool accept = phase_ == GameLoopPhase::Playing && !ctx.paused && focused;
+        pendingClaim_ = accept && (pendingClaim_ || input.confirmClaimPressed);
+        pendingBait_ = accept && (pendingBait_ || input.baitPressed);
+        pendingMine_ = accept && (pendingMine_ || input.minePressed);
+        ActorId claimed = kInvalidActorId;
         bool anyFiredThisFrame = false;
         bool anyReloadCompletedThisFrame = false;
         if (phase_ == GameLoopPhase::Playing && !ctx.paused) {
@@ -483,8 +490,13 @@ public:
                     accumulator_ = 0.0;
                 }
                 if (field_ && walk_) {
+                    input.confirmClaimPressed = pendingClaim_;
+                    input.baitPressed = pendingBait_;
+                    input.minePressed = pendingMine_;
+                    pendingClaim_ = pendingBait_ = pendingMine_ = false;
                     lastTick_ = field_->step(*walk_, input, static_cast<float>(config_.fixedDtSeconds));
                     hasLastTick_ = true;
+                    if (lastTick_.sim.animalClaimedThisTick) claimed = lastTick_.sim.claimedAnimalId;
                     if (lastTick_.sim.weapon.fired) {
                         anyFiredThisFrame = true;
                     }
@@ -512,6 +524,10 @@ public:
             // Preserve edge-triggered weapon events across multi-substep frames so
             // muzzle flash, recoil, and gunshot audio never drop below 60 FPS.
             if (steps > 0u && hasLastTick_) {
+                if (claimed != kInvalidActorId) {
+                    lastTick_.sim.animalClaimedThisTick = true;
+                    lastTick_.sim.claimedAnimalId = claimed;
+                }
                 if (anyFiredThisFrame) {
                     lastTick_.sim.weapon.fired = true;
                 }
@@ -557,6 +573,7 @@ private:
     WalkRuntime* walk_ = nullptr;
     const BoundaryFogPolicy* boundaryFog_ = nullptr;
     double accumulator_ = 0.0;
+    bool pendingClaim_ = false, pendingBait_ = false, pendingMine_ = false;
     std::uint32_t width_ = 0u;
     std::uint32_t height_ = 0u;
     GameLoopPhase phase_ = GameLoopPhase::Boot;

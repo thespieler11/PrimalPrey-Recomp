@@ -7,6 +7,7 @@
 #include "renderer/xaudio2_backend.hpp"
 
 #include "animated_triangle.hpp"
+#include "renderer/actor_damage.hpp"
 #include "assets.hpp"
 #include "core/audio_router.hpp"
 #include "core/catalog.hpp"
@@ -1601,6 +1602,18 @@ object FoamProj:Projectile
         }
     }
 
+    {
+        pp::AnimatedActorState actor;
+        auto& mesh = actor.batches.emplace_back().pmb.batch;
+        mesh.texture.bound = true;
+        mesh.texture.id = 7;
+        mesh.vertices = {{{0,0,1},0,0}, {{1,0,1},1,0}, {{0,1,1},0,1}};
+        mesh.indices = {0,1,2};
+        pp::ActorDamageMap map;
+        map[7].push_back({5.f, {{0,0}, {0.3f,0}, {0.3f,0.3f}, {0,0.3f}}});
+        FR_REQUIRE(pp::actorHitScale(map, actor, {0.2f,0.2f,0}, {0,0,1}) == 5.f);
+        FR_REQUIRE(pp::actorHitScale(map, actor, {0.6f,0.2f,0}, {0,0,1}) == 1.f);
+    }
     // Regression: ActorPlaybackScene public path on an original synthetic 1-triangle clip at
     // 0, 0.5, and 1.0 seconds (CPU fake submitter, no GPU). Verifies transformed vertex motion
     // matches expected interpolation and repeated evaluations at the same timestamp are stable.
@@ -5066,6 +5079,36 @@ OBJECT TestDino:Dinosaur
         const pp::OriginalWeaponSpec* byProj = pp::findOriginalWeaponSpecByProjectile("railproj");
         FR_REQUIRE(byProj != nullptr && byProj == railSpec);
         FR_REQUIRE(pp::findOriginalWeaponSpecByProjectile("unknownproj") == nullptr);
+
+        pp::FieldWeaponConfig slot{};
+        for (const auto& spec : pp::kOriginalWeaponSpecs) {
+            pp::applyOriginalWeaponSpecToWeaponConfig(slot, spec);
+            auto ammo = pp::makeFieldWeaponState(slot);
+            pp::FieldWeaponInput trigger{};
+            trigger.fireHeld = true;
+            if (spec.fireMode174 == 0) {
+                FR_REQUIRE(ammo.ammoInMagazine == 0 && ammo.reserveAmmo == 0);
+                FR_REQUIRE(!pp::canStartFieldWeaponReload(ammo, slot));
+                FR_REQUIRE(pp::stepFieldWeaponState(ammo, slot, trigger, 0.f).fired);
+                FR_REQUIRE_NEAR(ammo.chargeValue, 1.f - spec.minEnergy12c, 1e-6);
+                if (spec.energyDrain130 > 0.f) {
+                    FR_REQUIRE(pp::stepFieldWeaponState(ammo, slot, trigger, 0.2f).fired);
+                    FR_REQUIRE_NEAR(ammo.chargeValue, 1.f - spec.minEnergy12c - .2f*spec.energyDrain130, 1e-6);
+                }
+                ammo.chargeValue = 0.f;
+                pp::stepFieldWeaponState(ammo, slot, {}, spec.energyCap128 * .5f);
+                FR_REQUIRE_NEAR(ammo.chargeValue, .5f, 1e-6);
+                pp::stepFieldWeaponState(ammo, slot, {}, spec.energyCap128);
+                FR_REQUIRE(ammo.chargeValue == 1.f);
+            } else if (&spec == pp::findOriginalWeaponSpec("SDWFoam")) {
+                for (int i = 0; i < 10; ++i) {
+                    FR_REQUIRE(pp::stepFieldWeaponState(ammo, slot, trigger, 0.f).fired);
+                    pp::stepFieldWeaponState(ammo, slot, {}, .7f);
+                }
+                FR_REQUIRE(!pp::stepFieldWeaponState(ammo, slot, trigger, 0.f).fired);
+                FR_REQUIRE(ammo.reserveAmmo == 0 && !pp::canStartFieldWeaponReload(ammo, slot));
+            }
+        }
 
         // Reclaimer::vtable[2]: increments count, clears first matching slot, returns true.
         std::int32_t multiCount = 2;

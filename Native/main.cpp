@@ -26,6 +26,7 @@
 #include "core/vegetation.hpp"
 #include "core/zone_placements.hpp"
 #include "renderer/actor_playback.hpp"
+#include "renderer/actor_damage.hpp"
 #include "renderer/authentic_ui_hud.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_runtime.hpp"
@@ -688,6 +689,13 @@ struct LiveGameApp {
     ExternalImageCorpus externalImageCorpus{};
     std::unique_ptr<Catalog> dinoCatalog;
     PlacedModelScene placedModelScene{};
+    std::array<PlacedModelScene, 2> deploymentModels{};
+    std::array<std::vector<Matrix>, 2> deploymentBases{};
+    ActorPlaybackScene timePortal{}, claimPortal{};
+    Point claimPosition{};
+    float claimScale = 1.f;
+    double claimStartSeconds = -1.0;
+    std::size_t timePortalDraws = 0, claimPortalDraws = 0;
     d3d11::PlacedModelGpuCache placedModelGpuCache{};
     std::size_t loadedModelTextures = 0u;
     PlacedModelScene weaponViewmodelScene{};
@@ -726,6 +734,7 @@ struct LiveGameApp {
     bool prevCallBoxKeyDown = false;
     bool prevBaitKeyDown = false;
     bool prevMineKeyDown = false;
+    bool deployUseHeld = false;
     std::vector<std::string> huntEquipmentIds;
     float muzzleFlashTimer = 0.0f;
     static constexpr float kMuzzleFlashDurationSec = 0.14f;
@@ -936,6 +945,12 @@ struct LiveGameApp {
         // Assemble authored static props/flora placements and animated hunt dinosaurs
         // when SSM/STX corpus exists.
         placedModelScene = PlacedModelScene{};
+        deploymentModels = {};
+        deploymentBases = {};
+        timePortal = ActorPlaybackScene{};
+        claimPortal = ActorPlaybackScene{};
+        claimStartSeconds = -1.0;
+        timePortalDraws = claimPortalDraws = 0;
         actorPlayback = ActorPlaybackScene{};
         huntSpawnResult = HuntSpawnResult{};
         activeMissionName.clear();
@@ -1251,6 +1266,28 @@ struct LiveGameApp {
                     if (!externalImageCorpus.entries.empty()) {
                         modelOpts.externalImages = &externalImageCorpus;
                     }
+                    // Share the world texture cache, but draw these templates only at deployed positions.
+                    const auto firstItem = allPlacements.size();
+                    for (const char* model : {"dino_bait", "stasis_mine"}) {
+                        PlacedModelSpec item{};
+                        item.model = model;
+                        item.kind = "equipment";
+                        allPlacements.push_back(item);
+                    }
+                    // Both STimePortal and SClaimPortal load Equipment/TimePortal.
+                    PlacedModelSpec portal{};
+                    portal.model = "time portal";
+                    portal.kind = "equipment";
+                    portal.yawRadians = 1.57079633f; // 90 degrees at 0x4CD1BF
+                    AnimatedActorSpec loop{}, open{};
+                    loop.placementIndex = allPlacements.size();
+                    loop.preferredClipName = "loop";
+                    allPlacements.push_back(portal);
+                    portal.yawRadians = 0.f;
+                    open.placementIndex = allPlacements.size();
+                    open.preferredClipName = "open";
+                    open.playbackOptions.wrap = ClipWrapMode::Clamp;
+                    allPlacements.push_back(portal);
                     placedModelScene = assemblePlacedModels(
                         allPlacements,
                         modelCorpus,
@@ -1259,6 +1296,17 @@ struct LiveGameApp {
                         dinoCatalog.get(),
                         nullptr);
                     applyUprezEmbeddedOverrides(placedModelScene);
+                    timePortal = ActorPlaybackScene::build(placedModelScene, modelCorpus, {loop}, {});
+                    claimPortal = ActorPlaybackScene::build(placedModelScene, modelCorpus, {open}, {});
+                    auto& batches = placedModelScene.batches;
+                    batches.erase(std::remove_if(batches.begin(), batches.end(), [&](PlacedModelBatch& batch) {
+                        if (batch.placementIndex < firstItem || batch.placementIndex >= loop.placementIndex)
+                            return false;
+                        const auto index = batch.placementIndex - firstItem;
+                        deploymentBases[index].push_back(batch.batch.world);
+                        deploymentModels[index].batches.push_back(std::move(batch));
+                        return true;
+                    }), batches.end());
 
                     if (!pendingActors.empty() && !placedModelScene.batches.empty()) {
                         std::vector<AnimatedActorSpec> actorSpecs;
@@ -1336,10 +1384,22 @@ struct LiveGameApp {
                     try {
                         FieldRuntimeConfig liveFieldCfg{};
                         liveFieldCfg.session.player.emitFootstepAudioCues = true;
-                        if (!headless) {
-                            liveFieldCfg.session.requireClaimAndExtract = true;
-                            liveFieldCfg.session.mission.autoCompleteOnRequiredMet = false;
-                        }
+                        liveFieldCfg.session.hitMaterialScale =
+                            [this, map = loadActorDamageMap(placedModelScene, actorPlayback)](const ShotTraceResult& hit) {
+                                const auto& actors = fieldRuntime.actors();
+                                if (hit.hitActorIndex < actors.size()) {
+                                    for (const auto& actor : actorPlayback.actors()) {
+                                        if (actor.spec.huntSpawnIndex == actors[hit.hitActorIndex].huntSpawnIndex)
+                                            return actorHitScale(map, actor, hit.hitPoint, hit.incomingDirection);
+                                    }
+                                }
+                                return kDefaultDamageScale;
+                            };
+                        liveFieldCfg.session.requireClaimAndExtract = true;
+                        // SWeather ctor 0x4D5230..4D524F sets (0,0,1) to length 7.
+                        liveFieldCfg.session.wildlife.windDirection = Point{0.f, 0.f, 1.f};
+                        liveFieldCfg.session.wildlife.windStrength = 7.f;
+                        liveFieldCfg.session.wildlife.scentRangeScale = kOriginalPlayerBaseScent;
                         liveFieldCfg.speciesTuning.emitFootstepAudioCues = true;
                         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
                         // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
@@ -1406,6 +1466,10 @@ struct LiveGameApp {
             if (const pp::ui::StoreItem* item = catalog->findWeapon(weaponId)) {
                 pushWithViewmodelPrefix(item->ssmName);
             }
+        }
+        if (idLower == "dino_bait" || idLower == "stasis_mine") {
+            pushWithViewmodelPrefix(idLower);
+            return out;
         }
         if (idLower == "railproj" || idLower == "railgun" || idLower == "sdwrail") {
             pushWithViewmodelPrefix("railgun");
@@ -2143,6 +2207,7 @@ struct LiveGameApp {
                 st.reserveAmmo = cfg.initialReserveAmmo;
             }
         }
+        st.beamActive = false;
         st.reloading = false;
         st.reloadRemainingSeconds = 0.0f;
         st.cooldownRemainingSeconds = 0.0f;
@@ -2152,6 +2217,17 @@ struct LiveGameApp {
         st.effectiveZoom = 1.0f;
         ammoTrackedWeaponId = key;
         (void)fieldRuntime.setWeapon(cfg, st);
+    }
+
+    // config.cfg binds X/I to "set weapon" and mouse1/Return to "use".
+    bool selectDeployable(bool mine) {
+        if (!fieldRuntime.hasSession()) return false;
+        const auto& inventory = fieldRuntime.session().deployableEquipment();
+        if (mine ? !huntEquipmentEquipped({"mine"}) || inventory.stasisMineCount <= 0
+                 : !huntEquipmentEquipped({"bait"}) || inventory.dinoBaitCount <= 0) return false;
+        buildWeaponViewmodel(mine ? "stasis_mine" : "dino_bait");
+        uploadWeaponViewmodelTextures();
+        return true;
     }
 
     bool selectWeaponSlot(std::size_t slot) {
@@ -2175,7 +2251,7 @@ struct LiveGameApp {
     }
 
     bool cycleWeaponSlot(int delta) {
-        if (equippedWeaponIds.size() < 2u || delta == 0) {
+        if (equippedWeaponIds.empty() || delta == 0) {
             return false;
         }
         const std::size_t count = equippedWeaponIds.size();
@@ -3789,8 +3865,8 @@ struct LiveGameApp {
         }
     }
 
-    void stepOneFrame(double rawDtSeconds) {
-        FieldTickInput tickInput{};
+    void stepOneFrame(double rawDtSeconds, FieldTickInput tickInput = {}) {
+        tickInput.coverScentActive = huntEquipmentEquipped({"scent"});
         tickInput.focused = focused;
 
         if (!headless && hwnd) {
@@ -3858,11 +3934,11 @@ struct LiveGameApp {
                 tickInput.weapon.zoomDelta = wheelAdjustsZoom
                     ? static_cast<float>(sample.actions.mouseWheelNotches)
                     : 0.0f;
-                // Forward non-wheel payload switch bindings (Q, Mouse3, XInput Y/RB/LB)
+                // Forward non-wheel payload switch bindings (E, Mouse3, XInput Y/RB/LB)
                 // to weapon slot cycling without double-cycling WM_MOUSEWHEEL.
                 const std::int32_t nonWheelSwitchDelta =
                     sample.actions.payloadSwitchDelta - sample.actions.mouseWheelNotches;
-                if (nonWheelSwitchDelta != 0 && equippedWeaponIds.size() >= 2u) {
+                if (nonWheelSwitchDelta != 0 && !equippedWeaponIds.empty()) {
                     (void)cycleWeaponSlot(nonWheelSwitchDelta > 0 ? 1 : -1);
                 }
                 tickInput.weapon.focused = focused;
@@ -3900,16 +3976,10 @@ struct LiveGameApp {
                     }
                     prevCallBoxKeyDown = callBoxDown;
                     const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0;
-                    if (baitDown && !prevBaitKeyDown && focused && gadgetHud != nullptr &&
-                        huntEquipmentEquipped({"bait"})) {
-                        (void)gadgetHud->session().deployDinoBait(0u);
-                    }
+                    if (baitDown && !prevBaitKeyDown && focused) (void)selectDeployable(false);
                     prevBaitKeyDown = baitDown;
                     const bool mineDown = (GetAsyncKeyState('I') & 0x8000) != 0;
-                    if (mineDown && !prevMineKeyDown && focused && gadgetHud != nullptr &&
-                        huntEquipmentEquipped({"mine"})) {
-                        (void)gadgetHud->session().deployStasisMine(0u);
-                    }
+                    if (mineDown && !prevMineKeyDown && focused) (void)selectDeployable(true);
                     prevMineKeyDown = mineDown;
                 }
                 // 'M' toggles the Mapping Device (TSU overhead map/radar disc). Always
@@ -3919,12 +3989,29 @@ struct LiveGameApp {
                     setMappingDeviceOpen(!mappingDeviceOpen);
                 }
                 prevMappingKeyDown = mappingKeyDown;
-                const bool claimKeyDown =
-                    (GetAsyncKeyState('E') & 0x8000) != 0 ||
-                    (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+                const bool claimKeyDown = (GetAsyncKeyState('Q') & 0x8000) != 0;
                 tickInput.confirmClaimPressed = claimKeyDown && !prevClaimKeyDown;
                 prevClaimKeyDown = claimKeyDown;
             }
+        }
+        if (stepper.phase() == GameLoopPhase::Playing && focused) {
+            const bool useHeld = tickInput.weapon.fireHeld;
+            if (activeWeaponId == "dino_bait" || activeWeaponId == "stasis_mine") {
+                tickInput.weapon.fireHeld = tickInput.weapon.aimHeld = tickInput.weapon.reloadHeld = false;
+                if (useHeld && !deployUseHeld) {
+                    tickInput.minePressed = activeWeaponId == "stasis_mine";
+                    tickInput.baitPressed = !tickInput.minePressed;
+                } else if (!useHeld && deployUseHeld) {
+                    // Restore the gun's viewmodel without resetting its ammo or cooldown.
+                    if (activeWeaponSlot < equippedWeaponIds.size()) {
+                        buildWeaponViewmodel(equippedWeaponIds[activeWeaponSlot]);
+                        uploadWeaponViewmodelTextures();
+                    }
+                }
+            }
+            deployUseHeld = useHeld;
+        } else {
+            deployUseHeld = false;
         }
         if (stepper.phase() != GameLoopPhase::Playing) {
             binocularsActive = false;
@@ -4095,6 +4182,87 @@ struct LiveGameApp {
                         true);
                 }
 
+                if (fieldRuntime.hasSession()) {
+                    const auto& items = fieldRuntime.session().deployments();
+                    for (std::size_t slot = 0; slot < items.size(); ++slot) {
+                        const auto& item = items[slot];
+                        if (!item.active) continue;
+                        const std::size_t kind = slot == kDinoBaitMaxCount ? 1 : 0;
+                        auto& model = deploymentModels[kind];
+                        const float c = std::cos(item.yaw), s = std::sin(item.yaw);
+                        for (std::size_t i = 0; i < model.batches.size(); ++i) {
+                            auto& pmb = model.batches[i];
+                            auto& batch = pmb.batch;
+                            batch.world = deploymentBases[kind][i];
+                            for (auto& row : batch.world) {
+                                const float x = row[0], z = row[2];
+                                row[0] = c*x + s*z;
+                                row[2] = c*z - s*x;
+                            }
+                            batch.world[3][0] += item.position.x;
+                            batch.world[3][1] += item.position.y;
+                            batch.world[3][2] += item.position.z;
+                            batch.viewProjection = view.matrices.viewProjection;
+                            if (visualsHook.hasBinding())
+                                visualsHook.lastBinding().applyFogToBatch(batch, true, pmb.materialFogEnabled);
+                        }
+                        (void)d3d11::submitPlacedModelPass(submitter, passTarget, model, placedModelGpuCache);
+                    }
+                }
+
+                if (ctx.lastTick && fieldRuntime.hasSession()) {
+                    const auto& sim = ctx.lastTick->sim;
+                    auto drawPortal = [&](ActorPlaybackScene& portal, Point position, double seconds) {
+                        d3d11::PlacedModelSubmitStats stats{};
+                        if (const auto* initial = portal.actorInitialWorld(0)) {
+                            Matrix world = *initial;
+                            if (&portal == &claimPortal) {
+                                // SClaimPortal pitches -90 degrees and sits two units
+                                // above the animal (0x4253C8..425421).
+                                for (auto& row : world) {
+                                    const float y = row[1];
+                                    row[0] *= claimScale;
+                                    row[1] = row[2] * claimScale;
+                                    row[2] = -y * claimScale;
+                                }
+                                position.y += 2.f;
+                            }
+                            world[3][0] += position.x;
+                            world[3][1] += position.y;
+                            world[3][2] += position.z;
+                            portal.evaluateAtTime(seconds);
+                            portal.applyActorBatchTransform(0, world, position);
+                            portal.updateFrame(view.matrices.viewProjection, wf.cameraPose.eye,
+                                visualsHook.hasBinding() ? &visualsHook.lastBinding().fog : nullptr);
+                            (void)d3d11::submitAnimatedActorPass(submitter, passTarget, portal,
+                                placedModelGpuCache, ModelPassFilter::All, &stats);
+                        }
+                        return stats.batchesSubmitted;
+                    };
+                    timePortalDraws = sim.distanceToSpawnPortalMeters >= 4.0f
+                        ? drawPortal(timePortal, sim.spawnPortalPosition, sim.elapsedSeconds) : 0u;
+                    if (sim.animalClaimedThisTick) {
+                        for (const auto& actor : fieldRuntime.actors()) {
+                            if (actor.actorId != sim.claimedAnimalId) continue;
+                            claimStartSeconds = sim.elapsedSeconds;
+                            claimPosition = actor.position;
+                            // Per-species effect scale at 0x425577..4256F1.
+                            const auto name = toLowerAscii(actor.speciesName);
+                            claimScale = name == "troodon" ? .5f :
+                                name == "utahraptor" || name == "styracosaurus" ? 1.5f :
+                                name == "iguanodon" || name == "quetzalcoatlus" ? 2.f :
+                                name == "triceratops" || name == "lambeosaurus" ||
+                                name == "trex" || name == "t-rex" ? 3.f : 1.f;
+                            break;
+                        }
+                    }
+                    // SClaimPortal opens clip 0 once, then retires (0x425727).
+                    const double age = sim.elapsedSeconds - claimStartSeconds;
+                    claimPortalDraws = claimStartSeconds >= 0.0 && !claimPortal.actors().empty() &&
+                        age < claimPortal.actors()[0].clip.totalDuration
+                        ? drawPortal(claimPortal, claimPosition, age) : 0u;
+                }
+
                 // World decals (blood drops + per-species & hunter footprints) under actors.
                 submitWorldDecals(
                     passTarget,
@@ -4114,6 +4282,8 @@ struct LiveGameApp {
                             const std::size_t spawnIdx = pbActors[ai].spec.huntSpawnIndex;
                             for (const FieldActorSyncState& fa : liveActors) {
                                 if (fa.huntSpawnIndex == spawnIdx) {
+                                    actorPlayback.setActorHidden(ai, fa.portaledAway);
+                                    if (fa.portaledAway) break;
                                     if (lastActorAnimState.size() < pbActors.size()) {
                                         lastActorAnimState.resize(pbActors.size(), 0xFFFFu);
                                     }
@@ -6475,11 +6645,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 for (std::size_t i = 0u; i < liveActors.size(); ++i) {
                     const auto& fa = liveActors[i];
                     if (fa.defeated || fa.isFlyer) continue;
-                    FieldTargetIdentity targetId{};
-                    targetId.actorId = fa.actorId;
-                    targetId.actorKey = fa.actorName;
-                    targetId.species = fa.species;
-                    targetId.speciesTag = fa.speciesName;
+                    const auto& targetId = app.fieldRuntime.session().animals()[fa.simIndex].identity;
                     bool isProhibited = false;
                     bool isRequired = false;
                     for (const auto& obj : missionCfg.objectives) {
@@ -6869,6 +7035,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     app.activeMissionName.empty() ? "Hunt_TRex_01" : app.activeMissionName;
                 activeLaunch.weaponId = "rifleproj";
                 activeLaunch.equippedWeaponIds = {"rifleproj", "shotgunproj"};
+                activeLaunch.equippedEquipmentIds = {"DinoBait", "StasisMine", "CoverScent"};
                 app.reloadWorldForLaunch(activeLaunch);
                 if (menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary) {
                     (void)menu->returnToMainMenu();
@@ -6881,7 +7048,30 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.stepper.setPaused(false);
                 app.stepper.setPhase(GameLoopPhase::Playing);
                 require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) before pause failed");
-                app.stepOneFrame(app.config.fixedDtSeconds);
+                const auto& hunt = app.fieldRuntime.session();
+                const auto gunAmmo = hunt.weaponState().ammoInMagazine;
+                for (bool mine : {false, true}) {
+                    require(app.selectDeployable(mine) && !app.weaponViewmodelScene.batches.empty(),
+                            "stock deployable viewmodel missing");
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    require(!hunt.deployments()[mine ? kDinoBaitMaxCount : 0].active,
+                            "selecting an item must not deploy it");
+                    FieldTickInput deploy{};
+                    deploy.weapon.fireHeld = true;
+                    app.stepOneFrame(2.0 * app.config.fixedDtSeconds, deploy);
+                    app.stepOneFrame(app.config.fixedDtSeconds, deploy);
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                }
+                require(hunt.weaponState().ammoInMagazine == gunAmmo, "using equipment fired the gun");
+                const auto& gear = hunt.deployableEquipment();
+                std::cerr << "[equipment_smoke] bait=" << gear.dinoBaitCount
+                          << " mines=" << gear.stasisMineCount << " cover=" << hunt.player().coverScentActive
+                          << " baitBatches=" << app.deploymentModels[0].batches.size()
+                          << " mineBatches=" << app.deploymentModels[1].batches.size() << "\n";
+                require(gear.dinoBaitCount == 2 && gear.stasisMineCount == 0 &&
+                            hunt.deployments()[0].active && hunt.deployments().back().active &&
+                            hunt.player().coverScentActive && !app.deploymentModels[0].batches.empty() &&
+                            !app.deploymentModels[1].batches.empty(), "live equipment deployment failed");
                 require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
                         "expected shotgunproj active before pause");
             }
@@ -7096,17 +7286,24 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 const auto& mCfg = app.fieldRuntime.session().missionTracker().config();
                 const auto& rActors = app.fieldRuntime.actors();
                 std::size_t reqIdx = rActors.size();
+                if (app.activeMissionName == "Mission12") {
+                    const auto materials = loadActorDamageMap(app.placedModelScene, app.actorPlayback);
+                    bool foundSty = false;
+                    for (const auto& entry : materials) {
+                        const auto& regions = entry.second;
+                        if (regions.size() == 8 && regions[0].scale == 5.f &&
+                            regions[0].contains(.415, .4) && regions[5].scale == 0.f) foundSty = true;
+                    }
+                    require(foundSty, "missing Styracosaurus damage regions in active actor materials");
+                }
+                const Point portal = app.fieldRuntime.session().player().footPosition;
                 bool reqNeedsSedation = false;
                 double reqBestDist = 1.0e30;
                 const auto eyeNow = app.walkRuntime.currentFrame().cameraPose.eye;
                 for (std::size_t i = 0u; i < rActors.size(); ++i) {
                     const auto& fa = rActors[i];
                     if (fa.defeated || fa.isFlyer) continue;
-                    FieldTargetIdentity tid{};
-                    tid.actorId = fa.actorId;
-                    tid.actorKey = fa.actorName;
-                    tid.species = fa.species;
-                    tid.speciesTag = fa.speciesName;
+                    const auto& tid = app.fieldRuntime.session().animals()[fa.simIndex].identity;
                     bool isProh = false;
                     bool isReq = false;
                     bool isSed = false;
@@ -7129,9 +7326,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     }
                 }
                 if (reqIdx < rActors.size()) {
-                    if (reqNeedsSedation) {
-                        app.applyActiveWeaponToFieldRuntime("trankrifleproj");
-                    }
+                    if (!reqNeedsSedation) app.applyActiveWeaponToFieldRuntime("rifleproj");
                     const auto activeMode = app.fieldRuntime.session().weaponConfig().payload.mode;
                     const auto& sampler = app.walkRuntime.sampler();
                     auto& walkState = app.walkRuntime.mutableSession().mutableController().mutableState();
@@ -7183,12 +7378,12 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                              (cur.sleepThreshold > 0.0f && cur.sleepMeter >= cur.sleepThreshold))) {
                             break;
                         }
-                        const auto& wcfg = app.fieldRuntime.session().weaponConfig();
-                        FieldWeaponState ready = makeFieldWeaponState(wcfg);
-                        ready.cooldownRemainingSeconds = 0.0f;
-                        ready.reloading = false;
-                        ready.reloadRemainingSeconds = 0.0f;
-                        (void)app.fieldRuntime.setWeapon(wcfg, ready);
+                        const auto& weapon = app.fieldRuntime.session().weaponState();
+                        if (weapon.reloading || weapon.cooldownRemainingSeconds > 0.f) {
+                            app.stepOneFrame(6.0 * app.config.fixedDtSeconds);
+                            continue;
+                        }
+                        require(weapon.ammoInMagazine > 0, "ran out of ammunition before downing target");
                         Point aim = computeActorAim(app.fieldRuntime.actors()[reqIdx]);
                         float adx = aim.x - walkState.x;
                         float ady = aim.y - walkState.eyeY;
@@ -7263,16 +7458,87 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         ++shots;
                     }
                     // Wait for tranquilizer onset delay (sleepPendingSeconds) and mission routing.
-                    const int maxWaitFrames = reqNeedsSedation ? 600 : 4;
+                    const int maxWaitFrames = reqNeedsSedation ? 102 : 4;
                     for (int af = 0; af < maxWaitFrames && !app.huntCompletionRouted; ++af) {
                         const auto& waitActor = app.fieldRuntime.actors()[reqIdx];
+                        if (waitActor.incapacitated) break;
                         if (reqNeedsSedation && af >= 4 &&
                             waitActor.sleepPendingSeconds <= 0.0f &&
                             !waitActor.asleep && !waitActor.incapacitated && !waitActor.defeated) {
                             break;
                         }
-                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        app.stepOneFrame(6.0 * app.config.fixedDtSeconds);
                     }
+                    const auto& down = app.fieldRuntime.actors()[reqIdx];
+                    std::cerr << "[claim_smoke] target=" << reqSpecies << " shots=" << shots
+                              << " hp=" << down.health << " sleep=" << down.sleepMeter
+                              << " incapacitated=" << down.incapacitated << "\n";
+                    require(!app.huntCompletionRouted && down.incapacitated &&
+                                app.fieldRuntime.missionStatus() == MissionStatus::Active,
+                            "required animal must be down with the hunt still active");
+                    auto moveTo = [&](Point p) {
+                        const auto ground = sampler.sample(p.x, p.z);
+                        require(ground.valid, "invalid smoke waypoint");
+                        walkState.x = p.x;
+                        walkState.z = p.z;
+                        walkState.groundY = ground.groundY;
+                        walkState.eyeY = ground.groundY + standEye;
+                        walkState.grounded = true;
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                    };
+                    Point inspectionPoint = down.position;
+                    inspectionPoint.x -= 6.0f * std::sin(walkState.yaw);
+                    inspectionPoint.z -= 6.0f * std::cos(walkState.yaw);
+                    walkState.pitch = -0.1f;
+                    moveTo(inspectionPoint);
+                    auto captureHunt = [&](const char* file) {
+                        if (smokeCapDir.empty()) return;
+                        std::vector<std::uint8_t> frame;
+                        require(readbackOffscreenBgra(app.device.get(), app.context.get(),
+                                                      app.swapChain.colorTexture(), frame, fbW, fbH) &&
+                                saveBgraBmp(smokeCapDir / file, frame, fbW, fbH), "hunt capture failed");
+                    };
+                    captureHunt("05a_inspection.bmp");
+                    const auto inspected = app.stepper.lastTickResult().sim;
+                    require(inspected.inspectingDownedAnimal && inspected.inspectedAnimalId == down.actorId &&
+                                inspected.inspectedSpecies == reqSpecies && inspected.inspectedWeightLbs > 0.f &&
+                                inspected.inspectedWasTranq == reqNeedsSedation,
+                            "downed animal inspection stats do not match");
+                    require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 30u &&
+                                app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                            "inspection text was not drawn");
+                    FieldTickInput claim{};
+                    claim.confirmClaimPressed = true;
+                    app.stepOneFrame(app.config.fixedDtSeconds, claim);
+                    const auto& claimed = app.stepper.lastTickResult().sim;
+                    require(claimed.animalClaimedThisTick && claimed.claimedAnimalId == down.actorId &&
+                                claimed.extractionReady && down.portaledAway && !app.huntCompletionRouted,
+                            "claim must portal the target and wait for the hunter to return");
+                    require(menu->flow().activeProfile()->credits == creditsBeforeMission,
+                            "premature hunt payout");
+                    for (const auto& actor : app.actorPlayback.actors())
+                        if (actor.spec.huntSpawnIndex == down.huntSpawnIndex)
+                            require(actor.hidden, "claimed animal still rendered");
+                    std::cerr << "[claim_smoke] inspected=" << inspected.inspectedSpecies
+                              << " lbs=" << inspected.inspectedWeightLbs << " claimed=1 distanceToPortal="
+                              << claimed.distanceToSpawnPortalMeters << "\n";
+                    for (int frame = 0; frame < 10; ++frame)
+                        app.stepOneFrame(6.0 * app.config.fixedDtSeconds);
+                    captureHunt("05b_claim.bmp");
+                    const auto claimDraws = app.claimPortalDraws;
+                    Point approach = portal;
+                    approach.x += 12.f;
+                    walkState.yaw = -1.57079633f;
+                    walkState.pitch = std::atan2(portal.y - sampler.sample(approach.x, approach.z).groundY, 12.f);
+                    moveTo(approach);
+                    std::cerr << "[portal_smoke] claim=" << claimDraws << " return=" << app.timePortalDraws
+                              << " distance=" << app.stepper.lastTickResult().sim.distanceToSpawnPortalMeters << "\n";
+                    captureHunt("05c_return.bmp");
+                    require(app.stepper.lastTickResult().sim.showPortalPrompt && !app.huntCompletionRouted &&
+                                claimDraws && app.timePortalDraws, "expected both visible portal models before exit");
+                    moveTo(portal);
+                    require(app.stepper.lastTickResult().sim.extractedAtSpawnPortal,
+                            "return to spawn portal did not extract");
                     const auto mSnapAfter = app.fieldRuntime.missionSnapshot();
                     const std::size_t trophiesAfter =
                         menu->flow().activeProfile() ? menu->flow().activeProfile()->trophies.size() : 0u;
@@ -7303,8 +7569,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                               << " totalWeight=" << mSnapAfter.totalWeightTaken
                               << " activeObj=" << mCfg.objectives.size()
                               << "\n";
-                    if (trophiesAfter > trophiesBefore && menu->flow().activeProfile()) {
+                    require(trophiesAfter == trophiesBefore + 1 && creditsAfterMission > creditsBeforeMission &&
+                                creditsAfterMission - creditsBeforeMission == menu->flow().lastOutcome()->prizeMoney,
+                            "expected one real trophy and the mission payout");
+                    {
                         const auto& tr = menu->flow().activeProfile()->trophies.back();
+                        require(tr.species == inspected.inspectedSpecies &&
+                                    tr.weight == static_cast<int>(inspected.inspectedWeightLbs) &&
+                                    tr.missionName == mSnapAfter.missionName,
+                                "trophy caption metadata differs from claimed target");
                         std::cerr << "[mission_complete_smoke] trophy species=" << tr.species
                                   << " sex=" << tr.sex
                                   << " weight=" << tr.weight
@@ -7313,34 +7586,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     }
                 }
             }
-            if (!realMissionCompleted) {
-                pp::ui::TrophyRecord smokeTrophy{};
-                smokeTrophy.species = "T_Rex";
-                smokeTrophy.sex = "unknown";
-                smokeTrophy.weight = 12000;
-                smokeTrophy.mapName = app.activeZoneName;
-                smokeTrophy.missionName = app.activeMissionName.empty()
-                    ? "Tyrannosaur Hunt"
-                    : app.activeMissionName;
-                menu->setWeaponUsedInHunt(app.activeWeaponId);
-                (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime, smokeTrophy);
-                require(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
-                        "post-hunt summary screen did not activate");
-                require(menu->flow().activeProfile() &&
-                            menu->flow().activeProfile()->trophies.size() == trophiesBefore + 1u,
-                        "trophy record was not persisted into profile");
-                // Mirror the live hunt completion transition (lines ~3900-3911) so the in-hunt HUD
-                // overlay is hidden while PostHuntSummary is displayed.
-                app.huntCompletionRouted = true;
-                app.binocularsActive = false;
-                app.nightVisionActive = false;
-                app.muzzleFlashTimer = 0.0f;
-                app.audioHudHook.resetForHuntTransition();
-                app.visualsHook.clearOpticsState();
-                app.stepper.setPaused(false);
-                app.stepper.setPhase(GameLoopPhase::Menu);
-                app.walkDevice.setCursorEngaged(false);
-            }
+            require(realMissionCompleted, "live claim and extraction did not reach PostHuntSummary");
             require(!app.audioHudHook.binocularsActive() &&
                         !app.audioHudHook.nightVisionActive() &&
                         !app.audioHudHook.isAudioPaused() &&

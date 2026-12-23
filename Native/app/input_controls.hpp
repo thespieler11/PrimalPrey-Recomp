@@ -63,7 +63,7 @@ enum class AppKey : std::uint16_t {
     R, Q, E, F, Tab, M,
     Digit1, Digit2, Digit3, Digit4, Digit5, Digit6,
     Escape, Enter, Space,
-    BracketLeft, BracketRight,
+    BracketLeft, BracketRight, B,
 };
 
 enum class AppMouseBtn : std::uint8_t {
@@ -108,7 +108,7 @@ inline std::array<ActionBinding, kAppActionCount> makeDefaultBindings() noexcept
     set(AppAction::MoveBackward,      AppKey::S,            AppKey::Down,         AppMouseBtn::None,      AppPadBtn::None);
     set(AppAction::MoveLeft,          AppKey::A,            AppKey::Left,         AppMouseBtn::None,      AppPadBtn::None);
     set(AppAction::MoveRight,         AppKey::D,            AppKey::Right,        AppMouseBtn::None,      AppPadBtn::None);
-    set(AppAction::Crouch,            AppKey::LeftCtrl,     AppKey::C,            AppMouseBtn::None,      AppPadBtn::East);
+    set(AppAction::Crouch,            AppKey::LeftCtrl,     AppKey::None,         AppMouseBtn::None,      AppPadBtn::East);
     set(AppAction::Sprint,            AppKey::LeftShift,    AppKey::None,         AppMouseBtn::None,      AppPadBtn::L3);
     set(AppAction::PrimaryFire,       AppKey::None,         AppKey::None,         AppMouseBtn::Left,      AppPadBtn::RT);
     set(AppAction::SecondaryAim,      AppKey::None,         AppKey::None,         AppMouseBtn::Right,     AppPadBtn::LT);
@@ -119,9 +119,9 @@ inline std::array<ActionBinding, kAppActionCount> makeDefaultBindings() noexcept
     set(AppAction::Slot4,             AppKey::Digit4,       AppKey::None,         AppMouseBtn::None,      AppPadBtn::None);
     set(AppAction::Slot5,             AppKey::Digit5,       AppKey::None,         AppMouseBtn::None,      AppPadBtn::None);
     set(AppAction::Slot6,             AppKey::Digit6,       AppKey::None,         AppMouseBtn::None,      AppPadBtn::None);
-    set(AppAction::NextWeapon,        AppKey::BracketRight, AppKey::None,         AppMouseBtn::WheelUp,   AppPadBtn::RB);
+    set(AppAction::NextWeapon,        AppKey::BracketRight, AppKey::E,            AppMouseBtn::WheelUp,   AppPadBtn::RB);
     set(AppAction::PrevWeapon,        AppKey::BracketLeft,  AppKey::None,         AppMouseBtn::WheelDown, AppPadBtn::LB);
-    set(AppAction::ToggleEquipment,   AppKey::Q,            AppKey::E,            AppMouseBtn::Middle,    AppPadBtn::North);
+    set(AppAction::ToggleEquipment,   AppKey::B,            AppKey::None,         AppMouseBtn::Middle,    AppPadBtn::North);
     set(AppAction::ToggleRadar,       AppKey::M,            AppKey::Tab,          AppMouseBtn::None,      AppPadBtn::DPadUp);
     set(AppAction::ToggleMissionInfo, AppKey::F,            AppKey::None,         AppMouseBtn::None,      AppPadBtn::Back);
     set(AppAction::Pause,             AppKey::Escape,       AppKey::None,         AppMouseBtn::None,      AppPadBtn::Start);

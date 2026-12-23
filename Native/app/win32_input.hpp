@@ -68,6 +68,7 @@ inline AppKey translateWin32VirtualKey(std::uint32_t vk) noexcept {
     case 'S': return AppKey::S;
     case 'D': return AppKey::D;
     case 'C': return AppKey::C;
+    case 'B': return AppKey::B;
     case 'R': return AppKey::R;
     case 'Q': return AppKey::Q;
     case 'E': return AppKey::E;

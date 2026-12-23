@@ -22294,8 +22294,26 @@ void testDec22FidelityEconomyDeathAmmoDamage() {
         const pp::ShotPayload body = pp::wildlifePayloadForHitZone(cfg.payload, cfg, pp::WildlifeHitZone::NonKillZone);
         pp::require(head.healthDamage >= 400.0f && head.healthDamage <= 500.0f,
                     "fidelity: head hit uses DmgHead range");
-        pp::require(body.healthDamage > 25.0f && body.healthDamage < head.healthDamage,
-                    "fidelity: body hit is weaker than head but real damage");
+        pp::require(body.healthDamage == head.healthDamage && body.damageScale == 1.0f,
+                    "untagged material uses the executable default");
+        for (float scale : {0.f, 0.1f, 0.25f, 1.5f, 2.f, 5.f}) {
+            const auto shot = pp::wildlifePayloadForHitZone(
+                cfg.payload, cfg, pp::WildlifeHitZone::KillZone, 0.5f, scale);
+            pp::require(pp::scaleShotDamageByZone(shot.healthDamage, shot.damageScale) == 450.f * scale,
+                        "tagged material scales the head roll exactly once");
+            for (const auto mode : {pp::ShotEffectMode::Sleep, pp::ShotEffectMode::Stun,
+                                    pp::ShotEffectMode::Foam, pp::ShotEffectMode::Shrink}) {
+                auto payload = cfg.payload;
+                payload.mode = mode;
+                const auto hit = pp::wildlifePayloadForHitZone(
+                    payload, cfg, pp::WildlifeHitZone::NonKillZone, 0.5f, scale);
+                const auto dose = mode == pp::ShotEffectMode::Sleep ? hit.sleepDose :
+                                  mode == pp::ShotEffectMode::Stun ? hit.stunDose :
+                                  mode == pp::ShotEffectMode::Foam ? hit.foamDose : hit.shrinkDose;
+                const bool scaled = mode == pp::ShotEffectMode::Sleep || mode == pp::ShotEffectMode::Shrink;
+                pp::require(dose == (scaled ? 450.f * scale : 450.f), "projectile type material scaling");
+            }
+        }
         float hp = 1000.0f;
         int shots = 0;
         while (hp > 0.0f && shots < 20) { hp -= head.healthDamage; ++shots; }

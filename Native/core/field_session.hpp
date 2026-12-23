@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <string>
 #include <utility>
@@ -408,9 +409,10 @@ struct FieldSessionConfig {
     // to the starting spawn portal once objectives are claimed.
     bool requireClaimAndExtract = false;
     float inspectRangeMeters = 8.0f;
-    float spawnPortalRadiusMeters = 8.0f;
+    float spawnPortalRadiusMeters = 4.0f;
     Point spawnPortalPosition{};
     bool hasSpawnPortalPosition = false;
+    std::function<float(const ShotTraceResult&)> hitMaterialScale;
 };
 
 struct FieldAnimalSpawn {
@@ -442,6 +444,12 @@ struct FieldPlayerPose {
     PlayerFootstepSurface footstepSurface = PlayerFootstepSurface::Default;
 };
 
+struct FieldDeployment {
+    Point position{};
+    float yaw = 0.f;
+    bool active = false;
+};
+
 struct FieldSessionInput {
     FieldPlayerPose player{};
     FieldWeaponInput weapon{};
@@ -451,6 +459,8 @@ struct FieldSessionInput {
     bool failExtractIfIncomplete = false;
     bool requestAbort = false;
     bool confirmClaimPressed = false;
+    bool baitPressed = false;
+    bool minePressed = false;
 };
 
 struct FieldPlayerState {
@@ -563,11 +573,15 @@ struct FieldSessionStepResult {
     ActorId inspectedAnimalId = kInvalidActorId;
     std::string inspectedSpecies;
     float inspectedWeightLbs = 0.0f;
+    TargetSex inspectedSex = TargetSex::Unknown;
+    std::int64_t inspectedReward = 0;
     bool inspectedWasTranq = false;
     bool animalClaimedThisTick = false;
     ActorId claimedAnimalId = kInvalidActorId;
     bool extractionReady = false;
     float distanceToSpawnPortalMeters = 0.0f;
+    Point spawnPortalPosition{};
+    bool showPortalPrompt = false;
     bool extractedAtSpawnPortal = false;
     bool shotHitAnimal = false;
     std::size_t hitAnimalIndex = kInvalidShotTargetIndex;
@@ -722,7 +736,7 @@ class FieldSession {
 public:
     explicit FieldSession(FieldSessionConfig config,
                           std::vector<FieldAnimalSpawn> initialAnimals = {})
-        : config_(std::move(config)),
+        : config_(prepareConfig(std::move(config))),
           initialAnimals_(std::move(initialAnimals)),
           weaponConfig_(config_.weapon),
           tracker_(config_.mission) {
@@ -739,6 +753,10 @@ public:
         weaponState_ = makeFieldWeaponState(weaponConfig_);
         crosshairState_ = FieldCrosshairState{};
         deployableEquipment_ = DeployableEquipmentState{};
+        deployments_ = {};
+        mineDelay_ = 0.f;
+        placementSeed_ = initialAnimals_.empty() ? 1u : initialAnimals_.front().rngSeed;
+        spawnPortalInitialized_ = false;
         nightVisionItemState_ = NightVisionItemState{};
         weaponLoopSoundActive_ = false;
         weaponLoopSoundName_ = nullptr;
@@ -871,6 +889,7 @@ public:
         return crosshairState_.barFrames();
     }
 
+    const auto& deployments() const noexcept { return deployments_; }
     const DeployableEquipmentState& deployableEquipment() const noexcept {
         return deployableEquipment_;
     }
@@ -980,6 +999,7 @@ public:
         for (const FieldAnimalState& animal : animals_) {
             targets.push_back(makeWildlifeShotTarget(
                 animal.agent, animal.species, config_.includeDefeatedInShotTrace));
+            if (animal.portaledAway) targets.back().active = false;
         }
         return targets;
     }
@@ -1055,7 +1075,7 @@ public:
     }
 
     bool completeExtraction(bool failIfIncomplete = false) {
-        return tracker_.completeExtraction(failIfIncomplete);
+        return !config_.requireClaimAndExtract && tracker_.completeExtraction(failIfIncomplete);
     }
 
     bool abortMission(std::string detail = "mission aborted") {
@@ -1268,6 +1288,7 @@ public:
             preTickBehaviors.push_back(animal.agent.behavior);
             targets.push_back(makeWildlifeShotTarget(
                 animal.agent, animal.species, config_.includeDefeatedInShotTrace));
+            if (animal.portaledAway) targets.back().active = false;
             scratchVitals.push_back(animal.agent.vitals);
         }
 
@@ -1395,7 +1416,8 @@ public:
                 const WildlifeHitZone hitZone = classifyWildlifeHitZone(
                     hitAnimal.agent, hitAnimal.species, pellet.trace.hitPoint);
                 const ShotPayload zonePayload = wildlifePayloadForHitZone(
-                    weaponConfig_.payload, weaponConfig_, hitZone, 0.5f);
+                    weaponConfig_.payload, weaponConfig_, hitZone, 0.5f,
+                    config_.hitMaterialScale ? config_.hitMaterialScale(pellet.trace) : kDefaultDamageScale);
                 const float hpBefore = hitAnimal.agent.vitals.health;
                 const WildlifeShotImpact impact = applyWildlifeShot(
                     hitAnimal.agent,
@@ -1409,9 +1431,10 @@ public:
                 hitAnimal.worldBounds = wildlifeWorldBounds(hitAnimal.agent, hitAnimal.species);
                 if (weaponConfig_.diagnosticShotLog) {
                     std::fprintf(stderr,
-                                 "[shot] hit actor=%u zone=%s payloadMode=%d hp=%.1f->%.1f/%.1f status=%d\n",
+                                 "[shot] hit actor=%u zone=%s scale=%.3f payloadMode=%d hp=%.1f->%.1f/%.1f status=%d\n",
                                  static_cast<unsigned>(hitAnimal.agent.id),
                                  wildlifeHitZoneLabel(hitZone),
+                                 static_cast<double>(zonePayload.damageScale),
                                  static_cast<int>(zonePayload.mode),
                                  static_cast<double>(hpBefore),
                                  static_cast<double>(hitAnimal.agent.vitals.health),
@@ -1506,6 +1529,10 @@ public:
             return result;
         }
 
+        if (player_.present && !player_.downed) {
+            stepDeployments(input, groundSampler, clampedDt);
+        }
+
         // 5. Step wildlife perception, gunshot impulse reaction, terrain movement, and charge contact.
         WildlifePlayerStimulus stimulus{};
         stimulus.present = player_.present && !player_.downed;
@@ -1535,6 +1562,14 @@ public:
         result.animalSteps.reserve(animals_.size());
         for (std::size_t i = 0u; i < animals_.size(); ++i) {
             FieldAnimalState& animal = animals_[i];
+            if (animal.portaledAway) {
+                FieldAnimalStepInfo gone{};
+                gone.actorId = animal.agent.id;
+                gone.animalIndex = i;
+                result.animalSteps.push_back(gone);
+                continue;
+            }
+            followNearestBait(animal);
             const WildlifeStepResult wStep = stepWildlifeAgent(
                 animal.agent,
                 stimulus,
@@ -1624,6 +1659,7 @@ public:
                 }
             }
 
+            if (animal.agent.vitals.status == ActorVitalStatus::Awake) animal.awaitingClaim = false;
             if (wStep.fellAsleep) {
                 if (config_.requireClaimAndExtract) {
                     if (!animal.claimed) {
@@ -1699,6 +1735,16 @@ public:
                                               ? a.identity.speciesTag
                                               : std::string("Dinosaur");
                 result.inspectedWeightLbs = a.identity.weight;
+                result.inspectedSex = a.identity.sex;
+                const auto& mission = tracker_.config();
+                for (const auto& obj : mission.objectives) {
+                    if (obj.role != ObjectiveRole::Prohibited && obj.reward > 0 &&
+                        matchesTargetFilter(obj.filter, a.identity, mission.normalizeSpeciesAliases) &&
+                        matchesOutcomeRequirement(obj.outcomeReq, a.pendingOutcome)) {
+                        result.inspectedReward = obj.reward;
+                        break;
+                    }
+                }
                 result.inspectedWasTranq = (a.pendingOutcome == TargetOutcome::Sedated);
                 if (input.confirmClaimPressed) {
                     a.claimed = true;
@@ -1715,17 +1761,23 @@ public:
                     result.inspectingDownedAnimal = false;
                 }
             }
-            result.extractionReady = tracker_.allRequiredCompleted();
+            result.extractionReady = tracker_.allRequiredCompleted() &&
+                std::any_of(animals_.begin(), animals_.end(), [](const auto& a) { return a.claimed; });
             if (spawnPortalInitialized_) {
                 const float pdx = player_.footPosition.x - spawnPortalPosition_.x;
+                const float pdy = player_.footPosition.y - spawnPortalPosition_.y;
                 const float pdz = player_.footPosition.z - spawnPortalPosition_.z;
-                const float dist = std::sqrt(pdx * pdx + pdz * pdz);
+                // STimePortal compares squared distance with 400 and 16 (0x4CD3B9, 0x4CD445).
+                const float distSq = pdx * pdx + pdy * pdy + pdz * pdz;
+                const float dist = std::sqrt(distSq);
+                result.spawnPortalPosition = spawnPortalPosition_;
                 result.distanceToSpawnPortalMeters = dist;
                 const float portalRadius =
                     (std::isfinite(config_.spawnPortalRadiusMeters) && config_.spawnPortalRadiusMeters > 0.0f)
                         ? config_.spawnPortalRadiusMeters
-                        : 8.0f;
-                if (result.extractionReady && dist <= portalRadius) {
+                        : 4.0f;
+                result.showPortalPrompt = distSq < 400.0f && dist >= portalRadius;
+                if (result.extractionReady && distSq < portalRadius * portalRadius) {
                     tracker_.completeExtraction(false);
                     result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Succeeded);
                 }
@@ -1733,7 +1785,7 @@ public:
         }
 
         if (tracker_.status() == MissionStatus::Active && input.requestExtract) {
-            tracker_.completeExtraction(input.failExtractIfIncomplete);
+            completeExtraction(input.failExtractIfIncomplete);
         }
 
         populateStepSummary(result, prevMissionStatus);
@@ -1741,6 +1793,71 @@ public:
     }
 
 private:
+    static FieldSessionConfig prepareConfig(FieldSessionConfig config) {
+        if (config.requireClaimAndExtract) config.mission.autoCompleteOnRequiredMet = false;
+        return config;
+    }
+
+    template<class GroundSampler>
+    void stepDeployments(const FieldSessionInput& input, const GroundSampler& ground, float dt) {
+        // Both item handlers project five units forward, jitter X/Z and probe terrain
+        // (0x441B1B..441C75, 0x442E3E..442F63). Spend inventory only on valid ground.
+        auto place = [&](std::size_t slot) {
+            auto scatter = [&] {
+                return computeBloodDropJitterOffset(detail::wildlife::nextRngUnitD(placementSeed_),
+                                                    kDinoBaitScatterRange);
+            };
+            Point p = player_.footPosition;
+            p.x += kStasisMineThrowDistance * player_.aimDirection.x + scatter();
+            p.z += kStasisMineThrowDistance * player_.aimDirection.z + scatter();
+            const auto sample = ground(p.x, p.z);
+            if (!sample.valid || !std::isfinite(sample.groundY)) return false;
+            p.y = sample.groundY;
+            deployments_[slot] = {p, static_cast<float>(detail::wildlife::nextRngUnitD(placementSeed_) *
+                                                       detail::wildlife::kTwoPi), true};
+            return true;
+        };
+        const int slot = dinoBaitSlotIndexForRemainingCount(deployableEquipment_.dinoBaitCount);
+        if (input.baitPressed && slot >= 0 && place(slot)) deployDinoBait(slot + 1);
+        auto& mine = deployments_.back();
+        if (input.minePressed && deployableEquipment_.stasisMineCount > 0 && place(kDinoBaitMaxCount)) {
+            deployStasisMine(kDinoBaitMaxCount + 1);
+            mineDelay_ = 5.f; // SMineItem +1FC, 0x4431DD..44326B
+        }
+        if (!mine.active) return;
+        mineDelay_ = std::max(0.f, mineDelay_ - dt);
+        if (mineDelay_ > 0.f) return;
+        for (auto& animal : animals_) {
+            if (animal.portaledAway || animal.agent.vitals.status != ActorVitalStatus::Awake) continue;
+            const Point p = animal.agent.position;
+            const float x = p.x - mine.position.x, y = p.y - mine.position.y, z = p.z - mine.position.z;
+            // 0x4437AC..4437CB compares dot(delta,delta) < 250.0 (0x5C1D68).
+            if (x*x + y*y + z*z >= 250.f) continue;
+            // 0x44388B..4438BD constructs DmgType 3, projectile amount 0.5.
+            applyShotPayload(animal.agent.vitals, makeStunShotPayload(.5f));
+            mine.active = false;
+            deployableEquipment_.stasisMineSlot = 0;
+        }
+    }
+
+    void followNearestBait(FieldAnimalState& animal) const {
+        auto& agent = animal.agent;
+        if (agent.behavior != WildlifeBehaviorState::Idle &&
+            agent.behavior != WildlifeBehaviorState::Wander) return;
+        // Use the species scent range and existing walking/avoidance. Threats
+        // still interrupt wandering. Original hunger arbitration is unresolved.
+        double best = animal.species.scentRange;
+        for (std::size_t i = 0; i < kDinoBaitMaxCount; ++i) {
+            if (!deployments_[i].active) continue;
+            const auto& p = deployments_[i].position;
+            const double d = detail::wildlife::horizDistD(agent.position, p);
+            if (d >= best) continue;
+            best = d;
+            agent.waypoint = p;
+            detail::wildlife::enterState(agent, WildlifeBehaviorState::Wander);
+        }
+    }
+
     bool hasAnimalId(ActorId id) const noexcept {
         for (const FieldAnimalState& animal : animals_) {
             if (animal.agent.id == id) {
@@ -1974,6 +2091,10 @@ private:
     FieldWeaponState weaponState_{};
     FieldCrosshairState crosshairState_{};
     DeployableEquipmentState deployableEquipment_{};
+    // First three slots hold bait. The last holds the single mine.
+    std::array<FieldDeployment, kDinoBaitMaxCount + 1> deployments_{};
+    float mineDelay_ = 0.f;
+    std::uint64_t placementSeed_ = 1u;
     NightVisionItemState nightVisionItemState_{};
     bool weaponLoopSoundActive_ = false;
     const char* weaponLoopSoundName_ = nullptr;

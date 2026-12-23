@@ -199,6 +199,7 @@ inline const char* appKeyName(AppKey key) noexcept {
         case AppKey::LeftShift: return "LeftShift";
         case AppKey::LeftCtrl: return "LeftCtrl";
         case AppKey::C: return "C";
+        case AppKey::B: return "B";
         case AppKey::R: return "R";
         case AppKey::Q: return "Q";
         case AppKey::E: return "E";
@@ -229,7 +230,7 @@ inline bool parseAppKey(std::string_view name, AppKey& out) noexcept {
         AppKey::R, AppKey::Q, AppKey::E, AppKey::F, AppKey::Tab, AppKey::M,
         AppKey::Digit1, AppKey::Digit2, AppKey::Digit3, AppKey::Digit4, AppKey::Digit5, AppKey::Digit6,
         AppKey::Escape, AppKey::Enter, AppKey::Space,
-        AppKey::BracketLeft, AppKey::BracketRight,
+        AppKey::BracketLeft, AppKey::BracketRight, AppKey::B,
     };
     for (AppKey k : kAllKeys) {
         if (settings_detail::toLower(appKeyName(k)) == low) {

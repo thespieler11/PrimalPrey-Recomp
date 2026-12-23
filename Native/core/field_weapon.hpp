@@ -893,6 +893,9 @@ struct FieldWeaponConfig {
     bool projectileCanCollide = true;      // CanCollide flag (0 for SonicVisible)
     std::uint8_t gunKind = 0u;             // Matches pp::WildlifeGunKind (0=None, 1=AnyGun..11=RailGun)
     std::int32_t equipmentMode = kEquipmentModeDiscrete; // [this+0x174]: 1=discrete ammo, !=1=charge/bar
+    float chargeSeconds = 0.f; // +128, seconds to refill one full charge
+    float chargeDrainPerSecond = 0.f; // +130, while primary beam is active
+    float beamPulseSeconds = 0.f; // +17c, enabled by +178
     float chargeCost = 0.0f;               // [this+0x12c]: required chargeValue per shot in charge/bar mode
     // Projectiles.sss zone damage ranges (DmgHead* = head/vital, DmgKZ* = kill zone, DmgNonKZ* = non-kill zone).
     bool hasZoneDamage = false;
@@ -924,6 +927,7 @@ struct FieldWeaponState {
     std::uint64_t shotsFired = 0u;
     std::int16_t exeWeaponState = kWeaponStateActive; // PrimalPrey.exe [this+0x80]: 3/4 clear zoom
     std::uint32_t exeWeaponFlags = 0u;                // PrimalPrey.exe [this+0x188]: bit 0 = active beam/loop
+    bool beamActive = false;
     float chargeValue = 1.0f;                         // [this+0x138]: charge/bar value (scaled by 10 for display)
     float reloadCheckTimer160 = 0.0f;                 // [this+0x160]: cleared by vtable[19] when ammo < maxAmmo
     bool useEquipmentTimers = false;                  // When true, steps vtable[4] 5-channel timers in stepCore
@@ -1195,27 +1199,28 @@ inline bool applyProjectileSpecToWeaponConfig(FieldWeaponConfig& config,
 }
 
 // Applies verified SDW* constructor defaults (0x00462B70..0x004666B0) onto FieldWeaponConfig.
-// Leaves aimZoomMin/aimZoomMax untouched until base FOV conversion for zoomFov19c is verified,
-// and leaves fireIntervalSeconds/reloadDurationSeconds/magazineCapacity unchanged when the
-// subclass ctor writes 0 (inherited from SDWBase 0x0045E960 or unused in energy mode).
+// Zero intervals are explicit writes. Do not inherit ammo or timing from a previous slot.
 inline void applyOriginalWeaponSpecToWeaponConfig(FieldWeaponConfig& config,
                                                   const OriginalWeaponSpec& spec) noexcept {
     config.equipmentMode = spec.fireMode174;
     config.chargeCost = (std::isfinite(spec.minEnergy12c) && spec.minEnergy12c >= 0.0f)
                             ? spec.minEnergy12c
                             : 0.0f;
-    if (std::isfinite(spec.fireInterval13c) && spec.fireInterval13c > 0.0f) {
-        config.fireIntervalSeconds = spec.fireInterval13c;
-    }
-    if (std::isfinite(spec.reloadDuration140) && spec.reloadDuration140 > 0.0f) {
-        config.reloadDurationSeconds = spec.reloadDuration140;
-    }
+    config.fireIntervalSeconds = spec.fireInterval13c;
+    config.reloadDurationSeconds = spec.reloadDuration140;
+    config.chargeSeconds = spec.energyCap128;
+    config.chargeDrainPerSecond = spec.energyDrain130;
+    // SDWElectro 0x462D11 and SDWShrink 0x4656A7 set +178=1 and +17C=.2.
+    config.beamPulseSeconds = spec.energyDrain130 > 0.f ? 0.2f : 0.f;
+    config.infiniteReserve = false;
+    config.reloadConsumesFullClip = false;
+    config.magazineCapacity = 0;
+    config.initialReserveAmmo = 0;
     if (spec.fireMode174 == kEquipmentModeDiscrete && spec.magSize170 > 0) {
         config.magazineCapacity = static_cast<std::uint32_t>(spec.magSize170);
         // Reserve is counted in rounds: spare clips x magazine size (sniper 3x5 = 15).
         config.initialReserveAmmo = static_cast<std::uint32_t>(std::max(0, spec.spareClips180)) *
                                     static_cast<std::uint32_t>(spec.magSize170);
-        config.infiniteReserve = false;
         config.reloadConsumesFullClip = true;
     }
     if (spec.projectileName != nullptr && spec.projectileName[0] != '\0') {
@@ -1231,6 +1236,7 @@ inline void applyOriginalWeaponSpecToWeaponState(FieldWeaponState& state,
             state.ammoInMagazine = static_cast<std::uint32_t>(spec.magSize170);
         }
     } else if (std::isfinite(spec.initEnergy138) && spec.initEnergy138 >= 0.0f) {
+        state.ammoInMagazine = state.reserveAmmo = 0;
         state.chargeValue = spec.initEnergy138;
     }
 }
@@ -1286,6 +1292,9 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
            std::isfinite(drift) && drift >= 0.0 &&
            std::isfinite(lifeSpan) && lifeSpan >= 0.0 &&
            std::isfinite(energyFactor) && energyFactor >= 0.0 &&
+           std::isfinite(config.chargeSeconds) && config.chargeSeconds >= 0.f &&
+           std::isfinite(config.chargeDrainPerSecond) && config.chargeDrainPerSecond >= 0.f &&
+           std::isfinite(config.beamPulseSeconds) && config.beamPulseSeconds >= 0.f &&
            std::isfinite(chargeCost) && chargeCost >= 0.0;
 }
 
@@ -1370,7 +1379,7 @@ inline bool cancelFieldWeaponReload(FieldWeaponState& state) noexcept {
 // Returns true if the weapon can legally begin a reload right now.
 inline bool canStartFieldWeaponReload(const FieldWeaponState& state,
                                       const FieldWeaponConfig& config) noexcept {
-    if (state.reloading || state.ammoInMagazine >= config.magazineCapacity) {
+    if (config.equipmentMode != kEquipmentModeDiscrete || state.reloading || state.ammoInMagazine >= config.magazineCapacity) {
         return false;
     }
     return config.infiniteReserve || state.reserveAmmo > 0u;
@@ -1564,6 +1573,19 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
         resetFieldWeaponInputEdges(state);
     }
 
+    // SDWBase 0x46012B..19B recharges outside state 2. Held beams drain
+    // dt * +130 (0x460AE0) and repeat at +17C (0x460D1D), without a new start cost.
+    const bool chargeMode = config.equipmentMode != kEquipmentModeDiscrete;
+    if (!input.focused || !input.fireHeld || !chargeMode) state.beamActive = false;
+    if (chargeMode && config.chargeSeconds > 0.f) {
+        if (state.beamActive) {
+            state.chargeValue = std::max(0.f, state.chargeValue - static_cast<float>(dt * config.chargeDrainPerSecond));
+            if (state.chargeValue == 0.f) state.beamActive = false;
+        } else {
+            state.chargeValue = std::min(1.f, state.chargeValue + static_cast<float>(dt / config.chargeSeconds));
+        }
+    }
+
     // 1. Advance cooldown, active reload timers, and optional vtable[4] 5-channel equipment timers.
     if (state.cooldownRemainingSeconds > 0.0f && dt > 0.0) {
         const double nextCd = static_cast<double>(state.cooldownRemainingSeconds) - dt;
@@ -1646,7 +1668,6 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
             static_cast<std::int32_t>(config.magazineCapacity),
             state.reloadCheckTimer160);
     }
-    const bool chargeMode = (config.equipmentMode != kEquipmentModeDiscrete);
     const float fireElapsed =
         chargeMode ? (config.fireIntervalSeconds - state.cooldownRemainingSeconds)
                    : (state.cooldownRemainingSeconds > 0.0f ? 0.0f : config.fireIntervalSeconds);
@@ -1656,13 +1677,13 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
     const bool effectiveFireHeld = input.focused && input.fireHeld;
     if (!effectiveFireHeld) {
         out.blockReason = FieldWeaponBlockReason::NoFireInput;
-    } else if (config.fireMode == WeaponFireMode::SemiAuto && !out.firePressed) {
+    } else if (config.fireMode == WeaponFireMode::SemiAuto && !out.firePressed && !state.beamActive) {
         out.blockReason = FieldWeaponBlockReason::WaitingForTriggerRelease;
     } else if (state.reloading || out.reloadStarted) {
         out.blockReason = FieldWeaponBlockReason::Reloading;
     } else if (state.cooldownRemainingSeconds > 0.0f) {
         out.blockReason = FieldWeaponBlockReason::Cooldown;
-    } else if (chargeMode ? !equipmentCanFire : (state.ammoInMagazine == 0u)) {
+    } else if (chargeMode ? (!equipmentCanFire && !state.beamActive) : (state.ammoInMagazine == 0u)) {
         out.blockReason = FieldWeaponBlockReason::Empty;
         out.dryFired = out.firePressed;
         if (!chargeMode && config.autoReloadOnEmpty && canStartFieldWeaponReload(state, config)) {
@@ -1695,10 +1716,8 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
             out.fired = true;
             out.blockReason = FieldWeaponBlockReason::None;
             if (chargeMode) {
-                const double nextCharge =
-                    static_cast<double>(state.chargeValue) - static_cast<double>(config.chargeCost);
-                state.chargeValue =
-                    nextCharge > 0.0 ? detail::shot_trace::safeNarrowF(nextCharge) : 0.0f;
+                if (!state.beamActive) state.chargeValue = std::max(0.f, state.chargeValue - config.chargeCost);
+                state.beamActive = config.beamPulseSeconds > 0.f && state.chargeValue > 0.f;
             } else {
                 --state.ammoInMagazine;
                 // Authentic auto-reload: when the magazine empties and spare clips remain, reload.
@@ -1707,7 +1726,7 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
                     beginReload(state, config, out);
                 }
             }
-            state.cooldownRemainingSeconds = config.fireIntervalSeconds;
+            state.cooldownRemainingSeconds = state.beamActive ? config.beamPulseSeconds : config.fireIntervalSeconds;
             ++state.shotsFired;
         }
     }

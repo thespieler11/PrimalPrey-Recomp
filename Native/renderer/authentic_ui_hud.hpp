@@ -11,6 +11,7 @@
 // Safe to include in headless/Win32 builds (D3D11/WIC paths guarded by
 // defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)).
 
+#include "core/field_session.hpp"
 #include "core/stex.hpp"
 #include "core/texture_upload.hpp"
 #include "hud/hud_d3d11_overlay.hpp"
@@ -1303,7 +1304,8 @@ public:
                    float viewportH,
                    const pp::ui::LiveMenuIntegration& menu,
                    const pp::ui::UiDrawList& uiFallback,
-                   const pp::ui::CareerCatalog* catalog = nullptr) {
+                   const pp::ui::CareerCatalog* catalog = nullptr,
+                   const pp::FieldSessionStepResult* fieldDialog = nullptr) {
         if (!ready_ || !rtv || viewportW <= 0.0f || viewportH <= 0.0f) return E_UNEXPECTED;
 
         lastSubmittedQuads_ = 0u;
@@ -1418,6 +1420,34 @@ public:
         const AuthenticBitmapFont& fBody = fontInfo14_.isLoaded() ? fontInfo14_ : (font12_.isLoaded() ? font12_ : font11_);
         const AuthenticBitmapFont& fSmall = font12_.isLoaded() ? font12_ : (font11_.isLoaded() ? font11_ : fBody);
         const AuthenticBitmapFont& fDlg = fontAliased12_.isLoaded() ? fontAliased12_ : fSmall;
+
+        // screens.scr trophydialog / missioncompletedialog. The trophy string
+        // is assembled at 0x450A03..450B06, including the optional cash amount.
+        if (fieldDialog) {
+            const auto& sim = *fieldDialog;
+            if (sim.inspectingDownedAnimal) {
+                const char* sex = sim.inspectedSex == TargetSex::Female ? "Female " :
+                                  sim.inspectedSex == TargetSex::Male ? "Male " : "";
+                const auto label = sex + formatSpeciesDisplayName(sim.inspectedSpecies);
+                auto weight = std::to_string(static_cast<int>(sim.inspectedWeightLbs)) + " lbs";
+                if (sim.inspectedReward > 0) weight += " $" + std::to_string(sim.inspectedReward);
+                drawText(fSmall, label, 40.0f, 295.0f, false);
+                drawText(fSmall, weight, 40.0f, 311.0f, false);
+                drawText(fSmall, "Use the claim button (Q)", 40.0f, 327.0f, false);
+                drawText(fSmall, " to take this dino", 40.0f, 343.0f, false);
+            } else if (sim.showPortalPrompt) {
+                drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                drawText(fDlg, "Exit Mission", 25.0f, 282.0f, false);
+                drawText(fDlg, "Walk into the time portal", 25.0f, 302.0f, false);
+                drawText(fDlg, "when you have completed", 25.0f, 318.0f, false);
+                drawText(fDlg, "your mission.", 25.0f, 334.0f, false);
+            } else if (sim.extractionReady) {
+                drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                drawText(fDlg, "Mission ended", 25.0f, 282.0f, false);
+                drawText(fDlg, "Enter the portal to return home.", 25.0f, 302.0f, false);
+            }
+            return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+        }
 
         // Uniform-scaled hover button id for authentic _over/_down bitmap button states.
         std::string hoveredBtnId;
@@ -1645,14 +1675,15 @@ public:
                 ++row;
             }
             // Right-hand KEYS column with standard controls using the authentic bitmap font.
-            static constexpr std::array<std::pair<const char*, const char*>, 12> kKeyRows = {{
+            static constexpr std::array<std::pair<const char*, const char*>, 13> kKeyRows = {{
                 {"Move", "W / A / S / D"},
                 {"Turn", "Left / Right"},
                 {"Fire", "Left Mouse"},
                 {"Aim / Scope", "Right Mouse"},
                 {"Reload", "R"},
-                {"Weapon Switch", "Q / Wheel"},
-                {"Crouch", "C"},
+                {"Weapon Switch", "E / Wheel"},
+                {"Claim", "Q"},
+                {"Crouch", "Left Ctrl"},
                 {"Sprint", "Shift"},
                 {"Jump", "Space"},
                 {"Binoculars", "B"},

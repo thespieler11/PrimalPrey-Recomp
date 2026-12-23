@@ -329,6 +329,7 @@ struct AnimatedActorState {
     double playbackSpeedScale = 1.0; // Multiplier applied to dt in advance(); 1.0 = normal speed
     PlaybackSample lastSample{};
     bool poseInitialized = false;
+    bool hidden = false;
     std::vector<AnimatedActorBatch> batches;
 
     std::size_t visibleBatchCount() const noexcept {
@@ -617,6 +618,7 @@ public:
 
         for (std::size_t ai = 0u; ai < actors_.size(); ++ai) {
             AnimatedActorState& actor = actors_[ai];
+            if (actor.hidden) continue;
             for (std::size_t bi = 0u; bi < actor.batches.size(); ++bi) {
                 AnimatedActorBatch& ab = actor.batches[bi];
                 if (!ab.visibleAtSampleFrame) {
@@ -696,6 +698,7 @@ public:
     template <class Fn>
     void forEachActiveBatch(Fn&& fn) const {
         for (const AnimatedActorState& actor : actors_) {
+            if (actor.hidden) continue;
             for (const AnimatedActorBatch& ab : actor.batches) {
                 if (ab.visibleAtSampleFrame) {
                     fn(ab.pmb);
@@ -862,6 +865,10 @@ public:
             return nullptr;
         }
         return &actors_[actorIndex].batches.front().initialWorld;
+    }
+
+    void setActorHidden(std::size_t index, bool hidden) noexcept {
+        if (index < actors_.size()) actors_[index].hidden = hidden;
     }
 
     const std::vector<AnimatedActorState>& actors() const noexcept { return actors_; }

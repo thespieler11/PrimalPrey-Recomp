@@ -316,6 +316,7 @@ struct ShotTraceResult {
     Point hitPoint{0.0f, 0.0f, 0.0f};
     Point hitNormal{0.0f, 0.0f, 0.0f};
     std::int32_t hitMaterialId = kInvalidHitMaterialId; // SDinosaur::vtable[27] (0x0044B92C): -1 default
+    Point incomingDirection{}; // actual pellet / ballistic segment direction at impact
     bool startedInside = false;
     bool occludedByWorld = false;
     std::size_t testedActors = 0u;
@@ -824,6 +825,7 @@ inline ShotTraceResult traceShot(const ShotQuery& query,
     if (foundActor) {
         const double hitDist = bestU * maxDist;
         result.hitKind = ShotHitKind::Actor;
+        result.incomingDirection = query.direction;
         result.hitActorId = bestActorId;
         result.hitActorIndex = bestIndex;
         result.distance = detail::shot_trace::safeNarrowF(hitDist);
