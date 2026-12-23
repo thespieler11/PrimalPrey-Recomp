@@ -705,6 +705,8 @@ struct LiveGameApp {
     d3d11::PlacedModelGpuCache loadoutPreviewGpuCache{};
     std::size_t loadedLoadoutPreviewTextures = 0u;
     Point loadoutPreviewCenter{};
+    Point loadoutPreviewExtents{};
+    float loadoutPreviewSpinRad = 0.0f;
     float loadoutPreviewNormScale = 1.0f;
     int loadoutPreviewBarrelAxis = 2;
     int loadoutPreviewBarrelSign = 1;
@@ -1726,7 +1728,7 @@ struct LiveGameApp {
             pushPreferStandalone("shock_rod");
         } else if (idLower == "foamproj" || idLower == "foamgun" || idLower == "sdwfoam") {
             pushPreferStandalone("foam_gun");
-            pushPreferStandalone("foamgun");
+            pushPreferStandalone("foamgun"); pushPreferStandalone("shock_rod");
         }
         // Equipment mappings (note original asset spelling themal_optics.ssm).
         if (idLower.find("callbox") != std::string::npos || idLower.find("call_box") != std::string::npos) {
@@ -1785,6 +1787,7 @@ struct LiveGameApp {
         opts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
         if (!externalImageCorpus.entries.empty()) {
             opts.externalImages = &externalImageCorpus;
+            opts.allowSameDirExternRgbHint = true;
         }
         PlacedModelScene fallbackScene{};
         std::string fallbackName;
@@ -1910,37 +1913,24 @@ struct LiveGameApp {
                 maxP.z = -maxP.z;
             }
         }
-        const float sx = maxP.x - minP.x;
+const float sx = maxP.x - minP.x;
         const float sy = maxP.y - minP.y;
         const float sz = maxP.z - minP.z;
-        std::vector<const DrawBatch*> ptrs;
-        ptrs.reserve(loadoutPreviewScene.batches.size());
-        for (const PlacedModelBatch& pmb : loadoutPreviewScene.batches) {
-            ptrs.push_back(&pmb.batch);
-        }
-        const pp::visuals::d3d11_adapter::ViewmodelBarrelOrientation barrel =
-            pp::visuals::d3d11_adapter::inferViewmodelBarrelOrientation(ptrs, 0.58f);
-        if (barrel.valid) {
-            loadoutPreviewCenter = barrel.center;
-            loadoutPreviewNormScale = barrel.normScale;
-            loadoutPreviewBarrelAxis = barrel.axis;
-            loadoutPreviewBarrelSign = barrel.sign;
-        } else {
-            loadoutPreviewCenter = Point{
-                (minP.x + maxP.x) * 0.5f,
-                (minP.y + maxP.y) * 0.5f,
-                (minP.z + maxP.z) * 0.5f,
-            };
-            const float maxDim = std::max({sx, sy, sz});
-            loadoutPreviewNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.58f / maxDim) : 1.0f;
-            loadoutPreviewBarrelAxis = (sx >= sz && sx >= sy) ? 0 : ((sy >= sz && sy >= sx) ? 1 : 2);
-            loadoutPreviewBarrelSign = 1;
-        }
-        // Keep compact/tall equipment models inside the wide renderframe(268, 214, 588, 302) height.
-        const float heightNorm = sy * loadoutPreviewNormScale;
-        if (std::isfinite(heightNorm) && heightNorm > 0.19f) {
-            loadoutPreviewNormScale *= (0.19f / heightNorm);
-        }
+        loadoutPreviewCenter = Point{
+            (minP.x + maxP.x) * 0.5f,
+            (minP.y + maxP.y) * 0.5f,
+            (minP.z + maxP.z) * 0.5f,
+        };
+        loadoutPreviewExtents = Point{sx, sy, sz};
+        loadoutPreviewBarrelAxis = 0;
+        loadoutPreviewBarrelSign = 1;
+        loadoutPreviewSpinRad = 0.0f;
+        loadoutPreviewNormScale = pp::visuals::d3d11_adapter::computeLoadoutPreviewUniformScale(
+            sx, sy, sz,
+            0.56f,
+            32.0f * (3.14159265358979323846f / 180.0f),
+            320.0f / 114.0f,
+            0.80f);
         loadoutPreviewGpuCache.reset();
         loadedLoadoutPreviewTextures = 0u;
         if (device && !loadoutPreviewScene.textureRequests.empty()) {
@@ -2006,13 +1996,13 @@ struct LiveGameApp {
         if (loadoutPreviewScene.batches.empty() || !context || !swapChain.rtv()) {
             return;
         }
-        // Exact screens.scr:chooseequipment renderframe(268, 214, 588, 302)
+        // Centered upright 3D preview inside the INFORMATION frame (x=268..588, y=186..300)
         const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
             static_cast<float>(swapChain.width()), static_cast<float>(swapChain.height()));
         const float frameX = vt.toPxX(268.0f);
-        const float frameY = vt.toPxY(214.0f);
+        const float frameY = vt.toPxY(186.0f);
         const float frameW = vt.toPxW(320.0f);
-        const float frameH = vt.toPxH(88.0f);
+        const float frameH = vt.toPxH(114.0f);
         if (frameW < 4.0f || frameH < 4.0f) {
             return;
         }
@@ -2021,22 +2011,25 @@ struct LiveGameApp {
             context->ClearDepthStencilView(swapChain.dsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
         }
 
-        pp::visuals::d3d11_adapter::ViewmodelCameraSpaceParams previewParams{};
+        if (!headless) {
+            loadoutPreviewSpinRad += 0.010f;
+            if (loadoutPreviewSpinRad > 6.28318530718f) {
+                loadoutPreviewSpinRad -= 6.28318530718f;
+            }
+        }
+        const float baseYaw = (tab == 1) ? 0.36f : -0.22f;
+        pp::visuals::d3d11_adapter::LoadoutPreviewParams previewParams{};
         previewParams.boundsCenter = loadoutPreviewCenter;
         previewParams.scale = loadoutPreviewNormScale;
-        previewParams.barrelAxis = loadoutPreviewBarrelAxis;
-        previewParams.barrelSign = loadoutPreviewBarrelSign;
-        previewParams.aiming = false;
-        previewParams.hipOffset = {0.0f, 0.0f, 0.44f};
-        previewParams.adsOffset = previewParams.hipOffset;
-        previewParams.hipYawToeInRad = 1.32f; // crisp 3/4 side profile inside renderframe
-        previewParams.animOffsetScale = 0.0f;
+        previewParams.yawRadians = baseYaw + (headless ? 0.0f : loadoutPreviewSpinRad);
+        previewParams.cameraPitchRadians = (tab == 1) ? 0.22f : 0.14f;
+        previewParams.cameraDistance = 0.56f;
         previewParams.verticalFovRadians = 32.0f * (3.14159265358979323846f / 180.0f);
         previewParams.aspectRatio = frameW / frameH;
         previewParams.nearPlane = 0.05f;
         previewParams.farPlane = 10.0f;
         const Matrix previewMvp =
-            pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceMvp(previewParams, {});
+            pp::visuals::d3d11_adapter::buildLoadoutPreviewMvp(previewParams);
 
         d3d11::OffscreenPassTarget previewTarget = swapChain.passTarget();
         previewTarget.viewport.x = frameX;
@@ -5145,8 +5138,7 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
             } else if (hitId == "confirm_exit_no") {
                 app.menusSavesHook.setQuickExitDialogOpen(false);
             } else if (hitId == "back") {
-                if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore &&
-                    menu->openHuntBriefing()) {
+                if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore && menu->openContractSelect()) {
                     res.handled = true;
                     res.stateChanged = true;
                     res.activatedId = "back";
@@ -5156,7 +5148,11 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                     res = menu->handleInput(cancel, vw, vh);
                 }
             } else if (hitId == "next" && menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
-                if (menu->openHuntBriefing()) {
+                if (menu->openLoadoutStore()) {
+                    app.menusSavesHook.setLoadoutTab(0);
+                    menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
+                    app.menusSavesHook.setLoadoutCursorRow(0);
+                    app.menusSavesHook.setLoadoutFocusHunt(false);
                     res.handled = true;
                     res.stateChanged = true;
                     res.activatedId = "next";
@@ -5250,7 +5246,15 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                     }
                 }
                 if (!targetContractId.empty()) {
-                    (void)menu->selectContract(targetContractId);
+                    if (menu->selectContract(targetContractId) && menu->openLoadoutStore()) {
+                        app.menusSavesHook.setLoadoutTab(0);
+                        menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
+                        app.menusSavesHook.setLoadoutCursorRow(0);
+                        app.menusSavesHook.setLoadoutFocusHunt(false);
+                        res.handled = true;
+                        res.stateChanged = true;
+                        res.activatedId = targetContractId;
+                    }
                 }
             } else if (hitId == "tab_weapons") {
                 app.menusSavesHook.setLoadoutTab(0);
@@ -5549,6 +5553,44 @@ static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
     return false;
 }
 
+static void mapClientToViewport(HWND hwnd, float cx, float cy, float vw, float vh, float& outX, float& outY) noexcept {
+    RECT rc{};
+    if (hwnd && GetClientRect(hwnd, &rc)) {
+        const float cw = static_cast<float>(rc.right - rc.left);
+        const float ch = static_cast<float>(rc.bottom - rc.top);
+        if (cw > 0.0f && ch > 0.0f && vw > 0.0f && vh > 0.0f) {
+            outX = cx * (vw / cw);
+            outY = cy * (vh / ch);
+            return;
+        }
+    }
+    outX = cx;
+    outY = cy;
+}
+
+static void syncOsCursorHidden(bool hide) noexcept {
+    if (hide) {
+        while (ShowCursor(FALSE) >= 0) {}
+        SetCursor(nullptr);
+    } else {
+        while (ShowCursor(TRUE) < 0) {}
+    }
+}
+
+static void syncMenuMouseFromOsCursor(LiveGameApp& app) noexcept {
+    if (!app.liveHwnd) return;
+    POINT pt{};
+    if (GetCursorPos(&pt) && ScreenToClient(app.liveHwnd, &pt)) {
+        float vx = static_cast<float>(pt.x);
+        float vy = static_cast<float>(pt.y);
+        mapClientToViewport(app.liveHwnd, vx, vy,
+                            static_cast<float>(app.stepper.width()),
+                            static_cast<float>(app.stepper.height()),
+                            vx, vy);
+        app.menusSavesHook.setMenuMousePos(vx, vy);
+    }
+}
+
 LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* app = reinterpret_cast<LiveGameApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
@@ -5579,6 +5621,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                     app->stepper.phase() == GameLoopPhase::Playing &&
                                     !app->stepper.isPaused();
                 app->walkDevice.setCursorEngaged(engage);
+                syncOsCursorHidden(app->focused);
+                if (app->focused && !engage) { syncMenuMouseFromOsCursor(*app); }
                 if (app->stepper.phase() == GameLoopPhase::Playing) {
                     app->appendHuntInputDiag(app->focused ? "wm_activate_in" : "wm_activate_out");
                 }
@@ -5588,21 +5632,18 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_MOUSEMOVE: {
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
                 app->hasPlayMousePos = false;
-                const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
-                const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                const float vw = static_cast<float>(app->stepper.width());
+                const float vh = static_cast<float>(app->stepper.height());
+                float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                mapClientToViewport(hwnd, mx, my, vw, vh, mx, my);
                 app->menusSavesHook.setMenuMousePos(mx, my);
-                if (auto* menu = app->menusSavesHook.menu()) {
-                    const float vw = static_cast<float>(app->stepper.width());
-                    const float vh = static_cast<float>(app->stepper.height());
-                    // 1:1 pointer: hovering only highlights (authentic renderer hit-tests the
-                    // cursor position directly); it never steps keyboard focus Up/Down.
-                    {
-                        pp::ui::LiveMenuInputEvent mev{};
-                        mev.hasMousePos = true;
-                        mev.mouseX = mx;
-                        mev.mouseY = my;
-                        (void)menu->handleInput(mev, vw, vh);
-                    }
+                if (auto* menu = app->menusSavesHook.menu(); menu != nullptr && menu->isSettingsOpen()) {
+                    pp::ui::LiveMenuInputEvent mev{};
+                    mev.hasMousePos = true;
+                    mev.mouseX = mx;
+                    mev.mouseY = my;
+                    (void)menu->handleInput(mev, vw, vh);
                 }
                 return 0;
             }
@@ -5625,8 +5666,11 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         case WM_LBUTTONDOWN: {
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
-                const float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
-                const float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                const float vw = static_cast<float>(app->stepper.width());
+                const float vh = static_cast<float>(app->stepper.height());
+                float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                mapClientToViewport(hwnd, mx, my, vw, vh, mx, my);
                 (void)dispatchMenuClick(*app, mx, my);
                 return 0;
             }
@@ -5889,11 +5933,75 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     const bool offscreen = (cli.mode == GameLoopMode::Headless);
     // Interactive boot starts at the Main Menu (Main Menu -> Mission/Loadout -> Live Hunt).
     // --headless-frames starts in Playing unless --smoke explicitly drives the full route.
-    app.config.startInPlaying = offscreen && !cli.smoke;
+    app.config.startInPlaying = offscreen && !cli.smoke && cli.menuCaptureDir.empty();
     if (offscreen) {
         if (!app.initGraphics(nullptr, cli.width, cli.height, true, !cli.noWarp)) {
             app.shutdown();
             return 1;
+        }
+        if (!cli.menuCaptureDir.empty()) {
+            const fs::path capDir(cli.menuCaptureDir);
+            std::error_code ec;
+            fs::create_directories(capDir, ec);
+            auto* menu = app.menusSavesHook.menu();
+            require(menu != nullptr && app.menusSavesHook.isInitialized(), "menusSaves adapter missing");
+            if (menu->openProfileSelect()) {
+                (void)menu->createAndSelectProfile("CaptureHunter");
+                (void)menu->returnToMainMenu();
+            }
+            std::ofstream infoOut(capDir / "loadout_models.txt", std::ios::trunc);
+            auto snap = [&](const std::string& name) {
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                std::vector<std::uint8_t> bgra;
+                std::uint32_t w = 0u, h = 0u;
+                if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), bgra, w, h)) {
+                    (void)saveBgraBmp(capDir / (name + ".bmp"), bgra, w, h);
+                }
+            };
+            app.menusSavesHook.setMenuMousePos(static_cast<float>(cli.width) * 0.5f, static_cast<float>(cli.height) * 0.43f);
+            snap("01_main_menu");
+            (void)menu->openSettings();
+            menu->setSettingsTab(pp::ui::LiveMenuIntegration::SettingsTab::Graphics);
+            snap("02_options_graphics");
+            menu->setSettingsTab(pp::ui::LiveMenuIntegration::SettingsTab::Audio);
+            snap("03_options_audio");
+            menu->setSettingsTab(pp::ui::LiveMenuIntegration::SettingsTab::Controls);
+            snap("04_options_controls");
+            menu->setSettingsTab(pp::ui::LiveMenuIntegration::SettingsTab::Keys);
+            snap("05_options_keys");
+            (void)menu->closeSettings(false);
+            (void)menu->openContractSelect();
+            snap("06_mission_select");
+            (void)menu->openLoadoutStore();
+            app.menusSavesHook.setLoadoutTab(0);
+            menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
+            app.menusSavesHook.setLoadoutFocusHunt(false);
+            const auto& cat = app.menusSavesHook.catalog();
+            const int wCount = std::min(10, static_cast<int>(cat.weapons.size()));
+            for (int r = 0; r < wCount; ++r) {
+                app.menusSavesHook.setLoadoutCursorRow(r);
+                snap("w_" + std::to_string(r));
+                infoOut << "WEAPON[" << r << "] id=" << app.loadoutPreviewItemId
+                        << " model=" << app.loadoutPreviewModelName
+                        << " ext=(" << app.loadoutPreviewExtents.x << "," << app.loadoutPreviewExtents.y << "," << app.loadoutPreviewExtents.z << ")"
+                        << " scale=" << app.loadoutPreviewNormScale
+                        << " tex=" << app.loadedLoadoutPreviewTextures << " draws=" << app.lastLoadoutPreviewDraws << "\n";
+            }
+            app.menusSavesHook.setLoadoutTab(1);
+            menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Equipment);
+            app.menusSavesHook.setLoadoutFocusHunt(false);
+            const int eCount = std::min(10, static_cast<int>(cat.equipment.size()));
+            for (int r = 0; r < eCount; ++r) {
+                app.menusSavesHook.setLoadoutCursorRow(r);
+                snap("e_" + std::to_string(r));
+                infoOut << "EQUIP[" << r << "] id=" << app.loadoutPreviewItemId
+                        << " model=" << app.loadoutPreviewModelName
+                        << " ext=(" << app.loadoutPreviewExtents.x << "," << app.loadoutPreviewExtents.y << "," << app.loadoutPreviewExtents.z << ")"
+                        << " scale=" << app.loadoutPreviewNormScale
+                        << " tex=" << app.loadedLoadoutPreviewTextures << " draws=" << app.lastLoadoutPreviewDraws << "\n";
+            }
+            app.shutdown();
+            return 0;
         }
         if (cli.smoke) {
             app.shotDiagnostics = true;
@@ -6147,38 +6255,26 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 auto clickVirt = [&](float vx, float vy) {
                     (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
                 };
-                // Verify simulated mission_row click changes the selected contract.
-                clickVirt(120.0f, 193.0f); // mission_row 0
+                // Verify simulated mission_row click selects contract AND immediately opens LoadoutStore.
+                clickVirt(120.0f, 193.0f); // mission_row 0 -> LoadoutStore
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "ContractSelect mission_row 0 click did not immediately open LoadoutStore");
                 const std::string row0Contract =
                     menu->flow().selectedContract().has_value()
                         ? menu->flow().selectedContract()->objectName
                         : std::string{};
-                clickVirt(120.0f, 223.0f); // mission_row 1
+                clickVirt(60.0f, 435.0f); // LoadoutStore BACK -> ContractSelect
+                require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                        "LoadoutStore BACK click did not return to ContractSelect");
+                clickVirt(120.0f, 223.0f); // mission_row 1 -> LoadoutStore
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "ContractSelect mission_row 1 click did not immediately open LoadoutStore");
                 const std::string row1Contract =
                     menu->flow().selectedContract().has_value()
                         ? menu->flow().selectedContract()->objectName
                         : std::string{};
                 require(!row0Contract.empty() && !row1Contract.empty() && row1Contract != row0Contract,
-                        "ContractSelect mission_row 1 click did not change selected contract");
-                // ContractSelect NEXT click -> HuntBriefing
-                clickVirt(560.0f, 435.0f);
-                require(menu->currentScreen() == pp::ui::ScreenId::HuntBriefing,
-                        "ContractSelect NEXT click did not open HuntBriefing");
-                app.stepOneFrame(app.config.fixedDtSeconds);
-                require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
-                        "authentic UI rejected quads on HuntBriefing");
-                if (!smokeCapDir.empty()) {
-                    std::vector<std::uint8_t> briefBgra;
-                    if (readbackOffscreenBgra(
-                            app.device.get(), app.context.get(), app.swapChain.colorTexture(),
-                            briefBgra, fbW, fbH)) {
-                        (void)saveBgraBmp(smokeCapDir / "02b_hunt_briefing.bmp", briefBgra, fbW, fbH);
-                    }
-                }
-                // HuntBriefing Change Loadout click -> LoadoutStore
-                clickVirt(150.0f, 435.0f);
-                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
-                        "HuntBriefing Loadout click did not open LoadoutStore");
+                        "ContractSelect mission_row 1 click did not select different contract");
                 clickVirt(70.0f, 162.0f); // Weapons tab
                 // Assert Weapons tab actually has selectable rows from the catalog.
                 {
@@ -8297,6 +8393,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     app.walkDevice.setCursorEngaged(app.stepper.phase() == GameLoopPhase::Playing);
     ShowWindow(hwnd, showCmd);
     UpdateWindow(hwnd);
+    syncOsCursorHidden(true);
+    syncMenuMouseFromOsCursor(app);
 
     app.lastTime = Clock::now();
     MSG msg{};
@@ -8405,6 +8503,13 @@ int runPrepareSource(const std::wstring& sourcePath,
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
+    if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        using SetDpiCtxFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+        if (auto fn = reinterpret_cast<SetDpiCtxFn>(
+                GetProcAddress(user32, "SetProcessDpiAwarenessContext"))) {
+            (void)fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+    }
     const auto args = splitCommandLineArgs();
 #if defined(_WIN64)
     const GameLoopCliOptions cli = parseGameLoopCli(args);

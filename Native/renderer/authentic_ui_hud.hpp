@@ -1428,6 +1428,49 @@ public:
                 curX += adv;
             }
         };
+        auto wrapMenuText = [](const AuthenticBitmapFont& font,
+                               std::string_view text,
+                               float maxWidthPx,
+                               float bottomMaxWidthPx,
+                               std::size_t bottomLineStartIdx,
+                               std::size_t maxLines,
+                               float scaleMul = 1.0f) -> std::vector<std::string> {
+            std::vector<std::string> out;
+            if (text.empty() || maxLines == 0u || maxWidthPx <= 8.0f) return out;
+            std::size_t pos = 0u;
+            while (pos < text.size() && out.size() < maxLines) {
+                while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n')) {
+                    ++pos;
+                }
+                if (pos >= text.size()) break;
+                const float limitPx = (out.size() >= bottomLineStartIdx && bottomMaxWidthPx > 8.0f)
+                                          ? bottomMaxWidthPx
+                                          : maxWidthPx;
+                std::string line;
+                while (pos < text.size()) {
+                    if (text[pos] == '\n' || text[pos] == '\r') {
+                        ++pos;
+                        break;
+                    }
+                    std::size_t wordEnd = pos;
+                    while (wordEnd < text.size() && text[wordEnd] != ' ' && text[wordEnd] != '\t' &&
+                           text[wordEnd] != '\r' && text[wordEnd] != '\n') {
+                        ++wordEnd;
+                    }
+                    const std::string_view word = text.substr(pos, wordEnd - pos);
+                    std::string cand = line.empty() ? std::string(word) : (line + " " + std::string(word));
+                    if (font.measureWidth(cand) * scaleMul <= limitPx || line.empty()) {
+                        line = std::move(cand);
+                        pos = wordEnd;
+                        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t')) ++pos;
+                    } else {
+                        break;
+                    }
+                }
+                if (!line.empty()) out.push_back(std::move(line));
+            }
+            return out;
+        };
 
         const AuthenticBitmapFont& fTitle = font25_.isLoaded() ? font25_ : (font16_.isLoaded() ? font16_ : fontInfo14_);
         const AuthenticBitmapFont& fBody = fontInfo14_.isLoaded() ? fontInfo14_ : (font12_.isLoaded() ? font12_ : font11_);
@@ -1773,9 +1816,11 @@ public:
                 // Hide the main-menu buttons while quickExitDialogOpen_ is active so they do not bleed
                 // through or below the modal dialog.
                 if (!quickExitDialogOpen_) {
+                    const bool anyMainHover = !hoveredBtnId.empty();
                     for (std::size_t i = 0u; i < 5u; ++i) {
-                        const bool hi = ((focused == static_cast<int>(i)) || (hovered == static_cast<int>(i)) ||
-                                         (hoveredBtnId == kBtns[i].first));
+                        const bool hi = anyMainHover
+                                            ? (hoveredBtnId == kBtns[i].first)
+                                            : (focused == static_cast<int>(i));
                         const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
                         drawImg(key, kBtns[i].second, kBtnY[i]);
                     }
@@ -1809,6 +1854,27 @@ public:
                 int activeRowIdx = -1;
                 bool anyRowSelected = false;
                 int rowCheck = 0;
+                if (hoveredBtnId == "mission_row" && hoveredBtnIdx >= 0) {
+                    int hCheck = 0;
+                    for (const auto& p : uiFallback.primitives) {
+                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                            p.itemIndex >= 0 && hCheck < 8 && !p.text.empty() &&
+                            !isNavButtonItemId(p.itemId)) {
+                            if (hCheck == hoveredBtnIdx) {
+                                activeRowIdx = hCheck;
+                                if (catalog && !p.itemId.empty()) {
+                                    activeContract = catalog->findContract(p.itemId);
+                                }
+                                if (!activeContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
+                                    activeContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                                }
+                                break;
+                            }
+                            ++hCheck;
+                        }
+                    }
+                }
+                if (!activeContract)
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty() &&
@@ -1935,8 +2001,16 @@ public:
                             ? "choose_mission:big_star_hi"
                             : "choose_mission:big_star_lo";
                     if (hasKey(bigStarKey)) {
-                        drawImg(bigStarKey, 315.0f, 368.0f);
-                        drawImg(bigStarKey, 345.0f, 368.0f);
+                        drawImg(bigStarKey, 534.0f, 322.0f);
+                        drawImg(bigStarKey, 560.0f, 322.0f);
+                    }
+                    if (!activeContract->description.empty()) {
+                        const auto descLines = wrapMenuText(fSmall, activeContract->description, 268.0f, 268.0f, 99u, 5u, 0.88f);
+                        float dy = 358.0f;
+                        for (const auto& dl : descLines) {
+                            drawText(fSmall, dl, 315.0f, dy, false, 0.88f);
+                            dy += 11.0f;
+                        }
                     }
                 }
 
@@ -2073,61 +2147,34 @@ public:
                             else infoLine1 = "COST: $" + std::to_string(found->price);
                             if (activeLoadoutTab_ == 0) {
                                 infoLine2 = pp::ui::formatStoreItemStats(*found);
+                                if (!found->description.empty()) {
+                                    equipDescLines = wrapMenuText(
+                                        fSmall, found->description, 314.0f, 230.0f, 2u, 4u, 0.90f);
+                                }
                             } else if (!found->description.empty()) {
                                 // Equip.sss stores placeholder 100/100/100 bars for non-weapons;
-                                // display the authentic item description wrapped inside the panel.
-                                constexpr std::size_t kMaxLineChars = 36u;
-                                constexpr std::size_t kMaxLastLineChars = 24u;
-                                constexpr std::size_t kMaxLines = 3u;
-                                std::size_t pos = 0u;
-                                const std::string& desc = found->description;
-                                while (pos < desc.size() && equipDescLines.size() < kMaxLines) {
-                                    while (pos < desc.size() && desc[pos] == ' ') {
-                                        ++pos;
-                                    }
-                                    if (pos >= desc.size()) break;
-                                    const std::size_t lineLimit =
-                                        (equipDescLines.size() + 1u == kMaxLines)
-                                            ? kMaxLastLineChars
-                                            : kMaxLineChars;
-                                    std::size_t end = std::min(pos + lineLimit, desc.size());
-                                    if (end < desc.size()) {
-                                        const std::size_t space = desc.rfind(' ', end);
-                                        if (space != std::string::npos && space > pos) {
-                                            end = space;
-                                        }
-                                    }
-                                    std::string line = desc.substr(pos, end - pos);
-                                    pos = end;
-                                    while (pos < desc.size() && desc[pos] == ' ') {
-                                        ++pos;
-                                    }
-                                    if (equipDescLines.size() + 1u == kMaxLines &&
-                                        pos < desc.size() && line.size() + 3u <= lineLimit + 3u) {
-                                        while (!line.empty() &&
-                                               (line.back() == '.' || line.back() == ',' ||
-                                                line.back() == ';' || line.back() == ':' ||
-                                                line.back() == ' ')) {
-                                            line.pop_back();
-                                        }
-                                        line += "...";
-                                    }
-                                    equipDescLines.push_back(std::move(line));
-                                }
+                                // display the full authentic item description wrapped cleanly inside the panel.
+                                equipDescLines = wrapMenuText(
+                                    fSmall, found->description, 314.0f, 230.0f, 3u, 5u, 0.92f);
                             }
                         }
                     }
-                    drawText(fBody, infoTitle.substr(0u, 28u), 268.0f, 308.0f, false);
+                    drawText(fBody, infoTitle.substr(0u, 34u), 268.0f, 304.0f, false);
                     if (!infoLine1.empty()) {
-                        drawText(fSmall, infoLine1.substr(0u, 32u), 268.0f, 334.0f, false);
+                        drawText(fSmall, infoLine1.substr(0u, 36u), 268.0f, 326.0f, false);
                     }
+                    float descStartY = 344.0f;
                     if (!infoLine2.empty()) {
-                        drawText(fSmall, infoLine2.substr(0u, 36u), 268.0f, 354.0f, false);
-                    } else if (!equipDescLines.empty()) {
-                        float dy = 354.0f;
+                        drawText(fSmall, infoLine2.substr(0u, 42u), 268.0f, 342.0f, false);
+                        descStartY = 358.0f;
+                    }
+                    if (!equipDescLines.empty()) {
+                        const float descScale = (activeLoadoutTab_ == 0) ? 0.90f : 0.92f;
+                        const float descStep = (activeLoadoutTab_ == 0) ? 11.5f : 12.0f;
+                        float dy = descStartY;
                         for (const auto& line : equipDescLines) {
-                            drawText(fSmall, line, 268.0f, dy, false);
-                            dy += 13.0f;
+                            drawText(fSmall, line, 268.0f, dy, false, descScale);
+                            dy += descStep;
                         }
                     }
                     // Authentic screens.scr:chooseequipment BasicBuyButton at (508, 387).
@@ -2148,6 +2195,8 @@ public:
                             if (!equipped) {
                                 drawBasicTextButton(owned ? "EQUIP" : "BUY", 508.0f, 387.0f,
                                                     hoveredBtnId == "buy_item");
+                            } else {
+                                drawBasicTextButton("EQUIPPED", 508.0f, 387.0f, false);
                             }
                         }
                     }

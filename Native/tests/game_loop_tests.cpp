@@ -1389,6 +1389,169 @@ void testAuthenticLoadoutTabFiltering() {
     }
 }
 
+
+#if defined(_WIN32) && defined(_WIN64)
+static void testDec23MenuAndLoadoutFixes() { auto require = [](bool cond, const char* msg) { if (!cond) throw std::runtime_error(msg); };
+    // 1. Menu mouse coordinate mapping at 16:9 and 21:9 borderless fullscreen resolutions.
+    struct ResCase { float w; float h; };
+    const ResCase cases[] = {
+        {1920.0f, 1080.0f},
+        {2560.0f, 1440.0f},
+        {3840.0f, 2160.0f},
+        {2560.0f, 1080.0f},
+        {3440.0f, 1440.0f},
+        {5120.0f, 2160.0f},
+    };
+    for (const auto& rc : cases) {
+        const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(rc.w, rc.h);
+        require(vt.scale > 0.0f && vt.offsetX > 0.0f, "widescreen pillarbox transform invalid");
+        const float px = vt.toPxX(320.0f);
+        const float py = vt.toPxY(206.0f);
+        require(std::fabs(vt.toVirtualX(px) - 320.0f) < 1e-3f, "toVirtualX round-trip drift");
+        require(std::fabs(vt.toVirtualY(py) - 206.0f) < 1e-3f, "toVirtualY round-trip drift");
+
+        std::string hitId;
+        int hitIdx = -1;
+        require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                  pp::ui::ScreenId::MainMenu, false, false, px, py, rc.w, rc.h, hitId, hitIdx) &&
+                  hitId == "hunt" && hitIdx == 0,
+              "MainMenu hunt hitbox mismatch at widescreen resolution");
+        require(!pp::authentic::AuthenticUiRenderer::hitTestButton(
+                  pp::ui::ScreenId::MainMenu, false, false, 4.0f, py, rc.w, rc.h, hitId, hitIdx),
+              "Pillarbox margin must not hit-test");
+        require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                  pp::ui::ScreenId::ContractSelect, false, false,
+                  vt.toPxX(120.0f), vt.toPxY(223.0f), rc.w, rc.h, hitId, hitIdx) &&
+                  hitId == "mission_row" && hitIdx == 1,
+              "ContractSelect mission_row 1 hitbox mismatch at widescreen resolution");
+        require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                  pp::ui::ScreenId::LoadoutStore, false, false,
+                  vt.toPxX(540.0f), vt.toPxY(398.0f), rc.w, rc.h, hitId, hitIdx) &&
+                  hitId == "buy_item",
+              "LoadoutStore buy_item hitbox mismatch at widescreen resolution");
+        require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                  pp::ui::ScreenId::MainMenu, false, true,
+                  vt.toPxX(100.0f), vt.toPxY(160.0f), rc.w, rc.h, hitId, hitIdx) &&
+                  hitId == "settings_tab_graphics",
+              "Options Graphics tab hitbox mismatch at widescreen resolution");
+    }
+
+    // 2. Mission Select -> immediate Weapon Loadout transition & menu text presence.
+    {
+        pp::ui::CareerCatalog cat{};
+        pp::ui::ContractEntry c0{};
+        c0.objectName = "E1M1";
+        c0.displayName = "Art Research";
+        c0.description = "Capture a live Gastonia sample for motion capture.";
+        c0.rewardCredits = 300;
+        c0.requiredBaseEpisode = 1;
+        pp::ui::ContractEntry c1{};
+        c1.objectName = "E1M2";
+        c1.displayName = "Styracosaurus Rodeo";
+        c1.description = "Capture a medium male Styracosaurus.";
+        c1.rewardCredits = 500;
+        c1.requiredBaseEpisode = 1;
+        cat.contracts.push_back(c0);
+        cat.contracts.push_back(c1);
+
+        pp::ui::StoreItem w0{};
+        w0.kind = pp::ui::StoreItem::Kind::Weapon;
+        w0.id = "TrankProj";
+        w0.displayName = "Tranq Pistol";
+        w0.description = "A clip-fed pistol that fires a strong sedative.";
+        w0.price = 0;
+        w0.baseEpisode = 1;
+        cat.weapons.push_back(w0);
+
+        pp::ui::StoreItem e0{};
+        e0.kind = pp::ui::StoreItem::Kind::Equipment;
+        e0.id = "CoverScent";
+        e0.displayName = "Cover Scent";
+        e0.description = "Reduces your human scent so dinosaurs cannot detect you.";
+        e0.price = 2500;
+        e0.baseEpisode = 1;
+        cat.equipment.push_back(e0);
+
+        const auto tmpStoreDir = std::filesystem::temp_directory_path() / "pp_dec23_menu_test_store"; pp::profile::SandboxProfileStore store(pp::profile::SandboxRoot::fromPath(tmpStoreDir)); pp::ui::LiveMenuIntegration menu(store, cat);
+        require(menu.openProfileSelect(), "openProfileSelect failed");
+        require(menu.createAndSelectProfile("MenuFixTester"), "createAndSelectProfile failed");
+        require(menu.openContractSelect(), "openContractSelect failed");
+        const auto dlContract = menu.buildDrawList(1920.0f, 1080.0f);
+        bool sawMissionText = false;
+        for (const auto& p : dlContract.primitives) {
+            if (p.kind == pp::ui::UiPrimitiveKind::Text && p.text.find("Styracosaurus Rodeo") != std::string::npos) {
+                sawMissionText = true;
+                break;
+            }
+        }
+        require(sawMissionText, "ContractSelect draw list missing mission title text");
+
+        pp::ui::LiveMenuInputEvent down{};
+        down.moveDown = true;
+        (void)menu.handleInput(down, 1920.0f, 1080.0f);
+        pp::ui::LiveMenuInputEvent confirm{};
+        confirm.confirm = true;
+        (void)menu.handleInput(confirm, 1920.0f, 1080.0f);
+        require(menu.currentScreen() == pp::ui::ScreenId::LoadoutStore,
+              "Confirming mission in ContractSelect must open LoadoutStore immediately");
+        require(menu.flow().selectedContract().has_value() &&
+                  menu.flow().selectedContract()->objectName == "E1M2",
+              "Selected contract must remain active when entering LoadoutStore");
+
+        const auto dlLoadout = menu.buildDrawList(1920.0f, 1080.0f);
+        bool sawWeaponText = false;
+        for (const auto& p : dlLoadout.primitives) {
+            if (p.kind == pp::ui::UiPrimitiveKind::Text && p.text.find("Tranq Pistol") != std::string::npos) {
+                sawWeaponText = true;
+                break;
+            }
+        }
+        require(sawWeaponText, "LoadoutStore draw list missing weapon title text");
+    }
+
+    // 3. Loadout 3D preview orientation: strictly Y-up (tall items never tipped sideways) + centered projection.
+    {
+        const float bottleScale = pp::visuals::d3d11_adapter::computeLoadoutPreviewUniformScale(
+            0.102f, 0.265f, 0.102f);
+        const float railScale = pp::visuals::d3d11_adapter::computeLoadoutPreviewUniformScale(
+            1.611f, 0.477f, 0.274f);
+        require(std::isfinite(bottleScale) && bottleScale > 0.1f && bottleScale < 5.0f,
+              "Cover Scent loadout preview scale out of range");
+        require(std::isfinite(railScale) && railScale > 0.05f && railScale < 2.0f,
+              "Railgun loadout preview scale out of range");
+
+        pp::visuals::d3d11_adapter::LoadoutPreviewParams params{};
+        params.boundsCenter = pp::Point{0.25f, 0.13f, -0.05f};
+        params.scale = bottleScale;
+        params.yawRadians = 0.36f;
+        params.cameraPitchRadians = 0.22f;
+        const pp::Matrix model = pp::visuals::d3d11_adapter::buildLoadoutPreviewModelMatrix(params);
+
+        require(std::fabs(model[1][0]) < 1e-5f && std::fabs(model[1][2]) < 1e-5f &&
+                  std::fabs(model[1][1] - bottleScale) < 1e-5f,
+              "Loadout preview model matrix must keep +Y strictly upright");
+        const float det3 =
+            model[0][0] * (model[1][1] * model[2][2] - model[1][2] * model[2][1]) -
+            model[0][1] * (model[1][0] * model[2][2] - model[1][2] * model[2][0]) +
+            model[0][2] * (model[1][0] * model[2][1] - model[1][1] * model[2][0]);
+        require(det3 > 0.0f, "Loadout preview model matrix determinant must be positive");
+
+        const pp::Matrix mvp = pp::visuals::d3d11_adapter::buildLoadoutPreviewMvp(params);
+        auto projectNdcY = [&](const pp::Point& p) -> float {
+            const float cy = p.x * mvp[0][1] + p.y * mvp[1][1] + p.z * mvp[2][1] + mvp[3][1];
+            const float cw = p.x * mvp[0][3] + p.y * mvp[1][3] + p.z * mvp[2][3] + mvp[3][3];
+            return (std::fabs(cw) > 1e-6f) ? (cy / cw) : 0.0f;
+        };
+        const float ndcCenterY = projectNdcY(params.boundsCenter);
+        const float ndcTopY = projectNdcY(pp::Point{params.boundsCenter.x, params.boundsCenter.y + 0.13f, params.boundsCenter.z});
+        const float ndcBotY = projectNdcY(pp::Point{params.boundsCenter.x, params.boundsCenter.y - 0.13f, params.boundsCenter.z});
+        require(std::fabs(ndcCenterY) < 0.05f, "Loadout preview boundsCenter should project near vertical center");
+        require(ndcTopY > ndcBotY + 0.2f && ndcTopY < 0.98f && ndcBotY > -0.98f,
+              "Loadout preview upright item must project top above bottom inside viewport");
+    }
+}
+#endif
+
 int main() {
     try {
         std::cout << "game_loop_tests: cli\n" << std::flush;
@@ -1410,6 +1573,8 @@ int main() {
         testAuthenticLoadoutTabFiltering();
         std::cout << "game_loop_tests: swap_chain\n" << std::flush;
         testSwapChainOffscreenAndFramePipeline();
+        std::cout << "game_loop_tests: dec23_menu_loadout\n" << std::flush;
+        testDec23MenuAndLoadoutFixes();
 #endif
         std::cout << "game_loop_tests: ok\n";
         return 0;
