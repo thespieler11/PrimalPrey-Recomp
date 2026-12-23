@@ -282,7 +282,7 @@ struct TsuHologramDrawBatches {
     DrawBatch glowBatch;          // Intentionally empty: Clint 2026-12-23 - hologram edges must end cleanly
                                   // with no glowing border/frame around the terrain mesh.
     static constexpr float kHoloScale = 0.86f;   // Slightly smaller so diagonal corners clear the handheld TSU.
-    static constexpr float kHoloLift = 0.17f;    // Raise the floating hologram above the handheld TSU emitter.
+    static constexpr float kHoloLift = 0.075f;   // Clint 2026-12-23: lower the map slightly so its bottom edge meets the projection fan.
 };
 
 inline TsuHologramDrawBatches buildTsuHologramBatches(
