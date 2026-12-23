@@ -54,6 +54,7 @@ struct ZoneWalkTriangle {
     std::uint32_t faceIndex = 0u;
     std::uint32_t faceCode = 0u;
     bool isWater = false;
+    bool isQuicksand = false;
     double minX = 0.0;
     double maxX = 0.0;
     double minZ = 0.0;
@@ -147,6 +148,9 @@ struct ZoneWalkFrame {
     bool hasWater = false;
     float waterY = 0.0f;
     float waterDepth = 0.0f;
+    bool swimming = false;
+    bool inQuicksand = false;
+    float quicksandSinkDepth = 0.0f;
     BoundaryRegion boundaryRegion = BoundaryRegion::Interior;
     float signedBoundaryDistance = 0.0f;
     std::uint32_t terrainFace = kInvalidZoneFace;
@@ -827,6 +831,7 @@ public:
             rec.faceIndex = static_cast<std::uint32_t>(f);
             rec.faceCode = static_cast<std::uint32_t>(tri.code);
             rec.isWater = isWater;
+            rec.isQuicksand = !isWater && fm.anyQuicksandTex;
             rec.minX = tMinX - pad;
             rec.maxX = tMaxX + pad;
             rec.minZ = tMinZ - pad;
@@ -1215,6 +1220,7 @@ private:
             out.ground.hasNormal = true;
             out.ground.normal = t.normal;
             out.ground.waterOnly = false;
+            out.ground.isQuicksand = t.isQuicksand;
         }
 
         if (waterBest.valid()) {
@@ -1483,6 +1489,9 @@ private:
         frame.hasWater = underFeet.hasWaterFace;
         frame.waterY = underFeet.ground.waterY;
         frame.waterDepth = underFeet.waterDepth;
+        frame.swimming = controller_.state().swimming;
+        frame.inQuicksand = controller_.state().inQuicksand || underFeet.ground.isQuicksand;
+        frame.quicksandSinkDepth = controller_.state().quicksandSinkDepth;
         frame.boundaryRegion = underFeet.boundaryRegion;
         frame.signedBoundaryDistance = underFeet.signedBoundaryDistance;
 

@@ -998,7 +998,27 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
     bool usedExternRgbFallback = false;
     std::size_t chosenStemIdx = 0u;
 
-    const auto stemIt = corpus.stemMap.find(*stxStem);
+    auto stemIt = corpus.stemMap.find(*stxStem);
+    if (stemIt == corpus.stemMap.end() || stemIt->second.empty()) {
+        // Handle stock filename space/underscore discrepancies such as
+        // tranquilizer_pistol.stx <-> "tranquilizer pistol.jpg".
+        std::string altStem = *stxStem;
+        for (char& ch : altStem) {
+            if (ch == '_') ch = ' ';
+        }
+        if (altStem != *stxStem) {
+            stemIt = corpus.stemMap.find(altStem);
+        }
+        if (stemIt == corpus.stemMap.end() || stemIt->second.empty()) {
+            altStem = *stxStem;
+            for (char& ch : altStem) {
+                if (ch == ' ') ch = '_';
+            }
+            if (altStem != *stxStem) {
+                stemIt = corpus.stemMap.find(altStem);
+            }
+        }
+    }
     if (stemIt == corpus.stemMap.end() || stemIt->second.empty()) {
         if (rgbTagHint.empty()) {
             out.status = ExternalImageMatchStatus::MissingRgb;

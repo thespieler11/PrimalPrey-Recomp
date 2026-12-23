@@ -1,0 +1,209 @@
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "core/field_session.hpp"
+#include "core/ground_walk.hpp"
+#include "renderer/episode_atmosphere.hpp"
+#include "renderer/field_runtime.hpp"
+#include "renderer/tsu_hologram_map.hpp"
+
+namespace {
+
+int gFailures = 0;
+
+void check(bool cond, const char* msg) {
+    if (!cond) {
+        std::cerr << "[FAIL] " << msg << "\n";
+        ++gFailures;
+    }
+}
+
+struct FlatSurfaceSampler {
+    bool isWater = false;
+    bool isQuicksand = false;
+    float groundY = 10.0f;
+    float waterY = 13.0f;
+
+    pp::GroundSample operator()(float x, float z) const noexcept { return sample(x, z); }
+    pp::GroundSample sample(float /*x*/, float /*z*/) const noexcept {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = groundY;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        s.hasWater = isWater;
+        s.waterOnly = isWater;
+        s.waterY = isWater ? waterY : groundY;
+        s.isQuicksand = isQuicksand;
+        return s;
+    }
+};
+
+void testSwimmingAndQuicksandWalk() {
+    // 1. Swimming: allowSwimming lets player enter deep water and float near waterY.
+    {
+        FlatSurfaceSampler waterSampler{};
+        waterSampler.isWater = true;
+        waterSampler.groundY = 10.0f;
+        waterSampler.waterY = 13.0f; // depth 3.0m > 1.1m threshold
+
+        pp::GroundWalkConfig cfg{};
+        cfg.allowSwimming = true;
+        cfg.enableQuicksand = true;
+        pp::GroundWalkState st{};
+        check(pp::placeGroundWalk(st, waterSampler, cfg) == pp::GroundRejectReason::None,
+              "placeGroundWalk water with allowSwimming=true");
+        pp::GroundWalkInput in{};
+        in.forward = 1.0f;
+        const auto res = pp::stepGroundWalk(st, in, 0.25f, waterSampler, cfg);
+        check(st.swimming, "player enters swimming state in deep water");
+        check(!res.blocked, "swimming is not blocked by water");
+        check(st.eyeY > waterSampler.waterY - 1.5f, "swimmer floats near water surface");
+        check(res.horizontalDistance > 0.05f, "swimmer can move through water");
+    }
+
+    // 2. Quicksand: sinks player over time, slows movement, and FieldSession emits SFX + damage.
+    {
+        FlatSurfaceSampler qsSampler{};
+        qsSampler.isQuicksand = true;
+        qsSampler.groundY = 10.0f;
+
+        pp::GroundWalkConfig cfg{};
+        cfg.allowSwimming = true;
+        cfg.enableQuicksand = true;
+        pp::GroundWalkState st{};
+        check(pp::placeGroundWalk(st, qsSampler, cfg) == pp::GroundRejectReason::None,
+              "placeGroundWalk quicksand");
+        const float startEye = st.eyeY;
+        for (int i = 0; i < 40; ++i) {
+            pp::GroundWalkInput in{};
+            in.forward = 0.2f;
+            (void)pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
+        }
+        check(st.inQuicksand, "inQuicksand flag set on quicksand surface");
+        check(st.quicksandSinkDepth >= 1.1f, "player sinks past damage depth threshold");
+        check(st.eyeY < startEye - 1.0f, "eyeY lowers visibly as player sinks");
+
+        // FieldSession quicksand SFX & damage
+        pp::FieldSessionConfig fcfg{};
+        fcfg.player.maxHealth = 100.0f;
+        fcfg.freezeSimulationOnMissionEnd = false;
+        pp::FieldSession session(fcfg);
+        bool sawQuicksandSfx = false;
+        bool sawHurtFlash = false;
+        for (int i = 0; i < 60; ++i) {
+            pp::FieldSessionInput fin{};
+            fin.player.present = true;
+            fin.player.footPosition = pp::Point{0.0f, 10.0f, 0.0f};
+            fin.player.eyePosition = pp::Point{0.0f, 10.5f, 0.0f};
+            fin.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            fin.player.inQuicksand = true;
+            fin.player.quicksandSinkDepth = 1.4f;
+            const auto out = session.step(fin, 0.2f, qsSampler);
+            for (const auto& cue : out.audioCues) {
+                if (cue.soundSlot == pp::kPlayerQuicksandSoundSlot) {
+                    sawQuicksandSfx = true;
+                }
+            }
+            if (out.hurtFlash.active) {
+                sawHurtFlash = true;
+            }
+        }
+        check(sawQuicksandSfx, "FieldSession emits player-in-quicksand.wav SFX cue");
+        check(sawHurtFlash, "FieldSession emits hurtFlash from deep quicksand damage");
+        check(session.player().health < 100.0f, "FieldSession reduces player HP when sunk deep in quicksand");
+    }
+}
+
+void testEpisodeAtmosphere() {
+    std::filesystem::path homePath;
+    if (const char* envHome = std::getenv("PREY_VERIFY_HOME")) {
+        homePath = envHome;
+    }
+    const auto ep1Day = pp::resolveEpisodeMissionAtmosphere("cretaceous13.zon", 12 * 60, homePath);
+    const auto ep1Dusk = pp::resolveEpisodeMissionAtmosphere("cretaceous13.zon", 18 * 60, homePath);
+    const auto ep1Night = pp::resolveEpisodeMissionAtmosphere("cretaceous13.zon", 23 * 60, homePath);
+    const auto ep2Dawn = pp::resolveEpisodeMissionAtmosphere("cretaceous24.zon", 6 * 60, homePath);
+    const auto ep2Dusk = pp::resolveEpisodeMissionAtmosphere("cretaceous24.zon", 18 * 60, homePath);
+
+    check(ep1Day.skyboxStem == "day", "Ep1/3 noon resolves day skybox");
+    check(ep1Dusk.skyboxStem == "dusk", "Ep1/3 dusk resolves golden-amber dusk skybox");
+    check(ep1Night.skyboxStem == "night" && ep1Night.isNight, "Ep1/3 night resolves night skybox");
+    check(ep2Dawn.skyboxStem == "dawn2", "Ep2/4 dawn resolves dawn2 yellow-olive skybox");
+    check(ep2Dusk.skyboxStem == "dusk2", "Ep2/4 dusk resolves dusk2 crimson sunset skybox");
+    check(ep1Day.fogRgb[2] > ep1Day.fogRgb[0], "day fog is cool blue-tinted");
+    check(ep1Dusk.fogRgb[0] > 0.9f && ep1Dusk.fogRgb[1] > 0.6f, "dusk fog is golden-amber");
+    check(ep2Dusk.fogRgb[0] > 0.75f && ep2Dusk.fogRgb[2] < 0.2f, "dusk2 fog is fiery crimson-orange");
+    check(ep2Dawn.fogStartMeters > 0.0f && ep2Dawn.fogEndMeters > ep2Dawn.fogStartMeters,
+          "dawn2 fog range satisfies BoundaryFogPolicy fogStart > 0 && fogEnd > fogStart");
+}
+
+void testTsuHologramAndSpatialChunking() {
+    // 1. 3D TSU Hologram map batches
+    pp::TsuHologramTerrainCache cache{};
+    cache.built = true;
+    cache.minX = -100.0f; cache.maxX = 100.0f;
+    cache.minZ = -100.0f; cache.maxZ = 100.0f;
+    cache.minY = 0.0f; cache.maxY = 20.0f;
+    const std::size_t gridVerts =
+        static_cast<std::size_t>(pp::TsuHologramTerrainCache::kGridRes + 1u) *
+        static_cast<std::size_t>(pp::TsuHologramTerrainCache::kGridRes + 1u);
+    cache.normHeights.assign(gridVerts, 0.35f);
+    cache.isWaterCell.assign(gridVerts, false);
+
+    std::vector<pp::TsuHologramPin> pins{
+        {0.0f, 0.0f, pp::TsuPinKind::Player},
+        {20.0f, -15.0f, pp::TsuPinKind::TimePortal},
+        {-30.0f, 40.0f, pp::TsuPinKind::TaggedDino},
+    };
+    const auto holo = pp::buildTsuHologramBatches(cache, 0.5f, 16.0f / 9.0f, pins);
+    check(!holo.beamBatch.vertices.empty(), "TSU hologram builds projection beam fan");
+    check(!holo.compassRingBatch.vertices.empty(), "TSU hologram builds 3D compass ring");
+    check(!holo.terrainBatch.vertices.empty(), "TSU hologram builds 3D heightmap terrain mesh");
+    check(!holo.gridAndPinsBatch.vertices.empty(), "TSU hologram builds green wireframe grid + pin stalks");
+    check(holo.terrainBatch.texture.bound && holo.terrainBatch.state.vertexColor == pp::VertexColorMode::ModulateRgba,
+          "TSU hologram batches have texture.bound=true and ModulateRgba vertex colors");
+
+    // 2. Static prop spatial chunk merging
+    pp::PlacedModelScene scene{};
+    for (int i = 0; i < 6; ++i) {
+        pp::PlacedModelBatch pmb{};
+        pmb.pass = pp::ModelRenderPass::Opaque;
+        pmb.batch.texture.bound = true;
+        pmb.batch.texture.id = 42u;
+        pmb.batch.world = pp::identityMatrix();
+        pmb.batch.world[3][0] = static_cast<float>(i * 5);
+        pmb.batch.vertices.resize(3u);
+        pmb.batch.vertices[0].position = pp::Point{0.0f, 0.0f, 0.0f};
+        pmb.batch.vertices[1].position = pp::Point{1.0f, 0.0f, 0.0f};
+        pmb.batch.vertices[2].position = pp::Point{0.0f, 1.0f, 0.0f};
+        pmb.batch.indices = {0u, 1u, 2u};
+        scene.batches.push_back(std::move(pmb));
+    }
+    const auto bounds = pp::mergeStaticPropsIntoSpatialChunks(scene, 96.0f);
+    check(scene.batches.size() == 1u, "6 nearby same-material static props merge into 1 spatial chunk");
+    check(bounds.size() == 1u && bounds[0].valid, "spatial chunk bounds populated");
+    check(bounds[0].intersectsCircle2D(10.0f, 0.0f, 30.0f), "nearby camera intersects chunk bounds");
+    check(!bounds[0].intersectsCircle2D(500.0f, 500.0f, 30.0f), "far camera culls chunk bounds");
+
+    // 3. Match-long footprint persistence cap
+    check(pp::FieldRuntimeConfig::kMatchLongFootprintDecalCap >= 4096u,
+          "match-long footprint cap >= 4096");
+}
+
+} // namespace
+
+int main() {
+    testSwimmingAndQuicksandWalk();
+    testEpisodeAtmosphere();
+    testTsuHologramAndSpatialChunking();
+    if (gFailures > 0) {
+        std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
+        return 1;
+    }
+    std::cout << "hunt_fixes_tests PASSED\n";
+    return 0;
+}

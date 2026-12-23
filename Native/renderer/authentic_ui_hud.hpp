@@ -1149,6 +1149,8 @@ public:
     }
 
     bool isQuickExitDialogOpen() const noexcept { return quickExitDialogOpen_; }
+    void setMappingDeviceOpen(bool open) noexcept { mappingDeviceOpen_ = open; }
+    bool isMappingDeviceOpen() const noexcept { return mappingDeviceOpen_; }
 
     void setModalFocusYes(bool focusYes) noexcept {
         modalFocusYes_ = focusYes;
@@ -1484,7 +1486,9 @@ public:
 
         // screens.scr trophydialog / missioncompletedialog. The trophy string
         // is assembled at 0x450A03..450B06, including the optional cash amount.
-        if (fieldDialog) {
+        const bool tsuOnlyOverlay = (fieldDialog == nullptr && mappingDeviceOpen_ && menu.isInLiveHunt() && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
+        if (fieldDialog || tsuOnlyOverlay) {
+            if (fieldDialog) {
             const auto& sim = *fieldDialog;
             if (sim.inspectingDownedAnimal) {
                 const char* sex = sim.inspectedSex == TargetSex::Female ? "Female " :
@@ -1510,6 +1514,40 @@ public:
                 drawImg("in_game:dialog_bg", 15.0f, 280.0f);
                 drawText(fDlg, "Mission ended", 25.0f, 282.0f, false);
                 drawText(fDlg, "Enter the portal to return home.", 25.0f, 302.0f, false);
+            }
+            }
+            if (mappingDeviceOpen_) {
+                if (hasKey("tsu")) {
+                    drawImg("tsu", 284.0f, 412.0f, 72.0f, 68.0f);
+                }
+                const float kx = 422.0f, ky = 362.0f, kw = 186.0f, kh = 96.0f;
+                if (whiteSrv_) {
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(18.0f),
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.06f, 0.34f, 0.08f, 0.94f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx + kw - 2.0f), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
+                }
+                drawText(fDlg, "Map Key", kx + 8.0f, ky + 2.0f, false, 0.95f, 0.55f, 1.0f, 0.55f, 1.0f);
+                struct KeyRow { const char* label; float r, g, b; };
+                static constexpr KeyRow kRows[4] = {
+                    {"Your Position", 0.18f, 0.98f, 0.22f},
+                    {"Time Portal",   0.98f, 0.88f, 0.14f},
+                    {"Placed Item",   0.22f, 0.54f, 1.00f},
+                    {"Tagged Dino",   0.96f, 0.16f, 0.16f},
+                };
+                for (int i = 0; i < 4; ++i) {
+                    const float ry = ky + 25.0f + static_cast<float>(i) * 17.0f;
+                    if (whiteSrv_) {
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx + 46.0f), vt.toPxY(ry + 3.0f),
+                                    vt.toPxW(7.0f), vt.toPxH(7.0f),
+                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
+                    }
+                    drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.90f, 0.42f, 0.96f, 0.44f, 1.0f);
+                }
             }
             return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
         }
@@ -2225,33 +2263,52 @@ public:
                         p.itemIndex >= 0 && row < 10 && !p.text.empty() &&
                         matchesLoadoutTab(catalog, p.itemId, activeLoadoutTab_)) {
                         const float ry = 180.0f + static_cast<float>(row) * 24.0f;
+                        const pp::ui::StoreItem* rowItem = catalog
+                            ? ((activeLoadoutTab_ == 0)
+                                ? catalog->findWeapon(p.itemId)
+                                : catalog->findEquipment(p.itemId))
+                            : nullptr;
+                        const bool rowOwned = rowItem && profRef.has_value() &&
+                            ((activeLoadoutTab_ == 0)
+                                ? (profRef->ownedWeapons.count(rowItem->id) > 0u)
+                                : (profRef->ownedEquipment.count(rowItem->id) > 0u));
+                        const bool rowEquipped = rowItem && profRef.has_value() &&
+                            ((activeLoadoutTab_ == 0)
+                                ? profRef->isWeaponEquipped(rowItem->id)
+                                : (profRef->equippedEquipmentIds.count(rowItem->id) > 0u));
                         const bool isCursorRow = (!loadoutFocusHunt_ && row == clampedCursor);
                         const char* rowArt = "choose_equipment:equip_bars_bg";
                         if (isCursorRow) {
                             rowArt = "choose_equipment:equip_focused";
-                        } else if (p.selected) {
+                        } else if (rowEquipped || p.selected) {
                             rowArt = "choose_equipment:equip_select";
                         }
                         if (isCursorRow || (!infoPrim && (p.selected || p.focused))) {
                             infoPrim = &p;
                         }
                         drawImg(rowArt, 33.0f, ry);
-                        drawText(fSmall, p.text.substr(0u, 22u), 40.0f, ry + 3.0f, false, 0.92f);
-                        // Right-aligned price or OWNED tag on every row (matches original Choose Weapons).
-                        if (catalog) {
-                            const pp::ui::StoreItem* rowItem = (activeLoadoutTab_ == 0)
-                                ? catalog->findWeapon(p.itemId)
-                                : catalog->findEquipment(p.itemId);
-                            if (rowItem) {
-                                const bool rowOwned = profRef.has_value() &&
-                                    ((activeLoadoutTab_ == 0)
-                                        ? (profRef->ownedWeapons.count(rowItem->id) > 0u)
-                                        : (profRef->ownedEquipment.count(rowItem->id) > 0u));
-                                const std::string tag = rowOwned
+                        if (rowEquipped) {
+                            // Subtle bright-green left accent bar to make equipped items unmistakable.
+                            drawQuadNdc(whiteSrv_.get(),
+                                        vt.toPxX(34.0f), vt.toPxY(ry + 2.0f),
+                                        vt.toPxW(3.5f), vt.toPxH(20.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, 0.28f, 1.0f, 0.36f, 0.95f);
+                        }
+                        drawText(fSmall, p.text.substr(0u, 19u), 40.0f, ry + 3.0f, false, 0.92f,
+                                 rowEquipped ? 0.85f : 1.0f, 1.0f, rowEquipped ? 0.85f : 1.0f, 1.0f);
+                        // Right-aligned EQUIPPED / OWNED / $price status tag on every row.
+                        if (rowItem) {
+                            const std::string tag = rowEquipped
+                                ? std::string("EQUIPPED")
+                                : (rowOwned
                                     ? std::string("OWNED")
-                                    : ("$" + std::to_string(rowItem->price));
-                                const float tw = fSmall.measureWidth(tag) * 0.90f;
-                                drawText(fSmall, tag, 240.0f - tw, ry + 3.0f, false, 0.90f);
+                                    : ("$" + std::to_string(rowItem->price)));
+                            const float tw = fSmall.measureWidth(tag) * 0.88f;
+                            if (rowEquipped) {
+                                drawText(fSmall, tag, 240.0f - tw, ry + 3.0f, false, 0.88f,
+                                         0.35f, 1.0f, 0.42f, 1.0f);
+                            } else {
+                                drawText(fSmall, tag, 240.0f - tw, ry + 3.0f, false, 0.88f);
                             }
                         }
                         ++row;
@@ -2330,8 +2387,16 @@ public:
                         if (!equipped) {
                             drawBasicTextButton(owned ? "EQUIP" : "BUY", 508.0f, 387.0f,
                                                 hoveredBtnId == "buy_item");
+                        } else if (activeLoadoutTab_ == 1) {
+                            // Equipment tab: clearly show equipped status and allow unequipping.
+                            drawText(fSmall, "STATUS: EQUIPPED", 268.0f, 392.0f, false, 0.92f,
+                                     0.35f, 1.0f, 0.42f, 1.0f);
+                            drawBasicTextButton("UNEQUIP", 508.0f, 387.0f,
+                                                hoveredBtnId == "buy_item");
                         } else {
-                            drawBasicTextButton("OWNED", 508.0f, 387.0f, false);
+                            drawText(fSmall, "STATUS: EQUIPPED", 268.0f, 392.0f, false, 0.92f,
+                                     0.35f, 1.0f, 0.42f, 1.0f);
+                            drawBasicTextButton("EQUIPPED", 508.0f, 387.0f, true);
                         }
                     }
                 }
@@ -2860,6 +2925,7 @@ private:
     int lastLoadoutInfoTab_ = 0;
     bool confirmDeleteHunterOpen_ = false;
     bool quickExitDialogOpen_ = false;
+    bool mappingDeviceOpen_ = false;
     bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;

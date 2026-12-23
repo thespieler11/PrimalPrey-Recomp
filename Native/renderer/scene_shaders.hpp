@@ -302,7 +302,7 @@ PSInput VSMain(VSInput input) {
 }
 
 
-float modernShadowFactor(float3 wp) {
+float modernShadowFactor(float3 wp, float distanceFogFactor) {
     if (gModernParams.x < 0.5f || gModernMisc.x < 0.5f) {
         return 1.0f;
     }
@@ -312,11 +312,20 @@ float modernShadowFactor(float3 wp) {
     }
     float3 ndc = lp.xyz / lp.w;
     float2 uv = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
-    if (uv.x <= 0.001f || uv.x >= 0.999f || uv.y <= 0.001f || uv.y >= 0.999f || ndc.z <= 0.0f || ndc.z >= 1.0f) {
+    if (uv.x <= 0.002f || uv.x >= 0.998f || uv.y <= 0.002f || uv.y >= 0.998f || ndc.z <= 0.0f || ndc.z >= 1.0f) {
+        return 1.0f;
+    }
+    // Smoothly fade shadow attenuation to 0 near the shadow frustum boundary and as
+    // atmospheric fog thickens, preventing any visible shadow cutoff or near-dark/far-bright pop-in.
+    float edgeDist = max(abs(ndc.x), abs(ndc.y));
+    float frustumFade = 1.0f - smoothstep(0.65f, 0.97f, edgeDist);
+    float fogFade = 1.0f - smoothstep(0.45f, 0.92f, saturate(distanceFogFactor));
+    float effectiveStrength = saturate(gModernParams.y) * frustumFade * fogFade;
+    if (effectiveStrength <= 0.001f) {
         return 1.0f;
     }
     float texel = (gModernHorizon.w > 0.0f) ? gModernHorizon.w : (1.0f / 2048.0f);
-    float bias = 0.0012f;
+    float bias = 0.0030f;
     float lit = 0.0f;
     [unroll]
     for (int y = -1; y <= 1; ++y) {
@@ -327,7 +336,7 @@ float modernShadowFactor(float3 wp) {
         }
     }
     lit /= 9.0f;
-    return lerp(1.0f - saturate(gModernParams.y), 1.0f, lit);
+    return lerp(1.0f - effectiveStrength, 1.0f, lit);
 }
 
 float3 modernEnvColor(float3 r) {
@@ -337,7 +346,7 @@ float3 modernEnvColor(float3 r) {
     return (r.y >= 0.0f) ? sky : lerp(gModernHorizon.rgb, ground, saturate(-r.y * 2.0f));
 }
 
-float3 applyModernEffects(float3 rgb, float3 wp) {
+float3 applyModernEffects(float3 rgb, float3 wp, float distanceFogFactor) {
     float kind = gModernSun.w;
     if (gModernParams.z > 0.5f && kind > 0.5f && kind < 1.5f) {
         // Water: sky/horizon reflection with Fresnel and a subtle animated shimmer.
@@ -374,7 +383,7 @@ float3 applyModernEffects(float3 rgb, float3 wp) {
             rgb += pow(saturate(dot(n, h)), 40.0f) * 0.30f * metal;
         }
     }
-    rgb *= modernShadowFactor(wp);
+    rgb *= modernShadowFactor(wp, distanceFogFactor);
     return rgb;
 }
 
@@ -382,8 +391,8 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float4 texel = gTexture.Sample(gSampler, input.uv);
     float4 outColor = shadeSceneColor(texel, input.color);
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
-    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
@@ -503,9 +512,9 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     if (boundaryEnabled && distanceFogFactor < 1.0f) {
         wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ, input.fogDepth);
     }
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
-    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
@@ -849,8 +858,8 @@ float4 PSWaterScene(WaterPSInput input) : SV_TARGET {
         outColor.a = 1.0f;
     }
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
-    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
@@ -884,9 +893,9 @@ float4 PSBoundaryWaterScene(WaterPSInput input) : SV_TARGET {
     if (boundaryEnabled && distanceFogFactor < 1.0f) {
         wallOpacity = evaluateBoundaryWallOpacity(input.worldPos.xz, input.fogDepth);
     }
+    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
-    outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld);
     outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }

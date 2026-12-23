@@ -185,6 +185,11 @@ struct FieldRuntimeConfig {
     // Original binary shared decal spawner 0x0046DF34 (0x0046DFA2: mov [ebp-0x28], 0x3c)
     // caps decals per cell at 60 and evicts the oldest matching entry (called by both
     // blood-drop spawner 0x0045023F and footprint spawner 0x00450685).
+    // Match-long footprint cap used by live hunts so dinosaur tracks persist
+    // across the entire match for tracking (while keeping kOriginalDecalCellCap
+    // as the default for original-parity unit tests).
+    static constexpr std::size_t kMatchLongFootprintDecalCap = 8192u;
+
     std::size_t maxBloodDropDecals = kOriginalDecalCellCap;
     std::size_t maxFootprintDecals = kOriginalDecalCellCap;
 
@@ -1470,9 +1475,13 @@ public:
         hasLastPlayerFoot_ = true;
 
         FieldSessionInput sessionIn{};
+        const PlayerFootstepSurface surface = walkFrame.inQuicksand
+            ? PlayerFootstepSurface::Quicksand
+            : classifyPlayerFootstepSurface(walkFrame.hasWater || walkFrame.swimming, walkFrame.waterDepth);
         sessionIn.player = makeFieldPlayerPose(
-            walkFrame.footPosition, walkFrame.cameraPose, stance, hasVel, playerVel,
-            classifyPlayerFootstepSurface(walkFrame.hasWater, walkFrame.waterDepth));
+            walkFrame.footPosition, walkFrame.cameraPose, stance, hasVel, playerVel, surface);
+        sessionIn.player.inQuicksand = walkFrame.inQuicksand;
+        sessionIn.player.quicksandSinkDepth = walkFrame.quicksandSinkDepth;
         sessionIn.weapon = input.weapon;
         sessionIn.weapon.focused = input.focused && input.weapon.focused;
         sessionIn.hasRayOverride = input.hasRayOverride;

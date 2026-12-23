@@ -664,7 +664,9 @@ public:
             ctx.lastTick && (ctx.lastTick->sim.inspectingDownedAnimal || ctx.lastTick->sim.extractionReady ||
                              ctx.lastTick->sim.showPortalPrompt) &&
             authenticUi_.isReady() ? &ctx.lastTick->sim : nullptr;
-        if ((shouldDrawMenu || fieldDialog) &&
+        const bool shouldDrawTsuOverlay = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
+            authenticUi_.isMappingDeviceOpen() && authenticUi_.isReady();
+        if ((shouldDrawMenu || fieldDialog || shouldDrawTsuOverlay) &&
             ctx.rendererSubmitter != nullptr &&
             ctx.backBufferRtv != nullptr &&
             ctx.viewportWidth > 0u &&
@@ -863,6 +865,13 @@ public:
     void setQuickExitDialogOpen(bool open) noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         authenticUi_.setQuickExitDialogOpen(open);
+#else
+        (void)open;
+#endif
+    }
+    void setMappingDeviceOpen(bool open) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setMappingDeviceOpen(open);
 #else
         (void)open;
 #endif
