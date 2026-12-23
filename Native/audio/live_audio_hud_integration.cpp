@@ -1132,7 +1132,11 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             dinoParams.positional = true;
             dinoParams.loop = false;
             dinoParams.baseGain = 1.0f;
-            dinoParams.minDistance = config_.defaultMinDistance;
+            // Shot-hit pain & death reactions must remain clearly audible at hunting ranges
+            // (30-100m+) instead of rolling off to near-silence at defaultMinDistance (4m).
+            dinoParams.minDistance = (isHitTarget || actor.incapacitatedThisTick)
+                ? std::max(config_.defaultMinDistance, 36.0f)
+                : std::max(config_.defaultMinDistance, 16.0f);
             dinoParams.maxDistance = config_.maxAudioDistance;
             dinoParams.position = Vec3{actor.position.x, actor.position.y, actor.position.z};
             const std::size_t variant = static_cast<std::size_t>(actor.actorId);

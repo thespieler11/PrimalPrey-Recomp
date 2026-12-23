@@ -442,6 +442,8 @@ struct FieldPlayerPose {
     bool lineOfSightBlocked = false;
     bool coverScentActive = false;           // Equip.sss CoverScent active state
     PlayerFootstepSurface footstepSurface = PlayerFootstepSurface::Default;
+    bool inQuicksand = false;
+    float quicksandSinkDepth = 0.0f;
 };
 
 struct FieldDeployment {
@@ -487,6 +489,8 @@ struct FieldPlayerState {
     float visibility = 1.0f;
     float footstepDistanceAccum = 0.0f;
     bool footstepAlternate = false;
+    float quicksandSfxCooldownSeconds = 0.0f;
+    float quicksandDamageAccum = 0.0f;
     std::uint64_t chargeHitsTaken = 0u;
 };
 
@@ -1275,6 +1279,67 @@ public:
                     player_.footstepDistanceAccum = dfs::safeNarrowF(accum);
                 }
             }
+        }
+
+        // 2b. Quicksand hazard: periodic SFX while in quicksand and continuous damage once sunk past depth threshold.
+        if (input.player.present && !player_.downed && input.player.inQuicksand) {
+            if (player_.quicksandSfxCooldownSeconds > 0.0f) {
+                player_.quicksandSfxCooldownSeconds = (std::max)(0.0f, player_.quicksandSfxCooldownSeconds - static_cast<float>(clampedDt));
+            }
+            if (player_.quicksandSfxCooldownSeconds <= 0.0f) {
+                FieldAudioCueEvent qsCue{};
+                qsCue.actorId = player_.id;
+                qsCue.position = player_.footPosition;
+                qsCue.soundGroup = kPlayerSoundGroup;
+                qsCue.soundSlot = kPlayerQuicksandSoundSlot;
+                const std::string_view qsName = resolvePlayerSoundName(kPlayerQuicksandSoundSlot);
+                if (!qsName.empty()) {
+                    qsCue.soundName = qsName.data();
+                }
+                result.audioCues.push_back(qsCue);
+                player_.quicksandSfxCooldownSeconds = 1.6f;
+            }
+            constexpr float kQuicksandDamageStartDepth = 1.05f;
+            if (input.player.quicksandSinkDepth >= kQuicksandDamageStartDepth && !config_.player.invulnerable) {
+                // Scale damage rate proportionally to player_.maxHealth (~12% HP/sec once chest-deep).
+                const float dmgRate = (std::max)(1.0f, player_.maxHealth * 0.12f);
+                player_.quicksandDamageAccum += dmgRate * static_cast<float>(clampedDt);
+                const float tickChunk = (std::max)(1.0f, player_.maxHealth * 0.06f);
+                if (player_.quicksandDamageAccum >= tickChunk) {
+                    const float applyDmg = player_.quicksandDamageAccum;
+                    player_.quicksandDamageAccum = 0.0f;
+                    player_.health = (std::max)(0.0f, player_.health - applyDmg);
+                    result.hurtFlash = FieldPlayerHurtFlashEvent{
+                        true,
+                        kPlayerHurtFlashArg0,
+                        kPlayerHurtFlashR,
+                        kPlayerHurtFlashG,
+                        kPlayerHurtFlashB,
+                        kPlayerHurtFlashAlpha,
+                    };
+                    if (player_.health <= 0.0f) {
+                        player_.downed = true;
+                        result.playerDownedThisTick = true;
+                        tracker_.failMission(
+                            MissionFailureReason::HunterDowned,
+                            "hunter sunk in quicksand");
+                    } else {
+                        FieldAudioCueEvent painCue{};
+                        painCue.actorId = player_.id;
+                        painCue.position = player_.footPosition;
+                        painCue.soundGroup = kPlayerSoundGroup;
+                        painCue.soundSlot = selectPlayerHurtSoundSlot(static_cast<std::uint32_t>(currentTick));
+                        const std::string_view painName = resolvePlayerSoundName(painCue.soundSlot);
+                        if (!painName.empty()) {
+                            painCue.soundName = painName.data();
+                        }
+                        result.audioCues.push_back(painCue);
+                    }
+                }
+            }
+        } else {
+            player_.quicksandSfxCooldownSeconds = 0.0f;
+            player_.quicksandDamageAccum = 0.0f;
         }
 
         // 3. Snapshot pre-shot wildlife state and step weapon against moving actor bounds.

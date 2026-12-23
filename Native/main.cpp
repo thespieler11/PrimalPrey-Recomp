@@ -22,6 +22,8 @@
 #include "core/sss.hpp"
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
+#include "renderer/episode_atmosphere.hpp"
+#include "renderer/tsu_hologram_map.hpp"
 #include "core/texture_upload.hpp"
 #include "core/vegetation.hpp"
 #include "core/zone_placements.hpp"
@@ -693,7 +695,12 @@ struct LiveGameApp {
     Point claimPosition{};
     float claimScale = 1.f;
     double claimStartSeconds = -1.0;
+    float timePortalGroundClearance = 1.45f;
     std::size_t timePortalDraws = 0, claimPortalDraws = 0;
+    std::vector<StaticPropChunkBounds> staticPropChunkBounds{};
+    TsuHologramTerrainCache tsuTerrainCache{};
+    EpisodeAtmosphere activeEpisodeAtmosphere{};
+    bool hasEpisodeAtmosphere = false;
     d3d11::PlacedModelGpuCache placedModelGpuCache{};
     std::size_t loadedModelTextures = 0u;
     PlacedModelScene weaponViewmodelScene{};
@@ -933,9 +940,15 @@ struct LiveGameApp {
         WalkRuntimeConfig walkCfg{};
         walkCfg.session.sampler.explicitBoundaryPolygon = poly;
         walkCfg.session.controller.ground.rejectSteepDownhill = false;
+        walkCfg.session.controller.ground.allowSwimming = true;
+        walkCfg.session.controller.ground.enableQuicksand = true;
         walkRuntime = WalkRuntime::create(*zoneMap, walkCfg);
+        tsuTerrainCache.build(walkRuntime.sampler());
+        staticPropChunkBounds.clear();
+        hasEpisodeAtmosphere = false;
 
         FieldRuntimeConfig fieldCfg{};
+        fieldCfg.maxFootprintDecals = FieldRuntimeConfig::kMatchLongFootprintDecalCap;
         fieldCfg.session.player.emitFootstepAudioCues = true;
         fieldCfg.speciesTuning.emitFootstepAudioCues = true;
         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
@@ -1302,6 +1315,8 @@ struct LiveGameApp {
                     applyUprezEmbeddedOverrides(placedModelScene);
                     timePortal = ActorPlaybackScene::build(placedModelScene, modelCorpus, {loop}, {});
                     claimPortal = ActorPlaybackScene::build(placedModelScene, modelCorpus, {open}, {});
+                    timePortal.evaluateAtTime(0.0);
+                    timePortalGroundClearance = computePortalGroundClearanceOffset(timePortal, 0.25f);
                     auto& batches = placedModelScene.batches;
                     batches.erase(std::remove_if(batches.begin(), batches.end(), [&](PlacedModelBatch& batch) {
                         if (batch.placementIndex < firstItem || batch.placementIndex >= loop.placementIndex)
@@ -1332,6 +1347,8 @@ struct LiveGameApp {
                         // are populated before building FieldLoadedActor hitboxes below.
                         actorPlayback.evaluateAtTime(0.0);
                     }
+                    // Merge static props/trees into 96m spatial chunks for fast GPU submission & distance culling.
+                    staticPropChunkBounds = mergeStaticPropsIntoSpatialChunks(placedModelScene, 96.0f);
                 }
                 if (liveChosenMission.has_value() && liveDinos.has_value() &&
                     !huntSpawnResult.spawns.empty()) {
@@ -1387,6 +1404,7 @@ struct LiveGameApp {
                     }
                     try {
                         FieldRuntimeConfig liveFieldCfg{};
+                        liveFieldCfg.maxFootprintDecals = FieldRuntimeConfig::kMatchLongFootprintDecalCap;
                         liveFieldCfg.session.player.emitFootstepAudioCues = true;
                         liveFieldCfg.session.hitMaterialScale =
                             [this, map = loadActorDamageMap(placedModelScene, actorPlayback)](const ShotTraceResult& hit) {
@@ -1418,6 +1436,37 @@ struct LiveGameApp {
                             loadedActors.empty() ? nullptr : &loadedActors);
                     } catch (...) {
                         // Keep the free-roam FieldRuntime initialized above.
+                    }
+                }
+                // Resolve authentic per-episode / per-mission fog colors, skybox stem, and lighting vibe.
+                {
+                    const std::string epMap = (liveChosenMission.has_value() && !liveChosenMission->mapName.empty())
+                        ? liveChosenMission->mapName
+                        : activeZoneName;
+                    const int epMinute = liveChosenMission.has_value()
+                        ? (liveChosenMission->timeOfDayHour * 60 + liveChosenMission->timeOfDayMinute)
+                        : 720;
+                    activeEpisodeAtmosphere = resolveEpisodeMissionAtmosphere(epMap, epMinute, homePath);
+                    hasEpisodeAtmosphere = true;
+                    config.clearColor = {
+                        activeEpisodeAtmosphere.fogRgb[0],
+                        activeEpisodeAtmosphere.fogRgb[1],
+                        activeEpisodeAtmosphere.fogRgb[2],
+                        1.0f,
+                    };
+                    config.skyZenithColor = activeEpisodeAtmosphere.skyZenithRgb;
+                    if (boundaryFog.has_value()) {
+                        BoundaryViewFogConfig epFogCfg = boundaryFog->viewConfig();
+                        epFogCfg.color = activeEpisodeAtmosphere.fogRgb;
+                        epFogCfg.original.fogStart = activeEpisodeAtmosphere.fogStartMeters;
+                        epFogCfg.original.fogEnd = activeEpisodeAtmosphere.fogEndMeters;
+                        epFogCfg.original.farClip = (std::max)(epFogCfg.original.farClip, activeEpisodeAtmosphere.fogEndMeters + 30.0f);
+                        epFogCfg.custom.fogStart = activeEpisodeAtmosphere.customFogStartMeters;
+                        epFogCfg.custom.fogEnd = activeEpisodeAtmosphere.customFogEndMeters;
+                        epFogCfg.custom.farClip = (std::max)(epFogCfg.custom.farClip, activeEpisodeAtmosphere.customFogEndMeters + 30.0f);
+                        BoundaryZonePolygon savedPoly = boundaryFog->polygon();
+                        const float savedFade = boundaryFog->wallFadeWidth();
+                        boundaryFog.emplace(std::move(savedPoly), epFogCfg, savedFade);
                     }
                 }
                 // Assemble first-person 3D weapon viewmodel mesh from Home/models/weapons/*.ssm.
@@ -1974,7 +2023,9 @@ const float sx = maxP.x - minP.x;
 
     void setMappingDeviceOpen(bool open) {
         mappingDeviceOpen = open;
-        audioHudHook.setRadarDiscVisible(open);
+        // Never show the synthetic 2D top-left minimap; M opens the authentic 3D holographic TSU map.
+        audioHudHook.setRadarDiscVisible(false);
+        menusSavesHook.setMappingDeviceOpen(open);
     }
     void renderLoadoutPreviewIfActive() {
         lastLoadoutPreviewDraws = 0u;
@@ -2266,7 +2317,9 @@ const float sx = maxP.x - minP.x;
             faceSrv.reset();
         }
         loadedSkyboxFaces = 0u;
-        skyboxStem = zoneMap ? resolveSkyboxStem(*zoneMap) : std::string("day");
+        skyboxStem = (hasEpisodeAtmosphere && !activeEpisodeAtmosphere.skyboxStem.empty())
+            ? activeEpisodeAtmosphere.skyboxStem
+            : (zoneMap ? resolveSkyboxStem(*zoneMap) : std::string("day"));
         if (!zoneMap || homePath.empty() || !device) {
             return;
         }
@@ -2854,17 +2907,20 @@ const float sx = maxP.x - minP.x;
         }
     }
 
-    void renderDynamicShadowMap(const Point& cameraEye) {
+    void renderDynamicShadowMap(const Point& cameraEye, float activeFogEnd = 160.0f) {
         auto& mg = pp::modern::liveModernGraphicsRef();
         mg.shadowMapValid = false;
         if (mg.shadows != 2) return;
         if (FAILED(submitter.ensureShadowMap(2048u)) || !submitter.shadowMapReady()) return;
-        const float radius = 70.0f;
+        const float radius = std::clamp(activeFogEnd * 0.85f, 70.0f, 180.0f);
         Point center = cameraEye;
         buildLightViewProj(mg.sunDirection, center, radius, mg.lightViewProj);
         if (FAILED(submitter.beginShadowPass())) return;
-        for (PlacedModelBatch& pmb : placedModelScene.batches) {
+        const bool hasChunkBounds = (staticPropChunkBounds.size() == placedModelScene.batches.size());
+        for (std::size_t bi = 0; bi < placedModelScene.batches.size(); ++bi) {
+            PlacedModelBatch& pmb = placedModelScene.batches[bi];
             if (pmb.pass == ModelRenderPass::AlphaBlend) continue;
+            if (hasChunkBounds && !staticPropChunkBounds[bi].intersectsCircle2D(cameraEye.x, cameraEye.z, radius + 16.0f)) continue;
             ID3D11ShaderResourceView* srv = placedModelGpuCache.findSrv(pmb.batch.texture.id);
             if (!srv) continue;
             (void)submitter.submitShadowCaster(pmb.batch, srv);
@@ -3000,6 +3056,19 @@ const float sx = maxP.x - minP.x;
             }
             if (uprezHit.empty() && !req.externalRgbPath.empty()) {
                 uprezHit = uprezEmbeddedIndex.findByLeafOrRel(req.externalRgbPath.filename().string());
+            }
+            if (uprezHit.empty() && !req.stxPath.empty()) {
+                std::string altStem = req.stxPath.stem().string();
+                for (char& ch : altStem) {
+                    if (ch == '_') ch = ' ';
+                }
+                uprezHit = uprezEmbeddedIndex.findByLeafOrRel(altStem);
+                if (uprezHit.empty()) {
+                    for (char& ch : altStem) {
+                        if (ch == ' ') ch = '_';
+                    }
+                    uprezHit = uprezEmbeddedIndex.findByLeafOrRel(altStem);
+                }
             }
             if (!uprezHit.empty()) {
                 req.hasExternalImage = true;
@@ -4461,8 +4530,9 @@ const float sx = maxP.x - minP.x;
                     fieldRuntime.zoomedVerticalFovDegrees(baseFovDeg) * (3.14159265358979323846 / 180.0);
                 bool drewSkybox = false;
                 const std::array<float, 3> activeSkyZenith =
-                    visualsHook.hasBinding() ? visualsHook.lastBinding().skyZenithColor
-                                             : config.skyZenithColor;
+                    hasEpisodeAtmosphere ? activeEpisodeAtmosphere.skyZenithRgb
+                                         : (visualsHook.hasBinding() ? visualsHook.lastBinding().skyZenithColor
+                                                                     : config.skyZenithColor);
                 if (loadedSkyboxFaces > 0u) {
                     const SkyVec3 lookDir{
                         wf.cameraPose.lookDirection.x,
@@ -4519,44 +4589,60 @@ const float sx = maxP.x - minP.x;
                     }
                     modernClockSeconds += config.fixedDtSeconds;
                     mg.timeSeconds = static_cast<float>(modernClockSeconds);
+                    if (hasEpisodeAtmosphere) {
+                        mg.sunDirection = activeEpisodeAtmosphere.sunDirection;
+                        mg.shadowStrength = activeEpisodeAtmosphere.shadowStrength;
+                        mg.horizonColor = activeEpisodeAtmosphere.fogRgb;
+                    }
                     mg.surfaceKind = pp::modern::kSurfaceNormal;
-                    renderDynamicShadowMap(wf.cameraPose.eye);
+                    const float activeFogEnd = frameBoundaryFog
+                        ? frameBoundaryFog->viewConfig().original.fogEnd
+                        : (hasEpisodeAtmosphere ? activeEpisodeAtmosphere.fogEndMeters : 160.0f);
+                    renderDynamicShadowMap(wf.cameraPose.eye, activeFogEnd);
                 }
+                auto applyEpisodeFogColor = [&](DrawBatch& b) {
+                    if (hasEpisodeAtmosphere && b.fog.enabled) {
+                        b.fog.color = activeEpisodeAtmosphere.fogRgb;
+                    }
+                };
                 for (DrawBatch& batch : terrainScene.batches) {
                     batch.viewProjection = view.matrices.viewProjection;
                     if (visualsHook.hasBinding()) {
                         visualsHook.lastBinding().applyFogToBatch(batch, false, true);
                     }
+                    applyEpisodeFogColor(batch);
                     if (!isWaterTerrainBatch(batch)) {
                         (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
                     }
                 }
 
-                // Placed static props/flora submission (opaque + alpha-test, then alpha-blend).
+                // Placed static props/flora submission (distance-culled spatial chunks: opaque+alpha-test, then alpha-blend).
                 if (!placedModelScene.batches.empty()) {
-                    for (PlacedModelBatch& pmb : placedModelScene.batches) {
-                        pmb.batch.viewProjection = view.matrices.viewProjection;
-                        if (visualsHook.hasBinding()) {
-                            visualsHook.lastBinding().applyFogToBatch(
-                                pmb.batch, true, pmb.materialFogEnabled);
+                    const float cullDist = (frameBoundaryFog ? frameBoundaryFog->viewConfig().original.farClip : 240.0f) + 32.0f;
+                    const bool hasChunkBounds = (staticPropChunkBounds.size() == placedModelScene.batches.size());
+                    auto submitStaticPropPass = [&](bool wantAlphaBlend) {
+                        for (std::size_t bi = 0; bi < placedModelScene.batches.size(); ++bi) {
+                            PlacedModelBatch& pmb = placedModelScene.batches[bi];
+                            const bool isAlphaBlend = (pmb.pass == ModelRenderPass::AlphaBlend);
+                            if (isAlphaBlend != wantAlphaBlend || !pmb.batch.texture.bound) continue;
+                            if (hasChunkBounds && !staticPropChunkBounds[bi].intersectsCircle2D(wf.cameraPose.eye.x, wf.cameraPose.eye.z, cullDist)) {
+                                continue;
+                            }
+                            pmb.batch.viewProjection = view.matrices.viewProjection;
+                            if (visualsHook.hasBinding()) {
+                                visualsHook.lastBinding().applyFogToBatch(pmb.batch, true, pmb.materialFogEnabled);
+                            }
+                            applyEpisodeFogColor(pmb.batch);
+                            ID3D11ShaderResourceView* srv = placedModelGpuCache.findSrv(pmb.batch.texture.id);
+                            if (!srv) continue;
+                            const d3d11::BlendMode blendMode = pmb.usesAdditiveBlend
+                                ? d3d11::BlendMode::Additive
+                                : d3d11::BlendMode::Standard;
+                            (void)submitter.submitBatch(passTarget, pmb.batch, srv, blendMode);
                         }
-                    }
-                    (void)d3d11::submitPlacedModelPass(
-                        submitter,
-                        passTarget,
-                        placedModelScene,
-                        placedModelGpuCache,
-                        ModelPassFilter::OpaqueAndAlphaTest,
-                        nullptr,
-                        true);
-                    (void)d3d11::submitPlacedModelPass(
-                        submitter,
-                        passTarget,
-                        placedModelScene,
-                        placedModelGpuCache,
-                        ModelPassFilter::AlphaBlendOnly,
-                        nullptr,
-                        true);
+                    };
+                    submitStaticPropPass(false);
+                    submitStaticPropPass(true);
                 }
 
                 if (fieldRuntime.hasSession()) {
@@ -4604,6 +4690,12 @@ const float sx = maxP.x - minP.x;
                                 }
                                 position.y += 2.f;
                             }
+                            if (&portal == &timePortal) {
+                                // Ensure the spawn Time Portal hovers cleanly above the terrain (never clipping into ground).
+                                const GroundSample groundSample = walkRuntime.sampler().sample(position.x, position.z);
+                                const float groundY = groundSample.valid ? groundSample.groundY : position.y;
+                                position.y = (std::max)(position.y, groundY) + timePortalGroundClearance;
+                            }
                             world[3][0] += position.x;
                             world[3][1] += position.y;
                             world[3][2] += position.z;
@@ -4616,7 +4708,7 @@ const float sx = maxP.x - minP.x;
                         }
                         return stats.batchesSubmitted;
                     };
-                    timePortalDraws = sim.distanceToSpawnPortalMeters >= 4.0f
+                    timePortalDraws = sim.distanceToSpawnPortalMeters >= 1.5f
                         ? drawPortal(timePortal, sim.spawnPortalPosition, sim.elapsedSeconds) : 0u;
                     if (sim.animalClaimedThisTick) {
                         for (const auto& actor : fieldRuntime.actors()) {
@@ -4967,6 +5059,14 @@ const float sx = maxP.x - minP.x;
                     vmParams.hipOffset = {0.19f, -0.17f, 0.52f};
                     vmParams.adsOffset = {0.0f, -0.11f, 0.42f};
                     vmParams.hipYawToeInRad = -0.045f;
+                    {
+                        const std::string lowerWid = toLowerAscii(activeWeaponId);
+                        if (lowerWid.find("tranq") != std::string::npos || lowerWid.find("trank") != std::string::npos) {
+                            // Authentic Tranq Gun placement: sits lower in the bottom-right corner with pronged muzzle.
+                            vmParams.hipOffset = {0.23f, -0.25f, 0.48f};
+                            vmParams.hipYawToeInRad = -0.075f;
+                        }
+                    }
                     vmParams.animOffsetScale = 0.20f;
                     vmParams.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
                     vmParams.aspectRatio =
@@ -5001,6 +5101,56 @@ const float sx = maxP.x - minP.x;
                         nullptr,
                         true);
                     pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
+                }
+                // Authentic 3D Holographic TSU Map (replaces fake 2D top-left minimap when M is active).
+                if (mappingDeviceOpen && ctx.phase == GameLoopPhase::Playing && tsuTerrainCache.built) {
+                    std::vector<TsuHologramPin> holoPins;
+                    holoPins.push_back(TsuHologramPin{wf.cameraPose.eye.x, wf.cameraPose.eye.z, TsuPinKind::Player});
+                    if (ctx.lastTick != nullptr && fieldRuntime.hasSession()) {
+                        const auto& sim = ctx.lastTick->sim;
+                        holoPins.push_back(TsuHologramPin{sim.spawnPortalPosition.x, sim.spawnPortalPosition.z, TsuPinKind::TimePortal});
+                        for (const auto& dep : fieldRuntime.session().deployments()) {
+                            if (dep.active) {
+                                holoPins.push_back(TsuHologramPin{dep.position.x, dep.position.z, TsuPinKind::PlacedItem});
+                            }
+                        }
+                        for (const auto& actor : fieldRuntime.actors()) {
+                            if (!actor.portaledAway) {
+                                holoPins.push_back(TsuHologramPin{actor.position.x, actor.position.z, TsuPinKind::TaggedDino});
+                            }
+                        }
+                    }
+                    const float holoAspect = (swapChain.height() > 0u)
+                        ? (static_cast<float>(swapChain.width()) / static_cast<float>(swapChain.height()))
+                        : (4.0f / 3.0f);
+                    TsuHologramDrawBatches holoSet = buildTsuHologramBatches(
+                        tsuTerrainCache,
+                        wf.flyPose.yaw,
+                        holoAspect,
+                        holoPins);
+                    if (passTarget.depthTarget != nullptr) {
+                        context->ClearDepthStencilView(
+                            passTarget.depthTarget,
+                            D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,
+                            1.0f,
+                            0u);
+                    }
+                    d3d11::OffscreenPassTarget holoTarget = passTarget;
+                    holoTarget.boundaryFog = nullptr;
+                    auto& mgHolo = pp::modern::liveModernGraphicsRef();
+                    const auto prevSurface = mgHolo.surfaceKind;
+                    const bool prevShadowValid = mgHolo.shadowMapValid;
+                    mgHolo.surfaceKind = pp::modern::kSurfaceWeapon;
+                    mgHolo.shadowMapValid = false;
+                    ID3D11ShaderResourceView* whiteSrv = fallbackTerrainSrv.get();
+                    if (whiteSrv != nullptr) {
+                        if (!holoSet.beamBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.beamBatch, whiteSrv);
+                        if (!holoSet.compassRingBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.compassRingBatch, whiteSrv);
+                        if (!holoSet.terrainBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.terrainBatch, whiteSrv);
+                        if (!holoSet.gridAndPinsBatch.vertices.empty()) (void)submitter.submitBatch(holoTarget, holoSet.gridAndPinsBatch, whiteSrv);
+                    }
+                    mgHolo.surfaceKind = prevSurface;
+                    mgHolo.shadowMapValid = prevShadowValid;
                 }
                 // MSAA: resolve the multisampled scene into the back buffer before HUD/menu overlays.
                 resolveMsaaFrame();

@@ -325,6 +325,7 @@ struct GroundSample {
     bool waterOnly = false;         // true if surface is impassable water with no walkable bed
     bool hasNormal = false;         // true if normal contains a valid terrain surface normal
     Point normal{0.0f, 1.0f, 0.0f}; // surface normal (normalized internally when hasNormal is true)
+    bool isQuicksand = false;       // true if terrain face uses quicksand material
 };
 
 struct GroundWalkBounds {
@@ -365,6 +366,17 @@ struct GroundWalkConfig {
     bool rejectSteepDownhill = true;
     // PLACEHOLDER: pending PrimalPrey.exe parity
     bool allowAxisSlide = true;
+    // Swimming & quicksand gameplay mechanics (opt-in so legacy unit tests remain unchanged).
+    bool allowSwimming = false;
+    float swimSpeedMultiplier = 0.62f;
+    float swimDepthThreshold = 1.10f;
+    float swimSubmergeOffset = 1.35f;
+    bool enableQuicksand = false;
+    float quicksandSinkRate = 0.35f;
+    float quicksandRecoverRate = 1.50f;
+    float quicksandMaxSinkDepth = 1.95f;
+    float quicksandDamageDepth = 1.05f;
+    float quicksandSpeedMultiplier = 0.34f;
     GroundWalkBounds bounds{};
 };
 
@@ -378,6 +390,12 @@ struct GroundWalkState {
     float eyeY = kDefaultStandEyeHeight;
     GroundStance stance = GroundStance::Standing;
     bool grounded = false;
+    bool inWater = false;
+    bool swimming = false;
+    float waterY = 0.0f;
+    float waterDepth = 0.0f;
+    bool inQuicksand = false;
+    float quicksandSinkDepth = 0.0f;
 };
 
 struct GroundStepResult {
@@ -579,28 +597,42 @@ inline CandidateEval evaluateCandidate(double candX,
         }
     }
 
-    // Temporary hard rejection on water; no wading/swimming model.
-    // PLACEHOLDER: pending PrimalPrey.exe parity
+    bool isSwimmingCandidate = false;
+    double effectiveGroundY = static_cast<double>(sample.groundY);
     if (sample.waterOnly) {
-        out.reason = GroundRejectReason::Water;
-        return out;
-    }
-    if (sample.hasWater) {
+        if (!config.allowSwimming) {
+            out.reason = GroundRejectReason::Water;
+            return out;
+        }
+        isSwimmingCandidate = true;
+        effectiveGroundY = static_cast<double>(sample.waterY) - static_cast<double>(config.swimSubmergeOffset);
+    } else if (sample.hasWater) {
         const double waterDepth =
             static_cast<double>(sample.waterY) - static_cast<double>(sample.groundY);
-        if (!std::isfinite(waterDepth) || waterDepth > maxWaterDepth) {
+        if (!std::isfinite(waterDepth)) {
+            out.reason = GroundRejectReason::Water;
+            return out;
+        }
+        if (config.allowSwimming) {
+            if (waterDepth > static_cast<double>(config.swimDepthThreshold)) {
+                isSwimmingCandidate = true;
+                const double floatY =
+                    static_cast<double>(sample.waterY) - static_cast<double>(config.swimSubmergeOffset);
+                effectiveGroundY = (floatY > effectiveGroundY) ? floatY : effectiveGroundY;
+            }
+        } else if (waterDepth > maxWaterDepth) {
             out.reason = GroundRejectReason::Water;
             return out;
         }
     }
 
-    const double sampleGroundY = static_cast<double>(sample.groundY);
+    const double sampleGroundY = effectiveGroundY;
     const bool movingDownhill =
         checkTransition && std::isfinite(curGroundY) && (sampleGroundY < curGroundY);
 
     // Temporary surface-normal slope cutoff.
     // PLACEHOLDER: pending PrimalPrey.exe parity
-    if (sample.hasNormal) {
+    if (sample.hasNormal && !isSwimmingCandidate) {
         if (unitNormalY <= 0.0) {
             out.reason = GroundRejectReason::SteepSlope;
             return out;
@@ -637,7 +669,7 @@ inline CandidateEval evaluateCandidate(double candX,
     }
 
     out.reason = GroundRejectReason::None;
-    out.groundY = normalizeZeroF(sample.groundY);
+    out.groundY = normalizeZeroF(static_cast<float>(sampleGroundY));
     return out;
 }
 
@@ -834,6 +866,14 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
         state.stance = GroundStance::Standing;
         speed = walkSpeed;
     }
+    if (config.allowSwimming && state.swimming) {
+        speed *= static_cast<double>(config.swimSpeedMultiplier);
+    }
+    if (config.enableQuicksand && state.inQuicksand) {
+        const double maxSink = std::max(0.1, static_cast<double>(config.quicksandMaxSinkDepth));
+        const double sinkFrac = ground_detail::clampD(static_cast<double>(state.quicksandSinkDepth) / maxSink, 0.0, 1.0);
+        speed *= static_cast<double>(config.quicksandSpeedMultiplier) * (1.0 - 0.55 * sinkFrac);
+    }
     if (!std::isfinite(speed) || speed < 0.0) {
         speed = 0.0;
     }
@@ -919,12 +959,45 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
     const double totalDz = dirZ * speed * dt;
     const double totalDist = std::hypot(totalDx, totalDz);
 
+    auto updateSurfaceHazardState = [&](double sx, double sz) {
+        if (!config.allowSwimming && !config.enableQuicksand) {
+            state.inWater = false;
+            state.swimming = false;
+            state.inQuicksand = false;
+            state.quicksandSinkDepth = 0.0f;
+            return;
+        }
+        const GroundSample curSample = sampler(static_cast<float>(sx), static_cast<float>(sz));
+        if (curSample.valid && curSample.hasWater && std::isfinite(curSample.waterY)) {
+            const double depth = curSample.waterOnly
+                ? static_cast<double>(config.swimDepthThreshold) + 1.0
+                : (static_cast<double>(curSample.waterY) - static_cast<double>(curSample.groundY));
+            state.inWater = (depth > 0.05);
+            state.swimming = config.allowSwimming && (curSample.waterOnly || depth > static_cast<double>(config.swimDepthThreshold));
+            state.waterY = curSample.waterY;
+            state.waterDepth = (depth > 0.0) ? static_cast<float>(depth) : 0.0f;
+        } else {
+            state.inWater = false;
+            state.swimming = false;
+            state.waterDepth = 0.0f;
+        }
+        state.inQuicksand = config.enableQuicksand && curSample.valid && curSample.isQuicksand && !state.swimming;
+        if (state.inQuicksand) {
+            const double nextSink = static_cast<double>(state.quicksandSinkDepth) + static_cast<double>(config.quicksandSinkRate) * dt;
+            state.quicksandSinkDepth = static_cast<float>(ground_detail::clampD(nextSink, 0.0, static_cast<double>(config.quicksandMaxSinkDepth)));
+        } else if (state.quicksandSinkDepth > 0.0f) {
+            const double nextSink = static_cast<double>(state.quicksandSinkDepth) - static_cast<double>(config.quicksandRecoverRate) * dt;
+            state.quicksandSinkDepth = (nextSink > 0.0) ? static_cast<float>(nextSink) : 0.0f;
+        }
+    };
+
     if (!std::isfinite(totalDist) || totalDist <= 0.0) {
+        updateSurfaceHazardState(curX, curZ);
         state.x = ground_detail::safeNarrowFloat(curX, 0.0);
         state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
         state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
         state.eyeY = ground_detail::safeNarrowFloat(
-            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset) - static_cast<double>(state.quicksandSinkDepth),
             static_cast<double>(state.groundY));
         return result;
     }
@@ -1052,11 +1125,12 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
         }
     }
 
+    updateSurfaceHazardState(curX, curZ);
     state.x = ground_detail::safeNarrowFloat(curX, 0.0);
     state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
     state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
     state.eyeY = ground_detail::safeNarrowFloat(
-        static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+        static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset) - static_cast<double>(state.quicksandSinkDepth),
         static_cast<double>(state.groundY));
     result.horizontalDistance = ground_detail::safeNarrowFloat(movedDist, 0.0);
     return result;
