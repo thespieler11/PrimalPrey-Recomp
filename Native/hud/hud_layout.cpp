@@ -652,8 +652,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     //   caret "^" sits centered in the gap between the narrow inner bar tips.
     // The top semicircle and cardinal direction/arrow (e.g. N/E/S/W) sit
     // centered between the left health strip and right ammo/status strip.
-    constexpr double kCompassDia640 = 88.0;
-    constexpr double kCompassCenterBelowBottom640 = 9.0;
+    constexpr double kCompassDia640 = 63.1;
+    constexpr double kCompassCenterBelowBottom640 = 10.8;
     const double compassDiaD = kCompassDia640 * uiScale;
     const double compassRadD = compassDiaD * 0.5;
     const double compassCx = static_cast<double>(w) * 0.5;
