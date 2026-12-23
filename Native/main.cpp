@@ -1999,10 +1999,11 @@ const float sx = maxP.x - minP.x;
         // Centered upright 3D preview inside the INFORMATION frame (x=268..588, y=186..300)
         const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
             static_cast<float>(swapChain.width()), static_cast<float>(swapChain.height()));
-        const float frameX = vt.toPxX(268.0f);
-        const float frameY = vt.toPxY(186.0f);
-        const float frameW = vt.toPxW(320.0f);
-        const float frameH = vt.toPxH(114.0f);
+        const bool isWeaponsTab = (tab == 0);
+        const float frameX = vt.toPxX(isWeaponsTab ? 356.0f : 268.0f);
+        const float frameY = vt.toPxY(206.0f);
+        const float frameW = vt.toPxW(isWeaponsTab ? 232.0f : 320.0f);
+        const float frameH = vt.toPxH(102.0f);
         if (frameW < 4.0f || frameH < 4.0f) {
             return;
         }
@@ -5946,7 +5947,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             auto* menu = app.menusSavesHook.menu();
             require(menu != nullptr && app.menusSavesHook.isInitialized(), "menusSaves adapter missing");
             if (menu->openProfileSelect()) {
-                (void)menu->createAndSelectProfile("CaptureHunter");
+                (void)menu->createAndSelectProfile("Dino Hunter");
                 (void)menu->returnToMainMenu();
             }
             std::ofstream infoOut(capDir / "loadout_models.txt", std::ios::trunc);
@@ -7302,7 +7303,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             {
                 pp::ui::HuntLaunchDescriptor abortRelaunch{};
                 abortRelaunch.hunterName =
-                    menu->flow().activeProfile() ? menu->flow().activeProfile()->name : "Hunter";
+                    menu->flow().activeProfile() ? menu->flow().activeProfile()->name : "Dino Hunter";
                 abortRelaunch.zoneName = app.activeZoneName;
                 abortRelaunch.contractObjectName = app.activeMissionName;
                 abortRelaunch.weaponId = app.activeWeaponId;
@@ -8378,7 +8379,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     // straight through Main Menu -> Hunter -> Mission -> Live Hunt without typing a name.
     if (auto* menu = app.menusSavesHook.menu()) {
         if (menu->openProfileSelect()) {
-            (void)menu->createAndSelectProfile("Hunter");
+            (void)menu->createAndSelectProfile("Dino Hunter");
             (void)menu->returnToMainMenu();
         }
     }
