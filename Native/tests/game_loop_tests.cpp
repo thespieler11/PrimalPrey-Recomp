@@ -614,6 +614,8 @@ void testSwapChainOffscreenAndFramePipeline() {
 
 } // namespace
 
+void glFidelityEquipStarterWeapon(pp::ui::LiveMenuIntegration* m);
+
 void testLiveSubsystemHooksFullRoute() {
     pp::ZoneMap map = makeSyntheticTerrainMap();
     map.textures = {"synthetic_terrain.stx"};
@@ -744,6 +746,7 @@ void testLiveSubsystemHooksFullRoute() {
     GL_REQUIRE(menu->selectContract("Hunt_TRex_01"));
     GL_REQUIRE(menu->openLoadoutStore());
     GL_REQUIRE(menu->openHuntBriefing());
+    glFidelityEquipStarterWeapon(menu);
     GL_REQUIRE(menu->beginHuntLoad());
     GL_REQUIRE(menu->finishHuntLoad());
     GL_REQUIRE(menu->isInLiveHunt());
@@ -1061,7 +1064,28 @@ void testAuthenticUiRendererPixels() {
         std::abs(int(px0) - int(kBgR)) <= 4 &&
         std::abs(int(px1) - int(kBgG)) <= 4 &&
         std::abs(int(px2) - int(kBgB)) <= 4;
-    GL_REQUIRE(matchesBgra || matchesRgba);
+    // Default-on subtle menu CRT filter (scanlines + warm phosphor tint) modulates the background;
+    // accept the CRT-filtered background colour as well as the raw one.
+    auto crtFiltered = [&](float c, float tint, bool scanline) {
+        const float dark = scanline ? c * (1.0f - 0.13f) : c;
+        return dark * 0.95f + tint * 255.0f * 0.05f;
+    };
+    const float lineStepPx = std::max(2.0f, std::floor(0.5f * 2.0f + 0.5f));
+    const float lineHPx = std::max(1.0f, std::floor(0.5f * 0.75f));
+    const bool centerOnScanline =
+        std::fmod(static_cast<float>(cy), lineStepPx) < lineHPx;
+    const float crtR = crtFiltered(static_cast<float>(kBgR), 1.00f, centerOnScanline);
+    const float crtG = crtFiltered(static_cast<float>(kBgG), 0.86f, centerOnScanline);
+    const float crtB = crtFiltered(static_cast<float>(kBgB), 0.62f, centerOnScanline);
+    const bool matchesCrtBgra =
+        std::fabs(float(px0) - crtB) <= 4.0f &&
+        std::fabs(float(px1) - crtG) <= 4.0f &&
+        std::fabs(float(px2) - crtR) <= 4.0f;
+    const bool matchesCrtRgba =
+        std::fabs(float(px0) - crtR) <= 4.0f &&
+        std::fabs(float(px1) - crtG) <= 4.0f &&
+        std::fabs(float(px2) - crtB) <= 4.0f;
+    GL_REQUIRE(matchesBgra || matchesRgba || matchesCrtBgra || matchesCrtRgba);
 
     stepper.shutdown();
 }
@@ -1189,6 +1213,7 @@ void testAuthenticPauseDialogNoMagentaPixels() {
     GL_REQUIRE(menu->selectContract("Hunt_TRex_01"));
     GL_REQUIRE(menu->openLoadoutStore());
     GL_REQUIRE(menu->openHuntBriefing());
+    glFidelityEquipStarterWeapon(menu);
     GL_REQUIRE(menu->beginHuntLoad());
     GL_REQUIRE(menu->finishHuntLoad());
     GL_REQUIRE(menu->openPauseMenu());
@@ -1351,6 +1376,18 @@ void testAuthenticLoadoutTabFiltering() {
 #endif
 }
 #endif
+
+// Fidelity: hunts cannot start unarmed, so equip the owned free Tranq Pistol before launching.
+[[maybe_unused]] void glFidelityEquipStarterWeapon(pp::ui::LiveMenuIntegration* m) {
+    if (m != nullptr && m->flow().activeProfile().has_value()) {
+        auto& prof = *m->flow().activeProfile();
+        if (prof.equippedWeaponId.empty() && prof.equippedWeaponIds.empty()) {
+            prof.ownedWeapons.insert("TrankProj");
+            prof.equippedWeaponId = "TrankProj";
+            prof.equippedWeaponIds = {"TrankProj"};
+        }
+    }
+}
 
 int main() {
     try {

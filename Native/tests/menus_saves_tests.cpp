@@ -22065,6 +22065,8 @@ void testBriefingLoadoutTabsAndContractSelection() {
                     "clicking a locked weapon row must stay on LoadoutStore");
 
         // Clicking HUNT on LoadoutStore launches directly into Loading (not back to HuntBriefing).
+        // Fidelity: hunts cannot start unarmed, so equip the owned free Tranq Pistol first.
+        ppFidelityEquipStarterWeapon(live);
         const UiDrawList huntDl = live.buildDrawList(1280.0f, 720.0f);
         const UiHitRegion* huntBtn = huntDl.findHitById("briefing");
         pp::require(huntBtn != nullptr && huntBtn->enabled,

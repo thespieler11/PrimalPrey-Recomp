@@ -52,7 +52,7 @@
 #include <vector>
 
 
-namespace detail {
+namespace pp_live_save_detail {
 // True for headless / smoke / diagnostic runs, which must not touch the player's real saves.
 inline bool liveMenusUseScratchSaves() noexcept {
 #if defined(_WIN32)
@@ -93,7 +93,7 @@ inline std::filesystem::path liveMenusDurableSaveDir() {
 #endif
     return fs::temp_directory_path() / "PrimalPreyRecompSaves";
 }
-} // namespace detail
+} // namespace pp_live_save_detail
 
 namespace pp {
 
@@ -578,7 +578,7 @@ public:
             if (!customSandboxDir_.empty()) {
                 sandboxDir_ = customSandboxDir_;
                 ownsTempSandbox_ = false;
-            } else if (::detail::liveMenusUseScratchSaves()) {
+            } else if (::pp_live_save_detail::liveMenusUseScratchSaves()) {
                 // Headless / --smoke / test runs stay isolated in a scratch dir deleted on exit.
                 const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
                 sandboxDir_ = std::filesystem::temp_directory_path() /
@@ -587,7 +587,7 @@ public:
             } else {
                 // Interactive play: durable Saves/ folder next to the executable so hunter
                 // profiles and user settings survive quitting the game.
-                sandboxDir_ = ::detail::liveMenusDurableSaveDir();
+                sandboxDir_ = ::pp_live_save_detail::liveMenusDurableSaveDir();
                 ownsTempSandbox_ = false;
             }
             std::filesystem::create_directories(sandboxDir_);
