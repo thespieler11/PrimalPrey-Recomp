@@ -1212,7 +1212,7 @@ struct SettingsSnapshot {
     std::int32_t resolutionWidth = 1920;
     std::int32_t resolutionHeight = 1080;
     bool vsyncEnabled = true;
-    std::int32_t fpsCap = 0;             // 0 = Uncapped, else 60/120/144/165/240
+    std::int32_t fpsCap = 120;           // default 120 FPS cap (0 = Uncapped, else 60/120/144/165/240)
     std::int32_t masterVolume = 100;     // [0..100] percent
     std::int32_t mouseSensitivity = 100; // [20..300] percent
     bool invertMouseY = false;

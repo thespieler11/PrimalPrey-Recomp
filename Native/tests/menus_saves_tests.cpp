@@ -6119,6 +6119,46 @@ void testDec22PlaytestSpecs() {
     pp::require(menu.activateItem(catalog.contracts.front().objectName).handled, "click first contract");
     pp::require(menu.currentScreen() == ScreenId::LoadoutStore,
                 "clicking a mission in Mission Select immediately opens LoadoutStore");
+
+    // Equipment tab BUY/EQUIP: activating an owned equipment item equips it.
+    {
+        menu.setLoadoutTab(LiveMenuIntegration::LoadoutTab::Equipment);
+        pp::require(!catalog.equipment.empty(), "catalog has equipment");
+        std::string eqId;
+        for (const auto& eq : catalog.equipment) {
+            const std::string low = eq.id;
+            if (low.find("tsu") == std::string::npos && low.find("Tsu") == std::string::npos &&
+                low.find("mapping") == std::string::npos && low.find("Mapping") == std::string::npos) {
+                eqId = eq.id;
+                break;
+            }
+        }
+        pp::require(!eqId.empty(), "equipment item available");
+        if (auto prof = menu.flow().activeProfile(); prof.has_value()) {
+            auto copy = *prof;
+            copy.credits = 50000;
+            pp::profile::saveProfileState(store, copy, true);
+            pp::require(menu.selectProfile(copy.name), "reload funded hunter");
+        }
+        auto before = menu.flow().activeProfile();
+        const bool ownedBefore = before.has_value() && before->ownedEquipment.count(eqId) > 0u;
+        if (!ownedBefore) {
+            const auto buy = menu.activateItem(eqId);
+            pp::require(buy.handled, "BUY equipment handled");
+        }
+        auto owned = menu.flow().activeProfile();
+        pp::require(owned.has_value() && owned->ownedEquipment.count(eqId) > 0u,
+                    "equipment becomes owned after BUY");
+        if (owned->equippedEquipmentIds.count(eqId) > 0u) {
+            pp::require(menu.activateItem(eqId).handled, "unequip owned equipment");
+        }
+        const auto eq = menu.activateItem(eqId);
+        pp::require(eq.handled, "EQUIP equipment handled");
+        auto after = menu.flow().activeProfile();
+        pp::require(after.has_value() && after->equippedEquipmentIds.count(eqId) > 0u,
+                    "clicking EQUIP equips the selected equipment item");
+    }
+    pp::require(pp::ui::SettingsSnapshot{}.fpsCap == 120, "default FPS cap is 120");
     const UiDrawList loadoutDl = menu.buildDrawList(1280.0f, 720.0f);
     const bool hasWeaponsTab = (loadoutDl.findHitById("tab_weapons") != nullptr);
     const bool hasItemsTab = (loadoutDl.findHitById("tab_equipment") != nullptr);

@@ -1171,6 +1171,25 @@ public:
             (void)audioHud_->backend().setAllVoicesPaused(paused);
         }
     }
+    // Front-end menu screens share one continuous main-menu music track.
+    // 1 = menu music, 2 = loading, 3 = hunt/other. -1 = derive from phase.
+    void setMenuAudioScreenClass(int cls) noexcept { menuAudioScreenClass_ = cls; }
+
+    bool playMenuHoverSfx() noexcept {
+        if (!initialized_ || !audioHud_) return false;
+        return audioHud_->playMenuHoverSfx(menuMusicVolume_);
+    }
+    std::uint32_t menuHoverSfxCount() const noexcept {
+        return (initialized_ && audioHud_) ? audioHud_->menuHoverSfxCount() : 0u;
+    }
+    std::uint32_t menuMusicStartCount() const noexcept {
+        return (initialized_ && audioHud_) ? audioHud_->menuMusicStartCount() : 0u;
+    }
+    void* menuMusicVoiceKey() const noexcept {
+        if (!initialized_ || !audioHud_) return nullptr;
+        return reinterpret_cast<void*>(static_cast<std::uintptr_t>(audioHud_->menuMusicVoice()));
+    }
+
     void setMenuMusicSettings(bool enabled, float volume01) noexcept {
         menuMusicEnabled_ = enabled;
         menuMusicVolume_ = std::isfinite(volume01) ? std::clamp(volume01, 0.0f, 1.0f) : 1.0f;
@@ -1380,8 +1399,20 @@ public:
         in.coverScentActive = ctx.field && ctx.field->hasSession() &&
                               ctx.field->session().player().coverScentActive;
         in.coverScentRemaining = in.coverScentActive ? 1.0f : 0.0f;
-        const bool inMenu = (ctx.phase == GameLoopPhase::Menu);
-        const bool inLoading = (ctx.phase == GameLoopPhase::Loading);
+        bool inMenu = (ctx.phase == GameLoopPhase::Menu);
+        bool inLoading = (ctx.phase == GameLoopPhase::Loading);
+        // Keep the same main-menu track across menu ScreenId changes even if the
+        // stepper phase is briefly not Menu. Only loading / hunt stop it.
+        if (menuAudioScreenClass_ == 1) {
+            inMenu = true;
+            inLoading = false;
+        } else if (menuAudioScreenClass_ == 2) {
+            inMenu = false;
+            inLoading = true;
+        } else if (menuAudioScreenClass_ == 3) {
+            inMenu = false;
+            inLoading = false;
+        }
         audioHud_->syncPhaseAudio(inMenu, inLoading, menuMusicEnabled_, menuMusicVolume_);
         if (ctx.lastTick && !inMenu && !inLoading) {
             const std::vector<FieldActorSyncState> emptyActors;
@@ -1646,6 +1677,7 @@ private:
     bool suppressOverlay_ = false;
     bool audioPaused_ = false;
     bool menuMusicEnabled_ = true;
+    int menuAudioScreenClass_ = -1;
     float menuMusicVolume_ = 1.0f;
     std::filesystem::path audioDir_;
     std::filesystem::path scriptsDir_;

@@ -187,6 +187,8 @@ private:
     VoiceHandle loadingSfxVoice_ = kInvalidVoice;
     bool inMenuAudioPhase_ = false;
     bool inLoadingAudioPhase_ = false;
+    std::uint32_t menuHoverSfxCount_ = 0u;
+    std::uint32_t menuMusicStartCount_ = 0u;
 public:
     // Synchronizes Main Menu theme music (dynointro -> dyno loop) and Loading
     // transition SFX strictly to their respective phases so Main Menu plays
@@ -199,6 +201,10 @@ public:
     VoiceHandle loadingSfxVoice() const noexcept { return loadingSfxVoice_; }
     bool isMenuMusicPlaying() const noexcept;
     bool isLoadingSfxPlaying() const noexcept;
+    // Authentic GUI rollover sound (sound/ms-mouseover.wav, cue ui:mouseover).
+    bool playMenuHoverSfx(float volume01 = 1.0f);
+    std::uint32_t menuHoverSfxCount() const noexcept { return menuHoverSfxCount_; }
+    std::uint32_t menuMusicStartCount() const noexcept { return menuMusicStartCount_; }
 private:
     bool prevHurtFlashActive_ = false;
     bool prevInputScopeActive_ = false;
@@ -210,4 +216,24 @@ private:
     pp::MissionStatus prevMissionStatus_ = pp::MissionStatus::Active;
 };
 
+} // namespace pp::audio
+
+namespace pp::audio {
+// Debounce menu rollover SFX on hovered-target identity changes only.
+struct MenuHoverSfxDebounce {
+    std::string lastIdentity;
+    bool primed = false;
+    bool note(const std::string& identity, bool hasTarget) {
+        if (!primed) {
+            primed = true;
+            lastIdentity = identity;
+            return false;
+        }
+        if (identity == lastIdentity) {
+            return false;
+        }
+        lastIdentity = identity;
+        return hasTarget;
+    }
+};
 } // namespace pp::audio
