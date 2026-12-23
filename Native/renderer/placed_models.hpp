@@ -695,6 +695,7 @@ struct PlacedModelAssemblyOptions {
     // Optional enumerated external JPEG corpus (--images <root>) for 4x4 Externalized STEX
     // model skins. Nullptr preserves the exact embedded-STEX path without touching disk.
     const ExternalImageCorpus* externalImages = nullptr;
+    bool allowSameDirExternRgbHint = false;
     // Policy for handling verified stock Dinosaurs.sss / Dino.cat / .ssm explicit per-group
     // skin override discrepancies. Defaults to StrictStock1001 to preserve legacy callers
     // and strict-parity accounting tests.
@@ -4321,7 +4322,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                     ((metaEntry.meta.hasAlphaTestTag && metaEntry.meta.alphaTestEnabled) ||
                      metaEntry.meta.effectiveAlphaBlend ||
                      metaEntry.meta.baseHasTransparentPixels);
-                const std::string_view corroboratedRgbHint =
+                std::string_view corroboratedRgbHint =
                     corroborateExternRgbHintWithSiblingStex(
                         *options.externalImages,
                         stxCorpus,
@@ -4330,6 +4331,23 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                         stxEntry.indexLabel,
                         metaEntry.stubRawBytes,
                         metaEntry.meta.externRgbMip0TagValue);
+                if (corroboratedRgbHint.empty() && options.allowSameDirExternRgbHint &&
+                    !metaEntry.meta.externRgbMip0TagValue.empty()) {
+                    if (const auto parsedHint = detail::external_images::parseSafeExternRgbHint(
+                            metaEntry.meta.externRgbMip0TagValue); parsedHint.has_value()) {
+                        if (const auto stemIt = options.externalImages->stemMap.find(parsedHint->lowerStem);
+                            stemIt != options.externalImages->stemMap.end()) {
+                            const fs::path stxParent = stxEntry.filePath.parent_path();
+                            for (std::size_t imgIdx : stemIt->second) {
+                                if (imgIdx < options.externalImages->entries.size() &&
+                                    options.externalImages->entries[imgIdx].filePath.parent_path() == stxParent) {
+                                    corroboratedRgbHint = metaEntry.meta.externRgbMip0TagValue;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 extMatch = resolveExternalImagesForStex(
                     *options.externalImages,
                     stxEntry.indexLabel,

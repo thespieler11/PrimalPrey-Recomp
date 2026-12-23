@@ -548,6 +548,110 @@ struct ViewmodelCameraSpaceParams {
     return multiplyRowMajor(model, vmCam.viewProjection);
 }
 
+// Upright 3D Loadout / Equipment store preview transform.
+// Strictly preserves +Y up (never rotates a tall item's Y axis onto horizontal Z),
+// centers the model at its AABB center, scales uniformly to fit the preview frame,
+// spins strictly around the vertical +Y axis, and views from a gently elevated camera
+// with zero roll.
+struct LoadoutPreviewParams {
+    pp::Point boundsCenter{};
+    float scale = 1.0f;
+    float yawRadians = -0.28f;
+    float cameraPitchRadians = 0.16f;
+    float cameraDistance = 0.56f;
+    float verticalFovRadians = 32.0f * (3.14159265358979323846f / 180.0f);
+    float aspectRatio = 320.0f / 114.0f;
+    float nearPlane = 0.05f;
+    float farPlane = 10.0f;
+};
+
+[[nodiscard]] inline float computeLoadoutPreviewUniformScale(
+    float extX,
+    float extY,
+    float extZ,
+    float cameraDistance = 0.56f,
+    float verticalFovRadians = 32.0f * (3.14159265358979323846f / 180.0f),
+    float aspectRatio = 320.0f / 114.0f,
+    float fillFraction = 0.78f) noexcept {
+    const float dist = (std::isfinite(cameraDistance) && cameraDistance > 0.05f) ? cameraDistance : 0.56f;
+    const float fov = (std::isfinite(verticalFovRadians) && verticalFovRadians > 0.05f)
+                          ? verticalFovRadians
+                          : (32.0f * (3.14159265358979323846f / 180.0f));
+    const float asp = (std::isfinite(aspectRatio) && aspectRatio > 0.1f) ? aspectRatio : (320.0f / 114.0f);
+    const float fill = std::clamp(fillFraction, 0.25f, 0.92f);
+    const float visibleH = 2.0f * dist * std::tan(fov * 0.5f) * fill;
+    const float visibleW = visibleH * asp;
+    const float sx = std::max(0.0f, std::isfinite(extX) ? extX : 0.0f);
+    const float sy = std::max(1e-4f, std::isfinite(extY) ? extY : 1e-4f);
+    const float sz = std::max(0.0f, std::isfinite(extZ) ? extZ : 0.0f);
+    const float horizDiag = std::max(1e-4f, std::sqrt(sx * sx + sz * sz));
+    const float effHeight = sy + 0.22f * horizDiag;
+    const float scaleH = visibleH / effHeight;
+    const float scaleW = visibleW / horizDiag;
+    const float s = std::min(scaleH, scaleW);
+    return (std::isfinite(s) && s > 1e-5f) ? s : 1.0f;
+}
+
+[[nodiscard]] inline pp::Matrix buildLoadoutPreviewModelMatrix(
+    const LoadoutPreviewParams& params) noexcept {
+    const float s = (std::isfinite(params.scale) && params.scale > 1e-5f) ? params.scale : 1.0f;
+    pp::Matrix shift = pp::identityMatrix();
+    shift[3][0] = -params.boundsCenter.x;
+    shift[3][1] = -params.boundsCenter.y;
+    shift[3][2] = -params.boundsCenter.z;
+
+    pp::Matrix scaleMat{};
+    scaleMat[0][0] = s;
+    scaleMat[1][1] = s;
+    scaleMat[2][2] = s;
+    scaleMat[3][3] = 1.0f;
+
+    const float yaw = std::isfinite(params.yawRadians) ? params.yawRadians : 0.0f;
+    const float cy = std::cos(yaw);
+    const float sy = std::sin(yaw);
+    pp::Matrix rotY = pp::identityMatrix();
+    rotY[0][0] = cy;
+    rotY[0][2] = -sy;
+    rotY[2][0] = sy;
+    rotY[2][2] = cy;
+
+    return multiplyRowMajor(multiplyRowMajor(shift, scaleMat), rotY);
+}
+
+[[nodiscard]] inline pp::Matrix buildLoadoutPreviewMvp(
+    const LoadoutPreviewParams& params) noexcept {
+    const pp::Matrix model = buildLoadoutPreviewModelMatrix(params);
+    const float dist = (std::isfinite(params.cameraDistance) && params.cameraDistance > 0.05f)
+                           ? params.cameraDistance
+                           : 0.56f;
+    const float pitch = std::isfinite(params.cameraPitchRadians)
+                            ? std::clamp(params.cameraPitchRadians, -1.2f, 1.2f)
+                            : 0.16f;
+    const float eyeY = dist * std::sin(pitch);
+    const float eyeZ = -dist * std::cos(pitch);
+    pp::CameraPose camPose{};
+    camPose.eye = pp::Point{0.0f, eyeY, eyeZ};
+    camPose.lookDirection = pp::Point{0.0f, -std::sin(pitch), std::cos(pitch)};
+    camPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+    pp::PerspectiveParams persp{};
+    persp.verticalFovRadians =
+        (std::isfinite(params.verticalFovRadians) && params.verticalFovRadians > 0.05f)
+            ? params.verticalFovRadians
+            : (32.0f * (3.14159265358979323846f / 180.0f));
+    persp.aspectRatio =
+        (std::isfinite(params.aspectRatio) && params.aspectRatio > 0.1f)
+            ? params.aspectRatio
+            : (320.0f / 114.0f);
+    persp.nearPlane =
+        (std::isfinite(params.nearPlane) && params.nearPlane > 0.001f) ? params.nearPlane : 0.05f;
+    persp.farPlane =
+        (std::isfinite(params.farPlane) && params.farPlane > persp.nearPlane + 0.1f)
+            ? params.farPlane
+            : 10.0f;
+    const pp::CameraMatrices cam = pp::buildCameraMatrices(camPose, persp);
+    return multiplyRowMajor(model, cam.viewProjection);
+}
+
 // Applies viewmodel local recoil/sway/rotation transform and frame fog before submitting
 // a first-person weapon/equipment viewmodel DrawBatch. Standard (non-additive) viewmodel
 // parts still receive TOD lighting with a readable 0.35f ambient floor even when applyFog
