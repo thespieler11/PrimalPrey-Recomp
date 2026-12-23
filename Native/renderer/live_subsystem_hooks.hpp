@@ -1244,6 +1244,8 @@ public:
             audioHud_->session().hud().config().showRadarDisc = visible;
         }
     }
+    // Clint 2026-12-23: hide the center weapon crosshair while the 3D TSU hologram map is open.
+    void setMappingDeviceOpen(bool open) noexcept { mappingDeviceOpen_ = open; }
     bool radarDiscVisible() const noexcept {
         return audioHud_ && audioHud_->session().hud().config().showRadarDisc;
     }
@@ -1621,6 +1623,17 @@ public:
                                        }),
                         quads.end());
                 }
+                // Clint 2026-12-23: hide the center weapon crosshair while the TSU hologram map is
+                // open so it does not draw lines over the hologram terrain.
+                if (mappingDeviceOpen_) {
+                    auto& quads = overlayToDraw.quads;
+                    quads.erase(
+                        std::remove_if(quads.begin(), quads.end(),
+                                       [](const pp::hud::HudOverlayQuad& q) {
+                                           return q.category == pp::hud::HudOverlayCategory::Reticle;
+                                       }),
+                        quads.end());
+                }
                 if (SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, overlayToDraw))) {
                     ++overlayDrawsSubmitted_;
                 }
@@ -1735,6 +1748,7 @@ private:
     std::uint64_t overlayQuadsEmitted_ = 0u;
     std::uint64_t audioCuesDispatched_ = 0u;
     std::uint64_t overlayDrawsSubmitted_ = 0u;
+    bool mappingDeviceOpen_ = false;
     std::uint64_t viewmodelDrawsSubmitted_ = 0u;
     std::uint64_t muzzleFlashDrawsSubmitted_ = 0u;
 };

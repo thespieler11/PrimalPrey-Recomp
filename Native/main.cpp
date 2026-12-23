@@ -2089,6 +2089,7 @@ const float sx = maxP.x - minP.x;
         mappingDeviceOpen = open;
         // Never show the synthetic 2D top-left minimap; M opens the authentic 3D holographic TSU map.
         audioHudHook.setRadarDiscVisible(false);
+        audioHudHook.setMappingDeviceOpen(open);
         menusSavesHook.setMappingDeviceOpen(open);
     }
     void renderLoadoutPreviewIfActive() {
@@ -3127,6 +3128,53 @@ const float sx = maxP.x - minP.x;
                         if (cx + 1u < cw) trySeed(cx + 1u, cy);
                         if (cy > 0u) trySeed(cx, cy - 1u);
                         if (cy + 1u < ch) trySeed(cx, cy + 1u);
+                    }
+                    // Clint 2026-12-23: remove weird graphical lines - drop opaque pixels that are not
+                    // connected to the handheld TSU body (leftover light sliver at the top-left crop edge
+                    // and strap fragments along the left side).
+                    {
+                        const std::size_t n = static_cast<std::size_t>(cw) * ch;
+                        std::vector<std::int32_t> label(n, -1);
+                        std::vector<std::uint32_t> comp;
+                        std::vector<std::size_t> compSize;
+                        std::vector<std::uint32_t> st;
+                        for (std::size_t i = 0u; i < n; ++i) {
+                            if (label[i] >= 0 || crop[i * 4u + 3u] == 0u) continue;
+                            const std::int32_t id = static_cast<std::int32_t>(compSize.size());
+                            compSize.push_back(0u);
+                            label[i] = id;
+                            st.push_back(static_cast<std::uint32_t>(i));
+                            while (!st.empty()) {
+                                const std::uint32_t cur = st.back();
+                                st.pop_back();
+                                comp.push_back(cur);
+                                ++compSize[static_cast<std::size_t>(id)];
+                                const std::uint32_t px = cur % cw;
+                                const std::uint32_t py = cur / cw;
+                                for (int dy = -1; dy <= 1; ++dy) {
+                                    for (int dx = -1; dx <= 1; ++dx) {
+                                        const int nx = static_cast<int>(px) + dx;
+                                        const int ny = static_cast<int>(py) + dy;
+                                        if (nx < 0 || ny < 0 || nx >= static_cast<int>(cw) || ny >= static_cast<int>(ch)) continue;
+                                        const std::size_t ni = static_cast<std::size_t>(ny) * cw + static_cast<std::size_t>(nx);
+                                        if (label[ni] >= 0 || crop[ni * 4u + 3u] == 0u) continue;
+                                        label[ni] = id;
+                                        st.push_back(static_cast<std::uint32_t>(ni));
+                                    }
+                                }
+                            }
+                        }
+                        if (!compSize.empty()) {
+                            std::size_t best = 0u;
+                            for (std::size_t k = 1u; k < compSize.size(); ++k) {
+                                if (compSize[k] > compSize[best]) best = k;
+                            }
+                            for (std::size_t i = 0u; i < n; ++i) {
+                                if (label[i] >= 0 && static_cast<std::size_t>(label[i]) != best) {
+                                    crop[i * 4u + 3u] = 0u;
+                                }
+                            }
+                        }
                     }
                     tsuDeviceSrv = createRgbaTextureSrv(device.get(), cw, ch, crop);
                 }
