@@ -22941,6 +22941,48 @@ int main(int argc, char** argv) {
               "Dec22: Missing all animals (e.g. shooting a tree) never triggers animal reaction audio");
     }
 
+
+    // Menu music must keep the same voice across repeated menu-phase syncs
+    // (screen changes inside menus do not restart the track).
+    {
+        auto makeClip = [](std::string id, pp::audio::AudioCueCategory cat) {
+            pp::audio::AudioClip c{};
+            c.stem = std::move(id);
+            c.category = cat;
+            c.sampleRate = 22050u;
+            c.channels = 1u;
+            c.pcm.assign(2205u, static_cast<std::int16_t>(4000));
+            return c;
+        };
+        pp::audio::LiveAudioHudConfig cfg{};
+        cfg.useWasapiIfAvailable = false;
+        pp::audio::LiveAudioHudIntegration bridge(cfg);
+        auto& bank = bridge.session().sound().bank();
+        auto& cues = bridge.session().sound().cues();
+        bank.addClip(makeClip("dynointro", pp::audio::AudioCueCategory::AmbientLoop));
+        bank.addClip(makeClip("dyno", pp::audio::AudioCueCategory::AmbientLoop));
+        cues.bind(pp::audio::kUiCueIntro, "dynointro");
+        cues.bind(pp::audio::kUiCueDyno, "dyno");
+        bridge.syncPhaseAudio(true, false, true, 0.8f);
+        const auto voice = bridge.menuMusicVoice();
+        const auto starts = bridge.menuMusicStartCount();
+        check(voice != pp::audio::kInvalidVoice && starts == 1u,
+              "menu music starts once when entering menus");
+        for (int i = 0; i < 8; ++i) {
+            bridge.syncPhaseAudio(true, false, true, 0.8f);
+        }
+        check(bridge.menuMusicVoice() == voice && bridge.menuMusicStartCount() == starts,
+              "menu screen transitions must not restart main menu music");
+    }
+    {
+        pp::audio::MenuHoverSfxDebounce deb;
+        check(!deb.note("main|hunt", true), "first hover sample primes without sound");
+        check(!deb.note("main|hunt", true), "same hovered button must not replay rollover sound");
+        check(deb.note("main|options", true), "changing hovered button plays rollover sound");
+        check(!deb.note("main|options", true), "holding new hover does not spam rollover sound");
+        check(!deb.note("main|", false), "leaving buttons does not play rollover sound");
+    }
+
     std::cout << "AUDIO_HUD_TESTS passed\n";
     return 0;
 }

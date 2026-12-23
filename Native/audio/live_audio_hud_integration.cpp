@@ -1374,6 +1374,31 @@ bool LiveAudioHudIntegration::isLoadingSfxPlaying() const noexcept {
            activeBackend_->isPlaying(loadingSfxVoice_);
 }
 
+bool LiveAudioHudIntegration::playMenuHoverSfx(float volume01) {
+    if (!activeBackend_ || !session_) {
+        return false;
+    }
+    SoundRuntime& sr = session_->sound();
+    if (!sr.soundEnabled()) {
+        return false;
+    }
+    const float vol = std::isfinite(volume01) ? std::clamp(volume01, 0.0f, 1.0f) : 1.0f;
+    SpatialSoundParams p{};
+    p.positional = false;
+    p.loop = false;
+    p.baseGain = 0.70f * vol;
+    p.position = Vec3{0.0f, 0.0f, 0.0f};
+    p = sr.buses().applyBusGain(AudioBus::Ui, p);
+    ListenerState listener{};
+    const CuePlayResult res = playCueAt(
+        *activeBackend_, sr.bank(), sr.cues(), kUiCueMouseOver, listener, p);
+    if (res.handle == kInvalidVoice) {
+        return false;
+    }
+    ++menuHoverSfxCount_;
+    return true;
+}
+
 void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
                                              bool inLoading,
                                              bool musicEnabled,
@@ -1448,6 +1473,7 @@ void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
                     menuMusicIntroStarted_ = true;
                     menuMusicLoopStarted_ = false;
                     menuMusicGain_ = targetGain;
+                    ++menuMusicStartCount_;
                     return;
                 }
             }
@@ -1460,6 +1486,7 @@ void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
                     menuMusicIntroStarted_ = true;
                     menuMusicLoopStarted_ = true;
                     menuMusicGain_ = targetGain;
+                    ++menuMusicStartCount_;
                 }
             }
         } else {

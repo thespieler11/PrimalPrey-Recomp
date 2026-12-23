@@ -1068,7 +1068,7 @@ void testAuthenticUiRendererPixels() {
     // accept the CRT-filtered background colour as well as the raw one.
     auto crtFiltered = [&](float c, float tint, bool scanline) {
         const float dark = scanline ? c * (1.0f - 0.13f) : c;
-        return dark * 0.95f + tint * 255.0f * 0.05f;
+        return dark * 0.78f + tint * 255.0f * 0.0f;  // neutral black overlay alpha 0.22 (tint args unused)
     };
     const float lineStepPx = std::max(2.0f, std::floor(0.5f * 2.0f + 0.5f));
     const float lineHPx = std::max(1.0f, std::floor(0.5f * 0.75f));

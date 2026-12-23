@@ -1541,9 +1541,12 @@ public:
                     drawQuadNdc(whiteSrv_.get(), 0.0f, y, viewportW, lineH,
                                 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.13f);
                 }
-                // Gentle warm phosphor tint.
+                // Match the original menu monitor: the old warm phosphor wash lifted
+                // the dark green background and made the menus look brighter/washed out.
+                // A neutral darkening brings the monitor background and green text back
+                // toward the original screenshots without changing the CRT scanlines.
                 drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
-                            0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.86f, 0.62f, 0.05f);
+                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.22f);
                 // Soft vignette: stacked translucent bands darkening toward the edges.
                 const int bands = 6;
                 const float bandW = viewportW * 0.035f;

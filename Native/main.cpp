@@ -833,6 +833,10 @@ struct LiveGameApp {
     bool appliedVsync = true;
     int appliedFpsCap = 0;
     HWND liveHwnd = nullptr;
+    float lastMenuMouseX = -1.0f;
+    float lastMenuMouseY = -1.0f;
+    bool hasMenuMousePos = false;
+    pp::audio::MenuHoverSfxDebounce menuHoverSfxDebounce;
     std::uint64_t rawMouseEventsThisFrame = 0u;
     std::uint32_t huntInputLogCount = 0u;
     Clock::time_point lastTime = Clock::now();
@@ -4348,6 +4352,16 @@ const float sx = maxP.x - minP.x;
             audioHudHook.setMenuMusicSettings(
                 ms.interfaceMusicEnabled && ms.soundMusicEnabled,
                 static_cast<float>(std::clamp(ms.masterVolume, 0, 100)) * 0.01f);
+            const auto screen = activeMenu->currentScreen();
+            int audioClass = 3;
+            if (screen == pp::ui::ScreenId::Loading) {
+                audioClass = 2;
+            } else if (screen == pp::ui::ScreenId::InHunt) {
+                audioClass = (stepper.phase() == GameLoopPhase::Playing && !stepper.isPaused()) ? 3 : 3;
+            } else {
+                audioClass = 1;
+            }
+            audioHudHook.setMenuAudioScreenClass(audioClass);
         }
         const bool pauseAllAudio =
         // NOTE: GameLoopStepper::setPaused(true) moves phase Playing -> Paused, so an
@@ -4396,6 +4410,16 @@ const float sx = maxP.x - minP.x;
             [&](const GameLoopFrameContext& ctx) {
                 if (FAILED(swapChain.beginFrame(config.clearColor))) {
                     return;
+                }
+                // Front-end menus fully cover the 3D world with the stone/monitor chrome.
+                // Skipping the hidden world + shadow pass keeps menu frames and the
+                // software cursor responsive.
+                if (ctx.phase == GameLoopPhase::Menu) {
+                    if (auto* menu = menusSavesHook.menu();
+                        menu != nullptr &&
+                        menu->currentScreen() != pp::ui::ScreenId::InHunt) {
+                        return;
+                    }
                 }
                 syncModernGraphicsFromSettings();
                 ensureMsaaTargets();
@@ -5695,8 +5719,28 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                     }
                 }
                 if (targetNavIdx >= 0 && !targetItemId.empty()) {
-                    (void)activateLoadoutRowById(
-                        app, *menu, targetItemId, targetNavIdx, vw, vh, res);
+                    // BUY / EQUIP / OWNED acts on the highlighted row directly.
+                    // Do not depend on stepping keyboard focus onto that row:
+                    // that navigation can stall on the Equipment tab and swallow the click.
+                    menu->setLoadoutTab(tab == 1
+                        ? pp::ui::LiveMenuIntegration::LoadoutTab::Equipment
+                        : pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
+                    res = menu->activateItem(targetItemId);
+                    if (!app.headless) {
+                        std::error_code eLogEc;
+                        const fs::path eLogDir = std::filesystem::temp_directory_path(eLogEc);
+                        if (!eLogEc && !eLogDir.empty()) {
+                            std::ofstream eOut(eLogDir / "pp_native_uprez_bindings.log",
+                                               std::ios::binary | std::ios::app);
+                            if (eOut) {
+                                eOut << "[loadout_button] tab=" << tab
+                                     << " item=" << targetItemId
+                                     << " handled=" << (res.handled ? 1 : 0)
+                                     << " changed=" << (res.stateChanged ? 1 : 0)
+                                     << " msg=" << res.message << "\n";
+                            }
+                        }
+                    }
                 }
 #endif
             } else if (hitId == "delete_hunter") {
@@ -5963,6 +6007,9 @@ static void syncMenuMouseFromOsCursor(LiveGameApp& app) noexcept {
                             static_cast<float>(app.stepper.height()),
                             vx, vy);
         app.menusSavesHook.setMenuMousePos(vx, vy);
+        app.lastMenuMouseX = vx;
+        app.lastMenuMouseY = vy;
+        app.hasMenuMousePos = true;
     }
 }
 
@@ -6013,6 +6060,9 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
                 mapClientToViewport(hwnd, mx, my, vw, vh, mx, my);
                 app->menusSavesHook.setMenuMousePos(mx, my);
+                app->lastMenuMouseX = mx;
+                app->lastMenuMouseY = my;
+                app->hasMenuMousePos = true;
                 if (auto* menu = app->menusSavesHook.menu(); menu != nullptr && menu->isSettingsOpen()) {
                     pp::ui::LiveMenuInputEvent mev{};
                     mev.hasMousePos = true;
@@ -6375,6 +6425,27 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         << " scale=" << app.loadoutPreviewNormScale
                         << " tex=" << app.loadedLoadoutPreviewTextures << " draws=" << app.lastLoadoutPreviewDraws << "\n";
             }
+            (void)menu->returnToMainMenu();
+            for (int warm = 0; warm < 4; ++warm) {
+                app.stepOneFrame(app.config.fixedDtSeconds);
+            }
+            double menuMs = 0.0;
+            double menuPeakMs = 0.0;
+            constexpr int kMenuTimingFrames = 30;
+            for (int f = 0; f < kMenuTimingFrames; ++f) {
+                const auto t0 = Clock::now();
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                const double ms = chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                menuMs += ms;
+                menuPeakMs = std::max(menuPeakMs, ms);
+            }
+            const double menuAvgMs = menuMs / static_cast<double>(kMenuTimingFrames);
+            std::cerr << "[menu_frame_time] frames=" << kMenuTimingFrames
+                      << " avgMs=" << menuAvgMs
+                      << " peakMs=" << menuPeakMs << "\n";
+            infoOut << "menu_frame_time frames=" << kMenuTimingFrames
+                    << " avgMs=" << menuAvgMs
+                    << " peakMs=" << menuPeakMs << "\n";
             app.shutdown();
             return 0;
         }
@@ -8846,10 +8917,53 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 }
             }
         }
+        if (app.liveHwnd &&
+            (app.stepper.phase() != GameLoopPhase::Playing || app.stepper.isPaused())) {
+            syncMenuMouseFromOsCursor(app);
+        }
         const auto now = Clock::now();
         const double rawDt = chrono::duration<double>(now - app.lastTime).count();
         app.lastTime = now;
         app.stepOneFrame(rawDt);
+        if (auto* hoverMenu = app.menusSavesHook.menu();
+            hoverMenu != nullptr &&
+            app.stepper.phase() != GameLoopPhase::Playing) {
+            std::string hitId;
+            int hitIdx = -1;
+            if (app.hasMenuMousePos) {
+                (void)app.menusSavesHook.hitTestAuthenticMenu(
+                    app.lastMenuMouseX, app.lastMenuMouseY,
+                    static_cast<float>(app.stepper.width()),
+                    static_cast<float>(app.stepper.height()),
+                    hitId, hitIdx);
+            }
+            const std::string identity =
+                std::to_string(static_cast<int>(hoverMenu->currentScreen())) + "|" +
+                (hoverMenu->isSettingsOpen() ? "S" : "-") + "|" +
+                hitId + "|" + std::to_string(hitIdx) + "|" +
+                std::to_string(hoverMenu->focusedIndex()) + "|" +
+                std::to_string(app.menusSavesHook.loadoutCursorRow()) + "|" +
+                std::to_string(app.menusSavesHook.loadoutTab());
+            const bool hasTarget = !hitId.empty() || hoverMenu->focusedIndex() >= 0;
+            if (app.menuHoverSfxDebounce.note(identity, hasTarget && (!hitId.empty() || true))) {
+                if (!hitId.empty() || hoverMenu->focusedIndex() >= 0) {
+                    (void)app.audioHudHook.playMenuHoverSfx();
+                }
+            }
+        }
+        if (!app.headless && app.appliedFpsCap > 0) {
+            const double target = 1.0 / static_cast<double>(app.appliedFpsCap);
+            const auto frameEnd = Clock::now();
+            const double elapsed = chrono::duration<double>(frameEnd - now).count();
+            if (elapsed < target) {
+                const auto sleepMs = static_cast<DWORD>(std::max(0.0, (target - elapsed) * 1000.0 - 0.4));
+                if (sleepMs > 0) {
+                    Sleep(sleepMs);
+                }
+                while (chrono::duration<double>(Clock::now() - now).count() < target) {
+                }
+            }
+        }
     }
 
     app.shutdown();
