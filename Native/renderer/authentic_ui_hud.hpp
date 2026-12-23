@@ -1540,13 +1540,24 @@ public:
                     {"Tagged Dino",   0.96f, 0.16f, 0.16f},
                 };
                 for (int i = 0; i < 4; ++i) {
-                    const float ry = ky + 25.0f + static_cast<float>(i) * 17.0f;
+                    const float ry = ky + 24.0f + static_cast<float>(i) * 17.5f;
                     if (whiteSrv_) {
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx + 46.0f), vt.toPxY(ry + 3.0f),
-                                    vt.toPxW(7.0f), vt.toPxH(7.0f),
+                        const float dx = kx + 45.0f;
+                        const float dy = ry + 3.5f;
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy),
+                                    vt.toPxW(5.0f), vt.toPxH(8.0f),
+                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r * 0.78f, kRows[i].g * 0.78f, kRows[i].b * 0.78f, 0.96f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx), vt.toPxY(dy + 1.5f),
+                                    vt.toPxW(8.0f), vt.toPxH(5.0f),
                                     0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy + 1.5f),
+                                    vt.toPxW(5.0f), vt.toPxH(5.0f),
+                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 2.0f), vt.toPxY(dy + 1.5f),
+                                    vt.toPxW(2.2f), vt.toPxH(2.2f),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.75f);
                     }
-                    drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.90f, 0.42f, 0.96f, 0.44f, 1.0f);
+                    drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
                 }
             }
             return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;

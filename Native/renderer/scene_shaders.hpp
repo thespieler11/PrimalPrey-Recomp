@@ -383,6 +383,9 @@ float3 applyModernEffects(float3 rgb, float3 wp, float distanceFogFactor) {
             rgb += pow(saturate(dot(n, h)), 40.0f) * 0.30f * metal;
         }
     }
+    if (kind < 1.5f && (gModernMisc.y > 0.001f || gModernMisc.z > 0.001f || gModernMisc.w > 0.001f)) {
+        rgb *= gModernMisc.yzw;
+    }
     rgb *= modernShadowFactor(wp, distanceFogFactor);
     return rgb;
 }

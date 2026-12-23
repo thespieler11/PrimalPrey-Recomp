@@ -1,29 +1,573 @@
 #pragma once
 
-#include "core/camera.hpp"
-#include "core/geometry.hpp"
 #include "core/scene.hpp"
 #include "core/zone_walk.hpp"
-#include "renderer/actor_playback.hpp"
 #include "renderer/placed_models.hpp"
+#include "renderer/actor_playback.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <map>
-#include <tuple>
 #include <vector>
 
 namespace pp {
 
-// ---------------------------------------------------------------------------
-// Issue 4: Spawn Time Portal Ground Clearance
-// ---------------------------------------------------------------------------
-// Computes the vertical Y lift needed so the portal mesh's lowest vertex sits
-// cleanly at least minClearanceMeters above terrainY instead of clipping into
-// the ground when placed at player footPosition.
+namespace detail {
+namespace tsu_holo {
+
+constexpr float kPi = 3.14159265358979323846f;
+
+struct Vec3 {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+
+inline Vec3 operator+(Vec3 a, Vec3 b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline Vec3 operator-(Vec3 a, Vec3 b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline Vec3 operator*(Vec3 a, float s) noexcept { return {a.x * s, a.y * s, a.z * s}; }
+
+inline float dot(Vec3 a, Vec3 b) noexcept { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+inline Vec3 cross(Vec3 a, Vec3 b) noexcept {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+inline Vec3 normalize(Vec3 v) noexcept {
+    const float len = std::sqrt(dot(v, v));
+    return (len > 1e-6f) ? Vec3{v.x / len, v.y / len, v.z / len} : Vec3{0.0f, 1.0f, 0.0f};
+}
+
+inline Matrix mulMatrix(const Matrix& a, const Matrix& b) noexcept {
+    Matrix out{};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] +
+                        a[r][2] * b[2][c] + a[r][3] * b[3][c];
+        }
+    }
+    return out;
+}
+
+inline Matrix makeRotationY(float yawRad) noexcept {
+    const float c = std::cos(yawRad);
+    const float s = std::sin(yawRad);
+    Matrix m = identityMatrix();
+    m[0][0] = c;  m[0][2] = -s;
+    m[2][0] = s;  m[2][2] = c;
+    return m;
+}
+
+inline Matrix makeLookAtLH(Vec3 eye, Vec3 target, Vec3 up) noexcept {
+    const Vec3 zaxis = normalize(target - eye);
+    const Vec3 xaxis = normalize(cross(up, zaxis));
+    const Vec3 yaxis = cross(zaxis, xaxis);
+    Matrix m = identityMatrix();
+    m[0][0] = xaxis.x; m[0][1] = yaxis.x; m[0][2] = zaxis.x; m[0][3] = 0.0f;
+    m[1][0] = xaxis.y; m[1][1] = yaxis.y; m[1][2] = zaxis.y; m[1][3] = 0.0f;
+    m[2][0] = xaxis.z; m[2][1] = yaxis.z; m[2][2] = zaxis.z; m[2][3] = 0.0f;
+    m[3][0] = -dot(xaxis, eye);
+    m[3][1] = -dot(yaxis, eye);
+    m[3][2] = -dot(zaxis, eye);
+    m[3][3] = 1.0f;
+    return m;
+}
+
+inline Matrix makePerspectiveLH(float fovYRad, float aspect, float zn, float zf) noexcept {
+    const float yScale = 1.0f / std::tan(fovYRad * 0.5f);
+    const float xScale = yScale / std::max(0.25f, aspect);
+    Matrix m{};
+    m[0][0] = xScale;
+    m[1][1] = yScale;
+    m[2][2] = zf / (zf - zn);
+    m[2][3] = 1.0f;
+    m[3][2] = (-zn * zf) / (zf - zn);
+    return m;
+}
+
+inline std::uint32_t packRgba(float r, float g, float b, float a) noexcept {
+    const auto toByte = [](float v) -> std::uint32_t {
+        return static_cast<std::uint32_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+    };
+    return (toByte(a) << 24u) | (toByte(b) << 16u) | (toByte(g) << 8u) | toByte(r);
+}
+
+inline void pushQuad(DrawBatch& batch,
+                     Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3,
+                     std::uint32_t c0, std::uint32_t c1, std::uint32_t c2, std::uint32_t c3,
+                     float u0 = 0.0f, float v0 = 0.0f, float u1 = 1.0f, float v1 = 1.0f) {
+    const std::uint32_t base = static_cast<std::uint32_t>(batch.vertices.size());
+    auto makeV = [](Vec3 p, float u, float v, std::uint32_t col) {
+        SceneVertex sv{};
+        sv.position = Point{p.x, p.y, p.z};
+        sv.u = u;
+        sv.v = v;
+        sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
+        return sv;
+    };
+    batch.vertices.push_back(makeV(p0, u0, v0, c0));
+    batch.vertices.push_back(makeV(p1, u1, v0, c1));
+    batch.vertices.push_back(makeV(p2, u1, v1, c2));
+    batch.vertices.push_back(makeV(p3, u0, v1, c3));
+    batch.indices.push_back(base + 0u);
+    batch.indices.push_back(base + 1u);
+    batch.indices.push_back(base + 2u);
+    batch.indices.push_back(base + 0u);
+    batch.indices.push_back(base + 2u);
+    batch.indices.push_back(base + 3u);
+}
+
+inline void pushLineRibbon(DrawBatch& batch, Vec3 a, Vec3 b, float halfWidth, std::uint32_t color) {
+    const Vec3 d = b - a;
+    const float len = std::sqrt(dot(d, d));
+    if (len < 1e-5f) return;
+    Vec3 up{0.0f, 1.0f, 0.0f};
+    if (std::fabs(dot(d * (1.0f / len), up)) > 0.92f) {
+        up = Vec3{1.0f, 0.0f, 0.0f};
+    }
+    const Vec3 side = normalize(cross(d, up)) * halfWidth;
+    pushQuad(batch, a - side, a + side, b + side, b - side, color, color, color, color);
+}
+
+inline void pushSphere(DrawBatch& batch, Vec3 center, float radius,
+                       float cr, float cg, float cb, float ca) {
+    constexpr int kRings = 6;
+    constexpr int kSegs = 10;
+    const Vec3 lightDir = normalize(Vec3{-0.45f, 0.80f, -0.38f});
+    const std::uint32_t base = static_cast<std::uint32_t>(batch.vertices.size());
+
+    for (int r = 0; r <= kRings; ++r) {
+        const float phi = kPi * static_cast<float>(r) / static_cast<float>(kRings);
+        const float sp = std::sin(phi);
+        const float cp = std::cos(phi);
+        for (int s = 0; s <= kSegs; ++s) {
+            const float theta = 2.0f * kPi * static_cast<float>(s) / static_cast<float>(kSegs);
+            const Vec3 n{sp * std::cos(theta), cp, sp * std::sin(theta)};
+            const float ndl = std::max(0.0f, dot(n, lightDir));
+            const float spec = std::pow(ndl, 6.0f) * 0.45f;
+            const float shade = 0.58f + 0.42f * ndl;
+            const std::uint32_t col = packRgba(
+                std::min(1.0f, cr * shade + spec),
+                std::min(1.0f, cg * shade + spec),
+                std::min(1.0f, cb * shade + spec),
+                ca);
+            SceneVertex sv{};
+            sv.position = Point{center.x + n.x * radius, center.y + n.y * radius, center.z + n.z * radius};
+            sv.u = 0.5f;
+            sv.v = 0.5f;
+            sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
+            batch.vertices.push_back(sv);
+        }
+    }
+    const std::uint32_t stride = static_cast<std::uint32_t>(kSegs + 1);
+    for (int r = 0; r < kRings; ++r) {
+        for (int s = 0; s < kSegs; ++s) {
+            const std::uint32_t i0 = base + static_cast<std::uint32_t>(r) * stride + static_cast<std::uint32_t>(s);
+            const std::uint32_t i1 = i0 + 1u;
+            const std::uint32_t i2 = i0 + stride + 1u;
+            const std::uint32_t i3 = i0 + stride;
+            batch.indices.push_back(i0);
+            batch.indices.push_back(i1);
+            batch.indices.push_back(i2);
+            batch.indices.push_back(i0);
+            batch.indices.push_back(i2);
+            batch.indices.push_back(i3);
+        }
+    }
+}
+
+} // namespace tsu_holo
+} // namespace detail
+
+enum class TsuPinKind : std::uint8_t {
+    Player = 0,
+    TimePortal = 1,
+    PlacedItem = 2,
+    TaggedDino = 3,
+};
+
+struct TsuHologramPin {
+    float worldX = 0.0f;
+    float worldZ = 0.0f;
+    TsuPinKind kind = TsuPinKind::Player;
+};
+
+struct TsuHologramTerrainCache {
+    static constexpr std::uint32_t kGridRes = 44u;
+    static constexpr std::uint32_t kWireLines = 16u;
+
+    bool built = false;
+    float minX = -512.0f;
+    float maxX = 512.0f;
+    float minZ = -512.0f;
+    float maxZ = 512.0f;
+    float minY = 0.0f;
+    float maxY = 40.0f;
+    std::vector<float> normHeights;      // (kGridRes + 1)^2 in [0, 1]
+    std::vector<bool> isWaterCell;       // (kGridRes + 1)^2
+
+    void build(const ZoneWalkSampler& sampler) {
+        built = false;
+        normHeights.clear();
+        isWaterCell.clear();
+        const auto& st = sampler.stats();
+        minX = st.minX;
+        maxX = st.maxX;
+        minZ = st.minZ;
+        maxZ = st.maxZ;
+        if (!(maxX > minX + 1.0f)) { minX = -200.0f; maxX = 200.0f; }
+        if (!(maxZ > minZ + 1.0f)) { minZ = -200.0f; maxZ = 200.0f; }
+
+        const std::uint32_t stride = kGridRes + 1u;
+        const std::size_t count = static_cast<std::size_t>(stride) * stride;
+        std::vector<float> rawY(count, 0.0f);
+        isWaterCell.assign(count, false);
+
+        float loY = 0.0f;
+        float hiY = 0.0f;
+        bool anyY = false;
+        for (std::uint32_t gz = 0u; gz <= kGridRes; ++gz) {
+            const float tz = static_cast<float>(gz) / static_cast<float>(kGridRes);
+            const float wz = minZ + tz * (maxZ - minZ);
+            for (std::uint32_t gx = 0u; gx <= kGridRes; ++gx) {
+                const float tx = static_cast<float>(gx) / static_cast<float>(kGridRes);
+                const float wx = minX + tx * (maxX - minX);
+                const ZoneWalkSample s = sampler.sampleDetailed(wx, wz);
+                const std::size_t idx = static_cast<std::size_t>(gz) * stride + gx;
+                float y = 0.0f;
+                bool water = false;
+                if (s.hasWaterFace && (!s.hasTerrain || s.waterDepth > 0.15f)) {
+                    y = s.ground.waterY;
+                    water = true;
+                } else if (s.hasTerrain) {
+                    y = s.ground.groundY;
+                }
+                rawY[idx] = y;
+                isWaterCell[idx] = water;
+                if (s.hasTerrain || s.hasWaterFace) {
+                    if (!anyY) { loY = hiY = y; anyY = true; }
+                    else { loY = std::min(loY, y); hiY = std::max(hiY, y); }
+                }
+            }
+        }
+        minY = loY;
+        maxY = (hiY > loY + 0.5f) ? hiY : (loY + 1.0f);
+        normHeights.resize(count, 0.0f);
+        const float invSpan = 1.0f / (maxY - minY);
+        for (std::size_t i = 0u; i < count; ++i) {
+            normHeights[i] = std::clamp((rawY[i] - minY) * invSpan, 0.0f, 1.0f);
+        }
+        built = true;
+    }
+
+    Point worldToHoloLocal(float wx, float wz, float heightScale = 0.17f) const noexcept {
+        const float tx = std::clamp((wx - minX) / std::max(1.0f, maxX - minX), 0.0f, 1.0f);
+        const float tz = std::clamp((wz - minZ) / std::max(1.0f, maxZ - minZ), 0.0f, 1.0f);
+        float h = 0.0f;
+        if (built && !normHeights.empty()) {
+            const std::uint32_t stride = kGridRes + 1u;
+            const std::uint32_t gx = std::min(kGridRes, static_cast<std::uint32_t>(tx * static_cast<float>(kGridRes) + 0.5f));
+            const std::uint32_t gz = std::min(kGridRes, static_cast<std::uint32_t>(tz * static_cast<float>(kGridRes) + 0.5f));
+            h = normHeights[static_cast<std::size_t>(gz) * stride + gx];
+        }
+        return Point{tx - 0.5f, h * heightScale, tz - 0.5f};
+    }
+};
+
+struct TsuHologramDrawBatches {
+    DrawBatch beamBatch;          // Radiant white-pale-green projector cone (uses tsu_beam.jpg / additive)
+    DrawBatch compassRingBatch;   // Crisp translucent black compass ring (uses tsu_compass.jpg)
+    DrawBatch terrainBatch;       // Shaded 3D heightmap terrain mesh (uses tsu_map.jpg or procedural biome+water)
+    DrawBatch gridAndPinsBatch;   // Crisp thin bright-green grid lines + 3D sphere pin stalks (uses pure white texture)
+};
+
+inline TsuHologramDrawBatches buildTsuHologramBatches(
+    const TsuHologramTerrainCache& terrain,
+    float playerYawRad,
+    float aspectRatio,
+    const std::vector<TsuHologramPin>& pins,
+    bool hasCompassTexture = false,
+    bool hasMapTexture = false,
+    bool hasBeamTexture = false) {
+    using namespace detail::tsu_holo;
+    TsuHologramDrawBatches out{};
+    if (!terrain.built) {
+        return out;
+    }
+
+    // Match the original Primal Prey TSU hologram camera framing (~34 deg pitch, floating right above
+    // the bottom-center handheld TSU projector, with the square terrain slightly overhanging the compass ring).
+    const Vec3 eye{0.0f, 1.08f, -1.48f};
+    const Vec3 target{0.0f, -0.10f, 0.02f};
+    const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
+    const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
+    const Matrix vp = mulMatrix(view, proj);
+    const Matrix worldRot = makeRotationY(-playerYawRad);
+
+    auto initBatch = [&](DrawBatch& b, DepthMode depthMode, bool rotateWithPlayer, AlphaMode alphaMode) {
+        b.source = BatchSourceKind::Custom;
+        b.texture.bound = true;
+        b.texture.id = 0u;
+        b.world = rotateWithPlayer ? worldRot : identityMatrix();
+        b.viewProjection = vp;
+        b.fog.enabled = false;
+        b.state.alpha = alphaMode;
+        b.state.depth = depthMode;
+        b.state.cull = CullMode::None;
+        b.state.vertexColor = VertexColorMode::ModulateRgba;
+        b.state.addressU = AddressMode::Clamp;
+        b.state.addressV = AddressMode::Clamp;
+        b.state.filter = FilterMode::Linear;
+    };
+
+    // 1. Bright white-glowing radial projector light cone fanning from handheld TSU emitter to compass ring.
+    initBatch(out.beamBatch, DepthMode::Disabled, false, AlphaMode::AlphaBlend);
+    {
+        (void)hasBeamTexture;
+        // Radiant white-pale-green light rays fanning upward from the top emitter of the handheld TSU
+        // to the underside of the compass ring (matching original reference screenshot).
+        const Vec3 emitter{0.0f, -0.56f, -0.50f};
+        constexpr int kRays = 28;
+        const float fanRadius = 0.68f;
+        const float ringY = -0.05f;
+        for (int i = 0; i < kRays; ++i) {
+            const float t0 = -1.0f + 2.0f * static_cast<float>(i) / static_cast<float>(kRays);
+            const float t1 = -1.0f + 2.0f * static_cast<float>(i + 1) / static_cast<float>(kRays);
+            const float a0 = t0 * 1.12f;
+            const float a1 = t1 * 1.12f;
+            const Vec3 top0{std::sin(a0) * fanRadius, ringY, -0.18f - std::cos(a0) * 0.30f};
+            const Vec3 top1{std::sin(a1) * fanRadius, ringY, -0.18f - std::cos(a1) * 0.30f};
+            const float midT = std::fabs(0.5f * (t0 + t1));
+            const float centerWeight = std::pow(1.0f - 0.72f * midT, 1.4f);
+            const float rayMod = (i % 2 == 0) ? 1.0f : 0.32f;
+            const std::uint32_t cApex = packRgba(0.95f, 1.00f, 0.96f, 0.48f * centerWeight * rayMod);
+            const std::uint32_t cTop = packRgba(0.84f, 0.96f, 0.88f, 0.0f);
+            const std::uint32_t base = static_cast<std::uint32_t>(out.beamBatch.vertices.size());
+            auto mkV = [](Vec3 p, std::uint32_t col) {
+                SceneVertex sv{};
+                sv.position = Point{p.x, p.y, p.z};
+                sv.u = 0.5f; sv.v = 0.5f;
+                sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
+                return sv;
+            };
+            out.beamBatch.vertices.push_back(mkV(emitter, cApex));
+            out.beamBatch.vertices.push_back(mkV(top0, cTop));
+            out.beamBatch.vertices.push_back(mkV(top1, cTop));
+            out.beamBatch.indices.push_back(base);
+            out.beamBatch.indices.push_back(base + 1u);
+            out.beamBatch.indices.push_back(base + 2u);
+        }
+    }
+
+    // 2. Crisp translucent black compass ring (using original tsu_compass.jpg with green N & white E/S/W).
+    initBatch(out.compassRingBatch, DepthMode::ReadWrite, true, AlphaMode::AlphaBlend);
+    {
+        const float ringY = -0.025f;
+        const float outerR = 0.77f;
+        if (hasCompassTexture) {
+            // Smooth 48-segment circular disc with exact [0,1] UV mapping onto tsu_compass.jpg.
+            // UV (0.5, 0.0) = North (+Z in hologram space).
+            constexpr int kSegs = 48;
+            const std::uint32_t cWhite = packRgba(1.0f, 1.0f, 1.0f, 0.92f);
+            const std::uint32_t centerIdx = static_cast<std::uint32_t>(out.compassRingBatch.vertices.size());
+            SceneVertex cv{};
+            cv.position = Point{0.0f, ringY, 0.0f};
+            cv.u = 0.5f;
+            cv.v = 0.5f;
+            cv.color = {255u, 255u, 255u}; cv.alpha = 235u;
+            out.compassRingBatch.vertices.push_back(cv);
+            for (int i = 0; i <= kSegs; ++i) {
+                const float a = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(kSegs);
+                const float sx = std::sin(a);
+                const float cz = std::cos(a);
+                SceneVertex sv{};
+                sv.position = Point{sx * outerR, ringY, cz * outerR};
+                sv.u = 0.5f + sx * 0.5f;
+                sv.v = 0.5f - cz * 0.5f;
+                sv.color = {255u, 255u, 255u}; sv.alpha = 235u;
+                out.compassRingBatch.vertices.push_back(sv);
+            }
+            for (int i = 0; i < kSegs; ++i) {
+                out.compassRingBatch.indices.push_back(centerIdx);
+                out.compassRingBatch.indices.push_back(centerIdx + 1u + static_cast<std::uint32_t>(i));
+                out.compassRingBatch.indices.push_back(centerIdx + 2u + static_cast<std::uint32_t>(i));
+            }
+        } else {
+            // Clean procedural translucent black ring fallback with white ticks.
+            constexpr int kSegs = 64;
+            const float innerR = 0.44f;
+            const std::uint32_t cRing = packRgba(0.06f, 0.07f, 0.06f, 0.72f);
+            const std::uint32_t cTick = packRgba(0.88f, 0.90f, 0.88f, 0.95f);
+            for (int i = 0; i < kSegs; ++i) {
+                const float a0 = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(kSegs);
+                const float a1 = (2.0f * kPi * static_cast<float>(i + 1)) / static_cast<float>(kSegs);
+                const Vec3 p0{std::sin(a0) * innerR, ringY, std::cos(a0) * innerR};
+                const Vec3 p1{std::sin(a1) * innerR, ringY, std::cos(a1) * innerR};
+                const Vec3 p2{std::sin(a1) * outerR, ringY, std::cos(a1) * outerR};
+                const Vec3 p3{std::sin(a0) * outerR, ringY, std::cos(a0) * outerR};
+                pushQuad(out.compassRingBatch, p0, p1, p2, p3, cRing, cRing, cRing, cRing);
+            }
+            for (int i = 0; i < 16; ++i) {
+                if (i % 4 == 0) continue;
+                const float a = (2.0f * kPi * static_cast<float>(i)) / 16.0f;
+                const Vec3 d{std::sin(a), 0.0f, std::cos(a)};
+                pushLineRibbon(out.compassRingBatch,
+                               Vec3{d.x * 0.56f, ringY + 0.002f, d.z * 0.56f},
+                               Vec3{d.x * 0.66f, ringY + 0.002f, d.z * 0.66f},
+                               0.008f, cTick);
+            }
+        }
+    }
+
+    // 3. Real shaded 3D heightmap terrain mesh (textured with tsu_map.jpg or biome/water relief colors).
+    initBatch(out.terrainBatch, DepthMode::ReadWrite, true, AlphaMode::AlphaBlend);
+    {
+        const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
+        const std::uint32_t stride = res + 1u;
+        const float heightScale = 0.17f;
+        const Vec3 lightDir = normalize(Vec3{-0.45f, 0.78f, -0.42f});
+
+        out.terrainBatch.vertices.reserve(static_cast<std::size_t>(stride) * stride);
+        for (std::uint32_t gz = 0u; gz <= res; ++gz) {
+            const float tz = static_cast<float>(gz) / static_cast<float>(res);
+            for (std::uint32_t gx = 0u; gx <= res; ++gx) {
+                const float tx = static_cast<float>(gx) / static_cast<float>(res);
+                const std::size_t idx = static_cast<std::size_t>(gz) * stride + gx;
+                const float h = terrain.normHeights[idx];
+                const bool water = terrain.isWaterCell[idx];
+
+                // Compute smooth terrain surface normal from neighbor heights for crisp 3D relief shading.
+                const std::uint32_t gxL = (gx > 0u) ? (gx - 1u) : gx;
+                const std::uint32_t gxR = (gx < res) ? (gx + 1u) : gx;
+                const std::uint32_t gzD = (gz > 0u) ? (gz - 1u) : gz;
+                const std::uint32_t gzU = (gz < res) ? (gz + 1u) : gz;
+                const float hL = terrain.normHeights[static_cast<std::size_t>(gz) * stride + gxL];
+                const float hR = terrain.normHeights[static_cast<std::size_t>(gz) * stride + gxR];
+                const float hD = terrain.normHeights[static_cast<std::size_t>(gzD) * stride + gx];
+                const float hU = terrain.normHeights[static_cast<std::size_t>(gzU) * stride + gx];
+                const float stepW = 1.0f / static_cast<float>(res);
+                const Vec3 n = water
+                    ? Vec3{0.0f, 1.0f, 0.0f}
+                    : normalize(Vec3{(hL - hR) * heightScale, 2.0f * stepW, (hD - hU) * heightScale});
+                const float ndl = std::clamp(dot(n, lightDir), 0.0f, 1.0f);
+                const float relief = 0.62f + 0.44f * ndl;
+
+                std::uint32_t col = 0xFFFFFFFFu;
+                if (hasMapTexture) {
+                    // Preserve original tsu_map.jpg earthy terrain + light blue water + green grid,
+                    // modulated by subtle 3D relief shading so hills and valleys pop.
+                    const float r = std::min(1.0f, relief * (water ? 1.05f : 1.02f));
+                    const float g = std::min(1.0f, relief * (water ? 1.06f : 1.03f));
+                    const float b = std::min(1.0f, relief * (water ? 1.08f : 1.00f));
+                    col = packRgba(r, g, b, water ? 0.90f : 0.95f);
+                } else if (water) {
+                    // Smooth light blue-grey translucent water plane matching original reference.
+                    col = packRgba(0.56f, 0.68f, 0.76f, 0.88f);
+                } else {
+                    // Earthy brown-olive hills, sandy/tan lowlands, dark olive ridges.
+                    const float slope = 1.0f - std::clamp(n.y, 0.0f, 1.0f);
+                    float cr = 0.40f + 0.24f * (1.0f - h) + 0.14f * slope;
+                    float cg = 0.39f + 0.18f * (1.0f - h) + 0.06f * slope;
+                    float cb = 0.25f + 0.12f * (1.0f - h);
+                    col = packRgba(cr * relief, cg * relief, cb * relief, 0.94f);
+                }
+
+                SceneVertex sv{};
+                sv.position = Point{tx - 0.5f, h * heightScale, tz - 0.5f};
+                sv.u = tx;
+                sv.v = 1.0f - tz;
+                sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
+                out.terrainBatch.vertices.push_back(sv);
+            }
+        }
+        for (std::uint32_t gz = 0u; gz < res; ++gz) {
+            for (std::uint32_t gx = 0u; gx < res; ++gx) {
+                const std::uint32_t i0 = gz * stride + gx;
+                const std::uint32_t i1 = i0 + 1u;
+                const std::uint32_t i2 = i0 + stride + 1u;
+                const std::uint32_t i3 = i0 + stride;
+                out.terrainBatch.indices.push_back(i0);
+                out.terrainBatch.indices.push_back(i1);
+                out.terrainBatch.indices.push_back(i2);
+                out.terrainBatch.indices.push_back(i0);
+                out.terrainBatch.indices.push_back(i2);
+                out.terrainBatch.indices.push_back(i3);
+            }
+        }
+    }
+
+    // 4. Crisp thin bright-green grid overlay (when procedural or subtle reinforcement) + 3D sphere pins.
+    initBatch(out.gridAndPinsBatch, DepthMode::ReadWrite, true, AlphaMode::AlphaBlend);
+    {
+        const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
+        const std::uint32_t stride = res + 1u;
+        const float heightScale = 0.17f;
+        const float yLift = 0.004f;
+        // If tsu_map.jpg is bound, it already has the authentic green grid baked in;
+        // add a crisp subtle bright-green grid edge frame + thin procedural grid only when untextured.
+        if (!hasMapTexture) {
+            const std::uint32_t step = std::max(1u, res / TsuHologramTerrainCache::kWireLines);
+            const std::uint32_t gridCol = packRgba(0.24f, 0.88f, 0.34f, 0.72f);
+            const float halfW = 0.0022f;
+            for (std::uint32_t gz = 0u; gz <= res; gz += step) {
+                const float tz = static_cast<float>(gz) / static_cast<float>(res);
+                for (std::uint32_t gx = 0u; gx < res; ++gx) {
+                    const float tx0 = static_cast<float>(gx) / static_cast<float>(res);
+                    const float tx1 = static_cast<float>(gx + 1u) / static_cast<float>(res);
+                    const float h0 = terrain.normHeights[static_cast<std::size_t>(gz) * stride + gx];
+                    const float h1 = terrain.normHeights[static_cast<std::size_t>(gz) * stride + gx + 1u];
+                    pushLineRibbon(out.gridAndPinsBatch,
+                                   Vec3{tx0 - 0.5f, h0 * heightScale + yLift, tz - 0.5f},
+                                   Vec3{tx1 - 0.5f, h1 * heightScale + yLift, tz - 0.5f},
+                                   halfW, gridCol);
+                }
+            }
+            for (std::uint32_t gx = 0u; gx <= res; gx += step) {
+                const float tx = static_cast<float>(gx) / static_cast<float>(res);
+                for (std::uint32_t gz = 0u; gz < res; ++gz) {
+                    const float tz0 = static_cast<float>(gz) / static_cast<float>(res);
+                    const float tz1 = static_cast<float>(gz + 1u) / static_cast<float>(res);
+                    const float h0 = terrain.normHeights[static_cast<std::size_t>(gz) * stride + gx];
+                    const float h1 = terrain.normHeights[static_cast<std::size_t>(gz + 1u) * stride + gx];
+                    pushLineRibbon(out.gridAndPinsBatch,
+                                   Vec3{tx - 0.5f, h0 * heightScale + yLift, tz0 - 0.5f},
+                                   Vec3{tx - 0.5f, h1 * heightScale + yLift, tz1 - 0.5f},
+                                   halfW, gridCol);
+                }
+            }
+        }
+
+        // Authentic glowing pins: thin bright-green vertical stalks + smooth 3D glowing spheres.
+        const std::uint32_t stalkCol = packRgba(0.24f, 0.98f, 0.28f, 0.96f);
+        for (const TsuHologramPin& pin : pins) {
+            const Point basePt = terrain.worldToHoloLocal(pin.worldX, pin.worldZ, heightScale);
+            const float stalkH = (pin.kind == TsuPinKind::TimePortal) ? 0.21f : 0.17f;
+            const Vec3 pBot{basePt.x, basePt.y + 0.002f, basePt.z};
+            const Vec3 pTop{basePt.x, basePt.y + stalkH, basePt.z};
+            // Crossed thin vertical ribbons so the stalk stays crisp from every angle.
+            const float sw = 0.0030f;
+            pushQuad(out.gridAndPinsBatch,
+                     Vec3{pBot.x - sw, pBot.y, pBot.z}, Vec3{pBot.x + sw, pBot.y, pBot.z},
+                     Vec3{pTop.x + sw, pTop.y, pTop.z}, Vec3{pTop.x - sw, pTop.y, pTop.z},
+                     stalkCol, stalkCol, stalkCol, stalkCol);
+            pushQuad(out.gridAndPinsBatch,
+                     Vec3{pBot.x, pBot.y, pBot.z - sw}, Vec3{pBot.x, pBot.y, pBot.z + sw},
+                     Vec3{pTop.x, pTop.y, pTop.z + sw}, Vec3{pTop.x, pTop.y, pTop.z - sw},
+                     stalkCol, stalkCol, stalkCol, stalkCol);
+
+            float cr = 0.18f, cg = 0.98f, cb = 0.22f;
+            switch (pin.kind) {
+                case TsuPinKind::Player:     cr = 0.18f; cg = 0.98f; cb = 0.24f; break;
+                case TsuPinKind::TimePortal: cr = 1.00f; cg = 0.88f; cb = 0.12f; break;
+                case TsuPinKind::PlacedItem: cr = 0.20f; cg = 0.52f; cb = 1.00f; break;
+                case TsuPinKind::TaggedDino: cr = 0.98f; cg = 0.14f; cb = 0.14f; break;
+            }
+            pushSphere(out.gridAndPinsBatch, Vec3{pTop.x, pTop.y + 0.015f, pTop.z}, 0.019f, cr, cg, cb, 1.0f);
+        }
+    }
+
+    return out;
+}
+
 inline float computePortalGroundClearanceOffset(const ActorPlaybackScene& portal,
                                                 float minClearanceMeters = 0.25f) noexcept {
     if (portal.actors().empty()) {
@@ -197,440 +741,5 @@ inline std::vector<StaticPropChunkBounds> mergeStaticPropsIntoSpatialChunks(
 // ---------------------------------------------------------------------------
 // Issue 1: Authentic 3D Hologram TSU Map
 // ---------------------------------------------------------------------------
-enum class TsuPinKind : std::uint8_t {
-    Player = 0,
-    TimePortal = 1,
-    PlacedItem = 2,
-    TaggedDino = 3,
-};
-
-struct TsuHologramPin {
-    float worldX = 0.0f;
-    float worldZ = 0.0f;
-    TsuPinKind kind = TsuPinKind::TaggedDino;
-};
-
-struct TsuHologramTerrainCache {
-    static constexpr std::uint32_t kGridRes = 32u;
-    static constexpr std::uint32_t kWireLines = 16u;
-
-    bool built = false;
-    float minX = -200.0f;
-    float maxX = 200.0f;
-    float minZ = -200.0f;
-    float maxZ = 200.0f;
-    float minY = 0.0f;
-    float maxY = 50.0f;
-
-    // Normalized heightmap [0..1] at (kGridRes+1) x (kGridRes+1)
-    std::vector<float> normHeights;
-    std::vector<bool> isWaterCell;
-
-    void build(const ZoneWalkSampler& sampler) {
-        const auto& st = sampler.stats();
-        minX = st.minX;
-        maxX = st.maxX;
-        minZ = st.minZ;
-        maxZ = st.maxZ;
-        if (!(maxX > minX + 1.0f)) { minX = -200.0f; maxX = 200.0f; }
-        if (!(maxZ > minZ + 1.0f)) { minZ = -200.0f; maxZ = 200.0f; }
-
-        const std::uint32_t stride = kGridRes + 1u;
-        const std::size_t count = static_cast<std::size_t>(stride) * stride;
-        std::vector<float> rawY(count, 0.0f);
-        isWaterCell.assign(count, false);
-
-        bool anyY = false;
-        float loY = 0.0f;
-        float hiY = 0.0f;
-        for (std::uint32_t gz = 0u; gz <= kGridRes; ++gz) {
-            const float tz = static_cast<float>(gz) / static_cast<float>(kGridRes);
-            const float wz = minZ + tz * (maxZ - minZ);
-            for (std::uint32_t gx = 0u; gx <= kGridRes; ++gx) {
-                const float tx = static_cast<float>(gx) / static_cast<float>(kGridRes);
-                const float wx = minX + tx * (maxX - minX);
-                const ZoneWalkSample s = sampler.sampleDetailed(wx, wz);
-                const std::size_t idx = static_cast<std::size_t>(gz) * stride + gx;
-                float y = 0.0f;
-                bool water = false;
-                if (s.hasWaterFace && (!s.hasTerrain || s.waterDepth > 0.15f)) {
-                    y = s.ground.waterY;
-                    water = true;
-                } else if (s.hasTerrain) {
-                    y = s.ground.groundY;
-                }
-                rawY[idx] = y;
-                isWaterCell[idx] = water;
-                if (s.hasTerrain || s.hasWaterFace) {
-                    if (!anyY) { loY = hiY = y; anyY = true; }
-                    else { loY = std::min(loY, y); hiY = std::max(hiY, y); }
-                }
-            }
-        }
-        minY = loY;
-        maxY = (hiY > loY + 0.5f) ? hiY : (loY + 1.0f);
-        normHeights.resize(count, 0.0f);
-        const float invSpan = 1.0f / (maxY - minY);
-        for (std::size_t i = 0u; i < count; ++i) {
-            normHeights[i] = std::clamp((rawY[i] - minY) * invSpan, 0.0f, 1.0f);
-        }
-        built = true;
-    }
-
-    // Maps world (x, z) to hologram local coordinates: x,z in [-0.5, +0.5], y in [0, heightScale].
-    Point worldToHoloLocal(float wx, float wz, float heightScale = 0.22f) const noexcept {
-        const float tx = std::clamp((wx - minX) / std::max(1.0f, maxX - minX), 0.0f, 1.0f);
-        const float tz = std::clamp((wz - minZ) / std::max(1.0f, maxZ - minZ), 0.0f, 1.0f);
-        float h = 0.0f;
-        if (built && !normHeights.empty()) {
-            const std::uint32_t stride = kGridRes + 1u;
-            const std::uint32_t gx = std::min(kGridRes, static_cast<std::uint32_t>(tx * static_cast<float>(kGridRes) + 0.5f));
-            const std::uint32_t gz = std::min(kGridRes, static_cast<std::uint32_t>(tz * static_cast<float>(kGridRes) + 0.5f));
-            h = normHeights[static_cast<std::size_t>(gz) * stride + gx];
-        }
-        return Point{tx - 0.5f, h * heightScale, tz - 0.5f};
-    }
-};
-
-struct TsuHologramDrawBatches {
-    DrawBatch beamBatch{};        // Additive glowing hologram projection cone from handheld TSU
-    DrawBatch compassRingBatch{}; // Dark translucent circular compass bezel + ticks + N/E/S/W
-    DrawBatch terrainBatch{};     // 3D tilted heightmap mesh (brown/green land + blue-grey water)
-    DrawBatch gridAndPinsBatch{}; // Glowing green wireframe grid + vertical pin stalks + colored pin heads
-};
-
-namespace detail {
-namespace tsu_holo {
-
-inline Matrix makeHoloViewProjection(float aspectRatio, float playerYawRad) noexcept {
-    // Place hologram centered in view, tilted ~36 deg toward the camera so the 3D terrain
-    // relief and vertical pin stalks stand out clearly above the handheld TSU at bottom-center.
-    const float safeAspect = (std::isfinite(aspectRatio) && aspectRatio > 0.2f) ? aspectRatio : (4.0f / 3.0f);
-    PerspectiveParams persp{};
-    persp.verticalFovRadians = 42.0f * (3.14159265358979323846f / 180.0f);
-    persp.aspectRatio = safeAspect;
-    persp.nearPlane = 0.1f;
-    persp.farPlane = 20.0f;
-
-    CameraPose cam{};
-    cam.eye = Point{0.0f, 1.05f, -1.62f};
-    const Point target{0.0f, -0.02f, 0.0f};
-    Point dir{target.x - cam.eye.x, target.y - cam.eye.y, target.z - cam.eye.z};
-    const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
-    cam.lookDirection = Point{dir.x / len, dir.y / len, dir.z / len};
-    cam.up = Point{0.0f, 1.0f, 0.0f};
-    const CameraMatrices cm = buildCameraMatrices(cam, persp);
-
-    // Rotate hologram around Y by -playerYawRad so the player's facing direction is always UP (+Z).
-    const float c = std::cos(-playerYawRad);
-    const float s = std::sin(-playerYawRad);
-    Matrix rotY = identityMatrix();
-    rotY[0][0] = c;  rotY[0][2] = -s;
-    rotY[2][0] = s;  rotY[2][2] = c;
-
-    Matrix out{};
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            float sum = 0.0f;
-            for (int k = 0; k < 4; ++k) sum += rotY[i][k] * cm.viewProjection[k][j];
-            out[i][j] = sum;
-        }
-    }
-    return out;
-}
-
-inline void pushQuad(DrawBatch& b,
-                     Point p0, Point p1, Point p2, Point p3,
-                     std::array<float, 4> col) {
-    const std::uint32_t base = static_cast<std::uint32_t>(b.vertices.size());
-    auto f2b = [](float x) -> std::uint8_t {
-        return static_cast<std::uint8_t>(std::clamp(std::round(x * 255.0f), 0.0f, 255.0f));
-    };
-    auto mk = [&](Point p, float u, float v) {
-        SceneVertex sv{};
-        sv.position = p;
-        sv.u = u;
-        sv.v = v;
-        sv.color = {f2b(col[0]), f2b(col[1]), f2b(col[2])};
-        sv.alpha = f2b(col[3]);
-        return sv;
-    };
-    b.vertices.push_back(mk(p0, 0.0f, 0.0f));
-    b.vertices.push_back(mk(p1, 1.0f, 0.0f));
-    b.vertices.push_back(mk(p2, 1.0f, 1.0f));
-    b.vertices.push_back(mk(p3, 0.0f, 1.0f));
-    b.indices.push_back(base + 0u);
-    b.indices.push_back(base + 1u);
-    b.indices.push_back(base + 2u);
-    b.indices.push_back(base + 0u);
-    b.indices.push_back(base + 2u);
-    b.indices.push_back(base + 3u);
-}
-
-inline void pushLine3D(DrawBatch& b, Point a, Point c, float halfWidth, std::array<float, 4> col) {
-    const float dx = c.x - a.x;
-    const float dz = c.z - a.z;
-    const float len = std::sqrt(dx * dx + dz * dz);
-    float px = halfWidth;
-    float pz = 0.0f;
-    if (len > 1e-5f) {
-        px = -dz / len * halfWidth;
-        pz = dx / len * halfWidth;
-    }
-    pushQuad(b,
-             Point{a.x - px, a.y, a.z - pz},
-             Point{a.x + px, a.y, a.z + pz},
-             Point{c.x + px, c.y, c.z + pz},
-             Point{c.x - px, c.y, c.z - pz},
-             col);
-}
-
-// Draws a crisp vector cardinal letter (N, E, S, W) flat on the compass ring at (cx, y, cz).
-inline void pushCompassLetter(DrawBatch& b, char ch, float cx, float y, float cz,
-                              float radialAngle, float size, std::array<float, 4> col) {
-    const float ca = std::cos(radialAngle);
-    const float sa = std::sin(radialAngle);
-    auto pt = [&](float lx, float lz) -> Point {
-        return Point{
-            cx + (lx * ca - lz * sa) * size,
-            y,
-            cz + (lx * sa + lz * ca) * size,
-        };
-    };
-    const float t = size * 0.14f;
-    auto seg = [&](float x0, float z0, float x1, float z1) {
-        pushLine3D(b, pt(x0, z0), pt(x1, z1), t, col);
-    };
-    if (ch == 'N') {
-        seg(-0.45f, -0.5f, -0.45f, 0.5f);
-        seg(-0.45f, 0.5f, 0.45f, -0.5f);
-        seg(0.45f, -0.5f, 0.45f, 0.5f);
-    } else if (ch == 'S') {
-        seg(0.45f, 0.5f, -0.45f, 0.5f);
-        seg(-0.45f, 0.5f, -0.45f, 0.0f);
-        seg(-0.45f, 0.0f, 0.45f, 0.0f);
-        seg(0.45f, 0.0f, 0.45f, -0.5f);
-        seg(0.45f, -0.5f, -0.45f, -0.5f);
-    } else if (ch == 'E') {
-        seg(-0.45f, -0.5f, -0.45f, 0.5f);
-        seg(-0.45f, 0.5f, 0.45f, 0.5f);
-        seg(-0.45f, 0.0f, 0.30f, 0.0f);
-        seg(-0.45f, -0.5f, 0.45f, -0.5f);
-    } else if (ch == 'W') {
-        seg(-0.50f, 0.5f, -0.25f, -0.5f);
-        seg(-0.25f, -0.5f, 0.0f, 0.15f);
-        seg(0.0f, 0.15f, 0.25f, -0.5f);
-        seg(0.25f, -0.5f, 0.50f, 0.5f);
-    }
-}
-
-} // namespace tsu_holo
-} // namespace detail
-
-inline TsuHologramDrawBatches buildTsuHologramBatches(
-    const TsuHologramTerrainCache& terrain,
-    float playerYawRad,
-    float aspectRatio,
-    const std::vector<TsuHologramPin>& pins) {
-    TsuHologramDrawBatches out{};
-    const Matrix vp = detail::tsu_holo::makeHoloViewProjection(aspectRatio, playerYawRad);
-
-    auto initBatch = [&](DrawBatch& b, bool alphaBlend) {
-        b.source = BatchSourceKind::Model;
-        b.texture.bound = true;
-        b.texture.id = 0u;
-        b.world = identityMatrix();
-        b.viewProjection = vp;
-        b.fog.enabled = false;
-        b.state.cull = CullMode::None;
-        b.state.depth = alphaBlend ? DepthMode::ReadOnly : DepthMode::ReadWrite;
-        b.state.alpha = alphaBlend ? AlphaMode::AlphaBlend : AlphaMode::Opaque;
-        b.state.filter = FilterMode::Linear;
-        b.state.vertexColor = VertexColorMode::ModulateRgba;
-    };
-
-    // 1. Holographic projection beam fan (world-fixed in camera space, no yaw rotation).
-    initBatch(out.beamBatch, true);
-    out.beamBatch.viewProjection = detail::tsu_holo::makeHoloViewProjection(aspectRatio, 0.0f);
-    out.beamBatch.state.depth = DepthMode::Disabled;
-    {
-        const Point emitter{0.0f, -0.52f, -0.45f};
-        constexpr int kRays = 18;
-        for (int i = 0; i < kRays; ++i) {
-            const float t0 = -1.0f + 2.0f * (static_cast<float>(i) / static_cast<float>(kRays));
-            const float t1 = -1.0f + 2.0f * (static_cast<float>(i + 1) / static_cast<float>(kRays));
-            const float a0 = 0.24f * (1.0f - 0.55f * std::fabs(t0));
-            const float a1 = 0.24f * (1.0f - 0.55f * std::fabs(t1));
-            const std::uint32_t base = static_cast<std::uint32_t>(out.beamBatch.vertices.size());
-            SceneVertex v0{}, v1{}, v2{};
-            v0.position = emitter;
-            v0.color = {217u, 255u, 217u};
-            v0.alpha = 122u;
-            v1.position = Point{t0 * 0.78f, -0.02f, -0.10f};
-            v1.color = {140u, 224u, 153u};
-            v1.alpha = static_cast<std::uint8_t>(std::clamp(a0 * 64.0f, 0.0f, 255.0f));
-            v2.position = Point{t1 * 0.78f, -0.02f, -0.10f};
-            v2.color = {140u, 224u, 153u};
-            v2.alpha = static_cast<std::uint8_t>(std::clamp(a1 * 64.0f, 0.0f, 255.0f));
-            out.beamBatch.vertices.push_back(v0);
-            out.beamBatch.vertices.push_back(v1);
-            out.beamBatch.vertices.push_back(v2);
-            out.beamBatch.indices.push_back(base);
-            out.beamBatch.indices.push_back(base + 1u);
-            out.beamBatch.indices.push_back(base + 2u);
-        }
-    }
-
-    // 2. Circular dark translucent compass ring (radius 0.56 .. 0.82) at y = -0.02.
-    initBatch(out.compassRingBatch, true);
-    {
-        constexpr int kSegs = 48;
-        constexpr float rInner = 0.54f;
-        constexpr float rOuter = 0.82f;
-        constexpr float ringY = -0.02f;
-        const float twoPi = 6.28318530718f;
-        for (int i = 0; i < kSegs; ++i) {
-            const float a0 = twoPi * static_cast<float>(i) / static_cast<float>(kSegs);
-            const float a1 = twoPi * static_cast<float>(i + 1) / static_cast<float>(kSegs);
-            const Point p0{std::sin(a0) * rInner, ringY, std::cos(a0) * rInner};
-            const Point p1{std::sin(a0) * rOuter, ringY, std::cos(a0) * rOuter};
-            const Point p2{std::sin(a1) * rOuter, ringY, std::cos(a1) * rOuter};
-            const Point p3{std::sin(a1) * rInner, ringY, std::cos(a1) * rInner};
-            detail::tsu_holo::pushQuad(out.compassRingBatch, p0, p1, p2, p3, {0.04f, 0.06f, 0.05f, 0.72f});
-        }
-        // 16 radial tick marks around the compass bezel (skipping cardinal letter spots).
-        for (int i = 0; i < 16; ++i) {
-            if (i % 4 == 0) continue;
-            const float a = twoPi * static_cast<float>(i) / 16.0f;
-            const float r0 = (i % 2 == 0) ? 0.62f : 0.68f;
-            const float r1 = 0.79f;
-            detail::tsu_holo::pushLine3D(
-                out.compassRingBatch,
-                Point{std::sin(a) * r0, ringY + 0.004f, std::cos(a) * r0},
-                Point{std::sin(a) * r1, ringY + 0.004f, std::cos(a) * r1},
-                0.009f,
-                {0.82f, 0.86f, 0.82f, 0.85f});
-        }
-        // Cardinal letters: N in bright green (+Z), E (+X), S (-Z), W (-X) in white.
-        detail::tsu_holo::pushCompassLetter(out.compassRingBatch, 'N', 0.0f, ringY + 0.006f, 0.68f, 0.0f, 0.11f, {0.18f, 0.96f, 0.22f, 0.98f});
-        detail::tsu_holo::pushCompassLetter(out.compassRingBatch, 'E', 0.68f, ringY + 0.006f, 0.0f, -1.5707963f, 0.10f, {0.92f, 0.94f, 0.92f, 0.92f});
-        detail::tsu_holo::pushCompassLetter(out.compassRingBatch, 'S', 0.0f, ringY + 0.006f, -0.68f, 3.1415926f, 0.10f, {0.92f, 0.94f, 0.92f, 0.92f});
-        detail::tsu_holo::pushCompassLetter(out.compassRingBatch, 'W', -0.68f, ringY + 0.006f, 0.0f, 1.5707963f, 0.10f, {0.92f, 0.94f, 0.92f, 0.92f});
-    }
-
-    // 3. 3D Floating Heightmap Terrain Mesh (with earthy land & blue-grey water colors).
-    initBatch(out.terrainBatch, true);
-    out.terrainBatch.state.depth = DepthMode::ReadWrite;
-    {
-        const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
-        const std::uint32_t stride = res + 1u;
-        constexpr float heightScale = 0.22f;
-        out.terrainBatch.vertices.reserve(static_cast<std::size_t>(stride) * stride);
-        for (std::uint32_t gz = 0u; gz <= res; ++gz) {
-            const float tz = static_cast<float>(gz) / static_cast<float>(res);
-            for (std::uint32_t gx = 0u; gx <= res; ++gx) {
-                const float tx = static_cast<float>(gx) / static_cast<float>(res);
-                const std::size_t idx = static_cast<std::size_t>(gz) * stride + gx;
-                const float h = (terrain.built && idx < terrain.normHeights.size()) ? terrain.normHeights[idx] : 0.0f;
-                const bool water = (terrain.built && idx < terrain.isWaterCell.size()) ? terrain.isWaterCell[idx] : false;
-                SceneVertex sv{};
-                sv.position = Point{tx - 0.5f, h * heightScale, tz - 0.5f};
-                sv.u = tx;
-                sv.v = tz;
-                if (water) {
-                    sv.color = {112u, 148u, 173u};
-                    sv.alpha = 224u;
-                } else {
-                    // Authentic Primal Prey TSU map relief palette: dark olive-brown valleys to warm tan ridges.
-                    const auto rb = static_cast<std::uint8_t>(std::clamp((0.22f + 0.34f * h) * 255.0f, 0.0f, 255.0f));
-                    const auto gb = static_cast<std::uint8_t>(std::clamp((0.26f + 0.28f * h) * 255.0f, 0.0f, 255.0f));
-                    const auto bb = static_cast<std::uint8_t>(std::clamp((0.16f + 0.18f * h) * 255.0f, 0.0f, 255.0f));
-                    sv.color = {rb, gb, bb};
-                    sv.alpha = 230u;
-                }
-                out.terrainBatch.vertices.push_back(sv);
-            }
-        }
-        out.terrainBatch.indices.reserve(static_cast<std::size_t>(res) * res * 6u);
-        for (std::uint32_t gz = 0u; gz < res; ++gz) {
-            for (std::uint32_t gx = 0u; gx < res; ++gx) {
-                const std::uint32_t i0 = gz * stride + gx;
-                const std::uint32_t i1 = i0 + 1u;
-                const std::uint32_t i2 = i0 + stride;
-                const std::uint32_t i3 = i2 + 1u;
-                out.terrainBatch.indices.push_back(i0);
-                out.terrainBatch.indices.push_back(i1);
-                out.terrainBatch.indices.push_back(i3);
-                out.terrainBatch.indices.push_back(i0);
-                out.terrainBatch.indices.push_back(i3);
-                out.terrainBatch.indices.push_back(i2);
-            }
-        }
-    }
-
-    // 4. Conforming Glowing Green Grid Overlay + 3D Vertical Pin Stalks & Colored Pin Heads.
-    initBatch(out.gridAndPinsBatch, true);
-    {
-        const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
-        const std::uint32_t stride = res + 1u;
-        const std::uint32_t step = std::max(1u, res / TsuHologramTerrainCache::kWireLines);
-        constexpr float heightScale = 0.22f;
-        constexpr float liftY = 0.006f;
-        const std::array<float, 4> gridCol{0.18f, 0.82f, 0.22f, 0.68f};
-
-        auto vertAt = [&](std::uint32_t gx, std::uint32_t gz) -> Point {
-            const float tx = static_cast<float>(gx) / static_cast<float>(res);
-            const float tz = static_cast<float>(gz) / static_cast<float>(res);
-            const std::size_t idx = static_cast<std::size_t>(gz) * stride + gx;
-            const float h = (terrain.built && idx < terrain.normHeights.size()) ? terrain.normHeights[idx] : 0.0f;
-            return Point{tx - 0.5f, h * heightScale + liftY, tz - 0.5f};
-        };
-
-        for (std::uint32_t gz = 0u; gz <= res; gz += step) {
-            for (std::uint32_t gx = 0u; gx < res; ++gx) {
-                detail::tsu_holo::pushLine3D(out.gridAndPinsBatch, vertAt(gx, gz), vertAt(gx + 1u, gz), 0.0032f, gridCol);
-            }
-        }
-        for (std::uint32_t gx = 0u; gx <= res; gx += step) {
-            for (std::uint32_t gz = 0u; gz < res; ++gz) {
-                detail::tsu_holo::pushLine3D(out.gridAndPinsBatch, vertAt(gx, gz), vertAt(gx, gz + 1u), 0.0032f, gridCol);
-            }
-        }
-
-        // Vertical green pin stalks + colored pin heads (cross-billboarded 3D diamonds).
-        const std::array<float, 4> stalkCol{0.20f, 0.96f, 0.24f, 0.95f};
-        for (const TsuHologramPin& pin : pins) {
-            const Point base = terrain.worldToHoloLocal(pin.worldX, pin.worldZ, heightScale);
-            const float stalkH = (pin.kind == TsuPinKind::Player) ? 0.16f : 0.14f;
-            const Point top{base.x, base.y + stalkH, base.z};
-            const float sw = 0.0045f;
-            // Two crossed vertical quads for the stalk so it's visible from any yaw.
-            detail::tsu_holo::pushQuad(out.gridAndPinsBatch,
-                Point{base.x - sw, base.y, base.z}, Point{base.x + sw, base.y, base.z},
-                Point{top.x + sw, top.y, top.z}, Point{top.x - sw, top.y, top.z}, stalkCol);
-            detail::tsu_holo::pushQuad(out.gridAndPinsBatch,
-                Point{base.x, base.y, base.z - sw}, Point{base.x, base.y, base.z + sw},
-                Point{top.x, top.y, top.z + sw}, Point{top.x, top.y, top.z - sw}, stalkCol);
-
-            std::array<float, 4> headCol{0.96f, 0.14f, 0.14f, 1.0f}; // Red = Tagged Dino
-            if (pin.kind == TsuPinKind::Player) {
-                headCol = {0.18f, 0.98f, 0.22f, 1.0f}; // Green = Your Position
-            } else if (pin.kind == TsuPinKind::TimePortal) {
-                headCol = {0.98f, 0.88f, 0.14f, 1.0f}; // Yellow = Time Portal
-            } else if (pin.kind == TsuPinKind::PlacedItem) {
-                headCol = {0.18f, 0.48f, 1.0f, 1.0f};  // Blue = Placed Item
-            }
-            const float hr = 0.020f;
-            detail::tsu_holo::pushQuad(out.gridAndPinsBatch,
-                Point{top.x - hr, top.y - hr, top.z}, Point{top.x + hr, top.y - hr, top.z},
-                Point{top.x + hr, top.y + hr, top.z}, Point{top.x - hr, top.y + hr, top.z}, headCol);
-            detail::tsu_holo::pushQuad(out.gridAndPinsBatch,
-                Point{top.x, top.y - hr, top.z - hr}, Point{top.x, top.y - hr, top.z + hr},
-                Point{top.x, top.y + hr, top.z + hr}, Point{top.x, top.y + hr, top.z - hr}, headCol);
-        }
-    }
-
-    return out;
-}
 
 } // namespace pp

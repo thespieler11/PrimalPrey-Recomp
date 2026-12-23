@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace pp {
@@ -308,6 +309,7 @@ public:
     HRESULT submitShadowCaster(const DrawBatch& batch, ID3D11ShaderResourceView* textureSrv) noexcept;
     void endShadowPass() noexcept;
     bool shadowMapReady() const noexcept { return shadowDsv_ && shadowSrv_; }
+    void clearStaticGeometryCache() noexcept { staticGeoCache_.clear(); }
     ID3D11Device* devicePtr() const noexcept { return device_.get(); }
     ID3D11DeviceContext* contextPtr() const noexcept { return context_.get(); }
 
@@ -442,6 +444,16 @@ private:
     std::vector<std::int32_t> nightVisionEffectHandles_;
     std::uint64_t uploadNanoseconds_ = 0u;
     std::uint64_t uploadBytes_ = 0u;
+    struct StaticGpuGeometry {
+        ComRef<ID3D11Buffer> vb;
+        ComRef<ID3D11Buffer> ib;
+        std::size_t vertexCount = 0u;
+        std::size_t indexCount = 0u;
+    };
+    HRESULT getOrCreateStaticGeometry(const DrawBatch& batch,
+                                      ID3D11Buffer*& outVb,
+                                      ID3D11Buffer*& outIb) noexcept;
+    std::unordered_map<std::uint64_t, StaticGpuGeometry> staticGeoCache_;
     std::vector<TransparentTriangleSortEntry> transparentTriangleScratch_;
     std::vector<std::uint32_t> sortedIndicesScratch_;
 
@@ -504,6 +516,7 @@ public:
     HRESULT submitShadowCaster(const DrawBatch& batch, ID3D11ShaderResourceView* textureSrv) noexcept;
     void endShadowPass() noexcept;
     bool shadowMapReady() const noexcept { return renderer_.shadowMapReady(); }
+    void clearStaticGeometryCache() noexcept { renderer_.clearStaticGeometryCache(); }
     ID3D11Device* devicePtr() const noexcept { return renderer_.devicePtr(); }
     ID3D11DeviceContext* contextPtr() const noexcept { return renderer_.contextPtr(); }
 
