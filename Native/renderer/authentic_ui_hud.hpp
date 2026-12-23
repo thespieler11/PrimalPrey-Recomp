@@ -1163,10 +1163,18 @@ public:
         settingsRowCount_ = rows > 0 ? rows : kSettingsRowCountDefault;
     }
     static float settingsRowStep(int rows) noexcept {
-        if (rows <= 0) return 14.0f;
-        const float fit = 236.0f / static_cast<float>(rows);
-        return fit < 14.0f ? fit : 14.0f;
+        // Tabbed Options: fixed airy row spacing (matches LiveMenuIntegration::kSettingsTabRowStep).
+        (void)rows;
+        return 22.0f;
     }
+
+    // Tab strip geometry (640x480 units), shared by drawing and hit-testing.
+    static constexpr float kSettingsTabX0 = 44.0f;
+    static constexpr float kSettingsTabY = 152.0f;
+    static constexpr float kSettingsTabW = 138.0f;
+    static constexpr float kSettingsTabH = 20.0f;
+    static constexpr float kSettingsTabRowsTop = 186.0f;
+    static constexpr float kSettingsTabSliderX = 330.0f;
 
     // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
     static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
@@ -1185,10 +1193,15 @@ public:
         if (settingsOpen) {
             out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
             out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
-            const int rows = settingsRowCount_;
-            const float step = settingsRowStep(rows);
-            for (int r = 0; r < rows; ++r) {
-                out.push_back({48.0f, 178.0f + static_cast<float>(r) * step, 520.0f, step, "settings_row", r});
+            static constexpr const char* kTabIds[4] = {"settings_tab_graphics", "settings_tab_audio",
+                                                      "settings_tab_controls", "settings_tab_keys"};
+            for (int tb = 0; tb < 4; ++tb) {
+                out.push_back({kSettingsTabX0 + static_cast<float>(tb) * kSettingsTabW, kSettingsTabY,
+                               kSettingsTabW - 4.0f, kSettingsTabH, kTabIds[tb], -1});
+            }
+            const float step = settingsRowStep(settingsRowCount_);
+            for (int r = 0; r < 10; ++r) {
+                out.push_back({48.0f, kSettingsTabRowsTop + static_cast<float>(r) * step, 520.0f, step, "settings_row", r});
             }
             return out;
         }
@@ -1431,10 +1444,14 @@ public:
                 const auto label = sex + formatSpeciesDisplayName(sim.inspectedSpecies);
                 auto weight = std::to_string(static_cast<int>(sim.inspectedWeightLbs)) + " lbs";
                 if (sim.inspectedReward > 0) weight += " $" + std::to_string(sim.inspectedReward);
-                drawText(fSmall, label, 40.0f, 295.0f, false);
-                drawText(fSmall, weight, 40.0f, 311.0f, false);
-                drawText(fSmall, "Use the claim button (Q)", 40.0f, 327.0f, false);
-                drawText(fSmall, " to take this dino", 40.0f, 343.0f, false);
+                // Original in-game dialogs (trophydialog stats included) sit in the authentic
+                // in_game:dialog_bg green CRT monitor box (scanlines + bright side rails),
+                // placed at screens.scr (15, yb - 200) like missioncompletedialog.
+                drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                drawText(fDlg, label, 25.0f, 282.0f, false);
+                drawText(fDlg, weight, 25.0f, 302.0f, false);
+                drawText(fDlg, "Use the claim button (Q)", 25.0f, 318.0f, false);
+                drawText(fDlg, "to take this dino", 25.0f, 334.0f, false);
             } else if (sim.showPortalPrompt) {
                 drawImg("in_game:dialog_bg", 15.0f, 280.0f);
                 drawText(fDlg, "Exit Mission", 25.0f, 282.0f, false);
@@ -1586,13 +1603,44 @@ public:
         if (menu.isSettingsOpen()) {
             drawCommonChrome("options_screen:options_bg");
             drawText(fTitle, "Options", 320.0f, 114.0f, true, 0.85f);
-            // Options_bg.bmp already has baked "GAME SETTINGS" / "KEYS" headers and static
-            // left-column labels (Visual Quality, Sound & Graphics, 3D Sound..Resolution).
-            // Mask only the left panel interior with the matching dark green-black fill so
-            // interactive GAME SETTINGS rows never overlap the baked bitmap text.
+            // Options_bg.bmp has baked "GAME SETTINGS" / "KEYS" headers and static
+            // left-column labels. Mask the whole panel interior (both columns and the
+            // baked headers) with the matching dark green-black fill, then draw the
+            // GRAPHICS / AUDIO / CONTROLS / KEYS tab strip in the authentic CRT style.
             drawQuadNdc(whiteSrv_.get(),
-                        vt.toPxX(38.0f), vt.toPxY(177.0f), vt.toPxW(310.0f), vt.toPxH(243.0f),
+                        vt.toPxX(38.0f), vt.toPxY(150.0f), vt.toPxW(562.0f), vt.toPxH(270.0f),
                         0.0f, 0.0f, 1.0f, 1.0f, 0.008f, 0.067f, 0.008f, 1.0f);
+            {
+                static constexpr const char* kTabLabels[4] = {"GRAPHICS", "AUDIO", "CONTROLS", "KEYS"};
+                static constexpr const char* kTabIds[4] = {"settings_tab_graphics", "settings_tab_audio",
+                                                          "settings_tab_controls", "settings_tab_keys"};
+                const int activeTab = static_cast<int>(menu.settingsTab());
+                for (int tb = 0; tb < 4; ++tb) {
+                    const float tx = kSettingsTabX0 + static_cast<float>(tb) * kSettingsTabW;
+                    const float tw = kSettingsTabW - 4.0f;
+                    const bool active = (tb == activeTab);
+                    const bool hoverTab = (hoveredBtnId == kTabIds[tb]);
+                    // Tab plate: the authentic dialogs button_bg art (lo = idle, over = lit/active),
+                    // the same bitmap plates the game's own BACK / APPLY buttons use.
+                    const bool lit = active || hoverTab;
+                    if (hasKey(lit ? "dialogs:button_bg_over" : "dialogs:button_bg_lo")) {
+                        drawImg(lit ? "dialogs:button_bg_over" : "dialogs:button_bg_lo", tx, kSettingsTabY,
+                                tw, kSettingsTabH, active ? 1.0f : 0.80f);
+                    } else {
+                        drawQuadNdc(whiteSrv_.get(),
+                                    vt.toPxX(tx), vt.toPxY(kSettingsTabY), vt.toPxW(tw), vt.toPxH(kSettingsTabH),
+                                    0.0f, 0.0f, 1.0f, 1.0f,
+                                    lit ? 0.05f : 0.015f, lit ? 0.30f : 0.12f, lit ? 0.05f : 0.015f, 1.0f);
+                    }
+                    drawText(fSmall, kTabLabels[tb], tx + tw * 0.5f, kSettingsTabY + 4.0f, true, 1.0f,
+                             active ? 0.85f : 0.62f, 1.0f, active ? 0.75f : 0.55f, 1.0f);
+                }
+                // Underline strip beneath the tabs, tying them to the panel.
+                drawQuadNdc(whiteSrv_.get(), vt.toPxX(kSettingsTabX0), vt.toPxY(kSettingsTabY + kSettingsTabH + 3.0f),
+                            vt.toPxW(4.0f * kSettingsTabW - 4.0f), vt.toPxH(1.0f),
+                            0, 0, 1, 1, 0.20f, 0.70f, 0.20f, 0.55f);
+            }
+            const bool keysTab = (menu.settingsTab() == pp::ui::LiveMenuIntegration::SettingsTab::Keys);
             int row = 0;
             std::vector<int> seenItemIndices;
             const float rowStep = settingsRowStep(settingsRowCount_);
@@ -1604,20 +1652,20 @@ public:
                     p.itemId == "save_settings" || p.itemId == "back" || p.itemId == "cancel") {
                     continue;
                 }
-                if (row >= settingsRowCount_ ||
+                if (keysTab || row >= settingsRowCount_ ||
                     std::find(seenItemIndices.begin(), seenItemIndices.end(), p.itemIndex) !=
                         seenItemIndices.end()) {
                     continue;
                 }
                 seenItemIndices.push_back(p.itemIndex);
-                const float ry = 178.0f + static_cast<float>(row) * rowStep;
+                const float ry = kSettingsTabRowsTop + static_cast<float>(row) * rowStep;
                 const bool hoverSettingsRow = (hoveredBtnId == "settings_row" && hoveredBtnIdx >= 0);
                 const bool isHi = hoverSettingsRow
                     ? (hoveredBtnIdx == row)
                     : (p.focused || p.hovered || focused == row || hovered == row);
                 if (isHi) {
                     drawQuadNdc(whiteSrv_.get(),
-                                vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(288.0f), vt.toPxH(16.0f),
+                                vt.toPxX(48.0f), vt.toPxY(ry - 1.0f), vt.toPxW(540.0f), vt.toPxH(rowStep - 2.0f),
                                 0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
                 }
                 const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
@@ -1629,9 +1677,9 @@ public:
                     }
                 }
                 // Keep text strictly inside the left GAME SETTINGS column and before any slider bar.
-                const float barX = 228.0f;
-                const float barW = 98.0f;
-                const float maxTextW = sliderPrim ? (barX - 52.0f - 6.0f) : 278.0f;
+                const float barX = kSettingsTabSliderX;
+                const float barW = 220.0f;
+                const float maxTextW = sliderPrim ? (barX - 52.0f - 10.0f) : 520.0f;
                 std::string label = p.text;
                 while (!label.empty() && fSmall.measureWidth(label) > maxTextW) {
                     label.pop_back();
@@ -1690,10 +1738,15 @@ public:
                 {"Night Vision", "N"},
                 {"Pause / Menu", "Esc"},
             }};
-            for (std::size_t ki = 0u; ki < kKeyRows.size(); ++ki) {
-                const float ky = 178.0f + static_cast<float>(ki) * 18.0f;
-                drawText(fSmall, kKeyRows[ki].first, 356.0f, ky + 1.0f, false, 1.0f, 0.88f, 0.90f, 0.82f, 1.0f);
-                drawText(fSmall, kKeyRows[ki].second, 476.0f, ky + 1.0f, false, 1.0f, 0.72f, 0.96f, 0.62f, 1.0f);
+            if (keysTab) {
+                for (std::size_t ki = 0u; ki < kKeyRows.size(); ++ki) {
+                    const std::size_t col = ki / 7u;
+                    const std::size_t rowInCol = ki % 7u;
+                    const float ky = kSettingsTabRowsTop + static_cast<float>(rowInCol) * rowStep;
+                    const float kx = 64.0f + static_cast<float>(col) * 280.0f;
+                    drawText(fSmall, kKeyRows[ki].first, kx, ky + 3.0f, false, 1.0f, 0.88f, 0.90f, 0.82f, 1.0f);
+                    drawText(fSmall, kKeyRows[ki].second, kx + 130.0f, ky + 3.0f, false, 1.0f, 0.72f, 0.96f, 0.62f, 1.0f);
+                }
             }
             const bool hoverSettingsFooter = (hoveredBtnId == "back" || hoveredBtnId == "apply");
             drawBasicTextButton("BACK", 33.0f, 425.0f,
