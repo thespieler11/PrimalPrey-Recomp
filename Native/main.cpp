@@ -3084,8 +3084,10 @@ const float sx = maxP.x - minP.x;
                 std::uint32_t w = 0u, h = 0u;
                 std::vector<std::uint8_t> rgba;
                 if (decodeExternalRgbJpegWic(equipDir / "tsu.jpg", w, h, rgba) && w >= 128u && h >= 128u) {
-                    const std::uint32_t x0 = static_cast<std::uint32_t>(w * 0.609f);
-                    const std::uint32_t x1 = std::min<std::uint32_t>(w, static_cast<std::uint32_t>(w * 0.992f));
+                    // Crop the whole handheld TSU (left curved edge through the fingers on the right);
+                    // 0.609 cut off the device's left side and made it look squished narrow.
+                    const std::uint32_t x0 = static_cast<std::uint32_t>(w * 0.53125f);
+                    const std::uint32_t x1 = w;
                     const std::uint32_t y0 = 0u;
                     const std::uint32_t y1 = h;
                     const std::uint32_t cw = x1 - x0;
@@ -5371,11 +5373,11 @@ const float sx = maxP.x - minP.x;
                             devBatch.state.addressU = AddressMode::Clamp;
                             devBatch.state.addressV = AddressMode::Clamp;
                             devBatch.state.filter = FilterMode::Linear;
-                            // Sprite aspect (crop ~98x256). Keep the device bottom just above the HUD bar
-                            // (HUD top ~ NDC -0.87) and its emitter lens near NDC -0.55.
+                            // Sprite aspect (crop ~120x256, full handheld TSU). Keep the device bottom just
+                            // above the HUD bar (HUD top ~ NDC -0.87) and its emitter lens near NDC -0.575.
                             const float devBot = -0.845f;
                             const float devTop = -0.505f;
-                            const float devAspect = 98.0f / 256.0f;
+                            const float devAspect = 120.0f / 256.0f;
                             const float halfH = 0.5f * (devTop - devBot);
                             const float halfW = halfH * devAspect / (std::max)(0.5f, holoAspect);
                             auto mkDv = [](float x, float y, float u, float v) {

@@ -179,7 +179,7 @@ void testTsuHologramAndSpatialChunking() {
     };
     const auto holo = pp::buildTsuHologramBatches(cache, 0.5f, 16.0f / 9.0f, pins);
     check(!holo.beamBatch.vertices.empty(), "TSU hologram builds projection beam fan");
-    check(!holo.glowBatch.vertices.empty(), "TSU hologram builds subtle holographic rim glow");
+    check(holo.glowBatch.vertices.empty(), "TSU hologram has no glowing border/frame around the terrain edges");
     check(!holo.terrainBatch.vertices.empty(), "TSU hologram builds 3D heightmap terrain mesh");
     check(!holo.gridAndPinsBatch.vertices.empty(), "TSU hologram builds green wireframe grid + pin stalks");
     check(holo.terrainBatch.texture.bound && holo.terrainBatch.state.vertexColor == pp::VertexColorMode::ModulateRgba,
@@ -205,8 +205,6 @@ void testTsuHologramAndSpatialChunking() {
           "TSU hologram terrain rotates live when player yaw changes by 90 degrees");
     check(worldDiffers(holoA.gridAndPinsBatch, holoB.gridAndPinsBatch),
           "TSU hologram pins/grid rotate live with the terrain when player yaw changes");
-    check(worldDiffers(holoA.glowBatch, holoB.glowBatch),
-          "TSU hologram rim glow rotates live with the terrain");
     // Terrain corner (0,0) local (-0.5, h, -0.5) mapped through the yaw world matrix must move.
     auto xform = [](const pp::Point& p, const pp::DrawBatch& b) {
         return pp::Point{
@@ -225,17 +223,32 @@ void testTsuHologramAndSpatialChunking() {
         const float rb = std::sqrt(b.x * b.x + b.z * b.z);
         check(std::fabs(ra - rb) < 1e-3f, "TSU hologram rotation preserves terrain corner radius");
     }
-    // The projection beam apex stays anchored at the handheld emitter while its top corners follow
-    // the rotating hologram slab.
+    // The projection light fan is a camera-facing fan anchored to the handheld TSU emitter and does
+    // not twist with the rotating hologram, so it looks identical at every yaw angle.
     check(holoA.beamBatch.vertices.size() == holoB.beamBatch.vertices.size() &&
               !holoA.beamBatch.vertices.empty(),
           "TSU projection beam present at both facing angles");
     check(std::fabs(holoA.beamBatch.vertices[0].position.x - holoB.beamBatch.vertices[0].position.x) < 1e-5f &&
               std::fabs(holoA.beamBatch.vertices[0].position.z - holoB.beamBatch.vertices[0].position.z) < 1e-5f,
           "TSU projection beam apex stays anchored on the handheld emitter while turning");
-    check(std::fabs(holoA.beamBatch.vertices[1].position.x - holoB.beamBatch.vertices[1].position.x) +
-              std::fabs(holoA.beamBatch.vertices[1].position.z - holoB.beamBatch.vertices[1].position.z) > 0.1f,
-          "TSU projection beam top corners follow the rotating hologram slab");
+    {
+        bool same = holoA.beamBatch.vertices.size() == holoB.beamBatch.vertices.size();
+        for (std::size_t i = 0; same && i < holoA.beamBatch.vertices.size(); ++i) {
+            const auto& va = holoA.beamBatch.vertices[i];
+            const auto& vb = holoB.beamBatch.vertices[i];
+            same = std::fabs(va.position.x - vb.position.x) < 1e-6f &&
+                   std::fabs(va.position.y - vb.position.y) < 1e-6f && va.alpha == vb.alpha;
+        }
+        check(same, "TSU projection fan stays stable (does not twist) while the hologram spins");
+    }
+    // Raised/scaled hologram: terrain stays centered on the rotation axis (mean x/z ~ 0).
+    {
+        float sx = 0.0f, sz = 0.0f;
+        for (const auto& v : holoA.terrainBatch.vertices) { sx += v.position.x; sz += v.position.z; }
+        const float n = static_cast<float>(holoA.terrainBatch.vertices.size());
+        check(std::fabs(sx / n) < 1e-3f && std::fabs(sz / n) < 1e-3f,
+              "TSU hologram terrain remains centered on its yaw rotation axis");
+    }
 
     // 2. Static prop spatial chunk merging
     pp::PlacedModelScene scene{};
