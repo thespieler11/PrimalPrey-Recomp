@@ -1,0 +1,4 @@
+# User-owned comparisons remain local.
+*.png
+*.jpg
+*.webp

@@ -1,11 +1,30 @@
 #pragma once
 #include "assets.hpp"
+#include "core/playback.hpp"
+#include <algorithm>
+#include <cmath>
 namespace pp {
+using namespace std;
 struct Canvas {
     int w,h;
     vector<unsigned> pixels;
     vector<float> depth;
     Canvas(int width,int height):w(width),h(height),pixels(w*h),depth(w*h){}
+    static bool groupInBounds(const Model& model,unsigned group) noexcept {
+        if(group<model.groupFlags0.size()){
+            const std::uint32_t flags0=model.groupFlags0[group];
+            return (flags0&0x08u)==0u && (flags0&0x02u)!=0u;
+        }
+        return true;
+    }
+    static bool groupVisible(const Model& model,unsigned frame,unsigned group) noexcept {
+        if(group<model.groupFlags0.size() && (model.groupFlags0[group]&0x02u)==0u)return false;
+        if(frame<model.frameInfo.size()){
+            const auto& gb=model.frameInfo[frame].groupBytes;
+            if(group<gb.size() && gb[group]==0u)return false;
+        }
+        return true;
+    }
     void triangle(Point a,Point b,Point c,const Face& face,const Skin& skin){
         unsigned group=face.group;
         const float ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z;
@@ -40,45 +59,60 @@ struct Canvas {
             pixels[k]=color;depth[k]=z;
         }
     }
-    void draw(const Model& model,unsigned clip,double seconds,float angle){
+    void draw(const Model& model,unsigned clip,double seconds,float angle,
+              PlaybackOptions playback={}){
         fill(depth.begin(),depth.end(),-1e30f);
         for(int y=0;y<h;++y)fill_n(pixels.begin()+w*y,w,0x0c161d+0x010101*(y*17/h));
-        unsigned a=0,b=0;
-        float mix=0;
-        if(clip<model.clips.size()){
-            auto& c=model.clips[clip];
-            double total=0;
-            for(float d:c.duration)total+=max(.001f,d);
-            if(total>0){
-                double t=fmod(seconds,total);
-                for(size_t i=0;i<c.keys.size();++i){
-                    float d=max(.001f,c.duration[i]);
-                    if(t<d){
-                        a=c.keys[i];b=c.keys[(i+1)%c.keys.size()];mix=float(t/d);break;
-                    }
-                    t-=d;
-                }
+        if(model.frames.empty()||model.frames[0].empty())return;
+        const PlaybackSample sample=sampleClip(model,clip,seconds,playback);
+        const unsigned a=sample.frameA;
+        const unsigned b=sample.frameB;
+        const float mix=sample.mix;
+        if(a>=model.frames.size()||model.frames[a].empty())return;
+        const bool interp=sample.hasNextFrame&&mix!=0.0f&&a!=b&&
+            b<model.frames.size()&&model.frames[b].size()==model.frames[a].size();
+        Point lo{},hi{};
+        bool hasBounds=false;
+        auto include=[&](Point p){
+            if(!hasBounds){lo=hi=p;hasBounds=true;}
+            else{
+                lo={min(lo.x,p.x),min(lo.y,p.y),min(lo.z,p.z)};
+                hi={max(hi.x,p.x),max(hi.y,p.y),max(hi.z,p.z)};
             }
+        };
+        for(const auto& f:model.faces){
+            if(!groupInBounds(model,f.group))continue;
+            for(unsigned idx:f.idx)if(idx<model.frames[0].size())include(model.frames[0][idx]);
         }
-        Point lo=model.frames[0][0],hi=lo;
-        for(auto p:model.frames[0]){
-            lo={min(lo.x,p.x),min(lo.y,p.y),min(lo.z,p.z)};
-            hi={max(hi.x,p.x),max(hi.y,p.y),max(hi.z,p.z)};
+        if(!hasBounds){
+            for(auto p:model.frames[0])include(p);
         }
         const float scale=min(.81f*w/max({.001f,hi.y-lo.y,hi.x-lo.x}),.69f*h/max(.001f,hi.z-lo.z));
         const float cs=cos(angle),sn=sin(angle);
+        const auto& vertsA=model.frames[a];
+        const auto& vertsB=interp?model.frames[b]:vertsA;
+        const float cx=(hi.x+lo.x)*.5f,cy=(hi.y+lo.y)*.5f,cz=(hi.z+lo.z)*.5f;
         vector<Point> projected;
-        for(size_t i=0;i<model.frames[a].size();++i){
-            auto p=model.frames[a][i],q=model.frames[b][i];
-            float x=p.x+(q.x-p.x)*mix-(hi.x+lo.x)*.5f;
-            float y=p.y+(q.y-p.y)*mix-(hi.y+lo.y)*.5f;
-            float z=p.z+(q.z-p.z)*mix-(hi.z+lo.z)*.5f;
+        projected.reserve(vertsA.size());
+        for(size_t i=0;i<vertsA.size();++i){
+            const Point p=vertsA[i];
+            float x=p.x-cx,y=p.y-cy,z=p.z-cz;
+            if(interp){
+                const Point q=vertsB[i];
+                x=p.x+(q.x-p.x)*mix-cx;
+                y=p.y+(q.y-p.y)*mix-cy;
+                z=p.z+(q.z-p.z)*mix-cz;
+            }
             float d=x*cs-y*sn;
             projected.push_back({clamp(w*.5f+scale*(y*cs+x*sn),-1e5f,1e5f),
                 clamp(h*.51f+scale*(d*.14f-z*.99f),-1e5f,1e5f),scale*(d*.99f+z*.14f)});
         }
         static const Skin fallback;
-        for(auto& f:model.faces)triangle(projected[f.idx[0]],projected[f.idx[1]],projected[f.idx[2]],f,f.group<model.skin.size()?model.skin[f.group]:fallback);
+        for(auto& f:model.faces){
+            if(!groupVisible(model,a,f.group))continue;
+            if(f.idx[0]>=projected.size()||f.idx[1]>=projected.size()||f.idx[2]>=projected.size())continue;
+            triangle(projected[f.idx[0]],projected[f.idx[1]],projected[f.idx[2]],f,f.group<model.skin.size()?model.skin[f.group]:fallback);
+        }
     }
 };
 }
