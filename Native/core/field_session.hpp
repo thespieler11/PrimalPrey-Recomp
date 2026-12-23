@@ -9,6 +9,7 @@
 #include "core/wildlife.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -1381,13 +1382,24 @@ public:
             auto applyPelletHit = [&](const ShotResolution& pellet) {
                 if (pellet.trace.hitKind != ShotHitKind::Actor ||
                     pellet.trace.hitActorIndex >= animals_.size()) {
+                    if (weaponConfig_.diagnosticShotLog) {
+                        std::fprintf(stderr, "[shot] miss hitKind=%d mag=%u reserve=%u\n",
+                                     static_cast<int>(pellet.trace.hitKind),
+                                     static_cast<unsigned>(weaponState_.ammoInMagazine),
+                                     static_cast<unsigned>(weaponState_.reserveAmmo));
+                    }
                     return;
                 }
                 const std::size_t hitIdx = pellet.trace.hitActorIndex;
                 FieldAnimalState& hitAnimal = animals_[hitIdx];
+                const WildlifeHitZone hitZone = classifyWildlifeHitZone(
+                    hitAnimal.agent, hitAnimal.species, pellet.trace.hitPoint);
+                const ShotPayload zonePayload = wildlifePayloadForHitZone(
+                    weaponConfig_.payload, weaponConfig_, hitZone, 0.5f);
+                const float hpBefore = hitAnimal.agent.vitals.health;
                 const WildlifeShotImpact impact = applyWildlifeShot(
                     hitAnimal.agent,
-                    weaponConfig_.payload,
+                    zonePayload,
                     hitAnimal.species,
                     config_.wildlife,
                     ray.origin,
@@ -1395,6 +1407,17 @@ public:
                     static_cast<WildlifeGunKind>(weaponConfig_.gunKind));
                 ++hitAnimal.timesHit;
                 hitAnimal.worldBounds = wildlifeWorldBounds(hitAnimal.agent, hitAnimal.species);
+                if (weaponConfig_.diagnosticShotLog) {
+                    std::fprintf(stderr,
+                                 "[shot] hit actor=%u zone=%s payloadMode=%d hp=%.1f->%.1f/%.1f status=%d\n",
+                                 static_cast<unsigned>(hitAnimal.agent.id),
+                                 wildlifeHitZoneLabel(hitZone),
+                                 static_cast<int>(zonePayload.mode),
+                                 static_cast<double>(hpBefore),
+                                 static_cast<double>(hitAnimal.agent.vitals.health),
+                                 static_cast<double>(hitAnimal.agent.vitals.maxHealth),
+                                 static_cast<int>(hitAnimal.agent.vitals.status));
+                }
 
                 if (impact.provoked) {
                     propagateWildlifeHerdReaction(

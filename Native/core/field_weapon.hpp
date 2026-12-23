@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 
 #include "core/projectiles.hpp"
 #include "core/shot_trace.hpp"
@@ -456,19 +457,20 @@ struct OriginalWeaponSpec {
     std::int32_t magSize170 = 0;     // [this+0x170]
     std::int32_t zoomFov19c = 0;     // [this+0x19c] (returned by "zoomfov" query)
     std::int32_t valueA0 = 0;        // [this+0xa0] (semantic unit pending consumer RE)
+    std::int32_t spareClips180 = 0;  // [this+0x180] "numclips?": spare clips carried besides the loaded magazine
 };
 
 inline constexpr std::array<OriginalWeaponSpec, 10> kOriginalWeaponSpecs = {{
-    {"SDWRail",    "railgun",        "RailProj",       "Railgun",          "ws-railgun-powerup", 0x00463B34u, 0x005C2254u, 0, 12.0f, 1.0f,  0.0f,  1.0f, 0.0f,  0.0f,  0.0f,  0,  0,  20, 25000},
-    {"SDWRifle",   "Highpowerrifle", "RifleProj",      "high power rifle", "ws-rifle-load",      0x00464A30u, 0x005C22A8u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.75f, 0.6f,  0.25f, 5,  5,   5, 12000},
-    {"SDWShotg",   "Shotgun",        "ShotgunProj",    "Shotgun",          "ws-shotgun-load",    0x004652D0u, 0x005C22FCu, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.75f, 0.45f, 0.25f, 7,  7,   0,     0},
-    {"SDWShrink",  "ShrinkRay",      "ShrinkProj",     "ShrinkRay",        "",                   0x00465540u, 0x005C2350u, 0, 15.0f, 0.2f,  0.15f, 1.0f, 0.0f,  0.0f,  0.0f,  0,  0,   0, 10000},
-    {"SDWSonic",   "sonicgun",       "SonicProj",      "ws-sonic-fire",    "",                   0x00465FE0u, 0x005C23A4u, 0, 18.0f, 0.15f, 0.0f,  1.0f, 0.75f, 0.0f,  0.0f,  0,  0,   0,  2000},
-    {"SDWStasis",  "stasisgun",      "StasisProj",     "StasisMine",       "ws-stasis-powerup",  0x00466210u, 0x005C23F8u, 0, 20.0f, 1.0f,  0.0f,  1.0f, 0.5f,  0.0f,  0.0f,  0,  0,   0, 18000},
-    {"SDWTranq",   "TrankPistol",    "TrankProj",      "TrankPistol",      "ws-trank-load",      0x00466490u, 0x005C244Cu, 1,  0.0f, 0.0f,  0.0f,  0.0f, 1.5f,  2.5f,  0.0f,  5,  5,   0,     0},
-    {"SDWTranqR",  "TrankRifle",     "TrankRifleProj", "TrankRifle",       "ws-trank-load",      0x004666B0u, 0x005C24A0u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 2.0f,  3.0f,  0.0f,  3,  3,  30,  5000},
-    {"SDWElectro", "ElectronGun",    "ElectroProj",    "ws-electron-rod",  "",                   0x00462B70u, 0x005C2120u, 0, 10.0f, 0.1f,  0.1f,  1.0f, 0.0f,  0.0f,  0.0f,  0,  0,   0,  3500},
-    {"SDWFoam",    "FoamGun",        "FoamProj",       "Foamgun",          "ws-foamgun-load",    0x00463740u, 0x005C2174u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.7f,  4.5f,  0.0f, 10, 10,   0, 15000},
+    {"SDWRail",    "railgun",        "RailProj",       "Railgun",          "ws-railgun-powerup", 0x00463B34u, 0x005C2254u, 0, 12.0f, 1.0f,  0.0f,  1.0f, 0.0f,  0.0f,  0.0f,  0,  0,  20, 25000, 0},
+    {"SDWRifle",   "Highpowerrifle", "RifleProj",      "high power rifle", "ws-rifle-load",      0x00464A30u, 0x005C22A8u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.75f, 0.6f,  0.25f, 5,  5,   5, 12000, 3},
+    {"SDWShotg",   "Shotgun",        "ShotgunProj",    "Shotgun",          "ws-shotgun-load",    0x004652D0u, 0x005C22FCu, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.75f, 0.45f, 0.25f, 7,  7,   0,     0, 4},
+    {"SDWShrink",  "ShrinkRay",      "ShrinkProj",     "ShrinkRay",        "",                   0x00465540u, 0x005C2350u, 0, 15.0f, 0.2f,  0.15f, 1.0f, 0.0f,  0.0f,  0.0f,  0,  0,   0, 10000, 0},
+    {"SDWSonic",   "sonicgun",       "SonicProj",      "ws-sonic-fire",    "",                   0x00465FE0u, 0x005C23A4u, 0, 18.0f, 0.15f, 0.0f,  1.0f, 0.75f, 0.0f,  0.0f,  0,  0,   0,  2000, 0},
+    {"SDWStasis",  "stasisgun",      "StasisProj",     "StasisMine",       "ws-stasis-powerup",  0x00466210u, 0x005C23F8u, 0, 20.0f, 1.0f,  0.0f,  1.0f, 0.5f,  0.0f,  0.0f,  0,  0,   0, 18000, 0},
+    {"SDWTranq",   "TrankPistol",    "TrankProj",      "TrankPistol",      "ws-trank-load",      0x00466490u, 0x005C244Cu, 1,  0.0f, 0.0f,  0.0f,  0.0f, 1.5f,  2.5f,  0.0f,  5,  5,   0,     0, 5},
+    {"SDWTranqR",  "TrankRifle",     "TrankRifleProj", "TrankRifle",       "ws-trank-load",      0x004666B0u, 0x005C24A0u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 2.0f,  3.0f,  0.0f,  3,  3,  30,  5000, 5},
+    {"SDWElectro", "ElectronGun",    "ElectroProj",    "ws-electron-rod",  "",                   0x00462B70u, 0x005C2120u, 0, 10.0f, 0.1f,  0.1f,  1.0f, 0.0f,  0.0f,  0.0f,  0,  0,   0,  3500, 0},
+    {"SDWFoam",    "FoamGun",        "FoamProj",       "Foamgun",          "ws-foamgun-load",    0x00463740u, 0x005C2174u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.7f,  4.5f,  0.0f, 10, 10,   0, 15000, 0},
 }};
 
 inline const OriginalWeaponSpec* findOriginalWeaponSpec(std::string_view key) noexcept {
@@ -892,6 +894,16 @@ struct FieldWeaponConfig {
     std::uint8_t gunKind = 0u;             // Matches pp::WildlifeGunKind (0=None, 1=AnyGun..11=RailGun)
     std::int32_t equipmentMode = kEquipmentModeDiscrete; // [this+0x174]: 1=discrete ammo, !=1=charge/bar
     float chargeCost = 0.0f;               // [this+0x12c]: required chargeValue per shot in charge/bar mode
+    // Projectiles.sss zone damage ranges (DmgHead* = head/vital, DmgKZ* = kill zone, DmgNonKZ* = non-kill zone).
+    bool hasZoneDamage = false;
+    float dmgHeadMin = 0.0f;
+    float dmgHeadMax = 0.0f;
+    float dmgKzMin = 0.0f;
+    float dmgKzMax = 0.0f;
+    float dmgNonKzMin = 0.0f;
+    float dmgNonKzMax = 0.0f;
+    bool reloadConsumesFullClip = false;   // Clip-fed weapons: a reload loads a whole spare clip.
+    bool diagnosticShotLog = false;        // Emit per-shot hit/zone/damage/HP diagnostics.
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell initial weapon runtime state defaults.
@@ -1003,6 +1015,17 @@ inline std::uint32_t completeReload(FieldWeaponState& state,
     if (config.infiniteReserve) {
         state.ammoInMagazine = config.magazineCapacity;
         return needed;
+    }
+    if (config.reloadConsumesFullClip) {
+        // Original clip-fed weapons: reloading consumes one spare clip (magazine-size rounds);
+        // a partial last clip still loads whatever rounds remain.
+        if (state.reserveAmmo == 0u) {
+            return 0u;
+        }
+        const std::uint32_t clip = std::min(config.magazineCapacity, state.reserveAmmo);
+        state.reserveAmmo -= clip;
+        state.ammoInMagazine = std::min(config.magazineCapacity, state.ammoInMagazine + clip);
+        return clip;
     }
     const std::uint32_t loaded = needed < state.reserveAmmo ? needed : state.reserveAmmo;
     state.ammoInMagazine += loaded;
@@ -1138,6 +1161,16 @@ inline bool applyProjectileSpecToWeaponConfig(FieldWeaponConfig& config,
         return false;
     }
     config.payload = payload;
+    {
+        auto fin = [](double v) { return std::isfinite(v) && v >= 0.0 ? static_cast<float>(v) : 0.0f; };
+        config.dmgHeadMin = fin(spec.dmgHead.min);
+        config.dmgHeadMax = fin(spec.dmgHead.max);
+        config.dmgKzMin = fin(spec.dmgKz.min);
+        config.dmgKzMax = fin(spec.dmgKz.max);
+        config.dmgNonKzMin = fin(spec.dmgNonKz.min);
+        config.dmgNonKzMax = fin(spec.dmgNonKz.max);
+        config.hasZoneDamage = config.dmgHeadMax > 0.0f;
+    }
     config.spreadAngleDeg = detail::shot_trace::safeNarrowF(
         (std::isfinite(spec.spreadAngleDeg) && spec.spreadAngleDeg >= 0.0) ? spec.spreadAngleDeg : 0.0);
     config.spreadShots = (spec.spreadShots >= 1) ? static_cast<std::uint32_t>(spec.spreadShots) : 1u;
@@ -1179,6 +1212,11 @@ inline void applyOriginalWeaponSpecToWeaponConfig(FieldWeaponConfig& config,
     }
     if (spec.fireMode174 == kEquipmentModeDiscrete && spec.magSize170 > 0) {
         config.magazineCapacity = static_cast<std::uint32_t>(spec.magSize170);
+        // Reserve is counted in rounds: spare clips x magazine size (sniper 3x5 = 15).
+        config.initialReserveAmmo = static_cast<std::uint32_t>(std::max(0, spec.spareClips180)) *
+                                    static_cast<std::uint32_t>(spec.magSize170);
+        config.infiniteReserve = false;
+        config.reloadConsumesFullClip = true;
     }
     if (spec.projectileName != nullptr && spec.projectileName[0] != '\0') {
         config.gunKind = fieldGunKindFromProjectileId(spec.projectileName);
@@ -1663,6 +1701,11 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
                     nextCharge > 0.0 ? detail::shot_trace::safeNarrowF(nextCharge) : 0.0f;
             } else {
                 --state.ammoInMagazine;
+                // Authentic auto-reload: when the magazine empties and spare clips remain, reload.
+                if (state.ammoInMagazine == 0u && config.autoReloadOnEmpty &&
+                    canStartFieldWeaponReload(state, config)) {
+                    beginReload(state, config, out);
+                }
             }
             state.cooldownRemainingSeconds = config.fireIntervalSeconds;
             ++state.shotsFired;

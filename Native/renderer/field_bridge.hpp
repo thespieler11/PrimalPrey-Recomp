@@ -91,7 +91,9 @@ inline const char* fieldWeaponPayloadModeLabel(FieldWeaponPayloadMode mode) noex
 struct FieldBridgeConfig {
     FieldRuntimeConfig runtime = [] {
         FieldRuntimeConfig cfg{};
-        cfg.autoSelectWeaponPayloadFromMission = true;
+        // Never override the equipped weapon's real payload from the mission type: a lethal
+        // weapon (sniper, shotgun, ...) must always fire its lethal projectile.
+        cfg.autoSelectWeaponPayloadFromMission = false;
         cfg.session.weapon.aimZoomMin = 2.0f;
         cfg.session.weapon.aimZoomMax = 4.0f;
         cfg.session.weapon.aimZoomStep = 0.5f;

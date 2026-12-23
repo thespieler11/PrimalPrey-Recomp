@@ -1707,6 +1707,12 @@ public:
 
         HunterProfileState state;
         state.name = std::string(trimmedName);
+        state.credits = 0;
+        // Original Primal Prey gives a new hunter the free ($0) Tranq Pistol in inventory,
+        // but nothing is equipped: the player must select/buy a weapon in Loadout.
+        state.ownedWeapons.insert("TrankProj");
+        state.equippedWeaponId.clear();
+        state.equippedWeaponIds.clear();
         try {
             if (selectAndSave) {
                 profile::saveProfileState(store_, state, true);
@@ -3287,6 +3293,18 @@ public:
         TransitionResult res = flow_.finishHunt(std::move(outcome));
         if (!res.ok) {
             return failAndTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, res.error);
+        }
+        {
+            // Death dialog names the lost weapon with its original store name.
+            std::optional<PostHuntOutcome>& doneOpt = flow_.mutableLastOutcome();
+            if (doneOpt.has_value() && !doneOpt->lostWeaponId.empty()) {
+                PostHuntOutcome& done = *doneOpt;
+                const StoreItem* lostItem = catalog_.findWeapon(done.lostWeaponId);
+                if (lostItem != nullptr && !lostItem->displayName.empty()) {
+                    done.deathMessage = "You have lost your " + lostItem->displayName;
+                    done.notes = done.deathMessage;
+                }
+            }
         }
         bool unlockedNext = false;
         if (succeeded && unlockNextOnSuccess && flow_.activeProfile().has_value()) {

@@ -2435,6 +2435,18 @@ struct GameConfig {
     void setInvertMouseY(bool invert) {
         upsertSetInt(script, "inp_inverty", invert ? 1 : 0, false);
     }
+    std::optional<std::int32_t> fogMode() const {
+        return getLastSetInt(script, "gfx_fogmode");
+    }
+    void setFogMode(std::int32_t mode) {
+        upsertSetInt(script, "gfx_fogmode", mode, false);
+    }
+    std::optional<std::int32_t> menuCrtFilter() const {
+        return getLastSetInt(script, "gfx_menucrt");
+    }
+    void setMenuCrtFilter(bool enabled) {
+        upsertSetInt(script, "gfx_menucrt", enabled ? 1 : 0, false);
+    }
     std::vector<SetRecord> settings() const {
         return listSetRecords(script);
     }

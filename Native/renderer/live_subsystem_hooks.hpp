@@ -1,4 +1,9 @@
 #pragma once
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+#include <cstdlib>
+#include <string>
 
 // Concrete IGameLoopHooks adapters wiring all four merged live subsystems into
 // GameLoopHookRegistry without modifying any W2-W5 adapter internals:
@@ -45,6 +50,50 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+
+namespace detail {
+// True for headless / smoke / diagnostic runs, which must not touch the player's real saves.
+inline bool liveMenusUseScratchSaves() noexcept {
+#if defined(_WIN32)
+    const wchar_t* cmd = GetCommandLineW();
+    if (cmd != nullptr) {
+        const std::wstring c(cmd);
+        for (const wchar_t* flag : {L"--smoke", L"--headless", L"--offscreen", L"--hidden"}) {
+            if (c.find(flag) != std::wstring::npos) return true;
+        }
+    }
+#endif
+    return false;
+}
+
+inline std::filesystem::path liveMenusDurableSaveDir() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+#if defined(_WIN32)
+    wchar_t buf[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, 32768);
+    if (n > 0 && n < 32768) {
+        const fs::path dir = fs::path(buf).parent_path() / "Saves";
+        fs::create_directories(dir, ec);
+        if (!ec) return dir;
+    }
+#else
+    const fs::path dir = fs::current_path(ec) / "Saves";
+    if (!ec) {
+        fs::create_directories(dir, ec);
+        if (!ec) return dir;
+    }
+#endif
+    // Fallback: per-user data dir, still durable.
+#if defined(_WIN32)
+    if (const wchar_t* appdata = _wgetenv(L"APPDATA")) {
+        return fs::path(appdata) / "PrimalPreyRecomp" / "Saves";
+    }
+#endif
+    return fs::temp_directory_path() / "PrimalPreyRecompSaves";
+}
+} // namespace detail
 
 namespace pp {
 
@@ -529,11 +578,17 @@ public:
             if (!customSandboxDir_.empty()) {
                 sandboxDir_ = customSandboxDir_;
                 ownsTempSandbox_ = false;
-            } else {
+            } else if (::detail::liveMenusUseScratchSaves()) {
+                // Headless / --smoke / test runs stay isolated in a scratch dir deleted on exit.
                 const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
                 sandboxDir_ = std::filesystem::temp_directory_path() /
                               ("pp_native_live_sandbox_" + std::to_string(stamp));
                 ownsTempSandbox_ = true;
+            } else {
+                // Interactive play: durable Saves/ folder next to the executable so hunter
+                // profiles and user settings survive quitting the game.
+                sandboxDir_ = ::detail::liveMenusDurableSaveDir();
+                ownsTempSandbox_ = false;
             }
             std::filesystem::create_directories(sandboxDir_);
             const pp::profile::SandboxRoot root = pp::profile::SandboxRoot::fromPath(sandboxDir_);
@@ -622,6 +677,7 @@ public:
                     authenticUi_.setQuickExitDialogOpen(false);
                 }
                 // Render authentic original Primal Prey 640x480 screens.scr UI & fonts.
+                pp::authentic::AuthenticUiRenderer::setSettingsRowCount(countSettingsRows(*menu_));
                 const HRESULT uiHr =
                     authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_);
                 lastAuthenticQuadsSubmitted_ = authenticUi_.lastSubmittedQuads();
@@ -846,10 +902,22 @@ public:
         menu_->syncNavigation();
         return deleted;
     }
+    static int countSettingsRows(const pp::ui::LiveMenuIntegration& menu) {
+        if (!menu.isSettingsOpen()) return 17;
+        int rows = 0;
+        for (const auto& item : menu.navigator().items()) {
+            if (item.id != "apply_settings" && item.id != "apply" && item.id != "save_settings" &&
+                item.id != "back" && item.id != "cancel") {
+                ++rows;
+            }
+        }
+        return rows;
+    }
     bool hitTestAuthenticMenu(float px, float py, float vw, float vh,
                               std::string& outId, int& outIndex) const {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         if (!menu_ || !authenticUi_.isReady()) return false;
+        pp::authentic::AuthenticUiRenderer::setSettingsRowCount(countSettingsRows(*menu_));
         return pp::authentic::AuthenticUiRenderer::hitTestButton(
             menu_->currentScreen(), menu_->isPauseMenuOpen(), menu_->isSettingsOpen(),
             px, py, vw, vh, outId, outIndex,

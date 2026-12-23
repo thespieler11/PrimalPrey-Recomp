@@ -1216,7 +1216,47 @@ struct SettingsSnapshot {
     std::int32_t masterVolume = 100;     // [0..100] percent
     std::int32_t mouseSensitivity = 100; // [20..300] percent
     bool invertMouseY = false;
+    // Fog option: 0 = Original (authentic Primal Prey atmospheric fog), 1 = Reduced, 2 = Off.
+    std::int32_t fogMode = 0;
+    // Subtle CRT filter on menus only (scanlines, vignette, phosphor warmth). Default On.
+    bool menuCrtFilterEnabled = true;
 };
+
+inline bool operator==(const SettingsSnapshot& a, const SettingsSnapshot& b) noexcept {
+    return a.lastHunter == b.lastHunter &&
+           a.lastMission == b.lastMission &&
+           a.hudEnabled == b.hudEnabled &&
+           a.ammoStringEnabled == b.ammoStringEnabled &&
+           a.hudDepth == b.hudDepth &&
+           a.showWindEnabled == b.showWindEnabled &&
+           a.scopeIndex == b.scopeIndex &&
+           a.fov == b.fov &&
+           a.autoReloadEnabled == b.autoReloadEnabled &&
+           a.interfaceMusicEnabled == b.interfaceMusicEnabled &&
+           a.quickExitMenuEnabled == b.quickExitMenuEnabled &&
+           a.sound3DEnabled == b.sound3DEnabled &&
+           a.soundMusicEnabled == b.soundMusicEnabled &&
+           a.ambientAnimalsEnabled == b.ambientAnimalsEnabled &&
+           a.fastScopesEnabled == b.fastScopesEnabled &&
+           a.sound3DResolution == b.sound3DResolution &&
+           a.sound3DSoftware == b.sound3DSoftware &&
+           a.inputAimingNoLoad == b.inputAimingNoLoad &&
+           a.inputSlopeEnabled == b.inputSlopeEnabled &&
+           a.leftGunImage == b.leftGunImage &&
+           a.systemProfile == b.systemProfile &&
+           a.gameProjectilesEnabled == b.gameProjectilesEnabled &&
+           a.borderlessFullscreen == b.borderlessFullscreen &&
+           a.resolutionWidth == b.resolutionWidth &&
+           a.resolutionHeight == b.resolutionHeight &&
+           a.vsyncEnabled == b.vsyncEnabled &&
+           a.fpsCap == b.fpsCap &&
+           a.masterVolume == b.masterVolume &&
+           a.mouseSensitivity == b.mouseSensitivity &&
+           a.invertMouseY == b.invertMouseY &&
+           a.fogMode == b.fogMode &&
+           a.menuCrtFilterEnabled == b.menuCrtFilterEnabled;
+}
+inline bool operator!=(const SettingsSnapshot& a, const SettingsSnapshot& b) noexcept { return !(a == b); }
 
 inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
     ScreenViewModel vm;

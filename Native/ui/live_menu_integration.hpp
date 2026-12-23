@@ -286,9 +286,16 @@ public:
                                                     bool persistEpisodeMarker = true,
                                                     std::string_view episodeToken = "ABCDE");
 
+    // Weapon in hand during the current hunt (lost on death). Set by the live host.
+    void setWeaponUsedInHunt(std::string_view weaponId) { weaponUsedInHunt_ = std::string(weaponId); }
+    const std::string& weaponUsedInHunt() const noexcept { return weaponUsedInHunt_; }
+
     // Process a single navigation event (keyboard, mouse, or gamepad) against
     // the active screen or overlay (PauseMenu / Settings).
     LiveMenuStepResult handleInput(const LiveMenuInputEvent& ev,
+                                   float viewportW = 1280.0f,
+                                   float viewportH = 720.0f);
+    LiveMenuStepResult handleInputImpl(const LiveMenuInputEvent& ev,
                                    float viewportW = 1280.0f,
                                    float viewportH = 720.0f);
 
@@ -346,6 +353,7 @@ private:
     std::uint64_t settingsApplyCount_ = 0u;
     std::uint64_t huntStartCount_ = 0u;
     std::string lastStatus_;
+    std::string weaponUsedInHunt_;
 };
 
 } // namespace pp::ui

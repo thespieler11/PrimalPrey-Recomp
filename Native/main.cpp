@@ -711,6 +711,10 @@ struct LiveGameApp {
     int weaponBarrelSign = 1;
     std::string weaponModelName;
     std::string activeWeaponId;
+    // Per-weapon ammo (magazine + spare-clip reserve) so switching weapons never refills them.
+    std::unordered_map<std::string, pp::FieldWeaponState> weaponAmmoBySlot;
+    std::string ammoTrackedWeaponId;
+    bool shotDiagnostics = false;
     std::vector<std::string> equippedWeaponIds;
     std::size_t activeWeaponSlot = 0u;
     bool binocularsActive = false;
@@ -1426,7 +1430,11 @@ struct LiveGameApp {
             pushWithViewmodelPrefix("foamgun");
         }
 
-        // Default fallback order (prefers authentic v_* first-person viewmodels).
+        // No silent fallback to the sniper viewmodel: an empty weapon id means unarmed.
+        if (idLower.empty()) {
+            return out;
+        }
+        // Fallback order for a known weapon whose own model is missing (prefers authentic v_* viewmodels).
         for (const char* fallback : {
                  "v_rifle.ssm",
                  "rifle.ssm",
@@ -2060,7 +2068,7 @@ struct LiveGameApp {
         if (lower == "foamproj" || lower == "foamgun" || lower == "sdwfoam") {
             return "Foam Gun";
         }
-        return weaponId.empty() ? std::string("Rifle") : std::string(weaponId);
+        return weaponId.empty() ? std::string("No Weapon") : std::string(weaponId);
     }
 
     void syncAudioHudWeaponDisplay() {
@@ -2112,7 +2120,29 @@ struct LiveGameApp {
             (void)applyProjectileSpecToWeaponConfig(cfg, *projSpec, 0.5f);
         }
         applyOriginalWeaponSpecToWeaponConfig(cfg, *spec);
-        FieldWeaponState st = fieldRuntime.session().weaponState();
+        const std::string key = toLowerAscii(std::string(weaponId));
+        if (!ammoTrackedWeaponId.empty() && ammoTrackedWeaponId != key) {
+            weaponAmmoBySlot[ammoTrackedWeaponId] = fieldRuntime.session().weaponState();
+        }
+        cfg.autoReloadOnEmpty = true;
+        if (auto* menu = menusSavesHook.menu()) {
+            cfg.autoReloadOnEmpty = menu->workingSettings().autoReloadEnabled;
+        }
+        cfg.diagnosticShotLog = shotDiagnostics;
+        FieldWeaponState st{};
+        const auto saved = weaponAmmoBySlot.find(key);
+        if (!ammoTrackedWeaponId.empty() && ammoTrackedWeaponId == key) {
+            // Same weapon re-applied: keep its live magazine/reserve instead of an older snapshot.
+            st = fieldRuntime.session().weaponState();
+        } else if (saved != weaponAmmoBySlot.end()) {
+            st = saved->second;
+        } else {
+            st = makeFieldWeaponState(cfg);
+            applyOriginalWeaponSpecToWeaponState(st, *spec);
+            if (spec->fireMode174 == kEquipmentModeDiscrete) {
+                st.reserveAmmo = cfg.initialReserveAmmo;
+            }
+        }
         st.reloading = false;
         st.reloadRemainingSeconds = 0.0f;
         st.cooldownRemainingSeconds = 0.0f;
@@ -2120,7 +2150,7 @@ struct LiveGameApp {
         st.aimLatched = false;
         st.aimBlend = 0.0f;
         st.effectiveZoom = 1.0f;
-        applyOriginalWeaponSpecToWeaponState(st, *spec);
+        ammoTrackedWeaponId = key;
         (void)fieldRuntime.setWeapon(cfg, st);
     }
 
@@ -3916,6 +3946,7 @@ struct LiveGameApp {
         audioHudHook.setSuppressOverlay(menuOverlayActive);
         if (activeMenu != nullptr) {
             const auto& ms = activeMenu->workingSettings();
+            pp::visuals::setLiveFogOptionMode(ms.fogMode);
             audioHudHook.setMenuMusicSettings(
                 ms.interfaceMusicEnabled && ms.soundMusicEnabled,
                 static_cast<float>(std::clamp(ms.masterVolume, 0, 100)) * 0.01f);
@@ -4483,6 +4514,7 @@ struct LiveGameApp {
                     buildHuntTrophyRecord(fieldRuntime, activeZoneName);
                 appendTrophyDiag(missionStatus, trophy);
                 if (auto* menu = menusSavesHook.menu()) {
+                    menu->setWeaponUsedInHunt(activeWeaponId);
                     (void)menu->completeHuntFromFieldRuntime(
                         fieldRuntime,
                         trophy);
@@ -4518,6 +4550,8 @@ struct LiveGameApp {
         }
         thermalOpticsActive = false;
         visualsHook.setThermalActive(false);
+        weaponAmmoBySlot.clear();
+        ammoTrackedWeaponId.clear();
         equippedWeaponIds.clear();
         for (const std::string& rawId : launch.equippedWeaponIds) {
             const std::string lower = toLowerAscii(rawId);
@@ -5001,18 +5035,13 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
             } else if (hitId == "pause_options") {
                 (void)menu->openSettings();
             } else if (hitId == "settings_row" && hitIdx >= 0) {
-                const int cur = menu->focusedIndex();
-                const int delta = hitIdx - cur;
-                const int steps = std::min(12, delta < 0 ? -delta : delta);
-                for (int s = 0; s < steps; ++s) {
-                    pp::ui::LiveMenuInputEvent stepEv{};
-                    if (delta > 0) stepEv.moveDown = true;
-                    else stepEv.moveUp = true;
-                    (void)menu->handleInput(stepEv, vw, vh);
-                }
-                pp::ui::LiveMenuInputEvent confirm{};
-                confirm.confirm = true;
-                res = menu->handleInput(confirm, vw, vh);
+                // Clicking a Graphics/Options row selects and activates exactly that row.
+                pp::ui::LiveMenuInputEvent clickEv{};
+                clickEv.hasMousePos = true;
+                clickEv.mouseX = mx;
+                clickEv.mouseY = my;
+                clickEv.mouseClick = true;
+                res = menu->handleInput(clickEv, vw, vh);
             } else if (hitId == "episode" && hitIdx >= 0 && hitIdx < 4) {
                 const int targetEp = hitIdx + 1;
                 const auto& cat = app.menusSavesHook.catalog();
@@ -5345,6 +5374,13 @@ static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
 LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* app = reinterpret_cast<LiveGameApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
+        case WM_SETCURSOR: {
+            if (LOWORD(lParam) == HTCLIENT) {
+                SetCursor(nullptr);
+                return TRUE;
+            }
+            break;
+        }
         case WM_NCCREATE: {
             auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
@@ -5380,27 +5416,9 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (auto* menu = app->menusSavesHook.menu()) {
                     const float vw = static_cast<float>(app->stepper.width());
                     const float vh = static_cast<float>(app->stepper.height());
-                    std::string hitId;
-                    int hitIdx = -1;
-                    if (app->menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx) &&
-                        hitIdx >= 0 && hitIdx != menu->focusedIndex() &&
-                        hitId != "episode" && hitId != "mission_row" &&
-                        hitId != "tab_weapons" && hitId != "tab_equip" && hitId != "equip_row" &&
-                        hitId != "buy_item" &&
-                        hitId != "delete_hunter" && hitId != "confirm_delete_yes" &&
-                        hitId != "confirm_delete_no" && hitId != "confirm_exit_yes" &&
-                        hitId != "confirm_exit_no" && hitId != "pause_options") {
-                        const int cur = menu->focusedIndex();
-                        const int delta = hitIdx - cur;
-                        const int steps = std::min(12, delta < 0 ? -delta : delta);
-                        for (int s = 0; s < steps; ++s) {
-                            pp::ui::LiveMenuInputEvent mev{};
-                            if (delta > 0) mev.moveDown = true;
-                            else mev.moveUp = true;
-                            (void)menu->handleInput(mev, vw, vh);
-                        }
-                    }
-                    if (!app->menusSavesHook.isAuthenticUiReady()) {
+                    // 1:1 pointer: hovering only highlights (authentic renderer hit-tests the
+                    // cursor position directly); it never steps keyboard focus Up/Down.
+                    {
                         pp::ui::LiveMenuInputEvent mev{};
                         mev.hasMousePos = true;
                         mev.mouseX = mx;
@@ -5700,6 +5718,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             return 1;
         }
         if (cli.smoke) {
+            app.shotDiagnostics = true;
             // Exercise the full playable route headlessly and assert all 4 adapters are active.
             auto* menu = app.menusSavesHook.menu();
             require(menu != nullptr && app.menusSavesHook.isInitialized(), "menusSaves adapter missing");
@@ -7303,6 +7322,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 smokeTrophy.missionName = app.activeMissionName.empty()
                     ? "Tyrannosaur Hunt"
                     : app.activeMissionName;
+                menu->setWeaponUsedInHunt(app.activeWeaponId);
                 (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime, smokeTrophy);
                 require(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
                         "post-hunt summary screen did not activate");
@@ -7957,7 +7977,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     wc.hInstance = instance;
     wc.lpszClassName = L"PreyNativeD3D11Window";
     wc.lpfnWndProc = liveWindowProc;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    // No OS arrow cursor: the menus draw the authentic c_menu.bmp cursor and hunts hide it.
+    wc.hCursor = nullptr;
     require(RegisterClassExW(&wc) != 0, "window class registration failed");
 
     // Detect primary monitor native desktop resolution and default interactive

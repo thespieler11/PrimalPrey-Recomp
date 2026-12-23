@@ -1155,6 +1155,18 @@ public:
 
     bool modalFocusYes() const noexcept { return modalFocusYes_; }
 
+    // Single source of truth for Options/Graphics row layout (shared by drawing + hit-testing).
+    static constexpr int kSettingsRowCountDefault = 17; // 15 options + Fog + Menu CRT Filter
+    inline static int settingsRowCount_ = kSettingsRowCountDefault;
+    static void setSettingsRowCount(int rows) noexcept {
+        settingsRowCount_ = rows > 0 ? rows : kSettingsRowCountDefault;
+    }
+    static float settingsRowStep(int rows) noexcept {
+        if (rows <= 0) return 14.0f;
+        const float fit = 236.0f / static_cast<float>(rows);
+        return fit < 14.0f ? fit : 14.0f;
+    }
+
     // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
     static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
                                                         bool pauseOpen,
@@ -1172,8 +1184,10 @@ public:
         if (settingsOpen) {
             out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
             out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
-            for (int r = 0; r < 11; ++r) {
-                out.push_back({48.0f, 178.0f + static_cast<float>(r) * 20.0f, 290.0f, 20.0f, "settings_row", r});
+            const int rows = settingsRowCount_;
+            const float step = settingsRowStep(rows);
+            for (int r = 0; r < rows; ++r) {
+                out.push_back({48.0f, 178.0f + static_cast<float>(r) * step, 520.0f, step, "settings_row", r});
             }
             return out;
         }
@@ -1423,6 +1437,32 @@ public:
         }
 
         auto finalizeRender = [&]() -> HRESULT {
+            // Subtle menu-only CRT filter: thin scanlines, soft vignette, gentle phosphor warmth.
+            // Drawn under the authentic cursor; low alpha keeps uprez'd 2D art crisp.
+            if (menu.workingSettings().menuCrtFilterEnabled && whiteSrv_) {
+                const float lineStep = std::max(2.0f, std::floor(vt.scale * 2.0f + 0.5f));
+                const float lineH = std::max(1.0f, std::floor(vt.scale * 0.75f));
+                for (float y = 0.0f; y < viewportH; y += lineStep) {
+                    drawQuadNdc(whiteSrv_.get(), 0.0f, y, viewportW, lineH,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.13f);
+                }
+                // Gentle warm phosphor tint.
+                drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
+                            0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.86f, 0.62f, 0.05f);
+                // Soft vignette: stacked translucent bands darkening toward the edges.
+                const int bands = 6;
+                const float bandW = viewportW * 0.035f;
+                const float bandH = viewportH * 0.045f;
+                for (int b = 0; b < bands; ++b) {
+                    const float a = 0.05f * static_cast<float>(bands - b) / static_cast<float>(bands);
+                    const float ox = bandW * static_cast<float>(b);
+                    const float oy = bandH * static_cast<float>(b);
+                    drawQuadNdc(whiteSrv_.get(), ox, oy, bandW, viewportH, 0, 0, 1, 1, 0, 0, 0, a);
+                    drawQuadNdc(whiteSrv_.get(), viewportW - ox - bandW, oy, bandW, viewportH, 0, 0, 1, 1, 0, 0, 0, a);
+                    drawQuadNdc(whiteSrv_.get(), ox, oy, viewportW, bandH, 0, 0, 1, 1, 0, 0, 0, a);
+                    drawQuadNdc(whiteSrv_.get(), ox, viewportH - oy - bandH, viewportW, bandH, 0, 0, 1, 1, 0, 0, 0, a);
+                }
+            }
             if (hasMousePos_ && cursorSrv_) {
                 drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
                             cursorW_ * vt.scale, cursorH_ * vt.scale,
@@ -1525,7 +1565,7 @@ public:
                         0.0f, 0.0f, 1.0f, 1.0f, 0.008f, 0.067f, 0.008f, 1.0f);
             int row = 0;
             std::vector<int> seenItemIndices;
-            const float rowStep = 18.0f;
+            const float rowStep = settingsRowStep(settingsRowCount_);
             for (const auto& p : uiFallback.primitives) {
                 if (p.kind != pp::ui::UiPrimitiveKind::Text || p.itemIndex < 0 || p.text.empty()) {
                     continue;
@@ -1534,7 +1574,7 @@ public:
                     p.itemId == "save_settings" || p.itemId == "back" || p.itemId == "cancel") {
                     continue;
                 }
-                if (row >= 12 ||
+                if (row >= settingsRowCount_ ||
                     std::find(seenItemIndices.begin(), seenItemIndices.end(), p.itemIndex) !=
                         seenItemIndices.end()) {
                     continue;
@@ -2282,6 +2322,10 @@ public:
                     lineY += 14.0f;
                     drawFittedDlgLine("Elapsed: " + std::to_string(outcome->elapsedSeconds) + "s", lineY);
                     lineY += 14.0f;
+                    if (!outcome->deathMessage.empty()) {
+                        drawFittedDlgLine(outcome->deathMessage, lineY);
+                        lineY += 14.0f;
+                    }
                     if (const auto& prof = menu.flow().activeProfile(); prof.has_value()) {
                         drawFittedDlgLine("Total earned: $" + std::to_string(prof->totalEarned), lineY);
                         lineY += 14.0f;

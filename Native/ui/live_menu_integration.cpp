@@ -553,6 +553,8 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
             {"toggle_ambient", "Ambient Animals", true},
             {"toggle_fastscopes", "Fast Scopes", true},
             {"toggle_interfacemusic", "Menu Music", true},
+            {"fog_mode", "Fog", true},
+            {"toggle_menucrt", "Menu CRT Filter", true},
             {"apply_settings", "Apply Settings", true},
             {"back", "Back", true},
         };
@@ -780,6 +782,16 @@ bool LiveMenuIntegration::openHuntBriefing() {
 }
 
 bool LiveMenuIntegration::beginHuntLoad() {
+    // Original Primal Prey: a hunt cannot start without a weapon equipped in Loadout.
+    if (menu_.flow().activeProfile().has_value()) {
+        const auto& prof = *menu_.flow().activeProfile();
+        const bool hasWeapon = !std::string(trimAscii(prof.equippedWeaponId)).empty() ||
+                               !prof.equippedWeaponIds.empty();
+        if (!hasWeapon) {
+            lastStatus_ = "Equip or buy a weapon in Loadout before starting the hunt.";
+            return false;
+        }
+    }
     const auto res = menu_.flow().transitionTo(ScreenId::Loading);
     if (!res.ok) {
         lastStatus_ = res.error;
@@ -1180,7 +1192,7 @@ std::optional<pp::FieldRuntimeConfig> LiveMenuIntegration::buildFieldRuntimeConf
     }
     pp::FieldRuntimeConfig cfg{};
     cfg.fallbackRngSeed = fallbackSeed;
-    cfg.autoSelectWeaponPayloadFromMission = true;
+    cfg.autoSelectWeaponPayloadFromMission = false;
     cfg.syncWildlifeBoundsFromSampler = true;
     return cfg;
 }
@@ -1371,6 +1383,9 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
     outcome.elapsedSeconds = static_cast<std::int32_t>(
         sum.elapsedSeconds > 0.0 ? sum.elapsedSeconds : 0.0);
     outcome.trophy = std::move(trophy);
+    outcome.hunterDied = !succeeded &&
+                         runtime.missionFailureReason() == pp::MissionFailureReason::HunterDowned;
+    outcome.weaponUsedId = std::string(weaponUsedInHunt_);
 
     const auto tr = menu_.completeHuntAndSave(std::move(outcome), persistEpisodeMarker, episodeToken);
     out.handled = tr.ok;
@@ -1395,6 +1410,20 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
 }
 
 LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
+    struct PersistSettingsOnExit {
+        LiveMenuIntegration* self;
+        bool active;
+        ~PersistSettingsOnExit() {
+            if (!active) return;
+            // Graphics/options changes apply live and persist immediately to config.cfg.
+            self->applySettingsToShell(self->workingSettings_);
+            try {
+                self->menu_.saveSettings(self->workingSettings_);
+            } catch (...) {
+            }
+        }
+    } persistGuard{this, settingsOpen_ && itemId != "back" && itemId != "cancel" &&
+                              itemId != "apply_settings" && itemId != "apply"};
     LiveMenuStepResult out;
     out.activatedId = std::string(itemId);
 
@@ -1468,6 +1497,20 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         }
         if (itemId == "sensitivity_slider") {
             out.handled = adjustSensitivity(10);
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "fog_mode") {
+            workingSettings_.fogMode = (workingSettings_.fogMode + 1) % 3;
+            lastStatus_ = buildSettingsRowText("fog_mode");
+            out.handled = true;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "toggle_menucrt") {
+            workingSettings_.menuCrtFilterEnabled = !workingSettings_.menuCrtFilterEnabled;
+            lastStatus_ = buildSettingsRowText("toggle_menucrt");
+            out.handled = true;
             out.message = lastStatus_;
             return out;
         }
@@ -1754,6 +1797,22 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
 LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev,
                                                     float viewportW,
                                                     float viewportH) {
+    const SettingsSnapshot settingsBefore = workingSettings_;
+    LiveMenuStepResult out = handleInputImpl(ev, viewportW, viewportH);
+    // Any Graphics/options change (row clicks, slider clicks/drags, arrow keys) applies live and persists.
+    if (settingsBefore != workingSettings_) {
+        applySettingsToShell(workingSettings_);
+        try {
+            menu_.saveSettings(workingSettings_);
+        } catch (...) {
+        }
+    }
+    return out;
+}
+
+LiveMenuStepResult LiveMenuIntegration::handleInputImpl(const LiveMenuInputEvent& ev,
+                                                       float viewportW,
+                                                       float viewportH) {
     LiveMenuStepResult out;
 
     // Pause toggle during live hunt or pause overlay.
@@ -2011,6 +2070,11 @@ std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const
     if (id == "toggle_ambient") return std::string("Ambient Animals: ") + (workingSettings_.ambientAnimalsEnabled ? "ON" : "OFF");
     if (id == "toggle_fastscopes") return std::string("Fast Scopes: ") + (workingSettings_.fastScopesEnabled ? "ON" : "OFF");
     if (id == "toggle_interfacemusic") return std::string("Menu Music: ") + (workingSettings_.interfaceMusicEnabled ? "ON" : "OFF");
+    if (id == "fog_mode") {
+        const char* label = workingSettings_.fogMode == 2 ? "Off" : (workingSettings_.fogMode == 1 ? "Reduced" : "Original");
+        return std::string("Fog: ") + label;
+    }
+    if (id == "toggle_menucrt") return std::string("Menu CRT Filter: ") + (workingSettings_.menuCrtFilterEnabled ? "ON" : "OFF");
     if (id == "apply_settings") return "Apply Settings";
     if (id == "back") return "Back";
     return std::string(id);
@@ -3068,7 +3132,7 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
     }
     const float rowStep = rowCount == 0u
         ? 20.0f
-        : std::min(20.0f, 232.0f / static_cast<float>(rowCount));
+        : std::min(14.0f, 236.0f / static_cast<float>(rowCount)); // matches AuthenticUiRenderer::settingsRowStep
     std::size_t visualRow = 0u;
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);

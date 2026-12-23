@@ -1085,6 +1085,8 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
         s.mouseSensitivity = (*v < 20) ? 20 : ((*v > 300) ? 300 : *v);
     }
     if (auto v = cfg.invertMouseY()) s.invertMouseY = (*v != 0);
+    if (auto v = cfg.fogMode(); v.has_value() && *v >= 0 && *v <= 2) s.fogMode = *v;
+    if (auto v = cfg.menuCrtFilter()) s.menuCrtFilterEnabled = (*v != 0);
     return s;
 }
 
@@ -1125,6 +1127,8 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setMasterVolume((s.masterVolume < 0) ? 0 : ((s.masterVolume > 100) ? 100 : s.masterVolume));
     cfg.setMouseSensitivity((s.mouseSensitivity < 20) ? 20 : ((s.mouseSensitivity > 300) ? 300 : s.mouseSensitivity));
     cfg.setInvertMouseY(s.invertMouseY);
+    cfg.setFogMode((s.fogMode < 0) ? 0 : ((s.fogMode > 2) ? 2 : s.fogMode));
+    cfg.setMenuCrtFilter(s.menuCrtFilterEnabled);
 }
 
 // Result of safely importing an external hunter profile into a sandboxed store.

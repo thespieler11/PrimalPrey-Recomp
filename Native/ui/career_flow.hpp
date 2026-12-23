@@ -370,8 +370,8 @@ struct TrophyRecord {
 
 struct HunterProfileState {
     std::string name;
-    // PLACEHOLDER: pending PrimalPrey.exe parity for exact starting credits value.
-    std::int64_t credits = 1000;
+    // Original Primal Prey: a new hunter starts with $0 and must buy/select a weapon.
+    std::int64_t credits = 0;
     std::int64_t totalEarned = 0; // "Total money earned to date: $" VA 0x005EE714
     EpisodeRank unlockedEpisode{};
     std::set<std::string> ownedWeapons;
@@ -421,6 +421,13 @@ struct PostHuntOutcome {
     std::int32_t elapsedSeconds = 0;
     std::string notes;
     std::optional<TrophyRecord> trophy;
+    // Hunter died (MissionFailureReason::HunterDowned): the weapon used on that hunt is lost.
+    bool hunterDied = false;
+    // Weapon in hand when the hunter died (empty = fall back to the equipped weapon).
+    std::string weaponUsedId;
+    // Filled by finishHunt with the original death dialog text.
+    std::string deathMessage;
+    std::string lostWeaponId;
 };
 
 struct TransitionResult {
@@ -441,6 +448,7 @@ public:
     const std::optional<ContractEntry>& selectedContract() const noexcept { return selectedContract_; }
     const std::optional<HuntBriefingData>& currentBriefing() const noexcept { return briefing_; }
     const std::optional<PostHuntOutcome>& lastOutcome() const noexcept { return lastOutcome_; }
+    std::optional<PostHuntOutcome>& mutableLastOutcome() noexcept { return lastOutcome_; }
 
     TransitionResult transitionTo(ScreenId target) {
         if (target == screen_) {
@@ -752,6 +760,38 @@ public:
             return TransitionResult::fail("no active hunter profile");
         }
         outcome.missionObjectName = std::string(trimAscii(outcome.missionObjectName));
+        outcome.deathMessage.clear();
+        outcome.lostWeaponId.clear();
+        if (outcome.hunterDied && !outcome.succeeded) {
+            // Original death dialog (screens.scr:deathdialog / deathnoweapdialog): dying on a
+            // hunt loses the weapon used in that hunt, which must then be rebought.
+            std::string used(trimAscii(outcome.weaponUsedId));
+            if (used.empty()) {
+                used = std::string(trimAscii(activeProfile_->equippedWeaponId));
+            }
+            if (used.empty() && !activeProfile_->equippedWeaponIds.empty()) {
+                used = std::string(trimAscii(activeProfile_->equippedWeaponIds.front()));
+            }
+            auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedWeapons, used);
+            if (!used.empty() && ownedIt != activeProfile_->ownedWeapons.end()) {
+                const std::string canonical(trimAscii(*ownedIt));
+                activeProfile_->ownedWeapons.erase(ownedIt);
+                auto& slots = activeProfile_->equippedWeaponIds;
+                slots.erase(std::remove_if(slots.begin(), slots.end(),
+                                           [&canonical](const std::string& w) {
+                                               return detail::hunt::iequalsAscii(trimAscii(w), canonical);
+                                           }),
+                            slots.end());
+                if (detail::hunt::iequalsAscii(trimAscii(activeProfile_->equippedWeaponId), canonical)) {
+                    activeProfile_->equippedWeaponId = slots.empty() ? std::string{} : slots.front();
+                }
+                outcome.lostWeaponId = canonical;
+                outcome.deathMessage = "You have lost your " + canonical;
+            } else {
+                outcome.deathMessage = "You have died.";
+            }
+            outcome.notes = outcome.deathMessage;
+        }
         if (outcome.succeeded) {
             if (outcome.prizeMoney > 0) {
                 constexpr std::int64_t kMaxI64 = std::numeric_limits<std::int64_t>::max();

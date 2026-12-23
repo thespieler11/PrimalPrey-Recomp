@@ -1241,7 +1241,16 @@ void D3D11VisualFrameBinding::applyFogToBatch(DrawBatch& batch,
         return;
     }
     batch.fog = fog;
+    // Graphics option "Fog": 0 Original (authentic), 1 Reduced (fog pushed ~2x farther), 2 Off.
+    const int fogMode = liveFogOptionMode();
+    if (fogMode == 2) {
+        batch.fog.enabled = false;
+    } else if (fogMode == 1 && batch.fog.enabled) {
+        batch.fog.start *= 2.0f;
+        batch.fog.end *= 2.0f;
+    }
 }
+
 
 D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
     const LiveVisualsFrameOutput& output) noexcept {

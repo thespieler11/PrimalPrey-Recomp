@@ -4,6 +4,9 @@
 #include "core/geometry.hpp"
 #include "core/ground_walk.hpp"
 #include "core/shot_trace.hpp"
+#include "core/field_weapon.hpp"
+
+#include <algorithm>
 
 #include <array>
 #include <cmath>
@@ -1510,6 +1513,86 @@ inline GroundRejectReason placeWildlifeAgent(WildlifeAgent& agent, const Wildlif
     if (agent.vitals.status == ActorVitalStatus::Defeated) agent.behavior = WildlifeBehaviorState::Defeated;
     else if (agent.vitals.status == ActorVitalStatus::Asleep) agent.behavior = WildlifeBehaviorState::Asleep;
     return GroundRejectReason::None;
+}
+
+enum class WildlifeHitZone : std::uint8_t { NonKillZone = 0, KillZone = 1, Head = 2 };
+
+inline const char* wildlifeHitZoneLabel(WildlifeHitZone z) noexcept {
+    switch (z) {
+        case WildlifeHitZone::Head: return "head";
+        case WildlifeHitZone::KillZone: return "kill_zone";
+        case WildlifeHitZone::NonKillZone: return "non_kill_zone";
+    }
+    return "non_kill_zone";
+}
+
+// Classifies a shot hit point against the dinosaur's world AABB (aligned to model bounds and yaw):
+//   Head         - upper, forward portion of the body (front ~30% along facing, top ~45%)
+//   KillZone     - upper torso / chest vitals
+//   NonKillZone  - legs, tail and lower body
+inline WildlifeHitZone classifyWildlifeHitZone(const WildlifeAgent& agent,
+                                               const WildlifeSpeciesTuning& species,
+                                               Point hitPoint) noexcept {
+    const Bounds b = wildlifeWorldBounds(agent, species);
+    const double minY = b.min.y, maxY = b.max.y;
+    const double h = maxY - minY;
+    const double heightFrac = h > 1.0e-4 ? (static_cast<double>(hitPoint.y) - minY) / h : 0.5;
+    const double fx = std::sin(static_cast<double>(agent.yaw));
+    const double fz = std::cos(static_cast<double>(agent.yaw));
+    const double cx = 0.5 * (static_cast<double>(b.min.x) + static_cast<double>(b.max.x));
+    const double cz = 0.5 * (static_cast<double>(b.min.z) + static_cast<double>(b.max.z));
+    const double halfLen = std::max(0.5 * std::fabs(static_cast<double>(b.max.x) - static_cast<double>(b.min.x)) * std::fabs(fx) +
+                                    0.5 * std::fabs(static_cast<double>(b.max.z) - static_cast<double>(b.min.z)) * std::fabs(fz), 1.0e-3);
+    const double along = ((static_cast<double>(hitPoint.x) - cx) * fx + (static_cast<double>(hitPoint.z) - cz) * fz) / halfLen;
+    if (heightFrac >= 0.55 && along >= 0.40) {
+        return WildlifeHitZone::Head;
+    }
+    if (heightFrac >= 0.40 && along >= -0.35 && along < 0.40) {
+        return WildlifeHitZone::KillZone;
+    }
+    if (heightFrac >= 0.55 && along > -0.35) {
+        return WildlifeHitZone::KillZone;
+    }
+    return WildlifeHitZone::NonKillZone;
+}
+
+// Applies the Projectiles.sss zone damage range for the hit zone to a copy of the payload.
+// Original exe (SDinosaur::vtable[27] 0x0044BA08..0x0044BA14) applies the head damage roll scaled
+// by the hit part's DamageScale; retail Projectiles.sss leaves DmgKZ/DmgNonKZ at 0, so when a zone
+// range is zero the head roll is scaled instead (kill zone 0.6x, non-kill zone 0.3x).
+inline ShotPayload wildlifePayloadForHitZone(const ShotPayload& payload,
+                                             const FieldWeaponConfig& weapon,
+                                             WildlifeHitZone zone,
+                                             float roll01 = 0.5f) noexcept {
+    if (!weapon.hasZoneDamage) {
+        return payload;
+    }
+    auto lerp = [&](float lo, float hi) {
+        const float u = std::isfinite(roll01) ? std::clamp(roll01, 0.0f, 1.0f) : 0.5f;
+        return lo + (hi - lo) * u;
+    };
+    const float head = lerp(weapon.dmgHeadMin, weapon.dmgHeadMax);
+    float amount = head;
+    switch (zone) {
+        case WildlifeHitZone::Head:
+            amount = head;
+            break;
+        case WildlifeHitZone::KillZone:
+            amount = weapon.dmgKzMax > 0.0f ? lerp(weapon.dmgKzMin, weapon.dmgKzMax) : head * 0.6f;
+            break;
+        case WildlifeHitZone::NonKillZone:
+            amount = weapon.dmgNonKzMax > 0.0f ? lerp(weapon.dmgNonKzMin, weapon.dmgNonKzMax) : head * 0.3f;
+            break;
+    }
+    ShotPayload out = payload;
+    switch (out.mode) {
+        case ShotEffectMode::Sleep: out.sleepDose = amount; break;
+        case ShotEffectMode::Stun: out.stunDose = amount; break;
+        case ShotEffectMode::Foam: out.foamDose = amount; break;
+        case ShotEffectMode::Shrink: out.shrinkDose = amount; break;
+        default: out.healthDamage = amount; break;
+    }
+    return out;
 }
 
 inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayload& payload,

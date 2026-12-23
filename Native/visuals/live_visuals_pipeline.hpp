@@ -235,6 +235,14 @@ struct D3D11VisualFrameBinding {
                          bool materialFogEnabled = true) const noexcept;
 };
 
+// Graphics "Fog" option shared by all hunt draws: 0 = Original, 1 = Reduced, 2 = Off.
+inline int& liveFogOptionModeRef() noexcept {
+    static int mode = 0;
+    return mode;
+}
+inline int liveFogOptionMode() noexcept { return liveFogOptionModeRef(); }
+inline void setLiveFogOptionMode(int mode) noexcept { liveFogOptionModeRef() = (mode < 0) ? 0 : ((mode > 2) ? 2 : mode); }
+
 // Extracts D3D11-ready frame parameters from a LiveVisualsFrameOutput.
 [[nodiscard]] D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
     const LiveVisualsFrameOutput& output) noexcept;

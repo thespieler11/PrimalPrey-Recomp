@@ -2,6 +2,8 @@
 #include "core/catalog.hpp"
 #include "core/equipment.hpp"
 #include "core/hunt.hpp"
+#include "core/wildlife.hpp"
+#include "core/field_weapon.hpp"
 #include "core/projectiles.hpp"
 #include "core/saves.hpp"
 #include "profile/profile_adapter.hpp"
@@ -827,6 +829,10 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                 "corpus trace: MainMenu -> ProfileSelect");
     pp::require(corpusCtrl.dispatchAction("create", "TraceHunter").ok,
                 "corpus trace: create TraceHunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(corpusStore, "TraceHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(corpusStore, *fundedP, true); (void)corpusCtrl.selectHunter("TraceHunter"); }
+    }
     pp::require(corpusCtrl.dispatchAction("continue").ok &&
                     corpusCtrl.currentScreen() == ScreenId::ContractSelect,
                 "corpus trace: ProfileSelect -> ContractSelect");
@@ -1552,6 +1558,10 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
         // HunterAlpha: buys/equips Binoculars, wins Mission11 with Gastonia trophy, unlocks ep 1.2.
         pp::require(isoCtrl.createHunter("HunterAlpha", true).ok,
                     "corpus iso: create HunterAlpha");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(isoStore, "HunterAlpha");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(isoStore, *fundedP, true); (void)isoCtrl.selectHunter("HunterAlpha"); }
+    }
         const std::int64_t alphaStartCredits = isoCtrl.flow().activeProfile()->credits;
         pp::require(isoCtrl.dispatchAction("contracts").ok &&
                         isoCtrl.selectContract(missionId).ok &&
@@ -1581,6 +1591,10 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
         // HunterBravo: fresh profile, no Binoculars, wins Mission11 with TRex trophy, stays at ep 1.1.
         pp::require(isoCtrl.createHunter("HunterBravo", true).ok,
                     "corpus iso: create HunterBravo");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(isoStore, "HunterBravo");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(isoStore, *fundedP, true); (void)isoCtrl.selectHunter("HunterBravo"); }
+    }
         const std::int64_t bravoStartCredits = isoCtrl.flow().activeProfile()->credits;
         pp::require(isoCtrl.flow().activeProfile()->trophies.empty() &&
                         isoCtrl.flow().activeProfile()->equippedEquipmentIds.empty() &&
@@ -1669,6 +1683,10 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
 
             pp::require(writerCtrl.createHunter("DescHunter", true).ok,
                         "corpus launch cfg: create DescHunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(cfgStore, "DescHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(cfgStore, *fundedP, true); (void)writerCtrl.selectHunter("DescHunter"); }
+    }
             pp::require(writerCtrl.dispatchAction("contracts").ok &&
                             writerCtrl.selectContract(missionId).ok &&
                             writerCtrl.dispatchAction("loadout").ok,
@@ -2061,6 +2079,21 @@ void testMenuControllerAndSettings() {
     pp::require(store.listProfiles().size() == 1u && store.listProfiles()[0] == "MainHunter",
                 "only MainHunter remains");
 
+    // New hunters start with $0 and own the free Tranq Pistol, unequipped (original economy).
+    {
+        const auto fresh = pp::profile::loadProfileState(store, "MainHunter");
+        pp::require(fresh.has_value() && fresh->credits == 0, "new hunter starts with $0");
+        pp::require(fresh.has_value() && fresh->ownedWeapons.count("TrankProj") == 1u,
+                    "new hunter owns the free Tranq Pistol");
+        pp::require(fresh.has_value() && fresh->equippedWeaponId.empty() && fresh->equippedWeaponIds.empty(),
+                    "new hunter has no weapon auto-equipped (no sniper)");
+        // Later purchase/prize assertions assume a 1000-credit bankroll; grant it explicitly.
+        HunterProfileState funded = *fresh;
+        funded.credits = 1000;
+        pp::profile::saveProfileState(store, funded, true);
+        pp::require(ctrl.selectHunter("MainHunter").ok, "reselect funded MainHunter");
+    }
+
     // Full career flow driven via MenuController + persistence.
     pp::require(ctrl.dispatchAction("continue").ok && ctrl.currentScreen() == ScreenId::ContractSelect,
                 "continue -> ContractSelect");
@@ -2095,7 +2128,7 @@ void testMenuControllerAndSettings() {
     pp::require(reloaded->unlockedEpisode == EpisodeRank{1, 2}, "episode unlocked to 1.2");
     pp::require(reloaded->equippedWeaponId == "TrankProj", "equipped weapon persisted");
     pp::require(reloaded->equippedEquipmentIds.count("Binoculars") == 1u, "equipped gear persisted");
-    pp::require(reloaded->trophies.size() == 1u && reloaded->credits == 700, "trophy & credits persisted");
+    pp::require(reloaded->trophies.size() == 1u && reloaded->credits == 900, "trophy & credits persisted");
     pp::require(store.loadEpisodeMarker("MainHunter", 1, 2).has_value(), "ep12.dat written");
     pp::require(ctrl.buildCurrentView().screenId == ScreenId::PostHuntSummary, "current view is PostHuntSummary");
 }
@@ -2285,10 +2318,17 @@ void testMenuControllerEdgeCasesAndStoreDiagnostics() {
 
     // 5) equipWeaponAndSave / equipEquipmentAndSave reject unowned gear and persist owned gear.
     pp::require(ctrl.selectHunter("HunterTwo").ok, "re-select HunterTwo");
+    {
+        auto h2 = pp::profile::loadProfileState(store, "HunterTwo");
+        pp::require(h2.has_value() && h2->credits == 0, "HunterTwo starts with $0");
+        h2->credits = 1000;
+        pp::profile::saveProfileState(store, *h2, true);
+        pp::require(ctrl.selectHunter("HunterTwo").ok, "reload funded HunterTwo");
+    }
     pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "to ContractSelect");
     pp::require(ctrl.flow().transitionTo(ScreenId::LoadoutStore).ok, "to LoadoutStore");
 
-    pp::require(!ctrl.equipWeaponAndSave("TrankProj").ok,
+    pp::require(!ctrl.equipWeaponAndSave("RifleProj").ok,
                 "equipWeaponAndSave rejects unowned weapon");
     pp::require(!ctrl.equipEquipmentAndSave("Binoculars", true).ok,
                 "equipEquipmentAndSave rejects unowned equipment");
@@ -2473,6 +2513,10 @@ void testDinopediaFilterAndSessionBridge() {
 
     pp::require(ctrl.dispatchAction("main_menu").ok, "back to MainMenu");
     pp::require(ctrl.createHunter("BridgeHunter", true).ok, "create BridgeHunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "BridgeHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("BridgeHunter"); }
+    }
     pp::require(ctrl.dispatchAction("contracts").ok, "to ContractSelect");
     pp::require(ctrl.dispatchAction("select_contract", "Mission11").ok, "select Mission11");
     pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "TrankProj", true).ok,
@@ -2664,6 +2708,10 @@ void testStoreTraceAndScreenEdgeCases() {
                 "empty post-hunt summary falls back cleanly");
 
     pp::require(ctrl.createHunter("EdgeHunter", true).ok, "create EdgeHunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "EdgeHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("EdgeHunter"); }
+    }
     pp::require(ctrl.dispatchAction("contracts").ok, "to ContractSelect");
     const auto contractVm = buildContractSelectView(ctrl.flow(), catalog, true);
     pp::require(contractVm.rows.size() == 1u && contractVm.rows[0].title == "Mission11",
@@ -2673,7 +2721,7 @@ void testStoreTraceAndScreenEdgeCases() {
     pp::require(ctrl.selectContract("Mission11").ok, "select Mission11");
     pp::require(ctrl.dispatchAction("loadout").ok, "to LoadoutStore");
 
-    pp::require(!ctrl.equipWeaponAndSave("TrankProj").ok, "equip unowned weapon fails");
+    pp::require(!ctrl.equipWeaponAndSave("RifleProj").ok, "equip unowned weapon fails");
     pp::require(!ctrl.equipEquipmentAndSave("CoverScent", true).ok, "equip unowned equipment fails");
     pp::require(!ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "NoSuchWeapon").ok,
                 "purchase missing weapon fails");
@@ -2693,7 +2741,7 @@ void testStoreTraceAndScreenEdgeCases() {
         }
         return false;
     };
-    pp::require(hasTrace("equip_weapon", "TrankProj", false), "trace records failed equip_weapon");
+    pp::require(hasTrace("equip_weapon", "RifleProj", false), "trace records failed equip_weapon");
     pp::require(hasTrace("equip_equipment", "CoverScent", false),
                 "trace records failed equip_equipment");
     pp::require(hasTrace("purchase_item", "NoSuchWeapon", false),
@@ -6132,6 +6180,10 @@ static void testLoadoutEquipmentCapEnforcement() {
     ctrl.setFlowTrace(&trace);
 
     pp::require(ctrl.createHunter("CapHunter").ok, "eq_cap: createHunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "CapHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("CapHunter"); }
+    }
     pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "eq_cap: to ContractSelect");
     pp::require(ctrl.flow().transitionTo(ScreenId::LoadoutStore).ok, "eq_cap: to LoadoutStore");
 
@@ -6243,6 +6295,10 @@ void testMultiWeaponLoadoutSlots() {
     ctrl.setFlowTrace(&trace);
 
     pp::require(ctrl.createHunter("DualWielder").ok, "mw: createHunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "DualWielder");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("DualWielder"); }
+    }
     pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "mw: to ContractSelect");
     pp::require(ctrl.selectContract("Mission11").ok, "mw: select Mission11");
     pp::require(ctrl.flow().transitionTo(ScreenId::LoadoutStore).ok, "mw: to LoadoutStore");
@@ -6397,6 +6453,14 @@ void testLoadoutStoreDispatchActions() {
     ctrl.setFlowTrace(&trace);
 
     pp::require(ctrl.createHunter("DispatchHunter").ok, "ld: createHunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "DispatchHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("DispatchHunter"); }
+    }
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "DispatchHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("DispatchHunter"); }
+    }
     pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "ld: to ContractSelect");
 
     // Loadout dispatch shortcuts must not fire outside LoadoutStore.
@@ -11825,6 +11889,10 @@ void testActiveUnsavedDiffAndLoadConfig() {
 
     // Clean newly-created hunter matches on-disk snapshot.
     pp::require(ctrl.createHunter("UnsavedHunter").ok, "unsaved: create hunter");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "UnsavedHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("UnsavedHunter"); }
+    }
     const auto cleanDiff = ctrl.diffActiveHunterWithDisk();
     pp::require(cleanDiff.valid && cleanDiff.equal,
                 "unsaved: freshly saved hunter equals disk");
@@ -17438,6 +17506,10 @@ void testLoadoutSlotNormalizationAndDispatch() {
     MenuController ctrl(store, catalog);
     ctrl.setFlowTrace(&trace);
     pp::require(ctrl.createHunter("DispatchHunter").ok, "slot-norm: createHunter failed");
+    { // fidelity test funding: new hunters now start with $0
+        auto fundedP = pp::profile::loadProfileState(store, "DispatchHunter");
+        if (fundedP.has_value()) { fundedP->credits = 5000; pp::profile::saveProfileState(store, *fundedP, true); (void)ctrl.selectHunter("DispatchHunter"); }
+    }
 
     trace.clear();
     pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, " trankproj ", true).ok,
@@ -19164,6 +19236,21 @@ void testMenuControllerBackupDiffAndSummaryConsistency() {
                 "ctrl-backup-audit: buildProfileSummariesViewModel Last badge matches case-insensitively");
 }
 
+
+// Fidelity: hunts cannot start unarmed, so tests that launch equip the owned free Tranq Pistol first.
+template <class MenuT>
+bool ppFidelityEquipStarterWeapon(MenuT& m) {
+    if (m.flow().activeProfile().has_value()) {
+        auto& prof = *m.flow().activeProfile();
+        if (prof.equippedWeaponId.empty() && prof.equippedWeaponIds.empty()) {
+            prof.ownedWeapons.insert("TrankProj");
+            prof.equippedWeaponId = "TrankProj";
+            prof.equippedWeaponIds = {"TrankProj"};
+        }
+    }
+    return true;
+}
+
 void testLiveMenuEndToEndPlayableLoop() {
     using namespace pp::ui;
     using namespace pp::profile;
@@ -19335,6 +19422,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         }
     }
 
+    ppFidelityEquipStarterWeapon(live);
     pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
     {
         const UiDrawList loadDl = live.buildDrawList(1280.0f, 720.0f);
@@ -19356,6 +19444,7 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(cancelRes.handled && live.currentScreen() == ScreenId::ContractSelect,
                     "cancel input on Loading must return to ContractSelect");
         pp::require(live.openHuntBriefing(), "re-open HuntBriefing after cancel failed");
+        ppFidelityEquipStarterWeapon(live);
         pp::require(live.beginHuntLoad(), "re-enter beginHuntLoad after cancel failed");
     }
 
@@ -19968,6 +20057,7 @@ void testMenusSavesGameLoopHook() {
     pp::require(live.openContractSelect(), "openContractSelect failed");
     pp::require(live.selectContract("E1M1_HookHunt"), "selectContract failed");
     pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
+    ppFidelityEquipStarterWeapon(live);
     pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
 
     stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
@@ -19983,6 +20073,7 @@ void testMenusSavesGameLoopHook() {
 
     // Re-enter briefing and launch via hook.
     pp::require(live.openHuntBriefing(), "re-openHuntBriefing failed");
+    ppFidelityEquipStarterWeapon(live);
     pp::require(live.beginHuntLoad(), "re-beginHuntLoad failed");
 
     stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
@@ -20212,6 +20303,7 @@ void testMenusSavesGameLoopHook() {
         pp::require(live.openContractSelect(), "re-launch openContractSelect failed");
         pp::require(live.selectContract("E1M1_HookHunt"), "re-launch selectContract failed");
         pp::require(live.openHuntBriefing(), "re-launch openHuntBriefing failed");
+        ppFidelityEquipStarterWeapon(live);
         pp::require(live.beginHuntLoad(), "re-launch beginHuntLoad failed");
         pp::FieldRuntime field2 = pp::FieldRuntime::create(walk);
         stepper.setFieldRuntime(&field2);
@@ -20337,6 +20429,7 @@ void testMenusSavesGameLoopHook() {
         pp::require(live.openContractSelect(), "openContractSelect for loading return check");
         pp::require(live.selectContract("E1M1_HookHunt"), "select E1M1_HookHunt for loading return check");
         pp::require(live.openHuntBriefing(), "openHuntBriefing for loading return check");
+        ppFidelityEquipStarterWeapon(live);
         pp::require(live.beginHuntLoad(), "beginHuntLoad for loading return check");
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
         pp::require(hook.hasPendingHuntLaunch(), "hook must capture launch request on Loading");
@@ -20703,6 +20796,7 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
                     live.openHuntBriefing(),
                 "WARP sweep: openHuntBriefing must succeed");
     verifyHookScreenRenders("HuntBriefing", ScreenId::HuntBriefing);
+    ppFidelityEquipStarterWeapon(live);
     pp::require(live.beginHuntLoad(), "WARP sweep: beginHuntLoad must succeed");
     verifyHookScreenRenders("Loading", ScreenId::Loading);
     pp::require(live.finishHuntLoad(), "WARP sweep: finishHuntLoad must succeed");
@@ -21048,6 +21142,7 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
     require(eqs.size() == 1u && eqs[0] == "Binoculars", "equipped binoculars carried");
 
     require(integration.openHuntBriefing(), "openHuntBriefing");
+    ppFidelityEquipStarterWeapon(integration);
     require(integration.beginHuntLoad(), "beginHuntLoad");
     hook.onBeforeStep(ctx, dummyInput);
     require(hook.hasPendingHuntLaunch(), "pending hunt launch captured");
@@ -21088,6 +21183,7 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
     require(integration.openContractSelect(), "openContractSelect again");
     require(integration.selectContract("E1M1"), "select E1M1 again");
     require(integration.openHuntBriefing(), "openHuntBriefing again");
+    ppFidelityEquipStarterWeapon(integration);
     require(integration.beginHuntLoad(), "beginHuntLoad again");
     hook.markHuntStarted();
     require(integration.isInLiveHunt(), "in live hunt");
@@ -21225,6 +21321,7 @@ void testMenusSavesHookDirectPlayAndSyncPhase() {
     require(integration.openLoadoutStore(), "open loadout");
     require(integration.activateItem("Rifle").handled, "buy/equip starter rifle");
     require(integration.openHuntBriefing(), "open briefing");
+    ppFidelityEquipStarterWeapon(integration);
     require(integration.beginHuntLoad(), "begin load");
     hook.markHuntStarted();
     require(hook.currentScreen() == pp::ui::ScreenId::InHunt, "hunt started");
@@ -21329,6 +21426,7 @@ void testMenusSavesHookOwningMode() {
         require(menu->selectContract("Hunt_TRex_01"),
                 "default hook must provide Hunt_TRex_01 synthetic fallback contract");
         require(menu->openHuntBriefing(), "default hook openHuntBriefing failed");
+        ppFidelityEquipStarterWeapon(*menu);
         require(menu->beginHuntLoad(), "default hook beginHuntLoad failed");
         require(menu->finishHuntLoad(), "default hook finishHuntLoad failed");
         require(menu->isInLiveHunt(), "default hook reached InHunt");
@@ -21362,6 +21460,7 @@ void testMenusSavesHookOwningMode() {
                     menu->openContractSelect() &&
                     menu->selectContract("Hunt_TRex_01") &&
                     menu->openHuntBriefing() &&
+                    ppFidelityEquipStarterWeapon(*menu) &&
                     menu->beginHuntLoad() &&
                     menu->finishHuntLoad(),
                 "deferred-complete hook reached InHunt");
@@ -21432,6 +21531,7 @@ void testMenusSavesHookOwningMode() {
         require(menu->openContractSelect() && menu->selectContract("Hunt_TRex_01") &&
                     menu->openHuntBriefing(),
                 "restart auto-complete contract setup");
+        ppFidelityEquipStarterWeapon(*menu);
         require(menu->beginHuntLoad() && menu->finishHuntLoad(),
                 "restart auto-complete enter hunt");
         const std::uint64_t startsAfterFirst = menu->huntStartCount();
@@ -21460,6 +21560,7 @@ void testMenusSavesHookOwningMode() {
 
         // Re-enter InHunt directly and immediately restart + finishHuntLoad() before onBeforeStep.
         require(menu->openContractSelect() && menu->selectContract("Hunt_TRex_01") &&
+                    ppFidelityEquipStarterWeapon(*menu) &&
                     menu->openHuntBriefing() && menu->beginHuntLoad() && menu->finishHuntLoad(),
                 "direct re-enter hunt for restart test");
         require(menu->openPauseMenu(), "open pause menu before direct restart");
@@ -21497,6 +21598,7 @@ void testMenusSavesHookOwningMode() {
                     menu->openContractSelect() &&
                     menu->selectContract("Hunt_TRex_01") &&
                     menu->openHuntBriefing() &&
+                    ppFidelityEquipStarterWeapon(*menu) &&
                     menu->beginHuntLoad() &&
                     menu->finishHuntLoad(),
                 "empty-field guard hook reached InHunt");
@@ -21702,6 +21804,7 @@ void testNoOverlappingButtonHitRegions() {
     assertAllViewports("LoadoutStore");
     pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
     assertAllViewports("HuntBriefing");
+    ppFidelityEquipStarterWeapon(live);
     pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
     assertAllViewports("Loading");
     pp::require(live.finishHuntLoad(), "finishHuntLoad failed");
@@ -22039,6 +22142,174 @@ void testBriefingLoadoutTabsAndContractSelection() {
 }
 
 
+// Dec 22 fidelity: $0 start, no auto-equipped sniper, unarmed launch blocked,
+// death removes the weapon used, profiles and settings survive save + reload,
+// authentic clip ammo, and hit-zone damage.
+void testDec22FidelityEconomyDeathAmmoDamage() {
+    using namespace pp::ui;
+    ScopedTempDir tmp("fidelity_1222");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n  set name \"Starter\"\n  set trigger1 \"Gastonia 200 dontCare 1 1 13 0 0 0 0 1 0\"\n}\n";
+    const std::string projectilesText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n  set Name \"Tranq Pistol\"\n  set Price 0\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n"
+        "object RifleProj:Projectile\n{\n  set Name \"Sniper Rifle\"\n  set Price 14000\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string equipText =
+        "object Binoculars\n{\n  set Name \"Binoculars\"\n  set Price 300\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projectilesText),
+        pp::parseEquipmentScript(equipText));
+
+    // New hunter: $0, owns the free Tranq Pistol, nothing equipped.
+    {
+        MenuController ctrl(store, catalog);
+        pp::require(ctrl.createHunter("FidNew", true).ok, "fidelity: create hunter");
+        const auto p = ctrl.flow().activeProfile();
+        pp::require(p.has_value() && p->credits == 0, "fidelity: new hunter starts with $0");
+        pp::require(p.has_value() && p->ownedWeapons.count("TrankProj") == 1u,
+                    "fidelity: new hunter owns free Tranq Pistol");
+        pp::require(p.has_value() && p->ownedWeapons.count("RifleProj") == 0u,
+                    "fidelity: new hunter does not own a sniper");
+        pp::require(p.has_value() && p->equippedWeaponId.empty() && p->equippedWeaponIds.empty(),
+                    "fidelity: new hunter has no weapon auto-equipped");
+        const auto saved = pp::profile::loadProfileState(store, "FidNew");
+        pp::require(saved.has_value() && saved->credits == 0 &&
+                        saved->ownedWeapons.count("TrankProj") == 1u &&
+                        saved->equippedWeaponId.empty(),
+                    "fidelity: new hunter profile survives save + reload");
+    }
+
+    // Unarmed launch is blocked and stays on Loadout.
+    {
+        LiveMenuIntegration live(store, catalog);
+        pp::require(live.createAndSelectProfile("FidUnarmed"), "fidelity: create unarmed hunter");
+        pp::require(live.openContractSelect(), "fidelity: open contracts");
+        pp::require(live.selectContract("Mission11"), "fidelity: select Mission11");
+        pp::require(live.openLoadoutStore(), "fidelity: open loadout");
+        pp::require(!live.beginHuntLoad(), "fidelity: unarmed hunt launch is blocked");
+        pp::require(live.currentScreen() == ScreenId::LoadoutStore,
+                    "fidelity: blocked launch keeps player on Loadout");
+        ppFidelityEquipStarterWeapon(live);
+        ppFidelityEquipStarterWeapon(live);
+        pp::require(live.openHuntBriefing(), "fidelity: open briefing");
+        pp::require(live.beginHuntLoad(), "fidelity: launch allowed once a weapon is equipped");
+    }
+    // Death removes the weapon used in that hunt; a non-death failure keeps it.
+    auto runHunt = [&](const char* name, bool died, MenuController& c) {
+        HunterProfileState p;
+        p.name = name;
+        p.credits = 500;
+        p.ownedWeapons = {"TrankProj", "RifleProj"};
+        p.equippedWeaponId = "RifleProj";
+        p.equippedWeaponIds = {"RifleProj", "TrankProj"};
+        pp::profile::saveProfileState(store, p, true);
+        bool ok = c.selectHunter(name).ok;
+        ok = c.dispatchAction("contracts").ok && ok;
+        ok = c.selectContract("Mission11").ok && ok;
+        ok = c.dispatchAction("briefing").ok && ok;
+        ok = c.dispatchAction("launch").ok && ok;
+        ok = c.flow().transitionTo(ScreenId::InHunt).ok && ok;
+        pp::require(ok, (std::string("fidelity: reach InHunt for ") + name).c_str());
+        PostHuntOutcome o;
+        o.succeeded = false;
+        o.hunterDied = died;
+        o.weaponUsedId = "RifleProj";
+        pp::require(c.completeHuntAndSave(o).ok, (std::string("fidelity: complete hunt ") + name).c_str());
+    };
+    {
+        MenuController c(store, catalog);
+        runHunt("FidDead", true, c);
+        const auto saved = pp::profile::loadProfileState(store, "FidDead");
+        pp::require(saved.has_value() && saved->ownedWeapons.count("RifleProj") == 0u,
+                    "fidelity: death removes the sniper used in the hunt");
+        pp::require(saved.has_value() && saved->ownedWeapons.count("TrankProj") == 1u,
+                    "fidelity: death keeps other owned weapons");
+        pp::require(saved.has_value() && saved->equippedWeaponId != "RifleProj",
+                    "fidelity: lost weapon is unequipped");
+        pp::require(c.flow().lastOutcome().has_value() &&
+                        c.flow().lastOutcome()->deathMessage == "You have lost your Sniper Rifle",
+                    "fidelity: death message names the lost weapon");
+    }
+    {
+        MenuController c(store, catalog);
+        runHunt("FidTimeout", false, c);
+        const auto saved = pp::profile::loadProfileState(store, "FidTimeout");
+        pp::require(saved.has_value() && saved->ownedWeapons.count("RifleProj") == 1u,
+                    "fidelity: non-death mission failure keeps the weapon");
+    }
+
+    // Fog + Menu CRT settings persist.
+    {
+        MenuController c(store, catalog);
+        SettingsSnapshot s = c.loadSettings();
+        pp::require(s.fogMode == 0 && s.menuCrtFilterEnabled, "fidelity: fog Original and CRT on by default");
+        s.fogMode = 2;
+        s.menuCrtFilterEnabled = false;
+        c.saveSettings(s);
+        const SettingsSnapshot r = c.loadSettings();
+        pp::require(r.fogMode == 2 && !r.menuCrtFilterEnabled, "fidelity: fog and CRT settings persist");
+    }
+
+    // Authentic clip ammo.
+    {
+        const pp::OriginalWeaponSpec* rifle = pp::findOriginalWeaponSpec("SDWRifle");
+        pp::require(rifle != nullptr, "fidelity: sniper spec exists");
+        pp::FieldWeaponConfig cfg;
+        pp::applyOriginalWeaponSpecToWeaponConfig(cfg, *rifle);
+        pp::require(cfg.magazineCapacity == 5u && cfg.initialReserveAmmo == 15u,
+                    "fidelity: sniper 5 rounds + 3 spare clips");
+        pp::FieldWeaponState st = pp::makeFieldWeaponState(cfg);
+        pp::applyOriginalWeaponSpecToWeaponState(st, *rifle);
+        st.reserveAmmo = cfg.initialReserveAmmo;
+        std::uint32_t fired = 0;
+        for (int guard = 0; guard < 100; ++guard) {
+            if (st.ammoInMagazine > 0) { --st.ammoInMagazine; ++fired; continue; }
+            if (st.reserveAmmo == 0) break;
+            pp::detail::field_weapon::completeReload(st, cfg);
+        }
+        pp::require(fired == 20u, "fidelity: sniper runs dry after exactly 20 rounds");
+        const pp::OriginalWeaponSpec* sg = pp::findOriginalWeaponSpec("SDWShotg");
+        if (sg != nullptr) {
+            pp::FieldWeaponConfig c2;
+            pp::applyOriginalWeaponSpecToWeaponConfig(c2, *sg);
+            pp::require(c2.magazineCapacity == 7u && c2.initialReserveAmmo == 28u, "fidelity: shotgun 7 + 4x7");
+        }
+    }
+
+    // Hit-zone damage.
+    {
+        pp::FieldWeaponConfig cfg;
+        // payload defaults
+        cfg.payload.healthDamage = 450.0f;
+        cfg.hasZoneDamage = true;
+        cfg.dmgHeadMin = 400.0f;
+        cfg.dmgHeadMax = 500.0f;
+        const pp::ShotPayload head = pp::wildlifePayloadForHitZone(cfg.payload, cfg, pp::WildlifeHitZone::Head);
+        const pp::ShotPayload body = pp::wildlifePayloadForHitZone(cfg.payload, cfg, pp::WildlifeHitZone::NonKillZone);
+        pp::require(head.healthDamage >= 400.0f && head.healthDamage <= 500.0f,
+                    "fidelity: head hit uses DmgHead range");
+        pp::require(body.healthDamage > 25.0f && body.healthDamage < head.healthDamage,
+                    "fidelity: body hit is weaker than head but real damage");
+        float hp = 1000.0f;
+        int shots = 0;
+        while (hp > 0.0f && shots < 20) { hp -= head.healthDamage; ++shots; }
+        pp::require(shots <= 3, "fidelity: sniper head hits kill 1000 HP within 3 shots");
+        pp::WildlifeSpeciesTuning sp;
+        const pp::WildlifeAgent ag = pp::makeWildlifeAgent(1, pp::Point{0, 0, 0}, 0.0f, 1u, sp);
+        const pp::Bounds b = pp::wildlifeWorldBounds(ag, sp);
+        const pp::Point headPt{0.5f * (b.min.x + b.max.x), b.min.y + 0.9f * (b.max.y - b.min.y), b.max.z - 0.01f};
+        const pp::Point legPt{0.5f * (b.min.x + b.max.x), b.min.y + 0.1f * (b.max.y - b.min.y), 0.5f * (b.min.z + b.max.z)};
+        pp::require(pp::classifyWildlifeHitZone(ag, sp, headPt) == pp::WildlifeHitZone::Head,
+                    "fidelity: front-top hit classified as head");
+        pp::require(pp::classifyWildlifeHitZone(ag, sp, legPt) == pp::WildlifeHitZone::NonKillZone,
+                    "fidelity: low hit classified as non-kill zone");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -22056,6 +22327,7 @@ int main(int argc, char** argv) {
         }
 
         if (!sssRoot.empty()) {
+            testDec22FidelityEconomyDeathAmmoDamage();
             testCorpus(sssRoot, catalogPath);
             std::cout << "menus_saves_corpus OK\n";
             return 0;
@@ -22232,6 +22504,7 @@ int main(int argc, char** argv) {
         testNoOverlappingButtonHitRegions();
         testBriefingLoadoutTabsAndContractSelection();
         testDec22PlaytestSpecs();
+        testDec22FidelityEconomyDeathAmmoDamage();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
