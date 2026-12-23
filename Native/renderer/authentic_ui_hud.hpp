@@ -1520,7 +1520,10 @@ public:
                 if (hasKey("tsu")) {
                     drawImg("tsu", 284.0f, 412.0f, 72.0f, 68.0f);
                 }
-                const float kx = 422.0f, ky = 362.0f, kw = 186.0f, kh = 96.0f;
+                // Clint 2026-12-23: move Map Key right (and slightly up) so it clears the bottom-HUD ammo
+                // counter (bullet icon + reserve count, up to 3 digits) with a clear gap, while staying
+                // inside the right screen margin at 16:9 and 21:9.
+                const float kx = 546.0f, ky = 348.0f, kw = 168.0f, kh = 96.0f;
                 if (whiteSrv_) {
                     drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
                                 0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);
