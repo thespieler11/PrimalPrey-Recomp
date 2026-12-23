@@ -1164,7 +1164,11 @@ public:
     }
     static float settingsRowStep(int rows) noexcept {
         // Tabbed Options: fixed airy row spacing (matches LiveMenuIntegration::kSettingsTabRowStep).
-        (void)rows;
+        // Compact spacing when a tab lists more than 10 rows (Graphics with modern options).
+        if (rows > 10) {
+            const float compact = 236.0f / static_cast<float>(rows);
+            return compact < 22.0f ? compact : 22.0f;
+        }
         return 22.0f;
     }
 
@@ -1200,7 +1204,8 @@ public:
                                kSettingsTabW - 4.0f, kSettingsTabH, kTabIds[tb], -1});
             }
             const float step = settingsRowStep(settingsRowCount_);
-            for (int r = 0; r < 10; ++r) {
+            const int maxRows = settingsRowCount_ > 10 ? settingsRowCount_ : 10;
+            for (int r = 0; r < maxRows && kSettingsTabRowsTop + static_cast<float>(r + 1) * step <= 424.0f; ++r) {
                 out.push_back({48.0f, kSettingsTabRowsTop + static_cast<float>(r) * step, 520.0f, step, "settings_row", r});
             }
             return out;
@@ -1633,7 +1638,29 @@ public:
                                     lit ? 0.05f : 0.015f, lit ? 0.30f : 0.12f, lit ? 0.05f : 0.015f, 1.0f);
                     }
                     drawText(fSmall, kTabLabels[tb], tx + tw * 0.5f, kSettingsTabY + 4.0f, true, 1.0f,
-                             active ? 0.85f : 0.62f, 1.0f, active ? 0.75f : 0.55f, 1.0f);
+                             active ? 0.92f : 0.50f, 1.0f, active ? 0.80f : 0.45f, 1.0f);
+                }
+                // Active tab highlight in the authentic CRT green: bright outline, a soft
+                // green wash over the plate and a bright underline, so the selected tab
+                // reads clearly against the dim idle tabs.
+                if (activeTab >= 0 && activeTab < 4) {
+                    const float ax = kSettingsTabX0 + static_cast<float>(activeTab) * kSettingsTabW;
+                    const float aw = kSettingsTabW - 4.0f;
+                    const float ay = kSettingsTabY;
+                    const float ah = kSettingsTabH;
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay), vt.toPxW(aw), vt.toPxH(ah),
+                                0, 0, 1, 1, 0.10f, 0.55f, 0.12f, 0.35f);
+                    const float bw = 1.5f;
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay), vt.toPxW(aw), vt.toPxH(bw),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay + ah - bw), vt.toPxW(aw), vt.toPxH(bw),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay), vt.toPxW(bw), vt.toPxH(ah),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax + aw - bw), vt.toPxY(ay), vt.toPxW(bw), vt.toPxH(ah),
+                                0, 0, 1, 1, 0.45f, 1.0f, 0.40f, 1.0f);
+                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(ax), vt.toPxY(ay + ah + 2.0f), vt.toPxW(aw), vt.toPxH(3.0f),
+                                0, 0, 1, 1, 0.40f, 1.0f, 0.35f, 1.0f);
                 }
                 // Underline strip beneath the tabs, tying them to the panel.
                 drawQuadNdc(whiteSrv_.get(), vt.toPxX(kSettingsTabX0), vt.toPxY(kSettingsTabY + kSettingsTabH + 3.0f),

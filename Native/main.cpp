@@ -29,6 +29,8 @@
 #include "renderer/actor_damage.hpp"
 #include "renderer/authentic_ui_hud.hpp"
 #include "renderer/d3d11.hpp"
+#include "renderer/modern_graphics.hpp"
+#include "app/home_directory.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
 #include "renderer/live_subsystem_hooks.hpp"
@@ -193,14 +195,10 @@ fs::path locateHomeDirectory(const std::wstring& overridePath,
     }
     wchar_t path[32768];
     GetModuleFileNameW(nullptr, path, 32768);
-    auto root = fs::path(path).parent_path();
-    while (!fs::exists(root / "Primal Prey" / "Home")) {
-        if (root == root.parent_path()) {
-            return {};
-        }
-        root = root.parent_path();
-    }
-    return root / "Primal Prey" / "Home";
+    // Search upward from the exe folder for "Primal Prey/Home", "game-data/Home"
+    // (packaged layout used by Play Primal Prey.bat) or "Home", so double-clicking
+    // PreyNative.exe / PrimalPreyRecomp.exe finds the prepared game data.
+    return pp::app::findHomeDirectoryUpward(fs::path(path).parent_path());
 }
 
 #if defined(_WIN64)
@@ -2580,6 +2578,313 @@ struct LiveGameApp {
         return fallbackTerrainSrv.get();
     }
 
+
+    // ---- Modern graphics options runtime state ----
+    d3d11::ComRef<ID3D11Texture2D> msaaColorTex;
+    d3d11::ComRef<ID3D11RenderTargetView> msaaRtv;
+    d3d11::ComRef<ID3D11Texture2D> msaaDepthTex;
+    d3d11::ComRef<ID3D11DepthStencilView> msaaDsv;
+    UINT msaaActiveSamples = 1u;
+    UINT msaaWidth = 0u;
+    UINT msaaHeight = 0u;
+    int msaaRequestedLast = -1;
+    bool msaaFrameActive = false;
+    d3d11::ComRef<ID3D11ShaderResourceView> classicShadowSrv;
+    bool classicShadowTried = false;
+    DrawBatch classicShadowBatch_{};
+    double modernClockSeconds = 0.0;
+
+    static int modernEnvInt(const wchar_t* name, int fallback) {
+        wchar_t buf[32];
+        const DWORD n = GetEnvironmentVariableW(name, buf, 32);
+        if (n == 0u || n >= 32u) return fallback;
+        return static_cast<int>(std::wcstol(buf, nullptr, 10));
+    }
+
+    void syncModernGraphicsFromSettings() {
+        int msaa = 0, aniso = 0, dd = 0, shadows = 0;
+        bool refl = false;
+        if (auto* menu = menusSavesHook.menu()) {
+            const auto& ms = menu->workingSettings();
+            msaa = ms.msaaSamples;
+            aniso = ms.anisoLevel;
+            dd = ms.drawDistance;
+            shadows = ms.shadowMode;
+            refl = ms.reflectionsEnabled;
+        }
+        // Headless verification overrides (never written to config.cfg).
+        msaa = modernEnvInt(L"PP_GFX_MSAA", msaa);
+        aniso = modernEnvInt(L"PP_GFX_ANISO", aniso);
+        dd = modernEnvInt(L"PP_GFX_DRAW", dd);
+        shadows = modernEnvInt(L"PP_GFX_SHADOWS", shadows);
+        refl = modernEnvInt(L"PP_GFX_REFL", refl ? 1 : 0) != 0;
+        pp::modern::setLiveModernGraphicsOptions(msaa, aniso, dd, shadows, refl);
+    }
+
+    void releaseMsaaTargets() {
+        msaaDsv.reset();
+        msaaDepthTex.reset();
+        msaaRtv.reset();
+        msaaColorTex.reset();
+        msaaActiveSamples = 1u;
+        msaaWidth = 0u;
+        msaaHeight = 0u;
+    }
+
+    void ensureMsaaTargets() {
+        const int requested = pp::modern::liveModernGraphics().msaa;
+        const UINT w = swapChain.width();
+        const UINT h = swapChain.height();
+        if (requested == msaaRequestedLast && w == msaaWidth && h == msaaHeight &&
+            (requested < 2 || (msaaRtv && msaaDsv))) {
+            return;
+        }
+        releaseMsaaTargets();
+        msaaRequestedLast = requested;
+        msaaWidth = w;
+        msaaHeight = h;
+        if (requested < 2 || !device || w == 0u || h == 0u) {
+            return;
+        }
+        std::uint32_t mask = 0x2u;
+        for (UINT samples : {2u, 4u, 8u}) {
+            UINT qColor = 0u, qDepth = 0u;
+            if (SUCCEEDED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, samples, &qColor)) &&
+                SUCCEEDED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_D24_UNORM_S8_UINT, samples, &qDepth)) &&
+                qColor > 0u && qDepth > 0u) {
+                mask |= (1u << samples);
+            }
+        }
+        const int chosen = pp::modern::chooseMsaaSamples(requested, mask);
+        if (chosen < 2) {
+            return;
+        }
+        D3D11_TEXTURE2D_DESC cd{};
+        cd.Width = w;
+        cd.Height = h;
+        cd.MipLevels = 1u;
+        cd.ArraySize = 1u;
+        cd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        cd.SampleDesc.Count = static_cast<UINT>(chosen);
+        cd.SampleDesc.Quality = 0u;
+        cd.Usage = D3D11_USAGE_DEFAULT;
+        cd.BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (FAILED(device->CreateTexture2D(&cd, nullptr, msaaColorTex.put())) || !msaaColorTex ||
+            FAILED(device->CreateRenderTargetView(msaaColorTex.get(), nullptr, msaaRtv.put())) || !msaaRtv) {
+            releaseMsaaTargets();
+            msaaRequestedLast = requested;
+            msaaWidth = w;
+            msaaHeight = h;
+            return;
+        }
+        D3D11_TEXTURE2D_DESC dd = cd;
+        dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (FAILED(device->CreateTexture2D(&dd, nullptr, msaaDepthTex.put())) || !msaaDepthTex ||
+            FAILED(device->CreateDepthStencilView(msaaDepthTex.get(), nullptr, msaaDsv.put())) || !msaaDsv) {
+            releaseMsaaTargets();
+            msaaRequestedLast = requested;
+            msaaWidth = w;
+            msaaHeight = h;
+            return;
+        }
+        msaaActiveSamples = static_cast<UINT>(chosen);
+    }
+
+    ID3D11DepthStencilView* sceneDepthDsv() noexcept {
+        return (msaaFrameActive && msaaDsv) ? msaaDsv.get() : swapChain.dsv();
+    }
+
+    void resolveMsaaFrame() {
+        if (!msaaFrameActive) return;
+        msaaFrameActive = false;
+        if (context && msaaColorTex && swapChain.colorTexture()) {
+            context->ResolveSubresource(swapChain.colorTexture(), 0u, msaaColorTex.get(), 0u,
+                                        DXGI_FORMAT_B8G8R8A8_UNORM);
+        }
+    }
+
+    void ensureClassicShadowTexture() {
+        if (classicShadowTried || !device) return;
+        classicShadowTried = true;
+        // Original "2D Art\Overlays\Generic_Shadow.stx" blob, at full resolution.
+        for (const fs::path& cand : {
+                 homePath / "2d art" / "Overlays" / "Generic_Shadow.stx",
+                 homePath / "2D Art" / "Overlays" / "Generic_Shadow.stx"}) {
+            std::error_code ec;
+            if (!fs::is_regular_file(cand, ec) || ec) continue;
+            try {
+                Reader r(cand);
+                const StexTexture stex(r);
+                TextureUploadPlan plan{};
+                auto val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::DeclaredLevels, plan);
+                if (val.error != TextureUploadError::None) {
+                    val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::BaseOnly, plan);
+                }
+                if (val.error != TextureUploadError::None) continue;
+                // Generic_Shadow.stx stores the blob as a light radial gradient (white centre).
+                // Turn luminance into shadow opacity on a black blob so the alpha blend darkens the ground.
+                for (auto& lvl : plan.levels) {
+                    for (std::size_t px = 0u; px + 3u < lvl.rgba.size(); px += 4u) {
+                        const unsigned lum = (299u * lvl.rgba[px] + 587u * lvl.rgba[px + 1u] + 114u * lvl.rgba[px + 2u]) / 1000u;
+                        lvl.rgba[px] = 0u;
+                        lvl.rgba[px + 1u] = 0u;
+                        lvl.rgba[px + 2u] = 0u;
+                        lvl.rgba[px + 3u] = static_cast<std::uint8_t>(std::min(255u, lum)); // DBG
+                    }
+                }
+                d3d11::ComRef<ID3D11ShaderResourceView> srv;
+                if (SUCCEEDED(d3d11::createTexture2DSrv(device.get(), plan, srv)) && srv) {
+                    classicShadowSrv = std::move(srv);
+                    return;
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    void submitClassicBlobShadows(const d3d11::OffscreenPassTarget& target, const Matrix& viewProjection,
+                                  const FogParams& fog) {
+        ensureClassicShadowTexture();
+        ID3D11ShaderResourceView* srv = classicShadowSrv ? classicShadowSrv.get() : fallbackTerrainSrv.get();
+        if (!srv || actorPlayback.empty()) return;
+        DrawBatch& b = classicShadowBatch_;
+        b = DrawBatch{};
+        b.source = BatchSourceKind::Custom;
+        b.texture.bound = true;
+        b.viewProjection = viewProjection;
+        b.fog = fog;
+        b.state.addressU = AddressMode::Clamp;
+        b.state.addressV = AddressMode::Clamp;
+        b.state.filter = FilterMode::Linear;
+        b.state.alpha = classicShadowSrv ? AlphaMode::AlphaBlend : AlphaMode::AlphaBlend;
+        b.state.depth = DepthMode::Disabled; // DBG
+        b.state.cull = CullMode::None;
+        b.state.vertexColor = classicShadowSrv ? VertexColorMode::ModulateRgba : VertexColorMode::ModulateRgba;
+        const auto& pb = actorPlayback.actors();
+        for (std::size_t ai = 0; ai < pb.size(); ++ai) {
+            if (pb[ai].hidden) continue;
+            bool has = false;
+            Bounds wb{};
+            for (const auto& ab : pb[ai].batches) {
+                if (!ab.hasWorldBounds) continue;
+                if (!has) { wb = ab.worldBounds; has = true; }
+                else {
+                    wb.min.x = std::min(wb.min.x, ab.worldBounds.min.x);
+                    wb.min.y = std::min(wb.min.y, ab.worldBounds.min.y);
+                    wb.min.z = std::min(wb.min.z, ab.worldBounds.min.z);
+                    wb.max.x = std::max(wb.max.x, ab.worldBounds.max.x);
+                    wb.max.y = std::max(wb.max.y, ab.worldBounds.max.y);
+                    wb.max.z = std::max(wb.max.z, ab.worldBounds.max.z);
+                }
+            }
+            if (!has) continue;
+            const float cx = 0.5f * (wb.min.x + wb.max.x);
+            const float cz = 0.5f * (wb.min.z + wb.max.z);
+            const float rx = std::max(0.6f, 0.55f * (wb.max.x - wb.min.x));
+            const float rz = std::max(0.6f, 0.55f * (wb.max.z - wb.min.z));
+            float groundY = wb.min.y;
+            {
+                const GroundSample gs = walkRuntime.sampler().sample(cx, cz);
+                if (gs.valid && std::isfinite(gs.groundY)) groundY = std::max(groundY, gs.groundY);
+            }
+            const float y = groundY + 1.0f; // DBG
+            const std::uint32_t base = static_cast<std::uint32_t>(b.vertices.size());
+            const float xs[4] = {cx - rx, cx + rx, cx + rx, cx - rx};
+            const float zs[4] = {cz - rz, cz - rz, cz + rz, cz + rz};
+            const float us[4] = {0.f, 1.f, 1.f, 0.f};
+            const float vs[4] = {0.f, 0.f, 1.f, 1.f};
+            for (int k = 0; k < 4; ++k) {
+                SceneVertex v{};
+                v.position = Point{xs[k], y, zs[k]};
+                v.u = us[k];
+                v.v = vs[k];
+                v.color = {255u, 255u, 255u};
+                v.alpha = classicShadowSrv ? 255u : 110u;
+                b.vertices.push_back(v);
+            }
+            for (std::uint32_t idx : {0u, 1u, 2u, 0u, 2u, 3u}) b.indices.push_back(base + idx);
+        }
+        if (!b.indices.empty()) {
+            (void)submitter.submitBatch(target, b, srv);
+        }
+    }
+
+    static void buildLightViewProj(const std::array<float, 3>& sunIn, const Point& center, float radius,
+                                   std::array<float, 16>& out) {
+        auto norm = [](float x, float y, float z) {
+            const float l = std::sqrt(x * x + y * y + z * z);
+            return l > 1e-5f ? std::array<float, 3>{x / l, y / l, z / l} : std::array<float, 3>{0.f, 1.f, 0.f};
+        };
+        std::array<float, 3> sun = norm(sunIn[0], sunIn[1], sunIn[2]);
+        if (sun[1] < 0.35f) {
+            sun = norm(sun[0], 0.6f, sun[2]);
+        }
+        // Light travels from the sun toward the scene: forward = -sun.
+        const std::array<float, 3> f = {-sun[0], -sun[1], -sun[2]};
+        std::array<float, 3> up = {0.f, 1.f, 0.f};
+        if (std::fabs(f[1]) > 0.95f) up = {0.f, 0.f, 1.f};
+        auto cross = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            return std::array<float, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        };
+        auto r = cross(up, f);
+        r = norm(r[0], r[1], r[2]);
+        auto u = cross(f, r);
+        const float dist = radius * 2.0f;
+        const std::array<float, 3> eye = {center.x - f[0] * dist, center.y - f[1] * dist, center.z - f[2] * dist};
+        auto dot = [](const std::array<float, 3>& a, const std::array<float, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        // Row-vector view matrix.
+        float view[4][4] = {
+            {r[0], u[0], f[0], 0.f},
+            {r[1], u[1], f[1], 0.f},
+            {r[2], u[2], f[2], 0.f},
+            {-dot(r, eye), -dot(u, eye), -dot(f, eye), 1.f}};
+        const float w = radius * 2.0f;
+        const float zn = 0.1f;
+        const float zf = dist + radius * 2.0f;
+        float proj[4][4] = {
+            {2.f / w, 0.f, 0.f, 0.f},
+            {0.f, 2.f / w, 0.f, 0.f},
+            {0.f, 0.f, 1.f / (zf - zn), 0.f},
+            {0.f, 0.f, -zn / (zf - zn), 1.f}};
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                float sum = 0.f;
+                for (int k = 0; k < 4; ++k) sum += view[i][k] * proj[k][j];
+                out[static_cast<std::size_t>(i) * 4u + static_cast<std::size_t>(j)] = sum;
+            }
+        }
+    }
+
+    void renderDynamicShadowMap(const Point& cameraEye) {
+        auto& mg = pp::modern::liveModernGraphicsRef();
+        mg.shadowMapValid = false;
+        if (mg.shadows != 2) return;
+        if (FAILED(submitter.ensureShadowMap(2048u)) || !submitter.shadowMapReady()) return;
+        const float radius = 70.0f;
+        Point center = cameraEye;
+        buildLightViewProj(mg.sunDirection, center, radius, mg.lightViewProj);
+        if (FAILED(submitter.beginShadowPass())) return;
+        for (PlacedModelBatch& pmb : placedModelScene.batches) {
+            if (pmb.pass == ModelRenderPass::AlphaBlend) continue;
+            ID3D11ShaderResourceView* srv = placedModelGpuCache.findSrv(pmb.batch.texture.id);
+            if (!srv) continue;
+            (void)submitter.submitShadowCaster(pmb.batch, srv);
+        }
+        const auto& pb = actorPlayback.actors();
+        for (std::size_t ai = 0; ai < pb.size(); ++ai) {
+            if (pb[ai].hidden) continue;
+            for (const auto& ab : pb[ai].batches) {
+                if (!ab.visibleAtSampleFrame) continue;
+                ID3D11ShaderResourceView* srv = placedModelGpuCache.findSrv(ab.pmb.batch.texture.id);
+                if (!srv) continue;
+                (void)submitter.submitShadowCaster(ab.pmb.batch, srv);
+            }
+        }
+        submitter.endShadowPass();
+        mg.shadowMapValid = true;
+    }
+
     bool initGraphics(HWND targetHwnd, UINT width, UINT height, bool offscreen, bool allowWarp) {
         if (FAILED(d3d11::createD3D11Device(
                 device, context, featureLevel, allowWarp, nullptr))) {
@@ -2919,7 +3224,17 @@ struct LiveGameApp {
         }
     }
 
+    // MSAA renders the scene into multisampled targets; resolve into the back buffer
+    // before any mid-frame readback so diagnostics see the current scene. The MSAA
+    // targets keep their contents, so drawing continues afterwards.
+    void resolveMsaaForReadback() const {
+        if (!msaaFrameActive || !context || !msaaColorTex || !swapChain.colorTexture()) return;
+        context->ResolveSubresource(swapChain.colorTexture(), 0u, msaaColorTex.get(), 0u,
+                                    DXGI_FORMAT_B8G8R8A8_UNORM);
+    }
+
     bool readBackBufferPatch3x3(int cx, int cy, std::array<std::uint8_t, 4> outPatch[9]) const {
+        resolveMsaaForReadback();
         ID3D11Texture2D* backBuf = swapChain.colorTexture();
         if (!device || !context || !backBuf) {
             return false;
@@ -2979,6 +3294,7 @@ struct LiveGameApp {
     }
 
     d3d11::ComRef<ID3D11Texture2D> captureBackBufferStaging() const {
+        resolveMsaaForReadback();
         ID3D11Texture2D* backBuf = swapChain.colorTexture();
         if (!device || !context || !backBuf) {
             return {};
@@ -4034,6 +4350,7 @@ struct LiveGameApp {
         if (activeMenu != nullptr) {
             const auto& ms = activeMenu->workingSettings();
             pp::visuals::setLiveFogOptionMode(ms.fogMode);
+            syncModernGraphicsFromSettings();
             audioHudHook.setMenuMusicSettings(
                 ms.interfaceMusicEnabled && ms.soundMusicEnabled,
                 static_cast<float>(std::clamp(ms.masterVolume, 0, 100)) * 0.01f);
@@ -4086,12 +4403,39 @@ struct LiveGameApp {
                 if (FAILED(swapChain.beginFrame(config.clearColor))) {
                     return;
                 }
+                syncModernGraphicsFromSettings();
+                ensureMsaaTargets();
+                msaaFrameActive = false;
+                if (msaaActiveSamples > 1u && msaaRtv && msaaDsv) {
+                    context->ClearRenderTargetView(msaaRtv.get(), config.clearColor.data());
+                    context->ClearDepthStencilView(msaaDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                    msaaFrameActive = true;
+                }
                 const ZoneWalkFrame wf = walkRuntime.currentFrame();
                 const BoundaryPoint2D camXZ{wf.cameraPose.eye.x, wf.cameraPose.eye.z};
-                const auto passTarget = swapChain.passTarget(
-                    boundaryFog ? &*boundaryFog : nullptr,
+                // Extended Draw Distance: scale fog start/end and far clip together.
+                std::optional<BoundaryFogPolicy> scaledBoundaryFog;
+                const BoundaryFogPolicy* frameBoundaryFog = boundaryFog ? &*boundaryFog : nullptr;
+                const float ddScale = pp::modern::drawDistanceScale(pp::modern::liveModernGraphics().drawDistance);
+                if (frameBoundaryFog && ddScale > 1.0001f) {
+                    BoundaryViewFogConfig ddCfg = frameBoundaryFog->viewConfig();
+                    ddCfg.original.fogStart *= ddScale;
+                    ddCfg.original.fogEnd *= ddScale;
+                    ddCfg.original.farClip *= ddScale;
+                    ddCfg.custom.fogStart *= ddScale;
+                    ddCfg.custom.fogEnd *= ddScale;
+                    ddCfg.custom.farClip *= ddScale;
+                    scaledBoundaryFog.emplace(frameBoundaryFog->polygon(), ddCfg, frameBoundaryFog->wallFadeWidth());
+                    frameBoundaryFog = &*scaledBoundaryFog;
+                }
+                auto passTarget = swapChain.passTarget(
+                    frameBoundaryFog,
                     camXZ,
                     d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp);
+                if (msaaFrameActive) {
+                    passTarget.colorTarget = msaaRtv.get();
+                    passTarget.depthTarget = msaaDsv.get();
+                }
 
                 // Mandatory 5-face textured skybox + fog wall backdrop (falls back to gradient sky).
                 const double baseFovDeg = 55.0;
@@ -4140,11 +4484,26 @@ struct LiveGameApp {
                 // writes opaque depth over trees or dinosaurs.
                 const WalkFrameView view = fieldRuntime.buildFrameView(
                     wf,
-                    *boundaryFog,
+                    frameBoundaryFog ? *frameBoundaryFog : *boundaryFog,
                     swapChain.width(),
                     swapChain.height(),
                     baseFovDeg,
                     zoneInradius);
+                {
+                    auto& mg = pp::modern::liveModernGraphicsRef();
+                    mg.cameraPos = {wf.cameraPose.eye.x, wf.cameraPose.eye.y, wf.cameraPose.eye.z};
+                    mg.skyColor = activeSkyZenith;
+                    mg.horizonColor = {config.clearColor[0], config.clearColor[1], config.clearColor[2]};
+                    if (visualsHook.hasBinding()) {
+                        const auto sd = visualsHook.lastBinding().sunDirection;
+                        const float len = std::sqrt(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]);
+                        if (std::isfinite(len) && len > 1e-3f) mg.sunDirection = {sd[0], sd[1], sd[2]};
+                    }
+                    modernClockSeconds += config.fixedDtSeconds;
+                    mg.timeSeconds = static_cast<float>(modernClockSeconds);
+                    mg.surfaceKind = pp::modern::kSurfaceNormal;
+                    renderDynamicShadowMap(wf.cameraPose.eye);
+                }
                 for (DrawBatch& batch : terrainScene.batches) {
                     batch.viewProjection = view.matrices.viewProjection;
                     if (visualsHook.hasBinding()) {
@@ -4392,6 +4751,13 @@ struct LiveGameApp {
                         view.matrices.viewProjection,
                         wf.cameraPose.eye,
                         actorFrameFog);
+                    // Classic shadows: original Generic_Shadow blobs under dinosaurs
+                    // (after updateFrame so this frame's actor world bounds are available).
+                    if (pp::modern::liveModernGraphics().shadows == 1 && ctx.phase == GameLoopPhase::Playing) {
+                        submitClassicBlobShadows(
+                            passTarget, view.matrices.viewProjection,
+                            visualsHook.hasBinding() ? visualsHook.lastBinding().fog : FogParams{});
+                    }
                     bool wantActorDiagThisFrame = false;
                     bool actorDiagIsMove = false;
                     const char* actorDiagStage = "hunt_frame_delta";
@@ -4533,11 +4899,13 @@ struct LiveGameApp {
                 }
 
                 // Deferred translucent water pass (after terrain, props, decals, and actors).
+                pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceWater;
                 for (DrawBatch& batch : terrainScene.batches) {
                     if (isWaterTerrainBatch(batch)) {
                         (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
                     }
                 }
+                pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
 
                 // Arm muzzle flash BEFORE onRenderOverlay and Present() so the flash draws
                 // on the exact frame the shot fired, not one frame late.
@@ -4556,7 +4924,9 @@ struct LiveGameApp {
                 // to +Z forward with buttstock anchored at the bottom-right shoulder/hip
                 // and live recoil/reload/sway animation applied.
                 if (has3dWeapon && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
-                    context->ClearDepthStencilView(swapChain.dsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    if (sceneDepthDsv()) {
+                        context->ClearDepthStencilView(sceneDepthDsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    }
                     const bool aiming =
                         visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
                     const pp::visuals::LiveViewmodelTransform vmTransform =
@@ -4595,6 +4965,7 @@ struct LiveGameApp {
                         pmb.batch.viewProjection = vmMvp;
                         pmb.batch.fog.enabled = false;
                     }
+                    pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceWeapon;
                     (void)d3d11::submitPlacedModelPass(
                         submitter,
                         vmTarget,
@@ -4611,7 +4982,10 @@ struct LiveGameApp {
                         ModelPassFilter::AlphaBlendOnly,
                         nullptr,
                         true);
+                    pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
                 }
+                // MSAA: resolve the multisampled scene into the back buffer before HUD/menu overlays.
+                resolveMsaaFrame();
             },
             [&](const GameLoopFrameContext& /*ctx*/) {
                 if (pendingMuzzleDiagLog) {

@@ -1087,6 +1087,11 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     if (auto v = cfg.invertMouseY()) s.invertMouseY = (*v != 0);
     if (auto v = cfg.fogMode(); v.has_value() && *v >= 0 && *v <= 2) s.fogMode = *v;
     if (auto v = cfg.menuCrtFilter()) s.menuCrtFilterEnabled = (*v != 0);
+    if (auto v = cfg.msaaSamples()) s.msaaSamples = (*v >= 8) ? 8 : ((*v >= 4) ? 4 : ((*v >= 2) ? 2 : 0));
+    if (auto v = cfg.anisoLevel()) s.anisoLevel = (*v >= 16) ? 16 : ((*v >= 8) ? 8 : ((*v >= 4) ? 4 : 0));
+    if (auto v = cfg.drawDistance()) s.drawDistance = (*v < 0) ? 0 : ((*v > 3) ? 3 : *v);
+    if (auto v = cfg.shadowMode()) s.shadowMode = (*v < 0) ? 0 : ((*v > 2) ? 2 : *v);
+    if (auto v = cfg.reflectionsEnabled()) s.reflectionsEnabled = (*v != 0);
     return s;
 }
 
@@ -1129,6 +1134,11 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setInvertMouseY(s.invertMouseY);
     cfg.setFogMode((s.fogMode < 0) ? 0 : ((s.fogMode > 2) ? 2 : s.fogMode));
     cfg.setMenuCrtFilter(s.menuCrtFilterEnabled);
+    cfg.setMsaaSamples((s.msaaSamples >= 8) ? 8 : ((s.msaaSamples >= 4) ? 4 : ((s.msaaSamples >= 2) ? 2 : 0)));
+    cfg.setAnisoLevel((s.anisoLevel >= 16) ? 16 : ((s.anisoLevel >= 8) ? 8 : ((s.anisoLevel >= 4) ? 4 : 0)));
+    cfg.setDrawDistance((s.drawDistance < 0) ? 0 : ((s.drawDistance > 3) ? 3 : s.drawDistance));
+    cfg.setShadowMode((s.shadowMode < 0) ? 0 : ((s.shadowMode > 2) ? 2 : s.shadowMode));
+    cfg.setReflectionsEnabled(s.reflectionsEnabled);
 }
 
 // Result of safely importing an external hunter profile into a sandboxed store.

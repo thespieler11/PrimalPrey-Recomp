@@ -1220,6 +1220,12 @@ struct SettingsSnapshot {
     std::int32_t fogMode = 0;
     // Subtle CRT filter on menus only (scanlines, vignette, phosphor warmth). Default On.
     bool menuCrtFilterEnabled = true;
+    // Modern graphics options (defaults reproduce the original look).
+    std::int32_t msaaSamples = 0;     // 0 = Off, 2, 4, 8
+    std::int32_t anisoLevel = 0;      // 0 = Off, 4, 8, 16
+    std::int32_t drawDistance = 0;    // 0 = Original, 1 = Extended, 2 = Far, 3 = Max
+    std::int32_t shadowMode = 0;      // 0 = Off, 1 = Classic, 2 = Dynamic
+    bool reflectionsEnabled = false;  // Water & Gun reflections
 };
 
 inline bool operator==(const SettingsSnapshot& a, const SettingsSnapshot& b) noexcept {
@@ -1254,7 +1260,12 @@ inline bool operator==(const SettingsSnapshot& a, const SettingsSnapshot& b) noe
            a.mouseSensitivity == b.mouseSensitivity &&
            a.invertMouseY == b.invertMouseY &&
            a.fogMode == b.fogMode &&
-           a.menuCrtFilterEnabled == b.menuCrtFilterEnabled;
+           a.menuCrtFilterEnabled == b.menuCrtFilterEnabled &&
+           a.msaaSamples == b.msaaSamples &&
+           a.anisoLevel == b.anisoLevel &&
+           a.drawDistance == b.drawDistance &&
+           a.shadowMode == b.shadowMode &&
+           a.reflectionsEnabled == b.reflectionsEnabled;
 }
 inline bool operator!=(const SettingsSnapshot& a, const SettingsSnapshot& b) noexcept { return !(a == b); }
 
