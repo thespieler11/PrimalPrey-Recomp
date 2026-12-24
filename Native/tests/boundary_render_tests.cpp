@@ -11937,10 +11937,10 @@ void testNightVisionSceneTintWarp(WarpHarness& harness) {
     harness.clear();
     BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, batch, sampleTex.srv.get())));
     const Rgba8 pxNv = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
-    // Night vision is now a green-amplified luminance tint: g = lum*1.35+0.04, r = 0.18g, b = 0.22g.
+    // Night vision is now a green-amplified luminance tint: g = lum^1.15*0.78+0.015, r = 0.16g, b = 0.20g (dimmer phosphor).
     BR_REQUIRE(static_cast<int>(pxNv[1]) > static_cast<int>(pxNv[0]) + 40);
     BR_REQUIRE(static_cast<int>(pxNv[1]) > static_cast<int>(pxNv[2]) + 40);
-    BR_REQUIRE(pxNv[1] >= 180u);
+    BR_REQUIRE(pxNv[1] >= 100u && pxNv[1] <= 175u);
 
     harness.renderer().setNightVisionActive(false);
     BR_REQUIRE(!harness.renderer().nightVisionActive());
@@ -11964,7 +11964,7 @@ void testNightVisionSceneTintWarp(WarpHarness& harness) {
     const Rgba8 pxHandleNv = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
     BR_REQUIRE(static_cast<int>(pxHandleNv[1]) > static_cast<int>(pxHandleNv[0]) + 40);
     BR_REQUIRE(static_cast<int>(pxHandleNv[1]) > static_cast<int>(pxHandleNv[2]) + 40);
-    BR_REQUIRE(pxHandleNv[1] >= 180u);
+    BR_REQUIRE(pxHandleNv[1] >= 100u && pxHandleNv[1] <= 175u);
     BR_REQUIRE(harness.renderer().deactivateNightVisionEffect(h0));
     BR_REQUIRE(!harness.renderer().deactivateNightVisionEffect(h0));
     BR_REQUIRE(harness.renderer().activeNightVisionEffectCount() == 1u);

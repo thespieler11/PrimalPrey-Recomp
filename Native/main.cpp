@@ -2061,6 +2061,18 @@ const float sx = maxP.x - minP.x;
     // original store equipment table (VA 0x005F7D7C, 8 entries) omits it. The
     // player always has the map, so 'M' is never gated on equipped gear.
 
+    // Original Equip.sss WeaponScope: "High powered scope can attach to rail gun, rifle or
+    // tranquilizer rifle to increase accurate range.  Alternate fire key uses scope."
+    static bool weaponAcceptsScope(std::string_view weaponId) {
+        std::string id;
+        id.reserve(weaponId.size());
+        for (char ch : weaponId) id.push_back(ch);
+        id = toLowerAscii(id);
+        return id == "railproj" || id == "railgun" || id == "sdwrail" ||
+               id == "rifleproj" || id == "highpowerrifle" || id == "sdwrifle" ||
+               id == "trankrifleproj" || id == "trankrifle" || id == "sdwtranqr";
+    }
+
     // Equipment carried into the current hunt (launch descriptor, else active profile).
     bool huntEquipmentEquipped(std::initializer_list<const char*> needles) const {
         auto matches = [&](const std::string& rawId) {
@@ -4731,6 +4743,8 @@ const float sx = maxP.x - minP.x;
             audioHudHook.setAiming(false);
         }
         audioHudHook.setScopeForced(scopeCaptureActive);
+        audioHudHook.setScopeAllowed(huntEquipmentEquipped({"scope"}) &&
+                                     weaponAcceptsScope(activeWeaponId));
 
         bool pendingMuzzleDiagLog = false;
         bool muzzleDiagFired = false;
@@ -7542,6 +7556,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     app.activeWeaponSlot = 0u;
                     app.activeWeaponId = wid;
                     app.buildWeaponViewmodel(wid);
+                    app.uploadWeaponViewmodelTextures();
                     app.applyActiveWeaponToFieldRuntime(wid);
                     app.syncAudioHudWeaponDisplay();
                     gadgetSnap((std::string("14_weapon_") + wid + ".bmp").c_str());
@@ -7550,6 +7565,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.activeWeaponSlot = savedSlot;
                 app.activeWeaponId = savedWeapon;
                 app.buildWeaponViewmodel(savedWeapon);
+                app.uploadWeaponViewmodelTextures();
                 app.applyActiveWeaponToFieldRuntime(savedWeapon);
                 app.syncAudioHudWeaponDisplay();
                 app.stepOneFrame(app.config.fixedDtSeconds);
