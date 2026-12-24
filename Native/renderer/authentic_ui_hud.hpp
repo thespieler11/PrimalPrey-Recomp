@@ -1181,6 +1181,7 @@ public:
     static constexpr float kSettingsTabH = 20.0f;
     static constexpr float kSettingsTabRowsTop = 186.0f;
     static constexpr float kSettingsTabSliderX = 330.0f;
+    static constexpr float kSettingsTabSliderW = 240.0f;
 
     // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
     static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
@@ -1824,7 +1825,7 @@ public:
                 }
                 // Keep text strictly inside the left GAME SETTINGS column and before any slider bar.
                 const float barX = kSettingsTabSliderX;
-                const float barW = 220.0f;
+                const float barW = kSettingsTabSliderW;
                 const float maxTextW = sliderPrim ? (barX - 52.0f - 10.0f) : 520.0f;
                 std::string label = p.text;
                 while (!label.empty() && fSmall.measureWidth(label) > maxTextW) {
