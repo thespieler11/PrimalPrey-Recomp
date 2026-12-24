@@ -1874,17 +1874,16 @@ public:
                 ++row;
             }
             // Authentic KEYS tab grid using the original bitmap font.
-            static constexpr std::array<std::pair<const char*, const char*>, 16> kKeyRows = {{
+            static constexpr std::array<std::pair<const char*, const char*>, 15> kKeyRows = {{
                 {"Move", "W / A / S / D"},
                 {"Turn", "Left / Right"},
                 {"Fire", "Left Mouse"},
-                {"Aim / Scope", "Right Mouse"},
+                {"Scope", "Right Mouse"},
                 {"Reload", "R"},
                 {"Weapon Switch", "E / Wheel"},
                 {"Claim", "Q"},
                 {"Map / TSU", "M"},
                 {"Crouch", "Left Ctrl"},
-                {"Sprint", "Shift"},
                 {"Jump", "Space"},
                 {"Binoculars", "B"},
                 {"Night Vision", "N"},

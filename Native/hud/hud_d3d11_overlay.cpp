@@ -903,6 +903,56 @@ std::string lookupAlphaMaskFilename(std::string_view stem) {
     return {};
 }
 
+// Original bars_a.jpg / bars_solid_a.jpg (256x128) carry a 1px JPEG edge artifact at x=0 and
+// x=width-1 with non-zero alpha (~55..111) across all rows, including the transparent top/bottom
+// bands and the compass cutout. Copy the clean interior neighbor columns onto the outer edge
+// columns so HUD bars render with zero vertical green edge lines at both original and uprez scales.
+void sanitizeHudBarEdgeColumns(DecodedRgbaImage& img) noexcept {
+    if (img.width < 6u || img.height < 4u ||
+        img.pixels.size() < static_cast<std::size_t>(img.width) * img.height) {
+        return;
+    }
+    const std::uint32_t border = std::max<std::uint32_t>(1u, (img.width + 127u) / 128u);
+    if (border * 2u >= img.width) {
+        return;
+    }
+    for (std::uint32_t y = 0u; y < img.height; ++y) {
+        std::uint32_t* row = img.pixels.data() + static_cast<std::size_t>(y) * img.width;
+        const std::uint32_t leftSample = row[border];
+        const std::uint32_t rightSample = row[img.width - 1u - border];
+        for (std::uint32_t x = 0u; x < border; ++x) {
+            row[x] = leftSample;
+            row[img.width - 1u - x] = rightSample;
+        }
+    }
+}
+
+void sanitizeHudBarEdgeColumnsRgba(std::vector<std::uint8_t>& rgba,
+                                   std::uint32_t width,
+                                   std::uint32_t height) noexcept {
+    if (width < 6u || height < 4u ||
+        rgba.size() < static_cast<std::size_t>(width) * height * 4u) {
+        return;
+    }
+    const std::uint32_t border = std::max<std::uint32_t>(1u, (width + 127u) / 128u);
+    if (border * 2u >= width) {
+        return;
+    }
+    for (std::uint32_t y = 0u; y < height; ++y) {
+        std::uint8_t* row = rgba.data() + static_cast<std::size_t>(y) * width * 4u;
+        const std::size_t leftSrc = static_cast<std::size_t>(border) * 4u;
+        const std::size_t rightSrc = static_cast<std::size_t>(width - 1u - border) * 4u;
+        for (std::uint32_t x = 0u; x < border; ++x) {
+            const std::size_t ldst = static_cast<std::size_t>(x) * 4u;
+            const std::size_t rdst = static_cast<std::size_t>(width - 1u - x) * 4u;
+            for (std::size_t c = 0u; c < 4u; ++c) {
+                row[ldst + c] = row[leftSrc + c];
+                row[rdst + c] = row[rightSrc + c];
+            }
+        }
+    }
+}
+
 DecodedRgbaImage buildRightStaminaBarRygImage(const DecodedRgbaImage& src) {
     DecodedRgbaImage out = src;
     if (out.width == 0u || out.height == 0u || out.pixels.empty()) {
@@ -1219,6 +1269,11 @@ HRESULT HudD3D11Overlay::registerImageFile(std::string_view stemOrFilename,
         }
     }
 
+    const std::string normalizedStem = HudSpriteCatalog::normalizeStxStem(stemOrFilename);
+    if (normalizedStem.rfind("hud_bar_", 0u) == 0u) {
+        sanitizeHudBarEdgeColumns(img);
+    }
+
     d3d11::ComRef<ID3D11ShaderResourceView> srv;
     const HRESULT hr = createRgbaTextureSrv(device_, img.width, img.height, img.pixels, srv);
     if (FAILED(hr)) {
@@ -1466,8 +1521,14 @@ HRESULT HudD3D11Overlay::registerTexturePlan(std::string_view stemOrFilename,
         return E_INVALIDARG;
     }
 
+    pp::TextureUploadPlan uploadPlan = plan;
+    if (key.rfind("hud_bar_", 0u) == 0u) {
+        for (auto& lvl : uploadPlan.levels) {
+            sanitizeHudBarEdgeColumnsRgba(lvl.rgba, lvl.width, lvl.height);
+        }
+    }
     d3d11::ComRef<ID3D11ShaderResourceView> srv;
-    const HRESULT hr = d3d11::createTexture2DSrv(device_, plan, srv);
+    const HRESULT hr = d3d11::createTexture2DSrv(device_, uploadPlan, srv);
     if (FAILED(hr)) {
         return hr;
     }

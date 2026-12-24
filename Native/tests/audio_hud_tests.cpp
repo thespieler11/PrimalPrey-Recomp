@@ -877,6 +877,7 @@ void testHudReticleCompassAndLayout() {
         HudSnapshot wideSnap{};
         wideSnap.callboxActive = true;
         wideSnap.callboxText = "WIDE RADIO CALL: ALL UNITS CONVERGE ON THE RIDGE BEACON NOW";
+        wideCfg.clAmmoString = true;
         wideSnap.weapon.name = "RIFLE";
         wideSnap.weapon.ammoInMag = 6;
         wideSnap.weapon.ammoReserve = 24;
@@ -5806,8 +5807,8 @@ void testHudRuntime() {
     using namespace pp::hud;
 
     HudRuntime hud;
-    check(hud.config().clHud && hud.config().clAmmoString && hud.config().clShowWind,
-          "HudRuntime starts with HUD cvars enabled");
+    check(hud.config().clHud && !hud.config().clAmmoString && !hud.config().clShowWind,
+          "HudRuntime starts with cl_hud enabled and debug wind/ammo strings disabled");
     check(!hud.callBox().targets().empty(), "HudRuntime populates default callbox targets");
 
     HudSnapshot snap{};
@@ -16256,6 +16257,7 @@ void testAudioHudGameLoopHook() {
                                 cbCfg.clHud = true;
                                 cbCfg.showRadarDisc = false;
                                 cbCfg.clShowWind = false;
+                                cbCfg.clAmmoString = true;
                                 pp::hud::HudSnapshot cbSnap{};
                                 cbSnap.callboxActive = true;
                                 cbSnap.callboxText = "TROPHY DOWN: TYRANNOSAURUS REX";
@@ -17882,6 +17884,8 @@ void testAudioHudGameLoopHook() {
                                     pp::hud::HudConfig cvarCfg{};
                                     cvarCfg.viewportWidth = 640.0f;
                                     cvarCfg.viewportHeight = 480.0f;
+                                    cvarCfg.clAmmoString = true;
+                                    cvarCfg.clShowWind = true;
                                     pp::hud::HudSnapshot reloadSnap = hdSnap;
                                     reloadSnap.weapon.reloading = true;
                                     reloadSnap.weapon.reloadProgress = 0.5f;
@@ -20831,51 +20835,43 @@ static void testCombatBannersAndOpticsToggle() {
     raptor.position = {10.0f, 0.0f, 20.0f};
     raptor.hitThisTick = true;
 
-    // 1. Wound / hit-confirm banner appears and reticle turns Red.
+    // 1. Authentic Primal Prey emits NO wound or hit-confirm popups on shot hit.
     tick.sim.shotHitAnimal = true;
     tick.sim.hitAnimalId = 101u;
     LiveAudioHudFrameInputs in{};
     in.dtSec = 0.05;
     auto rHit = bridge.updateFromFieldTick(tick, {raptor}, in);
-    check(bridge.combatBannerActive() &&
-              bridge.combatBannerText() == "WOUND: UTAHRAPTOR" &&
-              rHit.snapshot.callboxActive &&
-              rHit.snapshot.callboxText == "WOUND: UTAHRAPTOR" &&
-              rHit.snapshot.reticleColor == ReticleColor::Red &&
-              rHit.overlay.callBoxActive,
-          "Shot hit triggers WOUND banner, callbox overlay, and red reticle hit-confirm");
+    check(!bridge.combatBannerActive() &&
+              !rHit.snapshot.callboxActive &&
+              rHit.snapshot.reticleColor == ReticleColor::Red,
+          "Shot hit does not emit non-authentic WOUND popup");
 
-    // 2. Hit-confirm reticle flash holds briefly after shot tick ends, then reverts.
+    // 2. Subsequent frame stays free of invented wound popups.
     tick.sim.shotHitAnimal = false;
     raptor.hitThisTick = false;
     in.dtSec = 0.10;
     auto rHold = bridge.updateFromFieldTick(tick, {raptor}, in);
-    check(bridge.combatBannerActive() &&
-              rHold.snapshot.reticleColor == ReticleColor::Red,
-          "Wound banner and red hit-confirm reticle persist briefly across subsequent frames");
+    check(!bridge.combatBannerActive() && !rHold.snapshot.callboxActive,
+          "No invented wound banner persists across subsequent frames");
 
-    // 3. Trophy down overrides wound banner with longer duration.
+    // 3. Defeated target does not emit invented TROPHY DOWN callbox popup.
     raptor.incapacitatedThisTick = true;
     raptor.defeated = true;
     tick.sim.shotHitAnimal = true;
     in.dtSec = 0.05;
     auto rTrophy = bridge.updateFromFieldTick(tick, {raptor}, in);
-    check(bridge.combatBannerActive() &&
-              bridge.combatBannerText() == "TROPHY DOWN: UTAHRAPTOR" &&
-              rTrophy.snapshot.callboxText == "TROPHY DOWN: UTAHRAPTOR",
-          "Defeated target triggers TROPHY DOWN banner over wound banner");
+    check(!bridge.combatBannerActive() && !rTrophy.snapshot.callboxActive,
+          "Defeated target does not emit non-authentic TROPHY DOWN popup");
 
-    // 4. Sedated target shows TARGET SEDATED banner.
+    // 4. Sedated target does not emit invented TARGET SEDATED popup.
     raptor.defeated = false;
     raptor.asleep = true;
     raptor.incapacitatedThisTick = true;
     auto rSedated = bridge.updateFromFieldTick(tick, {raptor}, in);
-    check(bridge.combatBannerActive() &&
-              bridge.combatBannerText() == "TARGET SEDATED: UTAHRAPTOR" &&
-              rSedated.snapshot.callboxText == "TARGET SEDATED: UTAHRAPTOR",
-          "Sedated target triggers TARGET SEDATED banner");
+    check(!bridge.combatBannerActive() && !rSedated.snapshot.callboxActive,
+          "Sedated target does not emit non-authentic TARGET SEDATED popup");
 
-    // 5. Explicit caller callbox takes precedence over combat banner.
+    // 5. Explicit caller callbox still renders normally when active.
     tick.sim.shotHitAnimal = false;
     raptor.incapacitatedThisTick = false;
     in.callboxActive = true;
@@ -20883,28 +20879,25 @@ static void testCombatBannersAndOpticsToggle() {
     auto rCaller = bridge.updateFromFieldTick(tick, {raptor}, in);
     check(rCaller.snapshot.callboxActive &&
               rCaller.snapshot.callboxText == "RADIO CALL",
-          "Explicit caller callbox text takes precedence over combat banner");
+          "Explicit caller callbox text renders when active");
 
-    // 6. Combat banner decays cleanly to inactive after timeout.
+    // 6. Clearing caller callbox leaves HUD clean.
     in.callboxActive = false;
     in.callboxText.clear();
     in.dtSec = 3.5;
     auto rExpired = bridge.updateFromFieldTick(tick, {raptor}, in);
-    check(!bridge.combatBannerActive() &&
-              !rExpired.snapshot.callboxActive &&
-              rExpired.snapshot.reticleColor == ReticleColor::Red,
-          "Combat banner and hit-confirm reticle expire cleanly after duration");
+    check(!bridge.combatBannerActive() && !rExpired.snapshot.callboxActive,
+          "HUD stays clean when caller callbox is cleared");
 
-    // 7. Already-defeated corpse hit does not falsely re-emit TROPHY DOWN.
+    // 7. Already-defeated corpse hit also stays free of invented popups.
     raptor.defeated = true;
     raptor.asleep = false;
     raptor.incapacitatedThisTick = false;
     tick.sim.shotHitAnimal = true;
     in.dtSec = 0.05;
     auto rCorpse = bridge.updateFromFieldTick(tick, {raptor}, in);
-    check(bridge.combatBannerText() == "WOUND: UTAHRAPTOR" &&
-              rCorpse.snapshot.callboxText == "WOUND: UTAHRAPTOR",
-          "Hitting already-defeated actor does not falsely re-emit TROPHY DOWN");
+    check(!bridge.combatBannerActive() && !rCorpse.snapshot.callboxActive,
+          "Hitting already-defeated actor emits no non-authentic popup");
 
     // 8. RMB scope & binoculars reticle overlay show when active and hide when un-aiming.
     tick.sim.shotHitAnimal = false;
@@ -21016,6 +21009,8 @@ static void testCombatBannersAndOpticsToggle() {
         dinoCfg.emitOverlayDrawList = false;
         dinoCfg.enableAmbientLoop = false;
         dinoCfg.enableWeatherAudio = false;
+        dinoCfg.dinoVocalActorCooldownSec = 0.0;
+        dinoCfg.dinoVocalGlobalCooldownSec = 0.0;
         LiveAudioHudIntegration dinoBridge(dinoMixer, dinoCfg);
 
         auto& bank = dinoBridge.session().sound().bank();
@@ -22142,6 +22137,8 @@ static void testCombatBannersAndOpticsToggle() {
         cfg.enableAmbientLoop = false;
         cfg.enableWeatherAudio = false;
         cfg.emitOverlayDrawList = false;
+        cfg.dinoVocalActorCooldownSec = 0.0;
+        cfg.dinoVocalGlobalCooldownSec = 0.0;
         LiveAudioHudIntegration speciesBridge(cfg);
         auto& sBank = speciesBridge.session().sound().bank();
         auto& sCues = speciesBridge.session().sound().cues();

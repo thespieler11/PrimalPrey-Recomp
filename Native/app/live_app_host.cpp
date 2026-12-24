@@ -867,6 +867,15 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
 
         FieldTickInput tickIn{};
         tickIn.weapon = toFieldWeaponInput(stepSnap, combinedInput.focused, stepZoomDelta);
+        if (!allowScopeAim_) {
+            tickIn.weapon.aimHeld = false;
+        }
+        if (!allowSprint_) {
+            tickIn.walk.sprint = false;
+            if (tickIn.walk.stance == pp::input::WalkStance::Sprint) {
+                tickIn.walk.stance = pp::input::WalkStance::Normal;
+            }
+        }
         tickIn.focused = combinedInput.focused && !snap.released;
         tickIn.requestExtract = requestExtract;
         tickIn.requestAbort = requestAbort;

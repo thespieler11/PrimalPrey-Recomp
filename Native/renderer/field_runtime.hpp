@@ -960,22 +960,48 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     t.chargeSpeed = policy.predatorChargeSpeed;
     if (spec != nullptr) {
         // Derived from Dinosaurs.sss scalar movement/combat fields (inherited from Dinosaur base).
+        // Match SDinosaur::vtable[37]/[38] (0x0044DB44): speed = baseSpeed * modelScale.
+        const float sizeSpeedScale =
+            (std::isfinite(spawn.scale) && spawn.scale > 0.0f)
+                ? std::clamp(spawn.scale, 0.85f, 1.50f)
+                : 1.0f;
         if (spec->hasWalkSpeed && std::isfinite(spec->walkSpeed) && spec->walkSpeed > 0.0f) {
-            t.wanderSpeed = spec->walkSpeed;
+            t.wanderSpeed = spec->walkSpeed * sizeSpeedScale;
         }
         if (spec->hasRunSpeed && std::isfinite(spec->runSpeed) && spec->runSpeed > 0.0f) {
-            t.fleeSpeed = spec->runSpeed;
-            t.chargeSpeed = spec->runSpeed;
+            t.fleeSpeed = spec->runSpeed * sizeSpeedScale;
+            t.chargeSpeed = spec->runSpeed * sizeSpeedScale;
         }
         if (spec->hasWalkTurnRate && std::isfinite(spec->walkTurnRateDeg) && spec->walkTurnRateDeg >= 0.0f) {
-            t.wanderTurnRate = dfr::safeNarrowF(static_cast<double>(spec->walkTurnRateDeg) * dfr::kDegToRad);
+            t.wanderTurnRate = (std::min)(
+                dfr::safeNarrowF(static_cast<double>(spec->walkTurnRateDeg) * dfr::kDegToRad),
+                2.2f);
+        } else {
+            t.wanderTurnRate = 1.6f;
         }
         if (spec->hasRunTurnRate && std::isfinite(spec->runTurnRateDeg) && spec->runTurnRateDeg >= 0.0f) {
-            t.fleeTurnRate = dfr::safeNarrowF(static_cast<double>(spec->runTurnRateDeg) * dfr::kDegToRad);
+            t.fleeTurnRate = (std::min)(
+                dfr::safeNarrowF(static_cast<double>(spec->runTurnRateDeg) * dfr::kDegToRad),
+                3.2f);
+        } else {
+            t.fleeTurnRate = 2.6f;
         }
         if (spec->hasAttackTurnRate && std::isfinite(spec->attackTurnRateDeg) && spec->attackTurnRateDeg >= 0.0f) {
-            t.chargeTurnRate = dfr::safeNarrowF(static_cast<double>(spec->attackTurnRateDeg) * dfr::kDegToRad);
+            t.chargeTurnRate = (std::min)(
+                dfr::safeNarrowF(static_cast<double>(spec->attackTurnRateDeg) * dfr::kDegToRad),
+                3.2f);
+        } else {
+            t.chargeTurnRate = 2.6f;
         }
+        // Prevent state thrashing and give wildlife natural grazing/wandering cadence.
+        t.idleMinSeconds = 3.0f;
+        t.idleMaxSeconds = 7.5f;
+        t.wanderMinSeconds = 4.0f;
+        t.wanderMaxSeconds = 9.0f;
+        t.wanderRadius = 24.0f;
+        t.alertMinDurationSeconds = 2.5f;
+        t.fleeCooldownSeconds = 5.0f;
+        t.chargeCooldownSeconds = 4.0f;
         if (spec->hasDamageRange && std::isfinite(spec->damageRange) && spec->damageRange > 0.0f) {
             t.chargeContactRadius = spec->damageRange;
         }

@@ -198,6 +198,9 @@ public:
                                            std::intptr_t lParam) noexcept;
 
     // Injects controller state (used by headless tests or external input loops).
+    void setAllowSprint(bool allow) noexcept { allowSprint_ = allow; }
+    void setAllowScopeAim(bool allow) noexcept { allowScopeAim_ = allow; }
+
     void setExternalControllerInput(const RawFrameInput& padInput) noexcept {
         externalControllerInput_ = padInput;
         hasExternalControllerInput_ = true;
@@ -343,6 +346,8 @@ private:
     RawFrameInput externalControllerInput_{};
     bool hasExternalControllerInput_ = false;
     bool prevSecondaryAim_ = false;
+    bool allowSprint_ = true;
+    bool allowScopeAim_ = true;
     bool prevToggleEquip_ = false;
     bool prevToggleRadar_ = false;
     bool hasPrevToggleState_ = false;

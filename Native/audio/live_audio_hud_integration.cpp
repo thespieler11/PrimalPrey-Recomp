@@ -755,8 +755,24 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
         }
         if (played.handle == kInvalidVoice && category == AudioCueCategory::DinoVocal &&
             cueId.empty()) {
+            const float dx = cue.position.x - listener.position.x;
+            const float dz = cue.position.z - listener.position.z;
+            const float distSq = dx * dx + dz * dz;
+            const double actorCdUntil =
+                (cue.actorId != pp::kInvalidActorId && dinoVocalCooldownUntilSec_.count(cue.actorId))
+                    ? dinoVocalCooldownUntilSec_[cue.actorId]
+                    : 0.0;
+            const bool vocalAllowed =
+                distSq <= (65.0f * 65.0f) &&
+                elapsedAudioTimeSec_ >= globalDinoVocalCooldownUntilSec_ &&
+                elapsedAudioTimeSec_ >= actorCdUntil;
+            if (!vocalAllowed) {
+                continue;
+            }
             const std::string_view species = resolveActorSpecies(cue);
             if (!species.empty()) {
+                params.minDistance = std::max(config_.defaultMinDistance, 10.0f);
+                params.maxDistance = std::min(config_.maxAudioDistance, 65.0f);
                 played = playDinoCue(
                     *activeBackend_,
                     sr.bank(),
@@ -766,6 +782,17 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                     listener,
                     params,
                     static_cast<std::size_t>(cue.animalIndex));
+                if (played.handle != kInvalidVoice) {
+                    if (config_.dinoVocalActorCooldownSec > 0.0 && cue.actorId != pp::kInvalidActorId) {
+                        const double jitter = static_cast<double>((cue.actorId * 2654435761u) % 8000u) * 0.001;
+                        dinoVocalCooldownUntilSec_[cue.actorId] =
+                            elapsedAudioTimeSec_ + config_.dinoVocalActorCooldownSec + jitter;
+                    }
+                    if (config_.dinoVocalGlobalCooldownSec > 0.0) {
+                        globalDinoVocalCooldownUntilSec_ =
+                            elapsedAudioTimeSec_ + config_.dinoVocalGlobalCooldownSec;
+                    }
+                }
             }
         }
         if (played.handle == kInvalidVoice && !cueId.empty()) {
@@ -873,8 +900,9 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                              ? inputs.dtSec
                              : (1.0 / 60.0);
 
-    // Decay transient combat banner and reticle hit-confirm timers before
-    // checking new events on this tick so fresh events show at full duration.
+    elapsedAudioTimeSec_ += dtSec;
+
+    // Decay transient mission-outcome banner timer before checking new events.
     combatBannerRemainingSec_ = std::max(0.0, combatBannerRemainingSec_ - dtSec);
     if (combatBannerRemainingSec_ <= 0.0) {
         combatBannerText_.clear();
@@ -964,6 +992,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             combatBannerText_.clear();
             combatBannerRemainingSec_ = 0.0;
             reticleHitConfirmRemainingSec_ = 0.0;
+            globalDinoVocalCooldownUntilSec_ = 0.0;
+            dinoVocalCooldownUntilSec_.clear();
             prevHurtFlashActive_ = false;
             prevInputScopeActive_ = false;
             prevInputBinocActive_ = false;
@@ -1016,31 +1046,11 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         combatBannerRemainingSec_ = 0.0;
     }
 
-    if (downedActor != nullptr) {
-        if (!missionOutcomeTriggered) {
-            const std::string label = formatActorLabel(downedActor);
-            if (downedActor->defeated) {
-                combatBannerText_ = label.empty() ? std::string("TROPHY DOWN") : ("TROPHY DOWN: " + label);
-            } else if (downedActor->asleep) {
-                combatBannerText_ = label.empty() ? std::string("TARGET SEDATED") : ("TARGET SEDATED: " + label);
-            } else {
-                combatBannerText_ = label.empty() ? std::string("TARGET DOWN") : ("TARGET DOWN: " + label);
-            }
-            combatBannerRemainingSec_ = 3.0;
-        }
-        reticleHitConfirmRemainingSec_ = 0.35;
-    } else if (tick.sim.shotHitAnimal || hitActor != nullptr) {
-        if (!missionOutcomeTriggered) {
-            const std::string label = formatActorLabel(hitActor);
-            combatBannerText_ = label.empty() ? std::string("HIT CONFIRMED") : ("WOUND: " + label);
-            combatBannerRemainingSec_ = 1.75;
-        }
-        reticleHitConfirmRemainingSec_ = 0.25;
-    }
-
-    if (reticleHitConfirmRemainingSec_ > 0.0) {
-        out.snapshot.reticleColor = pp::hud::ReticleColor::Red;
-    }
+    // Authentic Primal Prey has NO wound, hit-confirm, or target-down HUD popups
+    // and NO reticle hit-confirm flash (crosshair stays red for lethal / green for non-lethal).
+    (void)formatActorLabel;
+    (void)downedActor;
+    (void)hitActor;
     if (!inputs.callboxActive && combatBannerRemainingSec_ > 0.0 && !combatBannerText_.empty()) {
         out.snapshot.callboxActive = true;
         out.snapshot.callboxText = combatBannerText_;
@@ -1179,11 +1189,33 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                     ++stats_.fieldAudioCuesDispatched;
                 }
             } else if (isVocalReaction) {
-                const CuePlayResult res =
-                    sr.playDinoCueAt(speciesOrName, DinoCueKind::Vocal, dinoParams, variant);
-                if (res.ok()) {
-                    out.fieldSoundEvents.push_back(res);
-                    ++stats_.fieldAudioCuesDispatched;
+                const float dx = actor.position.x - out.listener.position.x;
+                const float dz = actor.position.z - out.listener.position.z;
+                const float distSq = dx * dx + dz * dz;
+                const double actorCdUntil =
+                    dinoVocalCooldownUntilSec_.count(actor.actorId)
+                        ? dinoVocalCooldownUntilSec_[actor.actorId]
+                        : 0.0;
+                if (distSq <= (65.0f * 65.0f) &&
+                    elapsedAudioTimeSec_ >= globalDinoVocalCooldownUntilSec_ &&
+                    elapsedAudioTimeSec_ >= actorCdUntil) {
+                    dinoParams.minDistance = std::max(config_.defaultMinDistance, 10.0f);
+                    dinoParams.maxDistance = std::min(config_.maxAudioDistance, 65.0f);
+                    const CuePlayResult res =
+                        sr.playDinoCueAt(speciesOrName, DinoCueKind::Vocal, dinoParams, variant);
+                    if (res.ok()) {
+                        if (config_.dinoVocalActorCooldownSec > 0.0) {
+                            const double jitter = static_cast<double>((actor.actorId * 2654435761u) % 8000u) * 0.001;
+                            dinoVocalCooldownUntilSec_[actor.actorId] =
+                                elapsedAudioTimeSec_ + config_.dinoVocalActorCooldownSec + jitter;
+                        }
+                        if (config_.dinoVocalGlobalCooldownSec > 0.0) {
+                            globalDinoVocalCooldownUntilSec_ =
+                                elapsedAudioTimeSec_ + config_.dinoVocalGlobalCooldownSec;
+                        }
+                        out.fieldSoundEvents.push_back(res);
+                        ++stats_.fieldAudioCuesDispatched;
+                    }
                 }
             }
             ++dispatchedActors;
@@ -1216,7 +1248,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                    ? std::clamp(sr.areaLimitations().soundPct / 100.0f, 0.0f, 1.0f)
                    : 0.0f)
             : 1.0f;
-        const float ambientGain = 0.35f * std::clamp(areaScale * safeBus, 0.0f, 1.0f);
+        const float ambientGain = 0.15f * std::clamp(areaScale * safeBus, 0.0f, 1.0f);
         const bool wantAmbientBed = config_.enableAmbientLoop &&
                                     sr.soundEnabled() &&
                                     sr.emitters().empty() &&
