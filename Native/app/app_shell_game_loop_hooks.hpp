@@ -238,6 +238,9 @@ public:
     }
 
     // Optional pause state sync if the host toggles GameLoopStepper::setPaused externally.
+    void setAllowSprint(bool allow) noexcept { allowSprint_ = allow; }
+    void setAllowScopeAim(bool allow) noexcept { allowScopeAim_ = allow; }
+
     void setPaused(bool paused) noexcept {
         if (paused != paused_) {
             paused_ = paused;
@@ -799,7 +802,7 @@ public:
         input.walk.lookYawDeltaRad = carriedLookYawRad_;
         input.walk.lookPitchDeltaRad = carriedLookPitchRad_;
         input.walk.crouch = snap.crouch;
-        input.walk.sprint = snap.sprint && !snap.crouch;
+        input.walk.sprint = allowSprint_ && snap.sprint && !snap.crouch;
         if (input.walk.crouch) {
             input.walk.stance = pp::input::WalkStance::Crouch;
         } else if (input.walk.sprint) {
@@ -809,6 +812,9 @@ public:
         }
 
         input.weapon = toFieldWeaponInput(snap, true, carriedZoomDelta_);
+        if (!allowScopeAim_) {
+            input.weapon.aimHeld = false;
+        }
         input.weapon.reloadHeld = carriedReloadPressed_;
         input.focused = true;
         lastSeenPhase_ = ctx.phase;
@@ -1206,6 +1212,8 @@ private:
     float carriedLookPitchRad_ = 0.0f;
     float carriedZoomDelta_ = 0.0f;
     bool carriedReloadPressed_ = false;
+    bool allowSprint_ = true;
+    bool allowScopeAim_ = true;
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
     bool maximized_ = false;

@@ -112,6 +112,18 @@ public:
     void setEnableXInput(bool enable) noexcept { enableXInput_ = enable; }
     void setMergeLiveXInput(bool merge) noexcept { mergeLiveXInput_ = merge; }
     void setEnableRawMouse(bool enable) noexcept { enableRawMouse_ = enable; }
+    void setAllowSprint(bool allow) noexcept {
+        allowSprint_ = allow;
+        if (hostInitialized_) {
+            host_.setAllowSprint(allow);
+        }
+    }
+    void setAllowScopeAim(bool allow) noexcept {
+        allowScopeAim_ = allow;
+        if (hostInitialized_) {
+            host_.setAllowScopeAim(allow);
+        }
+    }
 
     bool onInit(const GameLoopFrameContext& ctx) override {
         pp::app::LiveGameHostConfig cfg{};
@@ -167,6 +179,15 @@ public:
             // Forward injected or live XInput controller movement and actions.
             if (hasInjectedPad_ && injectedPad_.padConnected) {
                 applyPadInputToFieldTick(injectedPad_, input);
+                if (!allowSprint_) {
+                    input.walk.sprint = false;
+                    if (input.walk.stance == pp::input::WalkStance::Sprint) {
+                        input.walk.stance = pp::input::WalkStance::Normal;
+                    }
+                }
+                if (!allowScopeAim_) {
+                    input.weapon.aimHeld = false;
+                }
                 ++inputMergedFrames_;
             } else if (lastFrame_.controllerConnected) {
 #ifdef _WIN32
@@ -175,6 +196,15 @@ public:
                         pp::app::LiveGameHost::pollWin32XInputSlot(0);
                     if (livePad.padConnected) {
                         applyPadInputToFieldTick(livePad, input);
+                        if (!allowSprint_) {
+                            input.walk.sprint = false;
+                            if (input.walk.stance == pp::input::WalkStance::Sprint) {
+                                input.walk.stance = pp::input::WalkStance::Normal;
+                            }
+                        }
+                        if (!allowScopeAim_) {
+                            input.weapon.aimHeld = false;
+                        }
                     }
                 }
 #endif
@@ -250,6 +280,8 @@ private:
     bool mergeLiveXInput_ = true;
     bool enableRawMouse_ = true;
     bool hostInitialized_ = false;
+    bool allowSprint_ = true;
+    bool allowScopeAim_ = true;
     std::uint64_t framesStepped_ = 0u;
     std::uint64_t controllerConnectedCount_ = 0u;
     std::uint64_t inputMergedFrames_ = 0u;

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace pp::audio {
@@ -25,6 +26,8 @@ struct LiveAudioHudConfig {
     bool enableAmbientLoop = true;
     bool enableWeatherAudio = true;
     bool emitOverlayDrawList = true;
+    double dinoVocalActorCooldownSec = 10.0;
+    double dinoVocalGlobalCooldownSec = 3.5;
     pp::hud::HudOverlayBuildOptions overlayOptions{};
 };
 
@@ -214,6 +217,9 @@ private:
     double combatBannerRemainingSec_ = 0.0;
     double reticleHitConfirmRemainingSec_ = 0.0;
     pp::MissionStatus prevMissionStatus_ = pp::MissionStatus::Active;
+    double elapsedAudioTimeSec_ = 0.0;
+    double globalDinoVocalCooldownUntilSec_ = 0.0;
+    std::unordered_map<pp::ActorId, double> dinoVocalCooldownUntilSec_;
 };
 
 } // namespace pp::audio

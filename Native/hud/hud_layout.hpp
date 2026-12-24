@@ -344,9 +344,9 @@ struct BitmapFontMetrics {
 struct HudConfig {
     float viewportWidth = 1024.0f;
     float viewportHeight = 768.0f;
-    bool clHud = true;         // VA 0x005EECFC
-    bool clAmmoString = true;  // VA 0x005EED28
-    bool clShowWind = true;    // VA 0x005EEE04
+    bool clHud = true;          // VA 0x005EECFC
+    bool clAmmoString = false;  // VA 0x005EED28 (debug cvar; off by default in original)
+    bool clShowWind = false;    // VA 0x005EEE04 (debug cvar; off by default in original)
     bool clLgunImage = true;   // VA 0x005EEE24 (cl_lgunimage)
     // Authentic default hunt HUD has NO always-on minimap/radar; the TSU map
     // tool is toggled on explicitly via the M key.

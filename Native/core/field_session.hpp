@@ -1750,6 +1750,61 @@ public:
             }
         }
 
+        // 5.5. Pairwise horizontal separation for live ground wildlife so herds do not stack inside each other.
+        if (clampedDt > 0.0f && animals_.size() > 1u) {
+            for (std::size_t i = 0u; i < animals_.size(); ++i) {
+                FieldAnimalState& a = animals_[i];
+                if (a.portaledAway || !a.agent.grounded ||
+                    a.agent.vitals.status != ActorVitalStatus::Awake) {
+                    continue;
+                }
+                for (std::size_t j = i + 1u; j < animals_.size(); ++j) {
+                    FieldAnimalState& b = animals_[j];
+                    if (b.portaledAway || !b.agent.grounded ||
+                        b.agent.vitals.status != ActorVitalStatus::Awake) {
+                        continue;
+                    }
+                    const double ra = (std::max)(1.25, std::hypot(static_cast<double>(a.species.halfExtents.x), static_cast<double>(a.species.halfExtents.z)));
+                    const double rb = (std::max)(1.25, std::hypot(static_cast<double>(b.species.halfExtents.x), static_cast<double>(b.species.halfExtents.z)));
+                    const double minSep = (std::max)(2.5, (ra + rb) * 1.15);
+                    double dx = static_cast<double>(b.agent.position.x) - static_cast<double>(a.agent.position.x);
+                    double dz = static_cast<double>(b.agent.position.z) - static_cast<double>(a.agent.position.z);
+                    const double distSq = dx * dx + dz * dz;
+                    if (distSq >= minSep * minSep) {
+                        continue;
+                    }
+                    double dist = std::sqrt(distSq);
+                    if (dist < 1.0e-4) {
+                        const double angle = static_cast<double>((i * 31u + j * 17u) % 360u) * 0.017453292519943295;
+                        dx = std::cos(angle);
+                        dz = std::sin(angle);
+                        dist = 1.0;
+                    } else {
+                        dx /= dist;
+                        dz /= dist;
+                    }
+                    const double overlap = minSep - dist;
+                    const double push = (std::min)(overlap * 0.5, static_cast<double>(clampedDt) * 3.0);
+                    auto tryNudge = [&](FieldAnimalState& target, double sign) {
+                        const float nx = static_cast<float>(static_cast<double>(target.agent.position.x) + dx * push * sign);
+                        const float nz = static_cast<float>(static_cast<double>(target.agent.position.z) + dz * push * sign);
+                        const GroundSample gs = groundSampler(nx, nz);
+                        if (gs.valid && !gs.waterOnly && std::isfinite(gs.groundY)) {
+                            const float waterDepth = gs.hasWater ? (gs.waterY - gs.groundY) : 0.0f;
+                            if (waterDepth <= target.species.maxWaterDepth) {
+                                target.agent.position.x = nx;
+                                target.agent.position.y = gs.groundY;
+                                target.agent.position.z = nz;
+                                target.worldBounds = wildlifeWorldBounds(target.agent, target.species);
+                            }
+                        }
+                    };
+                    tryNudge(a, -1.0);
+                    tryNudge(b, +1.0);
+                }
+            }
+        }
+
         // 6. Advance mission timer, check optional target exhaustion, and process extraction.
         if (tracker_.status() == MissionStatus::Active && clampedDt > 0.0f) {
             const bool timerChanged = tracker_.advanceTime(static_cast<double>(clampedDt));

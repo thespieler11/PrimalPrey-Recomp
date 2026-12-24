@@ -994,6 +994,9 @@ struct LiveGameApp {
 
         WalkRuntimeConfig walkCfg{};
         walkCfg.session.sampler.explicitBoundaryPolygon = poly;
+        walkCfg.session.controller.ground.walkSpeed = 8.5f;
+        walkCfg.session.controller.ground.crouchSpeedMultiplier = 0.55f;
+        walkCfg.session.controller.ground.sprintSpeedMultiplier = 1.0f;
         walkCfg.session.controller.ground.rejectSteepDownhill = false;
         walkCfg.session.controller.ground.allowSwimming = true;
         walkCfg.session.controller.ground.enableQuicksand = true;
@@ -4503,6 +4506,11 @@ const float sx = maxP.x - minP.x;
             processPadMenuOrPause(*this, sample.pad);
             if (stepper.phase() == GameLoopPhase::Playing && !stepper.isPaused()) {
                 tickInput.walk = sample.input;
+                // Authentic Primal Prey has no Sprint mechanic: never pass sprint stance.
+                tickInput.walk.sprint = false;
+                if (tickInput.walk.stance == pp::input::WalkStance::Sprint) {
+                    tickInput.walk.stance = pp::input::WalkStance::Normal;
+                }
                 // Keyboard turning with Left/Right arrow keys so non-mouse turning works in live hunt.
                 const auto& kbDesktop = walkDevice.keyboard().desktop;
                 const bool turnLeftHeld =
@@ -4516,8 +4524,14 @@ const float sx = maxP.x - minP.x;
                     const float turnSign = turnRightHeld ? 1.0f : -1.0f;
                     tickInput.walk.lookYawDeltaRad += turnSign * kArrowTurnRateRadPerSec * arrowTurnDt;
                 }
+                const bool canUseScope =
+                    !binocularsActive &&
+                    huntEquipmentEquipped({"scope"}) &&
+                    weaponAcceptsScope(activeWeaponId);
+                appShellHook.setAllowSprint(false);
+                appShellHook.setAllowScopeAim(canUseScope);
                 tickInput.weapon.fireHeld = !binocularsActive && sample.actions.effectiveFireHeld();
-                tickInput.weapon.aimHeld = sample.actions.aimHeld;
+                tickInput.weapon.aimHeld = canUseScope && sample.actions.aimHeld;
                 tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
                 const std::uint32_t curDiagAmmo =
                     fieldRuntime.hasSession()
@@ -4549,10 +4563,10 @@ const float sx = maxP.x - minP.x;
                         lastDiagAmmo = curDiagAmmo;
                     }
                 }
-                // Mouse wheel switches weapon slots when RMB is not held and multiple
+                // Mouse wheel switches weapon slots when Scope is not active and multiple
                 // weapons are equipped; only forward wheel notches as zoom otherwise.
                 const bool wheelAdjustsZoom =
-                    sample.actions.aimHeld || equippedWeaponIds.size() < 2u;
+                    (canUseScope && sample.actions.aimHeld) || equippedWeaponIds.size() < 2u;
                 tickInput.weapon.zoomDelta = wheelAdjustsZoom
                     ? static_cast<float>(sample.actions.mouseWheelNotches)
                     : 0.0f;
@@ -4616,6 +4630,10 @@ const float sx = maxP.x - minP.x;
                 prevClaimKeyDown = claimKeyDown;
             }
         }
+        appShellHook.setAllowSprint(false);
+        appShellHook.setAllowScopeAim(!binocularsActive &&
+                                      huntEquipmentEquipped({"scope"}) &&
+                                      weaponAcceptsScope(activeWeaponId));
         if (stepper.phase() == GameLoopPhase::Playing && focused) {
             const bool useHeld = tickInput.weapon.fireHeld;
             if (activeWeaponId == "dino_bait" || activeWeaponId == "stasis_mine") {
@@ -5047,19 +5065,38 @@ const float sx = maxP.x - minP.x;
                                     if (lastActorAnimState.size() < pbActors.size()) {
                                         lastActorAnimState.resize(pbActors.size(), 0xFFFFu);
                                     }
+                                    const double horizSpeed = std::hypot(
+                                        static_cast<double>(fa.velocity.x),
+                                        static_cast<double>(fa.velocity.z));
+                                    const double distToPlayer = std::hypot(
+                                        static_cast<double>(fa.position.x - wf.footPosition.x),
+                                        static_cast<double>(fa.position.z - wf.footPosition.z));
+                                    const bool inAttackStrikeRange =
+                                        !fa.isFlyer && !fa.incapacitated &&
+                                        fa.behavior == WildlifeBehaviorState::Charge &&
+                                        distToPlayer <= 3.5;
+                                    const bool groundStopped =
+                                        !fa.isFlyer && !fa.incapacitated &&
+                                        (fa.behavior == WildlifeBehaviorState::Wander ||
+                                         fa.behavior == WildlifeBehaviorState::Flee ||
+                                         (fa.behavior == WildlifeBehaviorState::Charge && !inAttackStrikeRange)) &&
+                                        horizSpeed < 0.15;
+                                    const std::uint16_t subMode =
+                                        inAttackStrikeRange ? 2u : (groundStopped ? 1u : 0u);
                                     const std::uint16_t animKey = static_cast<std::uint16_t>(
                                         (static_cast<std::uint16_t>(fa.vitalStatus) << 8u) |
+                                        (subMode << 4u) |
                                         static_cast<std::uint16_t>(fa.behavior));
                                     if (lastActorAnimState[ai] != animKey) {
                                         lastActorAnimState[ai] = animKey;
                                         if (fa.defeated) {
                                             const auto matched = actorPlayback.setActorClipFromCandidates(
-                                                ai, {"die", "death", "dead", "sleep", "fall"}, false);
+                                                ai, {"death", "die", "dead", "sleep", "fall"}, false);
                                             actorPlayback.setActorPlaybackSpeedScale(
                                                 ai, matched.has_value() ? 1.0 : 0.0);
                                         } else if (fa.asleep) {
                                             const auto matched = actorPlayback.setActorClipFromCandidates(
-                                                ai, {"sleep", "die", "fall"}, false);
+                                                ai, {"sleep", "die", "fall", "stand"}, false);
                                             actorPlayback.setActorPlaybackSpeedScale(
                                                 ai, matched.has_value() ? 1.0 : 0.0);
                                         } else if (fa.isFlyer) {
@@ -5071,15 +5108,23 @@ const float sx = maxP.x - minP.x;
                                                     break;
                                                 default:
                                                     (void)actorPlayback.setActorClipFromCandidates(
-                                                        ai, {"fly", "glide", "stand"}, true);
+                                                        ai, {"glide", "fly", "stand"}, true);
                                                     break;
                                             }
+                                            actorPlayback.setActorPlaybackSpeedScale(ai, 1.0);
+                                        } else if (inAttackStrikeRange) {
+                                            (void)actorPlayback.setActorClipFromCandidates(
+                                                ai, {"attack", "bite", "charge", "run", "stand"}, true);
+                                            actorPlayback.setActorPlaybackSpeedScale(ai, 1.0);
+                                        } else if (groundStopped) {
+                                            (void)actorPlayback.setActorClipFromCandidates(
+                                                ai, {"stand", "idle", "graze"}, true);
                                             actorPlayback.setActorPlaybackSpeedScale(ai, 1.0);
                                         } else {
                                             switch (fa.behavior) {
                                                 case WildlifeBehaviorState::Charge:
                                                     (void)actorPlayback.setActorClipFromCandidates(
-                                                        ai, {"charge", "attack", "run", "walk", "stand"}, true);
+                                                        ai, {"run", "charge", "walk", "stand"}, true);
                                                     break;
                                                 case WildlifeBehaviorState::Flee:
                                                     (void)actorPlayback.setActorClipFromCandidates(
@@ -5091,11 +5136,11 @@ const float sx = maxP.x - minP.x;
                                                     break;
                                                 case WildlifeBehaviorState::Alert:
                                                     (void)actorPlayback.setActorClipFromCandidates(
-                                                        ai, {"alert", "roar", "stand", "walk"}, true);
+                                                        ai, {"call", "alert", "roar", "stand"}, true);
                                                     break;
                                                 default:
                                                     (void)actorPlayback.setActorClipFromCandidates(
-                                                        ai, {"stand", "idle"}, true);
+                                                        ai, {"stand", "graze", "idle"}, true);
                                                     break;
                                             }
                                             actorPlayback.setActorPlaybackSpeedScale(ai, 1.0);
@@ -5106,13 +5151,17 @@ const float sx = maxP.x - minP.x;
                                             static_cast<double>(fa.stunDelaySpeedScale) *
                                             static_cast<double>(fa.foamSpeedScale) *
                                             static_cast<double>(fa.tranqSpeedScale);
-                                        const double baseBehaviorScale =
-                                            (fa.behavior == WildlifeBehaviorState::Charge ||
-                                             fa.behavior == WildlifeBehaviorState::Flee)
-                                                ? 1.35
-                                                : 1.0;
+                                        double locoScale = 1.0;
+                                        if (!fa.isFlyer && !inAttackStrikeRange && !groundStopped) {
+                                            if (fa.behavior == WildlifeBehaviorState::Wander) {
+                                                locoScale = std::clamp(horizSpeed / 2.2, 0.65, 1.55);
+                                            } else if (fa.behavior == WildlifeBehaviorState::Charge ||
+                                                       fa.behavior == WildlifeBehaviorState::Flee) {
+                                                locoScale = std::clamp(horizSpeed / 9.5, 0.75, 1.65);
+                                            }
+                                        }
                                         actorPlayback.setActorPlaybackSpeedScale(
-                                            ai, statusScale * baseBehaviorScale);
+                                            ai, statusScale * locoScale);
                                     }
                                     const Matrix liveWorld =
                                         computeFieldActorWorldMatrix(*initWorld, fa, 1.0f);
@@ -6099,6 +6148,16 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 res.handled = res.settingsApplied;
                 res.stateChanged = res.settingsApplied;
                 res.activatedId = "apply_settings";
+            } else if (hitId == "next" && menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
+                if (menu->openLoadoutStore()) {
+                    app.menusSavesHook.setLoadoutTab(0);
+                    menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
+                    app.menusSavesHook.setLoadoutCursorRow(0);
+                    app.menusSavesHook.setLoadoutFocusHunt(false);
+                    res.handled = true;
+                    res.stateChanged = true;
+                    res.activatedId = "next";
+                }
             } else if (hitId == "next" || hitId == "ok" || hitId == "hunt_now" || hitId == "apply") {
                 pp::ui::LiveMenuInputEvent confirm{};
                 confirm.confirm = true;
@@ -6158,11 +6217,7 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                     }
                 }
                 if (!targetContractId.empty()) {
-                    if (menu->selectContract(targetContractId) && menu->openLoadoutStore()) {
-                        app.menusSavesHook.setLoadoutTab(0);
-                        menu->setLoadoutTab(pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
-                        app.menusSavesHook.setLoadoutCursorRow(0);
-                        app.menusSavesHook.setLoadoutFocusHunt(false);
+                    if (menu->selectContract(targetContractId)) {
                         res.handled = true;
                         res.stateChanged = true;
                         res.activatedId = targetContractId;
@@ -7219,26 +7274,27 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 auto clickVirt = [&](float vx, float vy) {
                     (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
                 };
-                // Verify simulated mission_row click selects contract AND immediately opens LoadoutStore.
-                clickVirt(120.0f, 193.0f); // mission_row 0 -> LoadoutStore
-                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
-                        "ContractSelect mission_row 0 click did not immediately open LoadoutStore");
+                // Verify simulated mission_row click ONLY highlights/selects the mission (stays on ContractSelect)
+                // and pressing NEXT on the bottom right proceeds to LoadoutStore.
+                clickVirt(120.0f, 193.0f); // mission_row 0 -> highlight only
+                require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                        "ContractSelect mission_row 0 click must stay on ContractSelect");
                 const std::string row0Contract =
                     menu->flow().selectedContract().has_value()
                         ? menu->flow().selectedContract()->objectName
                         : std::string{};
-                clickVirt(60.0f, 435.0f); // LoadoutStore BACK -> ContractSelect
+                clickVirt(120.0f, 223.0f); // mission_row 1 -> highlight only
                 require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
-                        "LoadoutStore BACK click did not return to ContractSelect");
-                clickVirt(120.0f, 223.0f); // mission_row 1 -> LoadoutStore
-                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
-                        "ContractSelect mission_row 1 click did not immediately open LoadoutStore");
+                        "ContractSelect mission_row 1 click must stay on ContractSelect");
                 const std::string row1Contract =
                     menu->flow().selectedContract().has_value()
                         ? menu->flow().selectedContract()->objectName
                         : std::string{};
                 require(!row0Contract.empty() && !row1Contract.empty() && row1Contract != row0Contract,
                         "ContractSelect mission_row 1 click did not select different contract");
+                clickVirt(566.0f, 436.0f); // NEXT -> LoadoutStore
+                require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
+                        "ContractSelect NEXT click did not open LoadoutStore");
                 clickVirt(70.0f, 162.0f); // Weapons tab
                 // Assert Weapons tab actually has selectable rows from the catalog.
                 {
@@ -7390,8 +7446,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
                         "LoadoutStore BACK click did not return to ContractSelect");
                 (void)dispatchMenuClick(app, vt.offsetX + 120.0f * vt.scale, vt.offsetY + 223.0f * vt.scale);
+                require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                        "ContractSelect mission_row 1 click must stay on ContractSelect");
+                (void)dispatchMenuClick(app, vt.offsetX + 566.0f * vt.scale, vt.offsetY + 436.0f * vt.scale);
                 require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
-                        "ContractSelect mission_row 1 click did not immediately open LoadoutStore");
+                        "ContractSelect NEXT click did not open LoadoutStore");
                 (void)dispatchMenuClick(app, vt.offsetX + 60.0f * vt.scale, vt.offsetY + 435.0f * vt.scale);
                 require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
                         "LoadoutStore BACK click did not return to ContractSelect");
@@ -7444,10 +7503,13 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
                 };
                 if (menu->currentScreen() == pp::ui::ScreenId::ContractSelect) {
-                    // Direct flow: clicking a mission row opens LoadoutStore (no briefing screen).
+                    // Authentic flow: clicking a mission row highlights it, then NEXT opens LoadoutStore.
                     clickVirt(120.0f, 223.0f);
+                    require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                            "ContractSelect mission_row 1 click must stay on ContractSelect");
+                    clickVirt(566.0f, 436.0f);
                     require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
-                            "ContractSelect mission_row 1 click did not immediately open LoadoutStore");
+                            "ContractSelect NEXT click did not open LoadoutStore");
                 } else {
                     clickVirt(158.0f, 435.0f);
                     require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
@@ -7637,16 +7699,25 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         "muzzle flash overlay did not render after RT fire");
             }
 
-            // Assert controller LT engages aiming and West triggers reload after firing.
+            // Assert controller LT engages Scope only when Scope is equipped on a scope-eligible weapon,
+            // and West triggers reload after firing.
             {
+                const bool expectScope =
+                    app.huntEquipmentEquipped({"scope"}) &&
+                    app.weaponAcceptsScope(app.activeWeaponId);
                 pp::app::RawFrameInput aimPad{};
                 aimPad.padConnected = true;
                 aimPad.setPad(pp::app::AppPadBtn::LT, true);
                 app.appShellHook.setExternalControllerInput(aimPad);
                 app.stepOneFrame(app.config.fixedDtSeconds);
-                require(app.fieldRuntime.session().weaponState().aiming &&
-                            app.visualsHook.lastOutput().viewmodel.aiming,
-                        "controller LT did not engage aiming");
+                if (expectScope) {
+                    require(app.fieldRuntime.session().weaponState().aiming &&
+                                app.visualsHook.lastOutput().viewmodel.aiming,
+                            "controller LT did not engage scope on scope-equipped weapon");
+                } else {
+                    require(!app.fieldRuntime.session().weaponState().aiming,
+                            "controller LT must not engage invented ADS without a scope");
+                }
                 app.appShellHook.clearExternalControllerInput();
                 app.stepOneFrame(app.config.fixedDtSeconds);
                 require(!app.fieldRuntime.session().weaponState().aiming,
