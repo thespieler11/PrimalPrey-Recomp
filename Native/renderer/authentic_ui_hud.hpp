@@ -1209,7 +1209,8 @@ public:
             const float step = settingsRowStep(settingsRowCount_);
             const int maxRows = settingsRowCount_ > 10 ? settingsRowCount_ : 10;
             for (int r = 0; r < maxRows && kSettingsTabRowsTop + static_cast<float>(r + 1) * step <= 424.0f; ++r) {
-                out.push_back({48.0f, kSettingsTabRowsTop + static_cast<float>(r) * step, 520.0f, step, "settings_row", r});
+                out.push_back({48.0f, kSettingsTabRowsTop + static_cast<float>(r) * step,
+                               kSettingsTabSliderX + kSettingsTabSliderW - 48.0f, step, "settings_row", r});
             }
             return out;
         }

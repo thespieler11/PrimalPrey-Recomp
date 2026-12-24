@@ -7100,6 +7100,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             hitId == "settings_row" && hitIdx == 0,
                         "screens.scr options settings_row hit-test mismatch");
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, true,
+                            160.0f + 569.5f * 1.5f, 188.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "settings_row" && hitIdx == 0,
+                        "screens.scr options slider right-edge hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::HuntBriefing, false, false,
                             160.0f + 560.0f * 1.5f, 435.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "hunt_now",
