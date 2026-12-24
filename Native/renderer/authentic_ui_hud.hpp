@@ -1868,8 +1868,8 @@ public:
                 }
                 ++row;
             }
-            // Right-hand KEYS column with standard controls using the authentic bitmap font.
-            static constexpr std::array<std::pair<const char*, const char*>, 13> kKeyRows = {{
+            // Authentic KEYS tab grid using the original bitmap font.
+            static constexpr std::array<std::pair<const char*, const char*>, 16> kKeyRows = {{
                 {"Move", "W / A / S / D"},
                 {"Turn", "Left / Right"},
                 {"Fire", "Left Mouse"},
@@ -1877,18 +1877,22 @@ public:
                 {"Reload", "R"},
                 {"Weapon Switch", "E / Wheel"},
                 {"Claim", "Q"},
+                {"Map / TSU", "M"},
                 {"Crouch", "Left Ctrl"},
                 {"Sprint", "Shift"},
                 {"Jump", "Space"},
                 {"Binoculars", "B"},
                 {"Night Vision", "N"},
+                {"Thermal", "T"},
+                {"Call Box", "C"},
                 {"Pause / Menu", "Esc"},
             }};
             if (keysTab) {
+                static constexpr float kKeyRowStep = 22.0f;
                 for (std::size_t ki = 0u; ki < kKeyRows.size(); ++ki) {
-                    const std::size_t col = ki / 7u;
-                    const std::size_t rowInCol = ki % 7u;
-                    const float ky = kSettingsTabRowsTop + static_cast<float>(rowInCol) * rowStep;
+                    const std::size_t col = ki / 8u;
+                    const std::size_t rowInCol = ki % 8u;
+                    const float ky = kSettingsTabRowsTop + static_cast<float>(rowInCol) * kKeyRowStep;
                     const float kx = 64.0f + static_cast<float>(col) * 280.0f;
                     drawText(fSmall, kKeyRows[ki].first, kx, ky + 3.0f, false, 1.0f, 0.88f, 0.90f, 0.82f, 1.0f);
                     drawText(fSmall, kKeyRows[ki].second, kx + 130.0f, ky + 3.0f, false, 1.0f, 0.72f, 0.96f, 0.62f, 1.0f);
