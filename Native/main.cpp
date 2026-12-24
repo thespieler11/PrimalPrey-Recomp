@@ -12,6 +12,7 @@
 #endif
 
 #include "render.hpp"
+#include "app/home_directory.hpp"
 #include "app/iso_setup.hpp"
 
 #if defined(_WIN64)
@@ -32,7 +33,6 @@
 #include "renderer/authentic_ui_hud.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/modern_graphics.hpp"
-#include "app/home_directory.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
 #include "renderer/live_subsystem_hooks.hpp"
