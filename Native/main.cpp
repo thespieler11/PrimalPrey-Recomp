@@ -6530,7 +6530,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 SetCursor(nullptr);
                 return TRUE;
             }
-            break;
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_NCCREATE: {
             auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
