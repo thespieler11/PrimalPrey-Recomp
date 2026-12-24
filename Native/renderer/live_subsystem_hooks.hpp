@@ -1159,6 +1159,9 @@ public:
         hasViewmodel_ = true;
     }
     void setScopeForced(bool forced) noexcept { scopeForced_ = forced; }
+    // Weapon Scope item carried and attached to a scope-capable weapon (rail gun, rifle,
+    // tranquilizer rifle) - original Equip.sss: "can attach to rail gun, rifle or tranquilizer rifle".
+    void setScopeAllowed(bool allowed) noexcept { scopeAllowed_ = allowed; }
     void setOpticsTargetTelemetry(bool hasTarget, std::string name, float distanceMeters,
                                   float weightLbs, std::string gender) {
         if (!audioHud_) return;
@@ -1416,7 +1419,8 @@ public:
         in.weaponName = activeWeaponLabel_.empty() ? "Rifle" : activeWeaponLabel_;
         in.ammoIcon = activeAmmoIcon_;
         in.scopeActive =
-            ((ctx.lastTick ? ctx.lastTick->sim.aiming : viewmodelAiming_) || scopeForced_) &&
+            (((ctx.lastTick ? ctx.lastTick->sim.aiming : viewmodelAiming_) && scopeAllowed_) ||
+             scopeForced_) &&
             !binocularsActive_;
         in.binocularsActive = binocularsActive_;
         in.nightVisionActive = nightVisionActive_;
@@ -1750,6 +1754,7 @@ private:
     pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
     bool viewmodelAiming_ = false;
     bool scopeForced_ = false;
+    bool scopeAllowed_ = false;
     bool binocularsActive_ = false;
     bool nightVisionActive_ = false;
     bool hasViewmodel_ = false;

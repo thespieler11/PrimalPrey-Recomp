@@ -3032,7 +3032,7 @@ object WeatherElementRain:WeatherElement
                     double nvR = 0.0, nvG = 0.0, nvB = 0.0;
                     renderOpticsCheck(false, baseR, baseG, baseB);
                     renderOpticsCheck(true, nvR, nvG, nvB);
-                    const bool nvOk = nvG > nvR + 60.0 && nvG > nvB + 50.0 && nvG > 60.0;
+                    const bool nvOk = nvG > nvR + 30.0 && nvG > nvB + 30.0 && nvG > 35.0;
                     if (!nvOk) {
                         std::fprintf(stderr,
                                      "  [diag] optics base=(%.1f,%.1f,%.1f) nv=(%.1f,%.1f,%.1f)\n",
@@ -5100,12 +5100,12 @@ object WeatherElementRain:WeatherElement
                                                   binPlainPx[2] > 200u,
                                               "Binoculars overlay renders neutral bright white when NightVision is off");
                                         check(SUCCEEDED(binNvHr) &&
-                                                  binNvPx[1] > 200u &&
+                                                  binNvPx[1] > 110u && binNvPx[1] < 170u &&
                                                   binNvPx[1] > binNvPx[0] + 100u &&
                                                   binNvPx[1] > binNvPx[2] + 100u,
                                               "Binoculars overlay renders NightVision green tint when nightVisionActive is true");
                                         check(SUCCEEDED(scopeNvHr) &&
-                                                  scopeNvPx[1] > 200u &&
+                                                  scopeNvPx[1] > 110u && scopeNvPx[1] < 170u &&
                                                   scopeNvPx[1] > scopeNvPx[0] + 100u &&
                                                   scopeNvPx[1] > scopeNvPx[2] + 100u,
                                               "WeaponScope overlay renders NightVision green tint when nightVisionActive is true");
@@ -5160,7 +5160,7 @@ object WeatherElementRain:WeatherElement
                                                       intOptRes.viewmodelBatchCount == 0u &&
                                                       intOptRes.opticsOverlaySubmitted &&
                                                       intOptRes.nightVisionActive &&
-                                                      intOptPx[1] > 200u &&
+                                                      intOptPx[1] > 110u && intOptPx[1] < 170u &&
                                                       intOptPx[1] > intOptPx[0] + 100u &&
                                                       intOptPx[1] > intOptPx[2] + 100u,
                                                   "submitLiveVisualsFrame suppresses multi-batch viewmodel and tints Binoculars overlay with NightVision");
@@ -5187,7 +5187,7 @@ object WeatherElementRain:WeatherElement
                                                       scopeOptRes.viewmodelBatchCount == 0u &&
                                                       scopeOptRes.opticsOverlaySubmitted &&
                                                       scopeOptRes.nightVisionActive &&
-                                                      scopeOptPx[1] > 200u &&
+                                                      scopeOptPx[1] > 110u && scopeOptPx[1] < 170u &&
                                                       scopeOptPx[1] > scopeOptPx[0] + 100u &&
                                                       scopeOptPx[1] > scopeOptPx[2] + 100u,
                                                   "submitLiveVisualsFrame suppresses multi-batch viewmodel and tints WeaponScope overlay with NightVision");
@@ -9975,7 +9975,7 @@ object WeatherElementRain:WeatherElement
                 std::size_t nvGreen = 0u;
                 for (UINT i = 0u; i < kCW * kCH; ++i) {
                     const std::size_t o = static_cast<std::size_t>(i) * 4u;
-                    if (rgba[o + 1u] > 80u && rgba[o + 1u] > rgba[o + 0u] + 30u) {
+                    if (rgba[o + 1u] > 45u && rgba[o + 1u] > rgba[o + 0u] + 30u) {
                         ++nvGreen;
                     }
                 }

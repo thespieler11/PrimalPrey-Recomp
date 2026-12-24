@@ -475,21 +475,80 @@ void HudD3D11Overlay::registerProceduralOpticsTextures() {
         upload("pp_scope_mask", kMask, kMask, std::move(px));
     }
     {
-        std::vector<std::uint8_t> px(static_cast<std::size_t>(kMask) * kMask * 4u, 0u);
+        // Authentic binocular aperture traced from the original crosshair_binoculars.SSM
+        // (models/weapons/crosshair): outline vertices 24..73 plus the top bridge vertex 74,
+        // in model units (x right, z up). The original overlay quad spans x +/-0.5424 and
+        // z -0.4061..0.4074, i.e. a 4:3 frame. The mask texture is square and covers exactly
+        // the frame height, so the twin-lens shape keeps the original proportions.
+        static constexpr float kOutline[][2] = {
+        {0.1791f, 0.1588f}, {0.2202f, 0.1541f}, {0.2579f, 0.1406f}, {0.2911f, 0.1194f},
+        {0.3189f, 0.0917f}, {0.3400f, 0.0584f}, {0.3535f, 0.0207f}, {0.3582f, -0.0203f},
+        {0.3535f, -0.0614f}, {0.3400f, -0.0990f}, {0.3189f, -0.1323f}, {0.2911f, -0.1601f},
+        {0.2579f, -0.1812f}, {0.2202f, -0.1947f}, {0.1791f, -0.1994f}, {0.1583f, -0.1982f},
+        {0.1381f, -0.1947f}, {0.1187f, -0.1890f}, {0.1004f, -0.1812f}, {0.0831f, -0.1715f},
+        {0.0671f, -0.1601f}, {0.0525f, -0.1469f}, {0.0382f, -0.1350f}, {0.0232f, -0.1271f},
+        {0.0078f, -0.1231f}, {-0.0078f, -0.1231f}, {-0.0232f, -0.1271f}, {-0.0382f, -0.1350f},
+        {-0.0525f, -0.1469f}, {-0.0671f, -0.1601f}, {-0.0831f, -0.1715f}, {-0.1004f, -0.1812f},
+        {-0.1187f, -0.1890f}, {-0.1381f, -0.1947f}, {-0.1583f, -0.1982f}, {-0.1791f, -0.1994f},
+        {-0.2202f, -0.1947f}, {-0.2579f, -0.1812f}, {-0.2911f, -0.1601f}, {-0.3189f, -0.1323f},
+        {-0.3400f, -0.0990f}, {-0.3535f, -0.0614f}, {-0.3582f, -0.0203f}, {-0.3535f, 0.0207f},
+        {-0.3400f, 0.0584f}, {-0.3189f, 0.0917f}, {-0.2911f, 0.1194f}, {-0.2579f, 0.1406f},
+        {-0.2202f, 0.1541f}, {-0.1791f, 0.1588f}, {-0.0116f, 0.1530f},
+        };
+        constexpr int kOutlineCount = static_cast<int>(sizeof(kOutline) / sizeof(kOutline[0]));
+        constexpr float kFrameHeight = 0.8135f;
+        constexpr float kFrameCenterZ = (0.4074f - 0.4061f) * 0.5f;
+        const float texPerUnit = static_cast<float>(kMask) / kFrameHeight;
         const float c = kMask * 0.5f;
-        const float R = kMask * 0.40f;
-        const float off = kMask * 0.17f;
+        auto insideOutline = [&](float mx, float mz) {
+            bool inside = false;
+            for (int i = 0, j = kOutlineCount - 1; i < kOutlineCount; j = i++) {
+                const float xi = kOutline[i][0], zi = kOutline[i][1];
+                const float xj = kOutline[j][0], zj = kOutline[j][1];
+                if (((zi > mz) != (zj > mz)) &&
+                    (mx < (xj - xi) * (mz - zi) / (zj - zi) + xi)) {
+                    inside = !inside;
+                }
+            }
+            return inside;
+        };
+        auto edgeDistance = [&](float mx, float mz) {
+            float best = 1e9f;
+            for (int i = 0, j = kOutlineCount - 1; i < kOutlineCount; j = i++) {
+                const float ax = kOutline[j][0], az = kOutline[j][1];
+                const float bx = kOutline[i][0], bz = kOutline[i][1];
+                const float dx = bx - ax, dz = bz - az;
+                const float len2 = dx * dx + dz * dz;
+                float t = len2 > 0.0f ? ((mx - ax) * dx + (mz - az) * dz) / len2 : 0.0f;
+                t = std::clamp(t, 0.0f, 1.0f);
+                const float px = ax + t * dx - mx, pz = az + t * dz - mz;
+                best = std::min(best, std::sqrt(px * px + pz * pz));
+            }
+            return best;
+        };
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(kMask) * kMask * 4u, 0u);
+        constexpr int kSS = 4;
         for (std::uint32_t y = 0; y < kMask; ++y) {
             for (std::uint32_t x = 0; x < kMask; ++x) {
+                int insideCount = 0;
+                for (int sy = 0; sy < kSS; ++sy) {
+                    for (int sx = 0; sx < kSS; ++sx) {
+                        const float fx = static_cast<float>(x) + (sx + 0.5f) / kSS;
+                        const float fy = static_cast<float>(y) + (sy + 0.5f) / kSS;
+                        const float mx = (fx - c) / texPerUnit;
+                        const float mz = kFrameCenterZ - (fy - c) / texPerUnit;
+                        if (insideOutline(mx, mz)) ++insideCount;
+                    }
+                }
+                const float insideFrac = static_cast<float>(insideCount) / (kSS * kSS);
                 const float fx = x + 0.5f, fy = y + 0.5f;
-                const float dl = std::sqrt((fx - (c - off)) * (fx - (c - off)) + (fy - c) * (fy - c));
-                const float dr = std::sqrt((fx - (c + off)) * (fx - (c + off)) + (fy - c) * (fy - c));
-                const float d = std::min(dl, dr);
-                const float outside = smooth(R - 3.0f, R + 3.0f, d);
-                const float rim = 1.0f - smooth(3.0f, 7.0f, std::fabs(d - R));
-                const float alpha = std::max(0.55f * outside, rim * 0.92f);
-                const std::uint8_t col = 0;
-                put(px, kMask, static_cast<int>(x), static_cast<int>(y), col, col, col,
+                const float mx = (fx - c) / texPerUnit;
+                const float mz = kFrameCenterZ - (fy - c) / texPerUnit;
+                const float edgePx = edgeDistance(mx, mz) * texPerUnit;
+                const float rim = (1.0f - smooth(1.5f, 3.5f, edgePx)) * 0.9f;
+                const float outside = 0.55f * (1.0f - insideFrac);
+                const float alpha = std::max(outside, rim * (1.0f - insideFrac * 0.5f));
+                put(px, kMask, static_cast<int>(x), static_cast<int>(y), 0, 0, 0,
                     static_cast<std::uint8_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
             }
         }
@@ -1766,11 +1825,32 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
                 continue;
             }
             HRESULT hr = S_OK;
+            // The mask textures are square and drawn as a centered square sized from the
+            // viewport height. On 16:9 / 21:9 the square does not reach the left and right
+            // screen edges, so extend the mask's outer shade sideways with the exact same
+            // colour and opacity (no vertical seam at the square edges).
+            auto fillSides = [&](float halfPx, float outerAlpha) -> HRESULT {
+                const float edge = halfPx / vw * 2.0f;
+                if (edge >= 1.0f || whiteSrv_ == nullptr) return S_OK;
+                const float overlap = 0.0f;  // exact edge: any overlap double-blends into a dark seam line
+                const HudOverlayColor outer{0.0f, 0.0f, 0.0f, outerAlpha};
+                HRESULT r = pushQuad(whiteSrv_, d3d11::BlendMode::Standard, -1.0f, -1.0f,
+                                     -edge, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, outer, false);
+                if (SUCCEEDED(r)) {
+                    r = pushQuad(whiteSrv_, d3d11::BlendMode::Standard, edge, -1.0f,
+                                 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, outer, false);
+                }
+                return r;
+            };
             if (binoc) {
-                hr = drawStem("pp_binoc_mask", vh * 0.53f);
+                // Square side == viewport height: the texture spans the original 4:3 frame height.
+                const float binocHalf = vh * 0.5f;
+                hr = fillSides(binocHalf, 0.55f);
+                if (SUCCEEDED(hr)) hr = drawStem("pp_binoc_mask", binocHalf);
                 if (SUCCEEDED(hr)) hr = drawStem("pp_binoc_brackets", vh * 0.16f);
             } else {
-                hr = drawStem("pp_scope_mask", vh * 0.5f);
+                hr = fillSides(vh * 0.5f, 0.42f);
+                if (SUCCEEDED(hr)) hr = drawStem("pp_scope_mask", vh * 0.5f);
                 if (SUCCEEDED(hr)) hr = drawStem("pp_scope_duplex", vh * 0.47f);
             }
             if (FAILED(hr)) return hr;

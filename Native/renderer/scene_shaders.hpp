@@ -282,30 +282,58 @@ float3 applySceneFog(float3 rgb, float distanceFogFactor, float extraFogFactor, 
 // SD3D6Parser::vtable[135] (0x005131F0..0x0051329C, vt=0x005C4AE4)
 // forces renderer RGB tint [this+0x268..0x270] to (0.0f, 1.0f, 0.0f) and adds a
 // downward directional light (0.5f, 1.0f, 0.5f) dir (0, -1, 0) range 500.0f via vtable[0x1a8].
-// Thermal vision: dark purple-blue world; actor batches (bit 8) glow fiery orange-yellow.
-float3 applyThermalVision(float3 rgb, bool actor) {
+// Thermal vision: dark purple-blue world; actor batches (bit 8) show a multi-stop
+// thermal palette (white-yellow hot core -> yellow -> red-orange -> green -> cyan -> blue
+// on cooler extremities, shaded undersides and grazing edges).
+float3 thermalActorPalette(float t) {
+    t = saturate(t);
+    const float3 coldBlue = float3(0.06f, 0.10f, 0.62f);
+    const float3 cyan = float3(0.05f, 0.62f, 0.92f);
+    const float3 green = float3(0.18f, 0.86f, 0.22f);
+    const float3 yellow = float3(0.98f, 0.92f, 0.16f);
+    const float3 redOrange = float3(1.00f, 0.34f, 0.04f);
+    const float3 hotWhite = float3(1.00f, 0.98f, 0.78f);
+    if (t < 0.18f) return lerp(coldBlue, cyan, t / 0.18f);
+    if (t < 0.38f) return lerp(cyan, green, (t - 0.18f) / 0.20f);
+    if (t < 0.56f) return lerp(green, yellow, (t - 0.38f) / 0.18f);
+    if (t < 0.72f) return lerp(yellow, redOrange, (t - 0.56f) / 0.16f);
+    if (t < 0.88f) return lerp(redOrange, yellow, (t - 0.72f) / 0.16f);
+    return lerp(yellow, hotWhite, (t - 0.88f) / 0.12f);
+}
+
+float3 applyThermalVision(float3 rgb, bool actor, float3 wp) {
     float lum = dot(rgb, float3(0.299f, 0.587f, 0.114f));
     if (actor) {
-        float3 cold = float3(0.55f, 0.05f, 0.02f);
-        float3 warm = float3(1.0f, 0.55f, 0.05f);
-        float3 hot = float3(1.0f, 0.95f, 0.45f);
-        float3 c = lerp(cold, warm, saturate(lum * 1.8f));
-        c = lerp(c, hot, saturate((lum - 0.45f) * 2.2f));
-        return saturate(c * 1.15f + 0.08f);
+        // Surface facing: grazing edges (silhouette, thin legs/tail edges) read cooler.
+        float facing = 1.0f;
+        float3 fn = cross(ddx(wp), ddy(wp));
+        float len = length(fn);
+        if (len > 1e-8f) {
+            float3 n = fn / len;
+            float3 v = normalize(gModernCamera.xyz - wp);
+            facing = abs(dot(n, v));
+        }
+        // Body shading: texture detail modulates temperature so muscles, folds and
+        // undersides vary instead of one flat orange.
+        float shade = saturate((lum - 0.08f) / 0.62f);
+        float heat = 0.30f + 0.55f * shade + 0.25f * facing - 0.18f;
+        heat -= (1.0f - facing) * 0.22f;
+        return thermalActorPalette(heat);
     }
     float3 dark = float3(0.03f, 0.02f, 0.10f);
     float3 mid = float3(0.16f, 0.12f, 0.38f);
     return lerp(dark, mid, saturate(lum * 1.3f));
 }
 
-float3 applyNightVisionTint(float3 rgb) {
+float3 applyNightVisionTint(float3 rgb, float3 wp) {
     if ((gFlags.w & 4u) != 0u) {
-        return applyThermalVision(rgb, (gFlags.w & 8u) != 0u);
+        return applyThermalVision(rgb, (gFlags.w & 8u) != 0u, wp);
     }
     if ((gFlags.w & 2u) != 0u) {
         float lum = dot(rgb, float3(0.299f, 0.587f, 0.114f));
-        float g = saturate(lum * 1.35f + 0.04f);
-        return float3(g * 0.18f, g, g * 0.22f);
+        // Dimmer phosphor response: readable dark-green tones without the blown-out look.
+        float g = saturate(pow(saturate(lum), 1.15f) * 0.78f + 0.015f);
+        return float3(g * 0.16f, g, g * 0.20f);
     }
     return rgb;
 }
@@ -428,7 +456,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
-    outColor.rgb = applyNightVisionTint(outColor.rgb);
+    outColor.rgb = applyNightVisionTint(outColor.rgb, input.modernWorld);
     return outColor;
 }
 
@@ -550,7 +578,7 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
-    outColor.rgb = applyNightVisionTint(outColor.rgb);
+    outColor.rgb = applyNightVisionTint(outColor.rgb, input.modernWorld);
     return outColor;
 }
 )HLSL"
@@ -895,7 +923,7 @@ float4 PSWaterScene(WaterPSInput input) : SV_TARGET {
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
-    outColor.rgb = applyNightVisionTint(outColor.rgb);
+    outColor.rgb = applyNightVisionTint(outColor.rgb, input.modernWorld);
     return outColor;
 }
 
@@ -931,7 +959,7 @@ float4 PSBoundaryWaterScene(WaterPSInput input) : SV_TARGET {
     outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
-    outColor.rgb = applyNightVisionTint(outColor.rgb);
+    outColor.rgb = applyNightVisionTint(outColor.rgb, input.modernWorld);
     return outColor;
 }
 

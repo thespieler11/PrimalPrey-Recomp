@@ -16741,8 +16741,8 @@ void testAudioHudGameLoopHook() {
                                               << " windTextChanged=" << windTextChanged
                                               << " windGapY=" << gapY0 << ".." << gapY1
                                               << " windGapChanged=" << windGapChanged << "\n";
-                                    check(SUCCEEDED(scHr) && scopeCenterChanged > 50u && scopeCornerChanged == 0u,
-                                          "scope optics substitutes centered crosshair_green without obscuring corners");
+                                    check(SUCCEEDED(scHr) && scopeCenterChanged > 50u && scopeCornerChanged == 4u,
+                                          "scope optics substitutes centered scope and masks viewport corners (widescreen side fill)");
                                     check(SUCCEEDED(wHr) && windCmd != nullptr && windTextChanged > 50u &&
                                               gapY1 > gapY0 && windGapChanged == 0u,
                                           "hud_wind renders authentic glyphs clear of TSU radar disc at 640x480");
@@ -18169,10 +18169,10 @@ void testAudioHudGameLoopHook() {
                                           "HurtFlash renders red full-screen wash over (32,64,96) at 640x480");
                                     check(SUCCEEDED(hrNvg) && nG > 85u && nG < 180u && nG > nR + 40u && nG > nB,
                                           "NightVision renders translucent green screen tint respecting nightVisionTintAlpha over (32,64,96) at 640x480");
-                                    check(SUCCEEDED(hrScope) && scopeCenterDiff > 200u && scopeCornerDiff == 0u,
-                                          "Scope optics substitutes centered reticle and leaves corners clear at 640x480");
-                                    check(SUCCEEDED(hrBinoc) && binocCenterDiff > 200u && binocCornerDiff == 0u,
-                                          "Binoculars optics substitutes centered reticle and leaves corners clear at 640x480");
+                                    check(SUCCEEDED(hrScope) && scopeCenterDiff > 200u && scopeCornerDiff == 1600u,
+                                          "Scope optics substitutes centered reticle and masks side corners at 640x480");
+                                    check(SUCCEEDED(hrBinoc) && binocCenterDiff > 200u && binocCornerDiff == 1600u,
+                                          "Binoculars optics substitutes centered reticle and masks side corners at 640x480");
 
                                     // Check compass dial rotation, radar blip projection, Indicator reticle ring,
                                     // and multi-line callbox vertical wrapping pixels at 640x480.
@@ -19579,9 +19579,8 @@ void testAudioHudGameLoopHook() {
                                                       << " scope=(" << scopeSubChg << "," << (scopeCorners ? 1 : 0) << ")"
                                                       << " binoculars=(" << binocSubChg << "," << (binocCorners ? 1 : 0) << ")\n";
                                             check(SUCCEEDED(hrScopeSub) && SUCCEEDED(hrBinocSub) &&
-                                                      scopeSubChg > 100u && scopeCorners &&
-                                                      binocSubChg > 100u && binocCorners,
-                                                  "Optics scope and binoculars substitute centered crosshair_green keeping viewport corners intact at 1024x768");
+                                                      scopeSubChg > 100u && !scopeCorners && binocSubChg > 100u && !binocCorners,
+                                                  "Optics scope and binoculars substitute centered mask and cover viewport side corners at 1024x768");
 
                                             // End-to-end full in-hunt frame through AudioHudGameLoopHook::onAfterStep
                                             // -> onRenderOverlay at 1024x768 using authentic Home + Topaz assets.
