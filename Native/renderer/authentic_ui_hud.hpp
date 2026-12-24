@@ -1670,12 +1670,15 @@ public:
                 hoverPauseBtn ? (hoveredBtnId == "pause_options") : (menu.focusedIndex() >= 2);
             drawImg(focusYes ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 100.0f, 240.0f + 32.0f);
+            drawText(fDlg, "Yes", 320.0f - 62.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
             drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
             drawImg(focusNo ? "in_game:button_down" : "in_game:button_up",
                     320.0f + 25.0f, 240.0f + 32.0f);
+            drawText(fDlg, "No", 320.0f + 63.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
             drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
             drawImg(focusOpts ? "in_game:button_down" : "in_game:button_up",
                     320.0f - 38.0f, 240.0f + 66.0f);
+            drawText(fDlg, "Options", 320.0f + 1.0f, 240.0f + 69.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
             drawText(fDlg, "Options", 320.0f, 240.0f + 69.0f, true);
             return finalizeRender();
         }
@@ -1944,9 +1947,11 @@ public:
                     const bool hiNo = !hiYes;
                     drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
                             320.0f - 100.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "Yes", 320.0f - 62.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
                     drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
                     drawImg(hiNo ? "in_game:button_down" : "in_game:button_up",
                             320.0f + 25.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "No", 320.0f + 63.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
                     drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
                 }
                 break;
@@ -2484,9 +2489,11 @@ public:
                     const bool hiNo = !hiYes;
                     drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
                             320.0f - 100.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "Yes", 320.0f - 62.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
                     drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
                     drawImg(hiNo ? "in_game:button_down" : "in_game:button_up",
                             320.0f + 25.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "No", 320.0f + 63.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
                     drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
                 }
                 break;
