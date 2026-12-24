@@ -804,6 +804,19 @@ private:
     std::string targetDinoName_;
     float targetDistanceMeters_ = 0.0f;
     float targetBearingDeg_ = 0.0f;
+
+public:
+    // Binocular telemetry extras shown by the original (Weight lbs / Gender).
+    void setTargetDetails(float weightLbs, std::string gender) noexcept {
+        targetWeightLbs_ = weightLbs;
+        targetGender_ = std::move(gender);
+    }
+    float targetWeightLbs() const noexcept { return targetWeightLbs_; }
+    const std::string& targetGender() const noexcept { return targetGender_; }
+
+private:
+    float targetWeightLbs_ = 0.0f;
+    std::string targetGender_;
 };
 
 } // namespace pp::hud

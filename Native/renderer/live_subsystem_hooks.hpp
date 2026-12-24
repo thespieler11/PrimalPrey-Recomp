@@ -1158,6 +1158,14 @@ public:
         viewmodelAiming_ = aiming;
         hasViewmodel_ = true;
     }
+    void setScopeForced(bool forced) noexcept { scopeForced_ = forced; }
+    void setOpticsTargetTelemetry(bool hasTarget, std::string name, float distanceMeters,
+                                  float weightLbs, std::string gender) {
+        if (!audioHud_) return;
+        auto& optics = audioHud_->session().hud().optics();
+        optics.setTargetTelemetry(hasTarget, std::move(name), distanceMeters, 0.0f);
+        optics.setTargetDetails(weightLbs, std::move(gender));
+    }
     void setAiming(bool aiming) noexcept {
         viewmodelAiming_ = aiming;
     }
@@ -1355,6 +1363,11 @@ public:
                         }
                     }
                 }
+                // Binoculars telemetry / HUD text glyphs need the authentic Interface\fonts TGA atlas
+                // on the live HUD overlay (it otherwise only loads STX/uprez sprites).
+                if (!homePath_.empty() && std::filesystem::is_directory(homePath_)) {
+                    (void)hudOverlay_.loadInterfaceFontsDirectory(homePath_ / "2d art" / "Interface" / "fonts", nullptr);
+                }
                 overlayInitialized_ = true;
             }
         }
@@ -1403,7 +1416,7 @@ public:
         in.weaponName = activeWeaponLabel_.empty() ? "Rifle" : activeWeaponLabel_;
         in.ammoIcon = activeAmmoIcon_;
         in.scopeActive =
-            (ctx.lastTick ? ctx.lastTick->sim.aiming : viewmodelAiming_) &&
+            ((ctx.lastTick ? ctx.lastTick->sim.aiming : viewmodelAiming_) || scopeForced_) &&
             !binocularsActive_;
         in.binocularsActive = binocularsActive_;
         in.nightVisionActive = nightVisionActive_;
@@ -1736,6 +1749,7 @@ private:
     }
     pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
     bool viewmodelAiming_ = false;
+    bool scopeForced_ = false;
     bool binocularsActive_ = false;
     bool nightVisionActive_ = false;
     bool hasViewmodel_ = false;

@@ -176,8 +176,29 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
     snap.weapon.ammoReserve = static_cast<int>(tick.reserveAmmo);
     snap.weapon.reloading = tick.reloading;
     snap.weapon.reloadProgress = tick.reloadProgress;
-    snap.weapon.chargeMode = inputs.weaponChargeMode;
-    snap.weapon.charge = inputs.weaponCharge;
+    // Battery/energy weapons ([this+0x174] != 1) drive the continuous energy bar.
+    snap.weapon.chargeMode = inputs.weaponChargeMode || !discreteMode;
+    snap.weapon.charge = inputs.weaponChargeMode
+                             ? inputs.weaponCharge
+                             : (std::isfinite(tick.chargeValue) ? tick.chargeValue : 0.0f);
+    if (snap.weapon.chargeMode) {
+        snap.weapon.ammoIcon = pp::hud::HudAmmoIcon::Battery;
+    }
+
+    // Original crosshair: red for lethal weapons, green for non-lethal (tranq) weapons.
+    {
+        std::string wl = snap.weapon.name;
+        std::transform(wl.begin(), wl.end(), wl.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool nonLethal = wl.find("tranq") != std::string::npos ||
+                               wl.find("trank") != std::string::npos;
+        if (!tick.sim.shotHitAnimal) {
+            snap.reticleColor = nonLethal ? pp::hud::ReticleColor::Green : pp::hud::ReticleColor::Red;
+        }
+        if (inputs.nightVisionActive) {
+            snap.reticleColor = pp::hud::ReticleColor::Red;
+        }
+    }
 
     snap.vitals.health = tick.sim.playerHealth;
     snap.vitals.maxHealth = (std::isfinite(playerMaxHealth) && playerMaxHealth > 0.0f)

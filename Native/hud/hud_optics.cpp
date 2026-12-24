@@ -1091,6 +1091,8 @@ void OpticsState::applyToSnapshot(HudSnapshot& snapshot) const {
         snapshot.binocTarget.distanceMeters = hasTarget_ ? targetDistanceMeters_ : 0.0f;
         snapshot.binocTarget.bearingDeg = hasTarget_ ? targetBearingDeg_ : 0.0f;
         snapshot.binocTarget.zoomFactor = effectiveZoomFactor();
+        snapshot.binocTarget.weightLbs = hasTarget_ ? targetWeightLbs_ : 0.0f;
+        snapshot.binocTarget.gender = hasTarget_ ? targetGender_ : std::string{};
     } else {
         snapshot.binocTarget.active = false;
         snapshot.binocTarget.targetName.clear();

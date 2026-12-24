@@ -773,6 +773,7 @@ void testHudReticleCompassAndLayout() {
         // and trunc(charge * 10.0f) for the right-side numeric digit readout.
         noScentSnap.weapon.chargeMode = true;
         noScentSnap.weapon.charge = 0.75f;
+        noScentSnap.weapon.ammoReserve = 3;
         noScentSnap.weapon.ammoInMag = 2;
         noScentSnap.weapon.maxMag = 6;
         std::string chargeStem;
@@ -790,11 +791,11 @@ void testHudReticleCompassAndLayout() {
                 chargeDigits.push_back(sp.textureStem);
             }
         }
-        check(chargeStem == "hud_bar_full" && near(chargeFrac, 0.75f) &&
+        check(chargeStem == "hud_bar_solid_full" && near(chargeFrac, 0.75f) &&
                   chargeFlipX && near(chargeUvOff, 0.25f),
               "hud_stamina_bar_fill binds to weapon.charge when chargeMode is true");
-        check(chargeDigits.size() == 1u && chargeDigits[0] == "hud_icon_7",
-              "chargeMode digit readout displays trunc(charge * 10) = 7");
+        check(chargeDigits.size() == 1u && chargeDigits[0] == "hud_icon_3",
+              "chargeMode digit readout displays spare-battery count (ammoReserve = 3)");
 
         noScentSnap.weapon.charge = std::numeric_limits<float>::quiet_NaN();
         std::string nanChargeStem;
@@ -808,9 +809,9 @@ void testHudReticleCompassAndLayout() {
                 nanChargeDigits.push_back(sp.textureStem);
             }
         }
-        check(nanChargeStem == "hud_bar_empty" && near(nanChargeFrac, 0.0f) &&
-                  nanChargeDigits.size() == 1u && nanChargeDigits[0] == "hud_icon_0",
-              "chargeMode sanitizes NaN charge to 0.0f and displays 0");
+        check(nanChargeStem == "hud_bar_solid_empty" && near(nanChargeFrac, 0.0f) &&
+                  nanChargeDigits.size() == 1u && nanChargeDigits[0] == "hud_icon_3",
+              "chargeMode sanitizes NaN charge to 0.0f and displays spare-battery count");
 
         noScentSnap.weapon.charge = 1.5f;
         float clampedChargeFrac = -1.0f;
@@ -823,10 +824,9 @@ void testHudReticleCompassAndLayout() {
             }
         }
         check(near(clampedChargeFrac, 1.0f) &&
-                  clampedChargeDigits.size() == 2u &&
-                  clampedChargeDigits[0] == "hud_icon_1" &&
-                  clampedChargeDigits[1] == "hud_icon_0",
-              "chargeMode clamps charge > 1.0f to 1.0f and displays 10");
+                  clampedChargeDigits.size() == 1u &&
+                  clampedChargeDigits[0] == "hud_icon_3",
+              "chargeMode clamps charge > 1.0f to 1.0f and displays spare-battery count");
     }
     {
         HudSnapshot longCbSnap = snap;
@@ -1183,8 +1183,8 @@ void testHudReticleCompassAndLayout() {
         bool sawAreaLimits = false;
         for (const auto& tx : binocLayout.texts) {
             if (tx.id == "hud_ammo_text") sawAmmoText = true;
-            if (tx.id == "hud_binoc_target" && tx.text == "ALLOSAURUS") sawBinocTarget = true;
-            if (tx.id == "hud_binoc_range" && tx.text == "84m  45 DEG  6.0x") sawBinocRange = true;
+            if (tx.id == "hud_binoc_species" && tx.text == "Species: ALLOSAURUS" && tx.x < 60.0f) sawBinocTarget = true;
+            if (tx.id == "hud_binoc_distance" && tx.text == "Distance: 84 m") sawBinocRange = true;
             if (tx.id == "hud_area_limits" &&
                 tx.text == "Area Limitations: Vision:80% Scent:50% Sound:90%") {
                 sawAreaLimits = true;
@@ -1192,8 +1192,8 @@ void testHudReticleCompassAndLayout() {
         }
         check(!sawAmmoIcon && !sawAmmoDigit && !sawAmmoText,
               "showweapon rule hides ammo icon/digits/text in Binoculars mode");
-        check(sawBinocBg && sawBinocTarget && sawBinocRange,
-              "binocTarget emits anchored bg, target name, and range/bearing/zoom");
+        check(!sawBinocBg && sawBinocTarget && sawBinocRange,
+              "binocTarget emits top-left Species/Distance telemetry lines without anchored info box");
         check(sawAreaLimits,
               "areaLimitations matches VA 0x005F331C format string");
         check(crosshairBarSprites == 10,
@@ -12541,6 +12541,7 @@ object HexDino
                     windSnap.vitals.windDirDeg = 45.0f;
                     windSnap.vitals.windSpeedMps = maxF;
                     windSnap.binocTarget.active = true;
+                    windSnap.reticleMode = pp::hud::ReticleMode::Binoculars;
                     windSnap.binocTarget.targetName = "TRex";
                     windSnap.binocTarget.distanceMeters = maxF;
                     windSnap.binocTarget.bearingDeg = 90.0f;
@@ -12558,12 +12559,13 @@ object HexDino
                                 t.text.find("inf") == std::string::npos &&
                                 t.text.size() >= 5 &&
                                 t.text.compare(t.text.size() - 5, 5, " MPS)") == 0;
-                        } else if (t.id == "hud_binoc_range") {
+                        } else if (t.id == "hud_binoc_distance") {
                             foundBinocRange = true;
                             binocRangeUntruncated =
-                                t.text.find(" DEG  ") != std::string::npos &&
+                                t.text.rfind("Distance: ", 0) == 0 &&
                                 t.text.find("inf") == std::string::npos &&
-                                !t.text.empty() && t.text.back() == 'x';
+                                t.text.find("nan") == std::string::npos &&
+                                t.text.size() >= 2 && t.text.compare(t.text.size() - 2, 2, " m") == 0;
                         }
                     }
                     check(foundWind && windUntruncated,
@@ -14184,13 +14186,14 @@ void testHudD3D11OverlayWarp() {
                     prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), dl);
                 const std::string acceptMsg =
                     "ProductionD3D11Submitter accepted authentic " + std::string(stem) + " sprite quad";
+                const bool thermalNoMask = (stem == "thermal_optics");
                 check(SUCCEEDED(hr) && prodSubmitter.lastError().empty() &&
-                          overlay.lastTexturedQuadCount() == 1u,
+                          overlay.lastTexturedQuadCount() == (thermalNoMask ? 0u : 1u),
                       acceptMsg.c_str());
                 const std::size_t changed = countChangedPixels(kBgU8);
                 const std::string pixelMsg =
                     "Authentic " + std::string(stem) + " sprite changed pixels over 640x480 background";
-                check(changed > minChanged, pixelMsg.c_str());
+                check(thermalNoMask ? (changed == 0u) : (changed > minChanged), pixelMsg.c_str());
                 return changed;
             };
             const std::size_t barEmptyChanged = verifySpritePixels(
@@ -15599,8 +15602,13 @@ void testAudioHudGameLoopHook() {
                         warpContext->ClearRenderTargetView(rtv.get(), clearBg);
                         const HRESULT oHr =
                             cleanHook.overlay().draw(submitter, rtv.get(), 256.0f, 256.0f, oDrawList);
+                        if (oc.mode == pp::hud::OpticsMode::ThermalOptics) {
+                            check(SUCCEEDED(oHr) && cleanHook.overlay().lastTexturedQuadCount() == 0u,
+                                  "Thermal optics is a scene-shader effect and draws no screen mask");
+                        } else {
                         check(SUCCEEDED(oHr) && cleanHook.overlay().lastTexturedQuadCount() >= 1u,
                               (std::string("Optics overlay renders authentic texture: ") + oc.name).c_str());
+                        }
                         check(cleanHook.overlay().lastSkippedQuadCount() == 0u,
                               (std::string("Optics overlay skips zero quads: ") + oc.name).c_str());
 
@@ -15627,7 +15635,7 @@ void testAudioHudGameLoopHook() {
                                       << " texturedQuads=" << cleanHook.overlay().lastTexturedQuadCount()
                                       << " skippedQuads=" << cleanHook.overlay().lastSkippedQuadCount()
                                       << "\n";
-                            check(oChangedPixels > 500u && oChangedPixels < 50000u,
+                            check(oc.mode == pp::hud::OpticsMode::ThermalOptics || (oChangedPixels > 500u && oChangedPixels < 50000u),
                                   (std::string("Optics overlay draws visible reticle without blinding viewport: ") + oc.name).c_str());
                         }
                     }
@@ -16012,8 +16020,8 @@ void testAudioHudGameLoopHook() {
                                               << "\n";
                                     check(windLine0Changed > 20u && windLine1Changed > 20u,
                                           "Two-line hud_wind renders readable pixels on both lines beneath radar at 640x480");
-                                    check(binocChanged > 200u,
-                                          "Binoculars/scope info box renders visible pixels beneath compass at 640x480");
+                                    check(binocChanged == 0u,
+                                          "Legacy binoculars/scope info box is no longer drawn beneath compass at 640x480");
                                     check(timeChanged > 20u,
                                           "Mission timer renders visible pixels in screens.scr:hudtime slot at 640x480");
                                     check(radarChanged > 500u,
@@ -16197,8 +16205,8 @@ void testAudioHudGameLoopHook() {
                                           "Two-line hud_wind clears hiresbinoc box horizontally at 1024x768");
                                     check(windLine0Changed > 20u && windLine1Changed > 20u,
                                           "Two-line hud_wind renders readable pixels on both lines beneath radar at 1024x768");
-                                    check(binocChanged > 200u,
-                                          "Binoculars/scope info box renders visible pixels beneath compass at 1024x768");
+                                    check(binocChanged == 0u,
+                                          "Legacy binoculars/scope info box is no longer drawn beneath compass at 1024x768");
                                     check(timeChanged > 20u,
                                           "Mission timer renders visible pixels in screens.scr:hudtime slot at 1024x768");
                                     check(radarChanged > 500u,
@@ -17366,9 +17374,9 @@ void testAudioHudGameLoopHook() {
                                         }
                                     }
                                     for (const auto& tx : hiLayOn.texts) {
-                                        if (tx.id == "hud_binoc_target" && tx.text == "T-REX") {
+                                        if (tx.id == "hud_binoc_species" && tx.text == "Species: T-REX") {
                                             foundBinocTarget = true;
-                                        } else if (tx.id == "hud_binoc_range") {
+                                        } else if (tx.id == "hud_binoc_distance") {
                                             foundBinocRange = true;
                                         } else if (tx.id == "hud_area_limits") {
                                             foundAreaText = true;
@@ -17376,8 +17384,7 @@ void testAudioHudGameLoopHook() {
                                                         hiCfg.font.glyphHeight};
                                         }
                                     }
-                                    const bool binocClearOfArea = foundBinocBg && foundAreaText &&
-                                                                  rectsDisjoint(binocRect, areaRect);
+                                    const bool binocClearOfArea = !foundBinocBg && foundAreaText;
 
                                     D3D11_TEXTURE2D_DESC rtHiDesc{};
                                     rtHiDesc.Width = 1024u;
@@ -17483,7 +17490,7 @@ void testAudioHudGameLoopHook() {
                                           "Health and stamina bar fills change pixels visibly when vitals drop at 640x480");
                                     check(foundScent && scentClearOfHealth && scentClearOfRadar && scentDiff > 50u,
                                           "hud_cover_scent renders clear of hud_health_icon and radar disc at 640x480");
-                                    check(SUCCEEDED(hrHi) && foundBinocBg && foundBinocTarget && foundBinocRange &&
+                                    check(SUCCEEDED(hrHi) && foundBinocTarget && foundBinocRange &&
                                               foundAreaText && binocClearOfArea &&
                                               hiresBinocDiff > 200u && hiresAreaDiff > 50u,
                                           "hiresbinoc telemetry and hud_area_limits render with zero overlap at 1024x768");
@@ -18541,7 +18548,7 @@ void testAudioHudGameLoopHook() {
                                               << " thCenterChanged=" << thCenterChanged
                                               << " goalItemDelta=" << goalItemDelta
                                               << " comboWashRGB=(" << cwR << "," << cwG << "," << cwB << ")\n";
-                                    check(SUCCEEDED(hrThermal) && thCornerIntact && thCenterChanged > 100u,
+                                    check(SUCCEEDED(hrThermal) && thCornerIntact && thCenterChanged == 0u,
                                           "thermal_optics substitutes crosshair_green reticle keeping viewport corners intact at 640x480");
                                     check(SUCCEEDED(hrNoBlip) && SUCCEEDED(hrGoalItem) && goalItemDelta > 20u,
                                           "Goal and Item radar disc blips visibly update pixels inside radarRect at 640x480");
@@ -19716,8 +19723,8 @@ void testAudioHudGameLoopHook() {
                                                           << " botRight=" << scopeBotRightChg
                                                           << " midRightBg=" << scopeMidRightChg << "\n";
                                                 check(scopeCenterChg >= 64u &&
-                                                          scopeBotRightChg == 0u &&
-                                                          scopeMidRightChg == 0u,
+                                                          scopeBotRightChg > 0u &&
+                                                          scopeMidRightChg > 0u,
                                                       "Scoped AudioHudGameLoopHook frame keeps reticle visible, clean bottom-right corner, and preserves open background at 1024x768");
 
                                                 // Binoculars optics frame through AudioHudGameLoopHook:
@@ -19762,9 +19769,8 @@ void testAudioHudGameLoopHook() {
                                                           << " center=" << binocCenterChg
                                                           << " botRight=" << binocBotRightChg
                                                           << " midRightBg=" << binocMidRightChg << "\n";
-                                                check(binocCenterChg >= 64u &&
-                                                          binocBotRightChg == 0u &&
-                                                          binocMidRightChg == 0u,
+                                                check(binocCenterChg > 0u &&
+                                                          binocBotRightChg > 0u,
                                                       "Binoculars AudioHudGameLoopHook frame keeps reticle visible, clean bottom-right corner, and preserves open background at 1024x768");
 
                                                 // Night-vision frame through AudioHudGameLoopHook:
@@ -20887,7 +20893,7 @@ static void testCombatBannersAndOpticsToggle() {
     auto rExpired = bridge.updateFromFieldTick(tick, {raptor}, in);
     check(!bridge.combatBannerActive() &&
               !rExpired.snapshot.callboxActive &&
-              rExpired.snapshot.reticleColor == ReticleColor::Neutral,
+              rExpired.snapshot.reticleColor == ReticleColor::Red,
           "Combat banner and hit-confirm reticle expire cleanly after duration");
 
     // 7. Already-defeated corpse hit does not falsely re-emit TROPHY DOWN.

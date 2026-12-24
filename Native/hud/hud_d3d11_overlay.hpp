@@ -256,6 +256,8 @@ private:
                               std::uint32_t height,
                               d3d11::ComRef<ID3D11ShaderResourceView> srv,
                               bool preserveHigherRes);
+    void registerProceduralOpticsTextures();
+    bool proceduralOpticsRegistered_ = false;
 
     ID3D11Device* device_ = nullptr; // non-owning; valid between initialize() and shutdown()
     ID3D11Texture2D* whiteTexture_ = nullptr;

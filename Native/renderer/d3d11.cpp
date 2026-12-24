@@ -846,6 +846,8 @@ HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
                               const DrawBatch& batch,
                               BlendMode blendMode,
                               bool nightVisionActive,
+                              bool thermalVisionActive,
+                              bool actorBatchSubmission,
                               BatchConstants& outConstants,
                               BoundaryFogConstants& outBoundaryConstants,
                               std::vector<BoundaryEdgeGpu>& outBoundaryEdges,
@@ -1007,7 +1009,12 @@ HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
         (blendMode == BlendMode::Additive && isBlendedAlphaMode(batch.state.alpha))
             ? kBatchFlagAdditiveBlend
             : 0u;
-    if (nightVisionActive) {
+    if (thermalVisionActive) {
+        blendFlags |= kBatchFlagThermalVision;
+        if (actorBatchSubmission) {
+            blendFlags |= kBatchFlagActorBatch;
+        }
+    } else if (nightVisionActive) {
         blendFlags |= kBatchFlagNightVision;
     }
     outConstants.flags = {
@@ -1794,7 +1801,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, blendMode, nightVisionActive(), constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, blendMode, nightVisionActive(), thermalVisionActive_, actorBatchSubmission_, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }
@@ -2083,7 +2090,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, BlendMode::Standard, nightVisionActive(), constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, BlendMode::Standard, nightVisionActive(), thermalVisionActive_, false, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }
@@ -2401,6 +2408,11 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
         zenith[2],
         horizonY,
     };
+    if (thermalVisionActive_) {
+        skyConstants.fogColorBlend[3] = -2.f;
+    } else if (nightVisionActive()) {
+        skyConstants.fogColorBlend[3] = -1.f;
+    }
     const HRESULT hr = uploadDynamicBuffer(skyConstantBuffer_.get(), &skyConstants, sizeof(skyConstants));
     if (FAILED(hr)) {
         return hr;
@@ -2716,6 +2728,11 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
         params.fallbackZenith[2],
         fallbackHorizonY,
     };
+    if (thermalVisionActive_) {
+        skyConstants.fogColorBlend[3] = -2.f;
+    } else if (nightVisionActive()) {
+        skyConstants.fogColorBlend[3] = -1.f;
+    }
     HRESULT hr = uploadDynamicBuffer(skyConstantBuffer_.get(), &skyConstants, sizeof(skyConstants));
     if (FAILED(hr)) {
         return hr;
