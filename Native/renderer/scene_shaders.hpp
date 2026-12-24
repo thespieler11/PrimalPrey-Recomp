@@ -316,8 +316,11 @@ float3 applyThermalVision(float3 rgb, bool actor, float3 wp) {
         // Body shading: texture detail modulates temperature so muscles, folds and
         // undersides vary instead of one flat orange.
         float shade = saturate((lum - 0.08f) / 0.62f);
-        float heat = 0.30f + 0.55f * shade + 0.25f * facing - 0.18f;
-        heat -= (1.0f - facing) * 0.22f;
+        // Warmer body curve (Clint): lift the base heat so torso/head/back read yellow-orange-red
+        // with yellow-white hot spots, while the stronger grazing-edge cooling keeps rims,
+        // undersides, legs and tail tips in green/cyan/blue.
+        float heat = 0.30f + 0.55f * shade + 0.25f * facing - 0.18f + 0.17f;
+        heat -= (1.0f - facing) * 0.34f;
         return thermalActorPalette(heat);
     }
     float3 dark = float3(0.03f, 0.02f, 0.10f);
