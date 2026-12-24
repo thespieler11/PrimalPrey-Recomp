@@ -1523,7 +1523,16 @@ public:
                 // Clint 2026-12-23: move Map Key right (and slightly up) so it clears the bottom-HUD ammo
                 // counter (bullet icon + reserve count, up to 3 digits) with a clear gap, while staying
                 // inside the right screen margin at 16:9 and 21:9.
-                const float kx = 546.0f, ky = 348.0f, kw = 168.0f, kh = 96.0f;
+                // On narrower aspect ratios (e.g. 4:3), clamp inside the right viewport edge and lift
+                // above the bottom HUD bar so the key box is never clipped.
+                const float kw = 168.0f, kh = 96.0f;
+                const float maxRight = vt.toVirtualX(vt.viewportW) - 8.0f;
+                float kx = 546.0f;
+                float ky = 348.0f;
+                if (kx + kw > maxRight) {
+                    kx = std::max(8.0f, maxRight - kw);
+                    ky = 334.0f;
+                }
                 if (whiteSrv_) {
                     drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
                                 0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);

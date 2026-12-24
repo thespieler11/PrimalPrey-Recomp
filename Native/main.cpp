@@ -905,7 +905,11 @@ struct LiveGameApp {
                    const std::wstring& requestedMission = {},
                    std::uint64_t huntSeed = 1u) {
         homePath = inHomePath;
-        activeZoneName = std::string(zoneName.begin(), zoneName.end());
+        activeZoneName.clear();
+        activeZoneName.reserve(zoneName.size());
+        for (wchar_t ch : zoneName) {
+            activeZoneName.push_back((ch >= 0 && ch <= 0x7F) ? static_cast<char>(ch) : '?');
+        }
         bool loadedZone = false;
         std::vector<char> zoneFileBytes;
         if (!homePath.empty()) {
