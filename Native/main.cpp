@@ -8917,6 +8917,43 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         }
                     }
                 }
+                // Click the KEYS tab to verify the 2x8 keybind layout in headless captures.
+                clickVirt(525.0f, 162.0f);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                        "authentic UI rejected quads on Options KEYS tab");
+                if (app.menusSavesHook.isAuthenticUiReady()) {
+                    require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
+                            "authentic UI submitted zero quads on Options KEYS tab");
+                }
+                {
+                    std::vector<std::uint8_t> keysBgra;
+                    if (readbackOffscreenBgra(
+                            app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                            keysBgra, fbW, fbH)) {
+                        if (app.menusSavesHook.isAuthenticUiReady()) {
+                            std::size_t magentaPixels = 0u;
+                            std::size_t glyphPixels = 0u;
+                            const std::size_t nPx =
+                                static_cast<std::size_t>(fbW) * static_cast<std::size_t>(fbH);
+                            for (std::size_t i = 0u; i < nPx; ++i) {
+                                const std::size_t p = i * 4u;
+                                const std::uint8_t b = keysBgra[p + 0u];
+                                const std::uint8_t g = keysBgra[p + 1u];
+                                const std::uint8_t r = keysBgra[p + 2u];
+                                if (r >= 180u && g <= 60u && b >= 180u) ++magentaPixels;
+                                if (g >= 160u && r <= 80u && b <= 80u) ++glyphPixels;
+                            }
+                            require(magentaPixels == 0u,
+                                    "Options KEYS tab rendered magenta color-key pixels");
+                            require(glyphPixels > 50u,
+                                    "Options KEYS tab missing green bitmap font glyph pixels");
+                        }
+                        if (!smokeCapDir.empty()) {
+                            (void)saveBgraBmp(smokeCapDir / "07b_options_keys.bmp", keysBgra, fbW, fbH);
+                        }
+                    }
+                }
                 clickVirt(50.0f, 435.0f);
                 require(!menu->isSettingsOpen(),
                         "Options BACK click did not close Options overlay");
