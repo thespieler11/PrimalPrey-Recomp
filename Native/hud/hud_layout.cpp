@@ -892,7 +892,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
     healthBg.rect = {clampToFloat(leftBarX), clampToFloat(barTop),
                      clampToFloat(barW), clampToFloat(barH)};
-    healthBg.tint = {40, 120, 50, 210};
+    // Lost health segments (inner/right side of the left bar) are red in the original;
+    // the green fill covers the remaining health from the left.
+    healthBg.tint = healthFrac < 0.999f ? HudColorRgba{255, 40, 32, 255} : HudColorRgba{40, 120, 50, 210};
     healthBg.layer = 2;
     layout.sprites.push_back(std::move(healthBg));
 
@@ -912,20 +914,20 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     // Right strip: mirrored segmented bars (curved left edge hugs the compass).
     HudSpriteCommand staminaBg;
     staminaBg.id = "hud_stamina_bar_bg";
-    staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
+    staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, snapshot.weapon.chargeMode);
     staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
                       clampToFloat(barW), clampToFloat(barH)};
     staminaBg.flipX = true;
     // Preserve authentic yellow/gold bars_empty.jpg so spent magazine shots
     // show as yellow segments while unspent magazine rounds show as green.
-    staminaBg.tint = {255, 255, 255, 255};
+    staminaBg.tint = snapshot.weapon.chargeMode ? HudColorRgba{30, 90, 40, 200} : HudColorRgba{255, 255, 255, 255};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 
     HudSpriteCommand staminaFill;
     staminaFill.id = "hud_stamina_bar_fill";
     staminaFill.textureStem = hudBarSpriteStem(
-        staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, false);
+        staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, snapshot.weapon.chargeMode);
     staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
                         clampToFloat(barW * static_cast<double>(staminaFrac)), clampToFloat(barH)};
     // With flipX=true, u=1.0 (curved end) sits on the left edge hugging the
@@ -980,10 +982,9 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         snapshot.reticleMode == ReticleMode::Scope);
     const float ammoIconY = clampToFloat(stripY + (stripH - ammoIconSize) * 0.5);
     const float ammoIconX = clampToFloat(rightBarRight + ammoGap);
-    const int clampedAmmo =
-        snapshot.weapon.chargeMode
-            ? static_cast<int>(staminaFrac * 10.0f)
-            : std::max(0, snapshot.weapon.ammoInMag);
+    // Battery weapons show the spare-battery count beside the battery icon.
+    const int clampedAmmo = std::max(0, snapshot.weapon.chargeMode ? snapshot.weapon.ammoReserve
+                                                                   : snapshot.weapon.ammoInMag);
     const std::size_t digitCount = std::to_string(clampedAmmo).size();
     const double digitsTotalW =
         static_cast<double>(digitCount) * digitW +
@@ -1134,53 +1135,39 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.texts.push_back(std::move(timeText));
     }
 
-    // Binoculars/scope target telemetry anchored to screens.scr:hiresbinoc / lowresbinoc
-    // (0x005F16B8 / 0x005F16E4).
-    if (snapshot.binocTarget.active) {
-        HudSpriteCommand bg;
-        bg.id = "hud_binoc_bg";
-        bg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
-        bg.rect = layout.anchors.binocInfo;
-        // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.
-        bg.tint = {255, 255, 255, 170};
-        bg.layer = 4;
-        layout.sprites.push_back(std::move(bg));
-
-        const std::string& label = snapshot.binocTarget.targetName.empty()
-                                       ? std::string("TARGET")
-                                       : snapshot.binocTarget.targetName;
-        HudTextCommand nameText;
-        nameText.id = "hud_binoc_target";
-        nameText.text = label;
-        const float nameW = config.font.measureTextWidth(nameText.text);
-        nameText.x = clampToFloat(static_cast<double>(layout.anchors.binocInfo.centerX()) - static_cast<double>(nameW) * 0.5);
-        nameText.y = clampToFloat(static_cast<double>(layout.anchors.binocInfo.y) + 8.0);
-        nameText.color = {140, 255, 140, 255};
-        nameText.layer = 11;
-        layout.texts.push_back(std::move(nameText));
-
-        const float safeDist = (std::isfinite(snapshot.binocTarget.distanceMeters) &&
-                                snapshot.binocTarget.distanceMeters > 0.0f)
-                                   ? snapshot.binocTarget.distanceMeters
-                                   : 0.0f;
-        const float safeZoom = (std::isfinite(snapshot.binocTarget.zoomFactor) &&
-                                snapshot.binocTarget.zoomFactor > 1.0f)
-                                   ? snapshot.binocTarget.zoomFactor
-                                   : 1.0f;
-        char rbuf[128];
-        std::snprintf(rbuf, sizeof(rbuf), "%.0fm  %.0f DEG  %.1fx",
-                      static_cast<double>(safeDist),
-                      static_cast<double>(normalizeAngleDeg(snapshot.binocTarget.bearingDeg)),
-                      static_cast<double>(safeZoom));
-        HudTextCommand rangeText;
-        rangeText.id = "hud_binoc_range";
-        rangeText.text = rbuf;
-        const float rangeW = config.font.measureTextWidth(rangeText.text);
-        rangeText.x = clampToFloat(static_cast<double>(layout.anchors.binocInfo.centerX()) - static_cast<double>(rangeW) * 0.5);
-        rangeText.y = clampToFloat(static_cast<double>(layout.anchors.binocInfo.y) + 8.0 + static_cast<double>(safeLineSpacing));
-        rangeText.color = {200, 255, 200, 255};
-        rangeText.layer = 11;
-        layout.texts.push_back(std::move(rangeText));
+    // Binoculars target telemetry: original shows top-left green text lines
+    // Species / Weight (lbs) / Gender / Distance (m) while a dinosaur is viewed.
+    if (snapshot.binocTarget.active && snapshot.reticleMode == ReticleMode::Binoculars &&
+        !snapshot.binocTarget.targetName.empty()) {
+        const double tx = 18.0 * uiScale;
+        // Start below the two-line WIND readout that sits in the same top-left corner.
+        double ty = 16.0 * uiScale;
+        if (config.clShowWind) {
+            ty += 2.0 * (static_cast<double>(safeLineSpacing) + 4.0 * uiScale) + 6.0 * uiScale;
+        }
+        const double step = static_cast<double>(safeLineSpacing) + 4.0 * uiScale;
+        auto pushLine = [&](const std::string& id, const std::string& text) {
+            HudTextCommand t;
+            t.id = id;
+            t.text = text;
+            t.x = clampToFloat(tx);
+            t.y = clampToFloat(ty);
+            t.color = {90, 255, 90, 255};
+            t.layer = 11;
+            layout.texts.push_back(std::move(t));
+            ty += step;
+        };
+        char nbuf[64];
+        pushLine("hud_binoc_species", "Species: " + snapshot.binocTarget.targetName);
+        std::snprintf(nbuf, sizeof(nbuf), "Weight: %.0f lbs",
+                      static_cast<double>(std::max(0.0f, snapshot.binocTarget.weightLbs)));
+        pushLine("hud_binoc_weight", nbuf);
+        pushLine("hud_binoc_gender", "Gender: " + (snapshot.binocTarget.gender.empty()
+                                                      ? std::string("Unknown")
+                                                      : snapshot.binocTarget.gender));
+        std::snprintf(nbuf, sizeof(nbuf), "Distance: %.0f m",
+                      static_cast<double>(std::max(0.0f, snapshot.binocTarget.distanceMeters)));
+        pushLine("hud_binoc_distance", nbuf);
     }
 
     // Area Limitations readout matching PrimalPrey.exe VA 0x005F331C.

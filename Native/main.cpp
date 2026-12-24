@@ -783,6 +783,7 @@ struct LiveGameApp {
     std::vector<std::string> equippedWeaponIds;
     std::size_t activeWeaponSlot = 0u;
     bool binocularsActive = false;
+    bool scopeCaptureActive = false;
     bool nightVisionActive = false;
     bool mappingDeviceOpen = false;
     bool prevMappingKeyDown = false;
@@ -4663,6 +4664,47 @@ const float sx = maxP.x - minP.x;
           stepper.phase() != GameLoopPhase::Loading)) ||
         (stepper.phase() == GameLoopPhase::Summary);
         audioHudHook.setAudioPaused(pauseAllAudio);
+        // Binoculars target telemetry: pick the live dinosaur nearest the view centre
+        // (within ~14 degrees and 400 m) and publish Species / Weight / Gender / Distance.
+        {
+            bool found = false;
+            std::string tName, tGender;
+            float tDist = 0.0f, tWeight = 0.0f;
+            if (binocularsActive && fieldRuntime.hasSession()) {
+                const auto& ws = walkRuntime.session().controller().state();
+                const float cp = std::cos(ws.pitch), sp = std::sin(ws.pitch);
+                const float fx = std::sin(ws.yaw) * cp, fy = sp, fz = std::cos(ws.yaw) * cp;
+                const auto& animals = fieldRuntime.session().animals();
+                float bestDot = std::cos(14.0f * 3.14159265f / 180.0f);
+                for (const auto& a : animals) {
+                    if (a.portaledAway) continue;
+                    const auto& b = a.worldBounds;
+                    float cx = a.agent.position.x, cy = a.agent.position.y + 1.0f, cz = a.agent.position.z;
+                    if (b.max.x > b.min.x || b.max.y > b.min.y) {
+                        cx = 0.5f * (b.min.x + b.max.x);
+                        cy = 0.5f * (b.min.y + b.max.y);
+                        cz = 0.5f * (b.min.z + b.max.z);
+                    }
+                    const float dx = cx - ws.x, dy = cy - ws.eyeY, dz = cz - ws.z;
+                    const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    if (d < 0.5f || d > 400.0f) continue;
+                    const float dt = (dx * fx + dy * fy + dz * fz) / d;
+                    if (dt > bestDot) {
+                        bestDot = dt;
+                        found = true;
+                        const float horiz = std::sqrt(dx * dx + dz * dz);
+                        tDist = horiz;
+                        tName = !a.identity.speciesTag.empty() ? a.identity.speciesTag : std::string("Dinosaur");
+                        tName = pp::authentic::AuthenticUiRenderer::formatSpeciesDisplayName(tName);
+                        if (!tName.empty()) tName[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(tName[0])));
+                        tWeight = a.identity.weight;
+                        tGender = a.identity.sex == pp::TargetSex::Female ? "Female"
+                                : a.identity.sex == pp::TargetSex::Male ? "Male" : "Unknown";
+                    }
+                }
+            }
+            audioHudHook.setOpticsTargetTelemetry(found, tName, tDist, tWeight, tGender);
+        }
         audioHudHook.setBinocularsActive(binocularsActive);
         audioHudHook.setNightVisionActive(nightVisionActive);
         audioHudHook.setMuzzleFlashActive(
@@ -4688,6 +4730,7 @@ const float sx = maxP.x - minP.x;
         } else {
             audioHudHook.setAiming(false);
         }
+        audioHudHook.setScopeForced(scopeCaptureActive);
 
         bool pendingMuzzleDiagLog = false;
         bool muzzleDiagFired = false;
@@ -4746,6 +4789,11 @@ const float sx = maxP.x - minP.x;
                     passTarget.depthTarget = msaaDsv.get();
                 }
 
+                // Vision modes: Night Vision greens the world with a black sky; Thermal turns the
+                // world dark purple-blue and makes dinosaur batches glow fiery orange-yellow.
+                submitter.setNightVisionActive(nightVisionActive && !thermalOpticsActive);
+                submitter.setThermalVisionActive(thermalOpticsActive);
+                submitter.setActorBatchSubmission(false);
                 // Mandatory 5-face textured skybox + fog wall backdrop (falls back to gradient sky).
                 const double baseFovDeg = 55.0;
                 const double fovRad =
@@ -4929,7 +4977,7 @@ const float sx = maxP.x - minP.x;
                             portal.updateFrame(view.matrices.viewProjection, wf.cameraPose.eye,
                                 visualsHook.hasBinding() ? &visualsHook.lastBinding().fog : nullptr);
                             (void)d3d11::submitAnimatedActorPass(submitter, passTarget, portal,
-                                placedModelGpuCache, ModelPassFilter::All, &stats);
+                                placedModelGpuCache, ModelPassFilter::All, &stats, true, false);
                         }
                         return stats.batchesSubmitted;
                     };
@@ -7444,6 +7492,68 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 app.setMappingDeviceOpen(false);
                 app.stepOneFrame(app.config.fixedDtSeconds);
             }
+            if (!smokeCapDir.empty() && GetEnvironmentVariableW(L"PREY_GADGET_CAPTURE", nullptr, 0) > 0u) {
+                // Verification-only gadget captures (env PREY_GADGET_CAPTURE); state restored afterwards.
+                auto gadgetSnap = [&](const char* file) {
+                    for (int k = 0; k < 3; ++k) app.stepOneFrame(app.config.fixedDtSeconds);
+                    std::vector<std::uint8_t> bgra;
+                    if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), bgra, fbW, fbH)) {
+                        (void)saveBgraBmp(smokeCapDir / file, bgra, fbW, fbH);
+                    }
+                };
+                // Aim at the nearest live dinosaur so optics telemetry/thermal can be judged.
+                {
+                    auto& ws = app.walkRuntime.mutableSession().mutableController().mutableState();
+                    const auto& acts = app.fieldRuntime.actors();
+                    float best = 1e9f; const pp::FieldActorSyncState* tgt = nullptr;
+                    for (const auto& a : acts) {
+                        if (a.portaledAway) continue;
+                        const float dx = a.position.x - ws.x, dz = a.position.z - ws.z;
+                        const float d = std::sqrt(dx * dx + dz * dz);
+                        if (d < best) { best = d; tgt = &a; }
+                    }
+                    if (tgt) {
+                        const float dx = tgt->position.x - ws.x, dz = tgt->position.z - ws.z;
+                        ws.yaw = std::atan2(dx, dz);
+                        ws.pitch = std::atan2((tgt->position.y + 1.5f) - ws.eyeY, std::max(best, 0.1f));
+(void)best;
+                    }
+                }
+                app.binocularsActive = true;
+                gadgetSnap("10_binoculars.bmp");
+                app.binocularsActive = false;
+                app.nightVisionActive = true;
+                gadgetSnap("11_night_vision.bmp");
+                app.nightVisionActive = false;
+                app.thermalOpticsActive = true;
+                app.visualsHook.setThermalActive(true);
+                gadgetSnap("12_thermal.bmp");
+                app.thermalOpticsActive = false;
+                app.visualsHook.setThermalActive(false);
+                gadgetSnap("13_normal.bmp");
+                app.scopeCaptureActive = true;
+                gadgetSnap("13b_scope.bmp");
+                app.scopeCaptureActive = false;
+                const auto savedEquipped = app.equippedWeaponIds;
+                const auto savedSlot = app.activeWeaponSlot;
+                const auto savedWeapon = app.activeWeaponId;
+                for (const char* wid : {"railproj", "trankproj", "electroproj", "shrinkproj"}) {
+                    app.equippedWeaponIds = {wid};
+                    app.activeWeaponSlot = 0u;
+                    app.activeWeaponId = wid;
+                    app.buildWeaponViewmodel(wid);
+                    app.applyActiveWeaponToFieldRuntime(wid);
+                    app.syncAudioHudWeaponDisplay();
+                    gadgetSnap((std::string("14_weapon_") + wid + ".bmp").c_str());
+                }
+                app.equippedWeaponIds = savedEquipped;
+                app.activeWeaponSlot = savedSlot;
+                app.activeWeaponId = savedWeapon;
+                app.buildWeaponViewmodel(savedWeapon);
+                app.applyActiveWeaponToFieldRuntime(savedWeapon);
+                app.syncAudioHudWeaponDisplay();
+                app.stepOneFrame(app.config.fixedDtSeconds);
+            }
 
             require(app.visualsHook.hasBinding() && app.visualsHook.framesStepped() >= 1u &&
                         app.visualsHook.worldFrames() >= 1u,
@@ -7794,6 +7904,33 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                     dinoLosBgra, fbW, fbH)) {
                                 (void)saveBgraBmp(smokeCapDir / "04b_hunt_dino_los.bmp", dinoLosBgra, fbW, fbH);
                             }
+                        }
+                        if (GetEnvironmentVariableW(L"PREY_GADGET_CAPTURE", nullptr, 0) > 0u) {
+                            // Verification-only: optics views while looking straight at a dinosaur.
+                            app.scopeCaptureActive = false;
+                            auto losSnap = [&](const char* file) {
+                                for (int k = 0; k < 3; ++k) app.stepOneFrame(app.config.fixedDtSeconds);
+                                std::vector<std::uint8_t> bgra;
+                                if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), bgra, fbW, fbH)) {
+                                    (void)saveBgraBmp(smokeCapDir / file, bgra, fbW, fbH);
+                                }
+                            };
+                            losSnap("15_los_normal.bmp");
+                            app.binocularsActive = true;
+                            losSnap("16_los_binoculars.bmp");
+                            app.binocularsActive = false;
+                            app.nightVisionActive = true;
+                            losSnap("17_los_night_vision.bmp");
+                            app.nightVisionActive = false;
+                            app.thermalOpticsActive = true;
+                            app.visualsHook.setThermalActive(true);
+                            losSnap("18_los_thermal.bmp");
+                            app.thermalOpticsActive = false;
+                            app.visualsHook.setThermalActive(false);
+                            app.scopeCaptureActive = true;
+                            losSnap("19_los_scope.bmp");
+                            app.scopeCaptureActive = false;
+                            losSnap("20_los_after.bmp");
                         }
                         const FieldRuntimeStats statsBefore = app.fieldRuntime.stats();
                         const float hpBefore = targetActor.health;

@@ -282,11 +282,43 @@ float3 applySceneFog(float3 rgb, float distanceFogFactor, float extraFogFactor, 
 // SD3D6Parser::vtable[135] (0x005131F0..0x0051329C, vt=0x005C4AE4)
 // forces renderer RGB tint [this+0x268..0x270] to (0.0f, 1.0f, 0.0f) and adds a
 // downward directional light (0.5f, 1.0f, 0.5f) dir (0, -1, 0) range 500.0f via vtable[0x1a8].
+// Thermal vision: dark purple-blue world; actor batches (bit 8) glow fiery orange-yellow.
+float3 applyThermalVision(float3 rgb, bool actor) {
+    float lum = dot(rgb, float3(0.299f, 0.587f, 0.114f));
+    if (actor) {
+        float3 cold = float3(0.55f, 0.05f, 0.02f);
+        float3 warm = float3(1.0f, 0.55f, 0.05f);
+        float3 hot = float3(1.0f, 0.95f, 0.45f);
+        float3 c = lerp(cold, warm, saturate(lum * 1.8f));
+        c = lerp(c, hot, saturate((lum - 0.45f) * 2.2f));
+        return saturate(c * 1.15f + 0.08f);
+    }
+    float3 dark = float3(0.03f, 0.02f, 0.10f);
+    float3 mid = float3(0.16f, 0.12f, 0.38f);
+    return lerp(dark, mid, saturate(lum * 1.3f));
+}
+
 float3 applyNightVisionTint(float3 rgb) {
+    if ((gFlags.w & 4u) != 0u) {
+        return applyThermalVision(rgb, (gFlags.w & 8u) != 0u);
+    }
     if ((gFlags.w & 2u) != 0u) {
-        return float3(0.0f, rgb.g, 0.0f);
+        float lum = dot(rgb, float3(0.299f, 0.587f, 0.114f));
+        float g = saturate(lum * 1.35f + 0.04f);
+        return float3(g * 0.18f, g, g * 0.22f);
     }
     return rgb;
+}
+
+float3 applyVisionSky(float3 color) {
+    if (gSkyFogColor.w < -1.5f) {
+        float lum = dot(color, float3(0.299f, 0.587f, 0.114f));
+        return float3(0.02f, 0.015f, 0.07f) + float3(0.05f, 0.03f, 0.12f) * lum;
+    }
+    if (gSkyFogColor.w < -0.5f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    return color;
 }
 
 PSInput VSMain(VSInput input) {
@@ -921,6 +953,7 @@ float4 PSBoundarySky(SkyPSInput input) : SV_TARGET {
     float t = saturate(2.0f * (gSkyZenithColor.w - input.uv.y));
     float skyWeight = saturate(gSkyFogColor.w) * smoothstep(0.0f, 1.0f, t);
     float3 color = lerp(gSkyFogColor.rgb, gSkyZenithColor.rgb, skyWeight);
+    color = applyVisionSky(color);
     return float4(color, 1.0f);
 }
 )HLSL"
@@ -962,6 +995,7 @@ float4 PSBoundarySkybox(SkyboxPSInput input) : SV_TARGET {
     // boundary fog at/outside the boundary (blendFactor == 0) and at/below the horizon.
     float skyWeight = saturate(gSkyFogColor.w) * horizonFade;
     float3 color = lerp(gSkyFogColor.rgb, texel.rgb, skyWeight);
+    color = applyVisionSky(color);
     return float4(color, 1.0f);
 }
 )HLSL"
@@ -993,6 +1027,9 @@ inline constexpr std::uint32_t kBatchFlagAdditiveBlend = 1u;
 // SD3D6Parser::vtable[135]/[136] (0x005131F0..0x005132A0, vt=0x005C4AE4)
 // scene RGB tint (0.0f, 1.0f, 0.0f) flag in BatchConstants::flags[3].
 inline constexpr std::uint32_t kBatchFlagNightVision = 2u;
+// Thermal vision world tint (bit 4) and actor/dinosaur batch marker (bit 8).
+inline constexpr std::uint32_t kBatchFlagThermalVision = 4u;
+inline constexpr std::uint32_t kBatchFlagActorBatch = 8u;
 
 struct alignas(16) BatchConstants {
     Matrix world{};

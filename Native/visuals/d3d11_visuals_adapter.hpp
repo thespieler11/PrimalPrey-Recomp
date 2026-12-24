@@ -48,6 +48,7 @@ inline void applyVisualFrameToSubmitter(
         binding.hasActiveOpticOverlay &&
         binding.activeOptic == OpticsOverlayKind::ThermalOptics;
     submitter.setNightVisionActive(binding.nightVisionActive && !thermalActive);
+    submitter.setThermalVisionActive(thermalActive);
 }
 
 // Submits the sky pass (5-face skybox when any face SRV is bound, otherwise the

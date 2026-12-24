@@ -418,7 +418,129 @@ HRESULT HudD3D11Overlay::initialize(ID3D11Device* device) {
     }
 
     device_ = device;
+    proceduralOpticsRegistered_ = false;
     return S_OK;
+}
+
+void HudD3D11Overlay::registerProceduralOpticsTextures() {
+    if (!device_) return;
+    auto upload = [&](const char* stem, std::uint32_t w, std::uint32_t h, std::vector<std::uint8_t>&& rgba) {
+        pp::TextureUploadPlan plan{};
+        plan.width = w;
+        plan.height = h;
+        plan.sourceFormat = pp::StexFormat::Rgba8888;
+        plan.alphaSemantics = pp::StexAlphaSemantics::MaskByte8888;
+        plan.mipPolicy = pp::TextureMipPolicy::BaseOnly;
+        pp::TextureUploadLevel lvl{};
+        lvl.level = 0u;
+        lvl.width = w;
+        lvl.height = h;
+        lvl.rowPitch = w * 4u;
+        lvl.slicePitch = lvl.rowPitch * h;
+        lvl.rgba = std::move(rgba);
+        plan.levels.push_back(std::move(lvl));
+        d3d11::ComRef<ID3D11ShaderResourceView> srv;
+        if (SUCCEEDED(d3d11::createTexture2DSrv(device_, plan, srv))) {
+            (void)storeTextureEntry(HudSpriteCatalog::normalizeStxStem(stem), w, h, std::move(srv), true);
+        }
+    };
+    auto put = [](std::vector<std::uint8_t>& px, std::uint32_t w, int x, int y,
+                  std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+        const std::size_t i = (static_cast<std::size_t>(y) * w + static_cast<std::size_t>(x)) * 4u;
+        px[i + 0] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = a;
+    };
+    auto smooth = [](float e0, float e1, float x) {
+        const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    constexpr std::uint32_t kMask = 1024u;
+    {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(kMask) * kMask * 4u, 0u);
+        const float c = kMask * 0.5f;
+        const float R = kMask * 0.47f;
+        for (std::uint32_t y = 0; y < kMask; ++y) {
+            for (std::uint32_t x = 0; x < kMask; ++x) {
+                const float dx = x + 0.5f - c, dy = y + 0.5f - c;
+                const float d = std::sqrt(dx * dx + dy * dy);
+                const float a = 0.42f * smooth(R - 3.0f, R + 3.0f, d);
+                const float rim = 1.0f - smooth(2.0f, 5.0f, std::fabs(d - R));
+                const float inner = 1.0f - smooth(1.5f, 3.5f, std::fabs(d - R * 0.80f));
+                const float line = std::clamp(std::max(rim, inner * 0.75f), 0.0f, 1.0f);
+                const float alpha = std::max(a, line * 0.9f);
+                const std::uint8_t col = static_cast<std::uint8_t>(line > 0.05f ? 6 : 0);
+                put(px, kMask, static_cast<int>(x), static_cast<int>(y), col, col, col,
+                    static_cast<std::uint8_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+            }
+        }
+        upload("pp_scope_mask", kMask, kMask, std::move(px));
+    }
+    {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(kMask) * kMask * 4u, 0u);
+        const float c = kMask * 0.5f;
+        const float R = kMask * 0.40f;
+        const float off = kMask * 0.17f;
+        for (std::uint32_t y = 0; y < kMask; ++y) {
+            for (std::uint32_t x = 0; x < kMask; ++x) {
+                const float fx = x + 0.5f, fy = y + 0.5f;
+                const float dl = std::sqrt((fx - (c - off)) * (fx - (c - off)) + (fy - c) * (fy - c));
+                const float dr = std::sqrt((fx - (c + off)) * (fx - (c + off)) + (fy - c) * (fy - c));
+                const float d = std::min(dl, dr);
+                const float outside = smooth(R - 3.0f, R + 3.0f, d);
+                const float rim = 1.0f - smooth(3.0f, 7.0f, std::fabs(d - R));
+                const float alpha = std::max(0.55f * outside, rim * 0.92f);
+                const std::uint8_t col = 0;
+                put(px, kMask, static_cast<int>(x), static_cast<int>(y), col, col, col,
+                    static_cast<std::uint8_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+            }
+        }
+        upload("pp_binoc_mask", kMask, kMask, std::move(px));
+    }
+    constexpr std::uint32_t kRet = 512u;
+    {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(kRet) * kRet * 4u, 0u);
+        const float c = kRet * 0.5f;
+        for (std::uint32_t y = 0; y < kRet; ++y) {
+            for (std::uint32_t x = 0; x < kRet; ++x) {
+                const float fx = x + 0.5f - c, fy = y + 0.5f - c;
+                float a = 0.0f;
+                auto bar = [&](float along, float across) {
+                    const float d = std::fabs(along);
+                    const float thick = d > kRet * 0.22f ? 7.0f : (d > kRet * 0.08f ? 3.0f : 1.2f);
+                    if (d < kRet * 0.47f && d > kRet * 0.025f) {
+                        a = std::max(a, 1.0f - smooth(thick, thick + 1.2f, std::fabs(across)));
+                    }
+                };
+                bar(fx, fy);
+                bar(fy, fx);
+                if (std::fabs(fx) < 1.3f && std::fabs(fy) < 1.3f) a = 1.0f;
+                put(px, kRet, static_cast<int>(x), static_cast<int>(y), 5, 5, 5,
+                    static_cast<std::uint8_t>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+            }
+        }
+        upload("pp_scope_duplex", kRet, kRet, std::move(px));
+    }
+    {
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(kRet) * kRet * 4u, 0u);
+        const float c = kRet * 0.5f;
+        const float half = kRet * 0.30f;
+        const float arm = kRet * 0.13f;
+        const float th = 5.0f;
+        for (std::uint32_t y = 0; y < kRet; ++y) {
+            for (std::uint32_t x = 0; x < kRet; ++x) {
+                const float fx = x + 0.5f - c, fy = y + 0.5f - c;
+                const float ax = std::fabs(fx), ay = std::fabs(fy);
+                float a = 0.0f;
+                const bool inX = ax >= half - arm && ax <= half + th;
+                const bool inY = ay >= half - arm && ay <= half + th;
+                const bool onHx = std::fabs(ay - half) <= th && inX;
+                const bool onVy = std::fabs(ax - half) <= th && inY;
+                if ((onHx || onVy) && ax <= half + th && ay <= half + th) a = 1.0f;
+                put(px, kRet, static_cast<int>(x), static_cast<int>(y), 40, 240, 60,
+                    static_cast<std::uint8_t>(a * 235.0f));
+            }
+        }
+        upload("pp_binoc_brackets", kRet, kRet, std::move(px));
+    }
 }
 
 namespace {
@@ -1623,28 +1745,43 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
         // so the player can see through optics at live targets.
         if (q.category == HudOverlayCategory::Optics &&
             (q.stem == "scope" || q.stem == "binoculars" || q.stem == "thermal_optics")) {
-            bool reticleTextured = false;
-            ID3D11ShaderResourceView* reticleSrv = resolveSrv("crosshair_green", reticleTextured);
-            if (!reticleTextured || reticleSrv == nullptr) {
-                ++lastSkippedQuadCount_;
-                continue;
+            if (!proceduralOpticsRegistered_) {
+                registerProceduralOpticsTextures();
+                proceduralOpticsRegistered_ = true;
             }
+            const bool binoc = q.stem == "binoculars";
             const float vw = (overlayTarget.viewport.width > 0.0f) ? overlayTarget.viewport.width : 1024.0f;
             const float vh = (overlayTarget.viewport.height > 0.0f) ? overlayTarget.viewport.height : 768.0f;
-            const float sizePx = std::min(vw, vh) * 0.50f;
-            const float halfNdcX = (sizePx / vw);
-            const float halfNdcY = (sizePx / vh);
-            HudOverlayColor reticleTint = q.spriteTint;
-            reticleTint.a = 0.95f;
-            const HRESULT hr = pushQuad(reticleSrv, d3d11::BlendMode::Standard,
-                                        -halfNdcX, -halfNdcY, halfNdcX, halfNdcY,
-                                        0.0f, 0.0f, 1.0f, 1.0f, reticleTint, true);
-            if (FAILED(hr)) {
-                return hr;
+            auto drawStem = [&](const char* stem, float halfPx) -> HRESULT {
+                bool ok = false;
+                ID3D11ShaderResourceView* tex = resolveSrv(stem, ok);
+                if (!ok || tex == nullptr) return S_OK;
+                const HudOverlayColor white{1.0f, 1.0f, 1.0f, 1.0f};
+                return pushQuad(tex, d3d11::BlendMode::Standard, -halfPx / vw * 2.0f, -halfPx / vh * 2.0f,
+                                halfPx / vw * 2.0f, halfPx / vh * 2.0f, 0.0f, 0.0f, 1.0f, 1.0f, white, true);
+            };
+            if (q.stem == "thermal_optics") {
+                // Thermal vision is a scene-shader effect (dark purple world, glowing dinos),
+                // not a screen mask.
+                continue;
             }
+            HRESULT hr = S_OK;
+            if (binoc) {
+                hr = drawStem("pp_binoc_mask", vh * 0.53f);
+                if (SUCCEEDED(hr)) hr = drawStem("pp_binoc_brackets", vh * 0.16f);
+            } else {
+                hr = drawStem("pp_scope_mask", vh * 0.5f);
+                if (SUCCEEDED(hr)) hr = drawStem("pp_scope_duplex", vh * 0.47f);
+            }
+            if (FAILED(hr)) return hr;
             continue;
         }
 
+        // Legacy optics readout ("Binoculars 2.0x (FOV 32)", target name, range/bearing) is not
+        // part of the original HUD; binoculars use the top-left Species/Weight/Gender/Distance lines.
+        if (q.stem == "optics_zoom" || q.stem == "optics_target" || q.stem == "optics_range") {
+            continue;
+        }
         bool isTextured = false;
         ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
         const d3d11::BlendMode mode = toBlendMode(q.blendMode);

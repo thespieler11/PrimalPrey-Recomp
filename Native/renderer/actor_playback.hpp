@@ -1126,6 +1126,17 @@ namespace d3d11 {
 
 // Submits frustum-visible animated actor batches matching filter through D3D11Renderer or
 // ProductionD3D11Submitter using the caller's already-uploaded PlacedModelGpuCache.
+namespace actor_mark_detail {
+template <class T, class = void>
+struct SubmitterActorMark {
+    static bool set(T&, bool) noexcept { return false; }
+};
+template <class T>
+struct SubmitterActorMark<T, std::void_t<decltype(std::declval<T&>().setActorBatchSubmission(true))>> {
+    static bool set(T& s, bool v) noexcept { s.setActorBatchSubmission(v); return true; }
+};
+} // namespace actor_mark_detail
+
 template <class SubmitterT>
 inline HRESULT submitAnimatedActorPass(SubmitterT& submitter,
                                        const OffscreenPassTarget& target,
@@ -1133,7 +1144,8 @@ inline HRESULT submitAnimatedActorPass(SubmitterT& submitter,
                                        const PlacedModelGpuCache& gpuCache,
                                        ModelPassFilter filter = ModelPassFilter::All,
                                        PlacedModelSubmitStats* outStats = nullptr,
-                                       bool allowSkipMissingSrv = true) noexcept {
+                                       bool allowSkipMissingSrv = true,
+                                       bool thermalActorMark = true) noexcept {
     if (outStats) {
         *outStats = PlacedModelSubmitStats{};
     }
@@ -1142,6 +1154,12 @@ inline HRESULT submitAnimatedActorPass(SubmitterT& submitter,
     }
 
     HRESULT resultHr = S_OK;
+    const bool markActors = thermalActorMark;
+    if (markActors) {
+        if (actor_mark_detail::SubmitterActorMark<SubmitterT>::set(submitter, true)) {
+            submitter.setActorBatchSubmission(true);
+        }
+    }
     actors.forEachVisibleBatchWhile(filter, [&](const PlacedModelBatch& pmb) noexcept -> bool {
         if (!pmb.batch.texture.bound) {
             if (allowSkipMissingSrv) {
@@ -1176,6 +1194,11 @@ inline HRESULT submitAnimatedActorPass(SubmitterT& submitter,
         }
         return true;
     });
+    if (markActors) {
+        if (actor_mark_detail::SubmitterActorMark<SubmitterT>::set(submitter, false)) {
+            submitter.setActorBatchSubmission(false);
+        }
+    }
     return resultHr;
 }
 

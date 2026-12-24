@@ -387,6 +387,8 @@ struct BinocTargetReadout {
     float distanceMeters = 0.0f;
     float bearingDeg = 0.0f;
     float zoomFactor = 1.0f;
+    float weightLbs = 0.0f;
+    std::string gender;
 };
 
 HudScreenAnchors computeHudScreenAnchors(float viewportW,

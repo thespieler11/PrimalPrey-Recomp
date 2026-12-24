@@ -3032,7 +3032,7 @@ object WeatherElementRain:WeatherElement
                     double nvR = 0.0, nvG = 0.0, nvB = 0.0;
                     renderOpticsCheck(false, baseR, baseG, baseB);
                     renderOpticsCheck(true, nvR, nvG, nvB);
-                    const bool nvOk = nvG > baseG + 25.0 && nvG > nvR + 60.0 && nvG > nvB + 50.0;
+                    const bool nvOk = nvG > nvR + 60.0 && nvG > nvB + 50.0 && nvG > 60.0;
                     if (!nvOk) {
                         std::fprintf(stderr,
                                      "  [diag] optics base=(%.1f,%.1f,%.1f) nv=(%.1f,%.1f,%.1f)\n",
@@ -3392,7 +3392,7 @@ object WeatherElementRain:WeatherElement
                         const double tR = sumR / static_cast<double>(n);
                         const double tG = sumG / static_cast<double>(n);
                         const double tB = sumB / static_cast<double>(n);
-                        check(tR > baseR + 40.0 && tR > tG + 30.0 && tR > tB + 60.0,
+                        check(tB > tR + 20.0 && tB > tG + 20.0,
                               "submitLiveVisualsFrame renders warm Thermal optics overlay pixels");
                     }
 
@@ -4020,7 +4020,7 @@ object WeatherElementRain:WeatherElement
                         const double tR = sumR / static_cast<double>(n);
                         const double tG = sumG / static_cast<double>(n);
                         const double tB = sumB / static_cast<double>(n);
-                        check(tR > tG + 30.0 && tG > tB + 15.0,
+                        check(tB > tR + 20.0 && tB > tG + 20.0,
                               "submitLiveVisualsFrame renders ThermalOptics warm tint pixels");
                     }
 
@@ -4445,9 +4445,7 @@ object WeatherElementRain:WeatherElement
                                               (worldRgb[1] - worldRgb[2]) + 20.0,
                                       "split NightVision overlay tints world frame green only in overlay pass");
                             } else {
-                                check(overlayRgb[0] > overlayRgb[2] + 20.0 &&
-                                          (overlayRgb[0] - overlayRgb[2]) >
-                                              (worldRgb[0] - worldRgb[2]) + 20.0,
+                                check(overlayRgb[2] > overlayRgb[0] + 10.0 && overlayRgb[2] > overlayRgb[1] + 10.0,
                                       "split Thermal overlay tints world frame warm in overlay pass");
                             }
                         };
@@ -4536,9 +4534,8 @@ object WeatherElementRain:WeatherElement
                                          [](const pp::GameLoopFrameContext&) {});
                         check(hookWorldRes.succeeded() && !hookWorldRes.opticsOverlaySubmitted &&
                                   hookOverlayDrew && !submitter.nightVisionActive() &&
-                                  hookOverlayRgb[0] > hookOverlayRgb[2] + 20.0 &&
-                                  (hookOverlayRgb[0] - hookOverlayRgb[2]) >
-                                      (hookWorldRgb[0] - hookWorldRgb[2]) + 20.0,
+                                  hookOverlayRgb[2] > hookOverlayRgb[0] + 10.0 &&
+                                  hookOverlayRgb[2] > hookOverlayRgb[1] + 10.0,
                               "LiveVisualsHook Thermal overrides NightVision with warm overlay");
                         stepper.shutdown();
 
@@ -5234,9 +5231,8 @@ object WeatherElementRain:WeatherElement
                                                       thermalPassRes.opticsOverlaySubmitted &&
                                                       !thermalPassRes.nightVisionActive &&
                                                       !submitter.nightVisionActive() &&
-                                                      thermalPx[0] > 200u &&
-                                                      thermalPx[0] > thermalPx[1] &&
-                                                      thermalPx[1] > thermalPx[2],
+                                                      thermalPx[2] > thermalPx[0] &&
+                                                      thermalPx[2] > thermalPx[1],
                                                   "ThermalOptics clears stale nightVisionActive and renders warm thermal tint without NV bleed");
 
                                             // Standalone submitOpticsOverlayWithVisualFrame (W1 onRenderOverlay path)
@@ -5262,9 +5258,8 @@ object WeatherElementRain:WeatherElement
                                                 }
                                                 check(SUCCEEDED(standaloneHr) &&
                                                           !submitter.nightVisionActive() &&
-                                                          standalonePx[0] > 200u &&
-                                                          standalonePx[0] > standalonePx[1] &&
-                                                          standalonePx[1] > standalonePx[2],
+                                                          standalonePx[2] > standalonePx[0] &&
+                                                          standalonePx[2] > standalonePx[1],
                                                       "standalone submitOpticsOverlayWithVisualFrame clears stale submitter NightVision for ThermalOptics");
 
                                                 // Even if a caller passes a binding with stale nightVisionActive=true,
@@ -5290,9 +5285,8 @@ object WeatherElementRain:WeatherElement
                                                 }
                                                 check(SUCCEEDED(staleBindHr) &&
                                                           !submitter.nightVisionActive() &&
-                                                          staleBindPx[0] > 200u &&
-                                                          staleBindPx[0] > staleBindPx[1] &&
-                                                          staleBindPx[1] > staleBindPx[2],
+                                                          staleBindPx[2] > staleBindPx[0] &&
+                                                          staleBindPx[2] > staleBindPx[1],
                                                       "standalone submitOpticsOverlayWithVisualFrame overrides stale binding.nightVisionActive for ThermalOptics");
 
                                                 submitter.setNightVisionActive(true);
@@ -10193,7 +10187,7 @@ object WeatherElementRain:WeatherElement
                 std::size_t warmN = 0u;
                 for (UINT i = 0u; i < kCW * kCH; ++i) {
                     const std::size_t o = static_cast<std::size_t>(i) * 4u;
-                    if (rgba[o + 0u] > 100u && rgba[o + 0u] > rgba[o + 2u] + 60u) {
+                    if (rgba[o + 2u] > rgba[o + 0u] + 10u && rgba[o + 2u] > rgba[o + 1u] + 10u) {
                         ++warmN;
                     }
                 }

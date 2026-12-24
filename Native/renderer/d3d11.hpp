@@ -258,6 +258,11 @@ public:
     bool nightVisionActive() const noexcept {
         return nightVisionActive_ || !nightVisionEffectHandles_.empty();
     }
+    // Thermal vision (T): dark purple-blue world, fiery actor batches, dark sky.
+    void setThermalVisionActive(bool active) noexcept { thermalVisionActive_ = active; }
+    bool thermalVisionActive() const noexcept { return thermalVisionActive_; }
+    // Marks subsequent submitBatch calls as animated actor (dinosaur) batches.
+    void setActorBatchSubmission(bool active) noexcept { actorBatchSubmission_ = active; }
     // Dynamic handle table for SD3D6Parser::vtable[135] (+0x21c) / vtable[136] (+0x220):
     // returns a unique non-negative handle when activating, and removes it when deactivating.
     std::int32_t activateNightVisionEffect() {
@@ -440,6 +445,8 @@ private:
     std::size_t boundaryEdgeCapacity_ = 0u;
     bool uploadTimingEnabled_ = false;
     bool nightVisionActive_ = false;
+    bool thermalVisionActive_ = false;
+    bool actorBatchSubmission_ = false;
     std::int32_t nextNightVisionEffectHandle_ = 0;
     std::vector<std::int32_t> nightVisionEffectHandles_;
     std::uint64_t uploadNanoseconds_ = 0u;
@@ -503,6 +510,9 @@ public:
 
     void setNightVisionActive(bool active) noexcept { renderer_.setNightVisionActive(active); }
     bool nightVisionActive() const noexcept { return renderer_.nightVisionActive(); }
+    void setThermalVisionActive(bool active) noexcept { renderer_.setThermalVisionActive(active); }
+    bool thermalVisionActive() const noexcept { return renderer_.thermalVisionActive(); }
+    void setActorBatchSubmission(bool active) noexcept { renderer_.setActorBatchSubmission(active); }
     std::int32_t activateNightVisionEffect() { return renderer_.activateNightVisionEffect(); }
     bool deactivateNightVisionEffect(std::int32_t handle) noexcept {
         return renderer_.deactivateNightVisionEffect(handle);
