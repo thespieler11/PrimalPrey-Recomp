@@ -7100,6 +7100,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             hitId == "settings_row" && hitIdx == 0,
                         "screens.scr options settings_row hit-test mismatch");
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, true,
+                            160.0f + 569.5f * 1.5f, 188.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "settings_row" && hitIdx == 0,
+                        "screens.scr options slider right-edge hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::HuntBriefing, false, false,
                             160.0f + 560.0f * 1.5f, 435.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "hunt_now",
@@ -8909,6 +8914,43 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         }
                         if (!smokeCapDir.empty()) {
                             (void)saveBgraBmp(smokeCapDir / "07_options.bmp", optBgra, fbW, fbH);
+                        }
+                    }
+                }
+                // Click the KEYS tab to verify the 2x8 keybind layout in headless captures.
+                clickVirt(525.0f, 162.0f);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(app.menusSavesHook.lastAuthenticQuadsRejected() == 0u,
+                        "authentic UI rejected quads on Options KEYS tab");
+                if (app.menusSavesHook.isAuthenticUiReady()) {
+                    require(app.menusSavesHook.lastAuthenticQuadsSubmitted() > 0u,
+                            "authentic UI submitted zero quads on Options KEYS tab");
+                }
+                {
+                    std::vector<std::uint8_t> keysBgra;
+                    if (readbackOffscreenBgra(
+                            app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                            keysBgra, fbW, fbH)) {
+                        if (app.menusSavesHook.isAuthenticUiReady()) {
+                            std::size_t magentaPixels = 0u;
+                            std::size_t glyphPixels = 0u;
+                            const std::size_t nPx =
+                                static_cast<std::size_t>(fbW) * static_cast<std::size_t>(fbH);
+                            for (std::size_t i = 0u; i < nPx; ++i) {
+                                const std::size_t p = i * 4u;
+                                const std::uint8_t b = keysBgra[p + 0u];
+                                const std::uint8_t g = keysBgra[p + 1u];
+                                const std::uint8_t r = keysBgra[p + 2u];
+                                if (r >= 180u && g <= 60u && b >= 180u) ++magentaPixels;
+                                if (g >= 160u && r <= 80u && b <= 80u) ++glyphPixels;
+                            }
+                            require(magentaPixels == 0u,
+                                    "Options KEYS tab rendered magenta color-key pixels");
+                            require(glyphPixels > 50u,
+                                    "Options KEYS tab missing green bitmap font glyph pixels");
+                        }
+                        if (!smokeCapDir.empty()) {
+                            (void)saveBgraBmp(smokeCapDir / "07b_options_keys.bmp", keysBgra, fbW, fbH);
                         }
                     }
                 }
