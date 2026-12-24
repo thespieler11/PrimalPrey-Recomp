@@ -1844,10 +1844,13 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
             };
             if (binoc) {
                 // Square side == viewport height: the texture spans the original 4:3 frame height.
-                const float binocHalf = vh * 0.5f;
+                // Clint: binoculars view shape slightly larger -> draw the mask square 20% bigger so
+                // the twin-lens cutout (and its rim) scale uniformly; side fill follows the new edge.
+                constexpr float kBinocSizeScale = 1.20f;
+                const float binocHalf = vh * 0.5f * kBinocSizeScale;
                 hr = fillSides(binocHalf, 0.55f);
                 if (SUCCEEDED(hr)) hr = drawStem("pp_binoc_mask", binocHalf);
-                if (SUCCEEDED(hr)) hr = drawStem("pp_binoc_brackets", vh * 0.16f);
+                if (SUCCEEDED(hr)) hr = drawStem("pp_binoc_brackets", vh * 0.16f * kBinocSizeScale);
             } else {
                 hr = fillSides(vh * 0.5f, 0.42f);
                 if (SUCCEEDED(hr)) hr = drawStem("pp_scope_mask", vh * 0.5f);
