@@ -1168,7 +1168,7 @@ public:
         // Tabbed Options: fixed airy row spacing (matches LiveMenuIntegration::kSettingsTabRowStep).
         // Compact spacing when a tab lists more than 10 rows (Graphics with modern options).
         if (rows > 10) {
-            const float compact = 236.0f / static_cast<float>(rows);
+            const float compact = 224.0f / static_cast<float>(rows);
             return compact < 22.0f ? compact : 22.0f;
         }
         return 22.0f;
