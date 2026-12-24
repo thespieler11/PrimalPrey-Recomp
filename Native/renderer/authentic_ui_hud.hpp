@@ -1168,7 +1168,7 @@ public:
         // Tabbed Options: fixed airy row spacing (matches LiveMenuIntegration::kSettingsTabRowStep).
         // Compact spacing when a tab lists more than 10 rows (Graphics with modern options).
         if (rows > 10) {
-            const float compact = 236.0f / static_cast<float>(rows);
+            const float compact = 224.0f / static_cast<float>(rows);
             return compact < 22.0f ? compact : 22.0f;
         }
         return 22.0f;
@@ -1523,7 +1523,16 @@ public:
                 // Clint 2026-12-23: move Map Key right (and slightly up) so it clears the bottom-HUD ammo
                 // counter (bullet icon + reserve count, up to 3 digits) with a clear gap, while staying
                 // inside the right screen margin at 16:9 and 21:9.
-                const float kx = 546.0f, ky = 348.0f, kw = 168.0f, kh = 96.0f;
+                // On narrower aspect ratios (e.g. 4:3), clamp inside the right viewport edge and lift
+                // above the bottom HUD bar so the key box is never clipped.
+                const float kw = 168.0f, kh = 96.0f;
+                const float maxRight = vt.toVirtualX(vt.viewportW) - 8.0f;
+                float kx = 546.0f;
+                float ky = 348.0f;
+                if (kx + kw > maxRight) {
+                    kx = std::max(8.0f, maxRight - kw);
+                    ky = 334.0f;
+                }
                 if (whiteSrv_) {
                     drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
                                 0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);
@@ -1859,8 +1868,8 @@ public:
                 }
                 ++row;
             }
-            // Right-hand KEYS column with standard controls using the authentic bitmap font.
-            static constexpr std::array<std::pair<const char*, const char*>, 13> kKeyRows = {{
+            // Authentic KEYS tab grid using the original bitmap font.
+            static constexpr std::array<std::pair<const char*, const char*>, 16> kKeyRows = {{
                 {"Move", "W / A / S / D"},
                 {"Turn", "Left / Right"},
                 {"Fire", "Left Mouse"},
@@ -1868,18 +1877,22 @@ public:
                 {"Reload", "R"},
                 {"Weapon Switch", "E / Wheel"},
                 {"Claim", "Q"},
+                {"Map / TSU", "M"},
                 {"Crouch", "Left Ctrl"},
                 {"Sprint", "Shift"},
                 {"Jump", "Space"},
                 {"Binoculars", "B"},
                 {"Night Vision", "N"},
+                {"Thermal", "T"},
+                {"Call Box", "C"},
                 {"Pause / Menu", "Esc"},
             }};
             if (keysTab) {
+                static constexpr float kKeyRowStep = 22.0f;
                 for (std::size_t ki = 0u; ki < kKeyRows.size(); ++ki) {
-                    const std::size_t col = ki / 7u;
-                    const std::size_t rowInCol = ki % 7u;
-                    const float ky = kSettingsTabRowsTop + static_cast<float>(rowInCol) * rowStep;
+                    const std::size_t col = ki / 8u;
+                    const std::size_t rowInCol = ki % 8u;
+                    const float ky = kSettingsTabRowsTop + static_cast<float>(rowInCol) * kKeyRowStep;
                     const float kx = 64.0f + static_cast<float>(col) * 280.0f;
                     drawText(fSmall, kKeyRows[ki].first, kx, ky + 3.0f, false, 1.0f, 0.88f, 0.90f, 0.82f, 1.0f);
                     drawText(fSmall, kKeyRows[ki].second, kx + 130.0f, ky + 3.0f, false, 1.0f, 0.72f, 0.96f, 0.62f, 1.0f);
