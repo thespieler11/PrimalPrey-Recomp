@@ -2586,6 +2586,11 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
                                 : (focused || row.selected ? UiColor{255, 240, 175, 255}
                                                            : UiColor{232, 232, 220, 255}),
                      false, true, row.id, navIdx, 11.0f);
+        if (!dl.primitives.empty()) {
+            dl.primitives.back().selected = row.selected;
+            dl.primitives.back().focused = focused;
+            dl.primitives.back().hovered = hovered;
+        }
         if (!row.starAssetKey.empty()) {
             pushAuthImage(dl, t, 178.0f, ry + 6.0f, 16.0f, 16.0f, row.starAssetKey, row.id, navIdx);
         }

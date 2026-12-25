@@ -1061,6 +1061,9 @@ public:
         mouseY_ = py;
         hasMousePos_ = std::isfinite(px) && std::isfinite(py);
     }
+    void setDrawSoftwareCursor(bool enabled) noexcept {
+        drawSoftwareCursor_ = enabled;
+    }
 
     void setLoadoutTab(int tab) noexcept {
         activeLoadoutTab_ = (tab == 1) ? 1 : 0;
@@ -1624,7 +1627,7 @@ public:
                     drawQuadNdc(whiteSrv_.get(), ox, viewportH - oy - bandH, viewportW, bandH, 0, 0, 1, 1, 0, 0, 0, a);
                 }
             }
-            if (hasMousePos_ && cursorSrv_) {
+            if (drawSoftwareCursor_ && hasMousePos_ && cursorSrv_) {
                 drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
                             cursorW_ * vt.scale, cursorH_ * vt.scale,
                             0.0f, 0.0f, 1.0f, 1.0f);
@@ -1960,11 +1963,56 @@ public:
                 drawCommonChrome("choose_mission:mission_bg");
                 drawText(fTitle, "Choose Mission", 320.0f, 108.0f, true, 1.0f);
 
-                // Resolve active contract (hovered row takes immediate preview precedence).
+                // Resolve active contract: clicked/selected mission holds across frames
+                // (including when moving mouse to NEXT). Compare by objectName, never pointer equality
+                // to CareerFlow::selectedContract_ copy.
+                const std::string selectedContractObjName =
+                    menu.flow().selectedContract().has_value()
+                        ? menu.flow().selectedContract()->objectName
+                        : std::string{};
                 const pp::ui::ContractEntry* activeContract = nullptr;
                 int activeRowIdx = -1;
-                bool anyRowSelected = false;
-                if (hoveredBtnId == "mission_row" && hoveredBtnIdx >= 0) {
+                bool anyRowSelected = !selectedContractObjName.empty();
+                if (!selectedContractObjName.empty() && catalog) {
+                    activeContract = catalog->findContract(selectedContractObjName);
+                }
+                if (!activeContract && menu.flow().selectedContract().has_value()) {
+                    activeContract = &(*menu.flow().selectedContract());
+                }
+                {
+                    int rowCheck = 0;
+                    bool rSawRandom = false;
+                    for (const auto& p : uiFallback.primitives) {
+                        if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                            p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty() &&
+                            !isNavButtonItemId(p.itemId)) {
+                            const pp::ui::ContractEntry* rc = nullptr;
+                            if (catalog && !p.itemId.empty()) rc = catalog->findContract(p.itemId);
+                            if (!rc && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
+                                rc = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                            }
+                            const bool isRand = (rc && rc->isRandom) ||
+                                                (detail::toLowerAscii(p.text) == "random mission");
+                            if (isRand) {
+                                if (rSawRandom) continue;
+                                rSawRandom = true;
+                            }
+                            const bool matchesSel =
+                                (!selectedContractObjName.empty() &&
+                                 ((rc && rc->objectName == selectedContractObjName) ||
+                                  p.itemId == selectedContractObjName)) ||
+                                p.selected;
+                            if (matchesSel) {
+                                anyRowSelected = true;
+                                activeRowIdx = rowCheck;
+                                if (rc) activeContract = rc;
+                                break;
+                            }
+                            ++rowCheck;
+                        }
+                    }
+                }
+                if (!activeContract && hoveredBtnId == "mission_row" && hoveredBtnIdx >= 0) {
                     int hCheck = 0;
                     bool hSawRandom = false;
                     for (const auto& p : uiFallback.primitives) {
@@ -1990,27 +2038,6 @@ public:
                             ++hCheck;
                         }
                     }
-                }
-                int rowCheck = 0;
-                for (const auto& p : uiFallback.primitives) {
-                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.itemIndex >= 0 && rowCheck < 8 && !p.text.empty() &&
-                        !isNavButtonItemId(p.itemId)) {
-                        if (p.selected) {
-                            anyRowSelected = true;
-                            if (!activeContract) {
-                                activeRowIdx = rowCheck;
-                                if (catalog && !p.itemId.empty()) activeContract = catalog->findContract(p.itemId);
-                                if (!activeContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
-                                    activeContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
-                                }
-                            }
-                        }
-                        ++rowCheck;
-                    }
-                }
-                if (!activeContract && menu.flow().selectedContract().has_value()) {
-                    activeContract = &(*menu.flow().selectedContract());
                 }
                 if (!activeContract) {
                     int rowIdx = 0;
@@ -2190,9 +2217,14 @@ public:
                             sawTrophyRow = true;
                         }
                         const float ry = 180.0f + static_cast<float>(row) * 30.0f;
+                        const bool isRowSelectedById =
+                            (!selectedContractObjName.empty() &&
+                             ((rowContract && rowContract->objectName == selectedContractObjName) ||
+                              p.itemId == selectedContractObjName));
                         const bool isRowHighlighted =
+                            isRowSelectedById ||
                             p.selected ||
-                            (!anyRowSelected && (p.focused || (activeContract && rowContract == activeContract))) ||
+                            (!anyRowSelected && (p.focused || (activeContract && rowContract && rowContract->objectName == activeContract->objectName))) ||
                             p.hovered ||
                             (hoveredBtnId == "mission_row" && hoveredBtnIdx == row);
                         if (isRowHighlighted) {
@@ -2953,6 +2985,7 @@ private:
     float mouseX_ = 0.0f;
     float mouseY_ = 0.0f;
     bool hasMousePos_ = false;
+    bool drawSoftwareCursor_ = true;
     int activeLoadoutTab_ = 0;
     int loadoutCursorRow_ = 0;
     bool loadoutFocusHunt_ = false;

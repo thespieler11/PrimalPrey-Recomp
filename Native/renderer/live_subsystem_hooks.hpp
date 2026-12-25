@@ -817,6 +817,13 @@ public:
         (void)py;
 #endif
     }
+    void setDrawSoftwareCursor(bool enabled) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setDrawSoftwareCursor(enabled);
+#else
+        (void)enabled;
+#endif
+    }
     void setLoadoutTab(int tab) noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         authenticUi_.setLoadoutTab(tab);
