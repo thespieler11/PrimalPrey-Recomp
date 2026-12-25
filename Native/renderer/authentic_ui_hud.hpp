@@ -1240,10 +1240,10 @@ public:
             case pp::ui::ScreenId::ContractSelect:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "next", -1});
-                out.push_back({112.0f, 154.0f, 19.0f, 20.0f, "episode", 0});
-                out.push_back({132.0f, 154.0f, 19.0f, 20.0f, "episode", 1});
-                out.push_back({151.0f, 154.0f, 20.0f, 20.0f, "episode", 2});
-                out.push_back({172.0f, 154.0f, 19.0f, 20.0f, "episode", 3});
+                out.push_back({112.0f, 154.0f, 20.0f, 21.0f, "episode", 0});
+                out.push_back({132.0f, 154.0f, 19.0f, 21.0f, "episode", 1});
+                out.push_back({151.0f, 154.0f, 21.0f, 21.0f, "episode", 2});
+                out.push_back({172.0f, 154.0f, 22.0f, 21.0f, "episode", 3});
                 for (int r = 0; r < 8; ++r) {
                     out.push_back({39.0f, 180.0f + static_cast<float>(r) * 30.0f, 154.0f, 30.0f, "mission_row", r});
                 }
@@ -2057,9 +2057,7 @@ public:
                         }
                     }
                 }
-                const int activeEp = activeContract
-                    ? std::clamp(activeContract->requiredBaseEpisode, 1, 4)
-                    : 1;
+                const int activeEp = std::clamp(menu.selectedEpisodeTab(), 1, 4);
                 // Episode strip: "EPISODE: 1 2 3 4" across top of left sidebar (active bright, others dim).
                 static constexpr std::array<float, 4> kEpX = {112.0f, 132.0f, 151.0f, 172.0f};
                 static constexpr std::array<const char*, 4> kEpKeys = {

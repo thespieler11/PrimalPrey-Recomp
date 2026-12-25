@@ -770,8 +770,31 @@ bool LiveMenuIntegration::selectContract(std::string_view contractObjectName) {
     if (!res.ok) {
         return false;
     }
+    if (const ContractEntry* ce = catalog_.findContract(contractObjectName); ce != nullptr) {
+        if (!ce->isRandom && !ce->isTrophyHunt) {
+            selectedEpisodeTab_ = clampInt(ce->requiredBaseEpisode, 1, 4);
+        }
+    }
     syncNavigation(true);
     return true;
+}
+
+bool LiveMenuIntegration::setSelectedEpisodeTab(int episode) {
+    const int clamped = clampInt(episode, 1, 4);
+    const bool changed = (selectedEpisodeTab_ != clamped);
+    selectedEpisodeTab_ = clamped;
+    // Select the first story mission belonging to the chosen episode so the mission
+    // briefing/preview and active contract immediately reflect the newly chosen episode.
+    for (const auto& ce : catalog_.contracts) {
+        if (!ce.isRandom && !ce.isTrophyHunt && ce.requiredBaseEpisode == clamped && !ce.objectName.empty()) {
+            if (selectContract(ce.objectName)) {
+                return true;
+            }
+            break;
+        }
+    }
+    syncNavigation(true);
+    return changed || true;
 }
 
 bool LiveMenuIntegration::openLoadoutStore() {
@@ -2546,9 +2569,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     emitAuthShell640(dl, t, "choose_mission:mission_bg", vm.title, 152.0f, 294.0f);
 
     // Episode tabs e1..e4 per screens.scr:choosemission (112, 132, 151, 172 at y=154).
-    const int activeEp = menu_.flow().activeProfile().has_value()
-        ? clampInt(menu_.flow().activeProfile()->unlockedEpisode.baseEpisode, 1, 4)
-        : 1;
+    const int activeEp = clampInt(selectedEpisodeTab_, 1, 4);
     static constexpr float kEpX[4] = {112.0f, 132.0f, 151.0f, 172.0f};
     static constexpr std::string_view kEpTex[4] = {
         "choose_mission:e1", "choose_mission:e2", "choose_mission:e3", "choose_mission:e4"
@@ -2556,16 +2577,42 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     pushAuthImage(dl, t, 33.0f, 154.0f, 79.0f, 19.0f, "choose_mission:episode_hi", "episode_label");
     pushAuthImage(dl, t, kEpX[activeEp - 1], 154.0f, 22.0f, 21.0f, kEpTex[activeEp - 1], "episode_active");
 
+    // Filter vm.rows to the active episode's 6 story missions + Random Hunt + Trophy Hunt
+    // so Episode 1..4 tabs display and select that episode's missions instead of Episode 1.
+    std::vector<std::size_t> epRowIndices;
+    epRowIndices.reserve(8u);
+    std::optional<std::size_t> randomRowIdx;
+    std::optional<std::size_t> trophyRowIdx;
+    const auto& cat = catalog_;
+    for (std::size_t i = 0; i < vm.rows.size(); ++i) {
+        const ContractEntry* ce = cat.findContract(vm.rows[i].id);
+        if (!ce) continue;
+        if (ce->isRandom) {
+            if (!randomRowIdx.has_value()) randomRowIdx = i;
+        } else if (ce->isTrophyHunt) {
+            if (!trophyRowIdx.has_value()) trophyRowIdx = i;
+        } else if (ce->requiredBaseEpisode == activeEp) {
+            if (epRowIndices.size() < 6u) epRowIndices.push_back(i);
+        }
+    }
+    if (randomRowIdx.has_value()) epRowIndices.push_back(*randomRowIdx);
+    if (trophyRowIdx.has_value()) epRowIndices.push_back(*trophyRowIdx);
+    if (epRowIndices.empty()) {
+        const RowWindow fallbackWin = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), 8u);
+        for (std::size_t i = fallbackWin.first; i < fallbackWin.first + fallbackWin.count; ++i) {
+            epRowIndices.push_back(i);
+        }
+    }
+
     const std::size_t maxRows = 8u;
-    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
-    emitScrollIndicatorBadge(dl, win, vm.rows.size());
+    const std::size_t emitCount = std::min(epRowIndices.size(), maxRows);
 
     const ScreenRow* focusedPreview = nullptr;
     const ScreenRow* selectedPreview = nullptr;
-    for (std::size_t i = win.first; i < win.first + win.count; ++i) {
+    for (std::size_t slot = 0; slot < emitCount; ++slot) {
+        const std::size_t i = epRowIndices[slot];
         const auto& row = vm.rows[i];
         const int navIdx = static_cast<int>(i);
-        const std::size_t slot = i - win.first;
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
         const float ry = 180.0f + static_cast<float>(slot) * 30.0f;
@@ -2600,8 +2647,8 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
 
     const ScreenRow* previewRow = focusedPreview ? focusedPreview
                                                  : (selectedPreview ? selectedPreview : nullptr);
-    if (!previewRow && !vm.rows.empty()) {
-        previewRow = &vm.rows[win.first];
+    if (!previewRow && !epRowIndices.empty()) {
+        previewRow = &vm.rows[epRowIndices.front()];
     }
     if (previewRow) {
         // Authentic mission preview frame (155x104 JPG from choose_mission\mission_previews\)

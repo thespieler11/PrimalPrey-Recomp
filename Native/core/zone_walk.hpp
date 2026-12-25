@@ -1244,7 +1244,12 @@ private:
             // Player is in quicksand whenever hasQuicksand && (!hasTerrain || terrainY <= quicksandY).
             // Clamp support groundY to quicksandY so the player sinks smoothly into the quicksand
             // via heightScale instead of falling through the bottom onto the pit floor.
-            if (!out.hasTerrain || terrainBest.y() <= quicksandBest.y() + 1.0e-3) {
+            // Match PrimalPrey.exe 0x004A5362..0x004A53A7: sink only when terrain is
+            // strictly below the quicksand pool surface; near shallow edges/banks where
+            // terrain approaches or rises above quicksandY, clear isQuicksand so the
+            // player grows back to full standing height.
+            constexpr double kQuicksandEdgeMargin = 0.10;
+            if (!out.hasTerrain || terrainBest.y() < quicksandBest.y() - kQuicksandEdgeMargin) {
                 out.hasTerrain = true;
                 out.terrainFace = q.faceIndex;
                 out.terrainCode = q.faceCode;
@@ -1255,6 +1260,8 @@ private:
                 out.ground.normal = q.normal;
                 out.ground.waterOnly = false;
                 out.ground.isQuicksand = true;
+            } else {
+                out.ground.isQuicksand = false;
             }
         }
 
@@ -1525,7 +1532,7 @@ private:
         frame.waterY = underFeet.ground.waterY;
         frame.waterDepth = underFeet.waterDepth;
         frame.swimming = controller_.state().swimming;
-        frame.inQuicksand = controller_.state().inQuicksand || underFeet.ground.isQuicksand;
+        frame.inQuicksand = controller_.state().inQuicksand;
         frame.quicksandHeightScale = controller_.state().quicksandHeightScale;
         frame.quicksandSinkDepth = controller_.state().quicksandSinkDepth;
         frame.boundaryRegion = underFeet.boundaryRegion;

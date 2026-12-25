@@ -1208,6 +1208,9 @@ public:
         optics.setTargetTelemetry(hasTarget, std::move(name), distanceMeters, 0.0f);
         optics.setTargetDetails(weightLbs, std::move(gender));
     }
+    void playTsuToggleSfx(bool open, float volume01 = 0.85f) {
+        if (audioHud_) audioHud_->playTsuToggleSfx(open, volume01);
+    }
     void setAiming(bool aiming) noexcept {
         viewmodelAiming_ = aiming;
     }

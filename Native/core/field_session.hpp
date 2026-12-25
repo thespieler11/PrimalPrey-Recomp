@@ -495,6 +495,7 @@ struct FieldPlayerState {
     float footstepTimerSeconds = 0.0f;
     bool footstepAlternate = false;
     float quicksandSfxCooldownSeconds = 0.0f;
+    bool wasInQuicksand = false;
     float quicksandDamageAccum = 0.0f;
     std::uint64_t chargeHitsTaken = 0u;
 };
@@ -1317,24 +1318,25 @@ public:
             }
         }
 
-        // 2b. Quicksand hazard: periodic SFX while in quicksand and continuous damage once sunk past depth threshold.
-        if (input.player.present && !player_.downed && input.player.inQuicksand) {
-            if (player_.quicksandSfxCooldownSeconds > 0.0f) {
-                player_.quicksandSfxCooldownSeconds = (std::max)(0.0f, player_.quicksandSfxCooldownSeconds - static_cast<float>(clampedDt));
+        // 2b. Quicksand hazard: exact PrimalPrey.exe 0x004B1987..0x004B1A23 looping SFX
+        // on enter/exit (slot 8 = "player-in-quicksand") + damage once sunk past depth threshold.
+        const bool inQuicksandActive = input.player.present && !player_.downed && input.player.inQuicksand;
+        if (inQuicksandActive != player_.wasInQuicksand) {
+            FieldAudioCueEvent qsCue{};
+            qsCue.actorId = player_.id;
+            qsCue.position = player_.footPosition;
+            qsCue.soundGroup = kPlayerSoundGroup;
+            qsCue.soundSlot = kPlayerQuicksandSoundSlot;
+            const std::string_view qsName = resolvePlayerSoundName(kPlayerQuicksandSoundSlot);
+            if (!qsName.empty()) {
+                qsCue.soundName = qsName.data();
             }
-            if (player_.quicksandSfxCooldownSeconds <= 0.0f) {
-                FieldAudioCueEvent qsCue{};
-                qsCue.actorId = player_.id;
-                qsCue.position = player_.footPosition;
-                qsCue.soundGroup = kPlayerSoundGroup;
-                qsCue.soundSlot = kPlayerQuicksandSoundSlot;
-                const std::string_view qsName = resolvePlayerSoundName(kPlayerQuicksandSoundSlot);
-                if (!qsName.empty()) {
-                    qsCue.soundName = qsName.data();
-                }
-                result.audioCues.push_back(qsCue);
-                player_.quicksandSfxCooldownSeconds = 0.9f;
-            }
+            qsCue.looping = inQuicksandActive;
+            qsCue.stopLoop = !inQuicksandActive;
+            result.audioCues.push_back(qsCue);
+            player_.wasInQuicksand = inQuicksandActive;
+        }
+        if (inQuicksandActive) {
             // Exact PrimalPrey.exe 0x004A546B..0x004A548B & 0x004A51D6:
             // When heightScale < 0.5f, deals 200.0f/s on 2000 raw HP (= 10% maxHealth/s).
             const bool belowDamageThreshold =

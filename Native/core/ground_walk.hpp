@@ -1025,10 +1025,13 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
             state.swimming = false;
             state.waterDepth = 0.0f;
         }
+        const bool hasQsHeight = curSample.hasQuicksand && std::isfinite(curSample.quicksandY);
+        // Match PrimalPrey.exe 0x004A5362..0x004A53A7: when pool height is known, require
+        // isQuicksand && groundY <= quicksandY so shallow edges recover to full height.
         const bool onQsSurface = curSample.valid &&
-            (curSample.isQuicksand ||
-             (curSample.hasQuicksand && std::isfinite(curSample.quicksandY) &&
-              curSample.groundY <= curSample.quicksandY + 1.0e-3f));
+            (hasQsHeight
+                 ? (curSample.isQuicksand && curSample.groundY <= curSample.quicksandY + 1.0e-3f)
+                 : curSample.isQuicksand);
         state.inQuicksand = config.enableQuicksand && onQsSurface && !state.swimming;
         if (state.inQuicksand) {
             // Exact PrimalPrey.exe 0x004A543B..0x004A5464: heightScale = max(0.0, heightScale - 0.1 * dt)
