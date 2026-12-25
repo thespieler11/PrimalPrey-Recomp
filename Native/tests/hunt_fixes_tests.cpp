@@ -7,6 +7,8 @@
 
 #include "core/field_session.hpp"
 #include "core/ground_walk.hpp"
+#include "core/zone.hpp"
+#include "core/zone_walk.hpp"
 #include "renderer/episode_atmosphere.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/tsu_hologram_map.hpp"
@@ -78,14 +80,41 @@ void testSwimmingAndQuicksandWalk() {
         check(pp::placeGroundWalk(st, qsSampler, cfg) == pp::GroundRejectReason::None,
               "placeGroundWalk quicksand");
         const float startEye = st.eyeY;
-        for (int i = 0; i < 40; ++i) {
+        for (int i = 0; i < 60; ++i) {
             pp::GroundWalkInput in{};
             in.forward = 0.2f;
             (void)pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
         }
         check(st.inQuicksand, "inQuicksand flag set on quicksand surface");
+        check(st.quicksandHeightScale <= 0.45f, "PrimalPrey.exe 0.1/s sink reaches heightScale < 0.5 after 6s");
         check(st.quicksandSinkDepth >= 1.1f, "player sinks past damage depth threshold");
-        check(st.eyeY < startEye - 1.0f, "eyeY lowers visibly as player sinks");
+        check(st.eyeY < startEye - 1.0f && st.eyeY >= qsSampler.groundY,
+              "eyeY lowers via eyeOffset*heightScale and never drops below quicksand floor");
+
+        // Verify exact PrimalPrey.exe max(0.1, h^2) slowdown when fully sunk (h = 0.0 -> 0.1x speed).
+        for (int i = 0; i < 50; ++i) {
+            pp::GroundWalkInput in{};
+            (void)pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
+        }
+        check(st.quicksandHeightScale <= 0.001f && st.eyeY >= qsSampler.groundY - 1e-4f,
+              "fully sunk quicksand clamps heightScale to 0.0 and eyeY at surface");
+        {
+            pp::GroundWalkInput in{};
+            in.forward = 1.0f;
+            const auto slowRes = pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
+            const float expectedSlowDist = cfg.walkSpeed * 0.1f * 0.1f;
+            check(std::abs(slowRes.horizontalDistance - expectedSlowDist) < 0.05f,
+                  "fully sunk quicksand clamps walk speed to 0.1x (0x004A54A3)");
+        }
+
+        // Verify recovery at 0.2/s upon exiting quicksand.
+        qsSampler.isQuicksand = false;
+        for (int i = 0; i < 25; ++i) {
+            pp::GroundWalkInput in{};
+            (void)pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
+        }
+        check(!st.inQuicksand && std::abs(st.quicksandHeightScale - 0.5f) < 0.05f,
+              "quicksand heightScale recovers at 0.2/s outside quicksand (0x004A54F1)");
 
         // FieldSession quicksand SFX & damage
         pp::FieldSessionConfig fcfg{};
@@ -277,10 +306,90 @@ void testTsuHologramAndSpatialChunking() {
           "match-long footprint cap >= 4096");
 }
 
+void testTimedFootstepsZoneQuicksandAndSpawn() {
+    // 1. Exact PrimalPrey.exe SPlayer::UpdateFootsteps (0x004B181E..0x004B1872):
+    //    333ms running, 500ms walking, x1.5 crouching (500ms / 750ms).
+    auto countFootsteps = [](float speedMps, pp::GroundStance stance, float totalSeconds) -> int {
+        FlatSurfaceSampler flat{};
+        flat.groundY = 10.0f;
+        pp::FieldSessionConfig fcfg{};
+        fcfg.player.emitFootstepAudioCues = true;
+        fcfg.player.useOriginalTimedFootsteps = true;
+        fcfg.freezeSimulationOnMissionEnd = false;
+        pp::FieldSession session(fcfg);
+        int cues = 0;
+        const float dt = 0.01f;
+        const int steps = static_cast<int>(std::round(totalSeconds / dt));
+        float x = 0.0f;
+        for (int i = 0; i <= steps; ++i) {
+            pp::FieldSessionInput fin{};
+            fin.player.present = true;
+            fin.player.footPosition = pp::Point{x, 10.0f, 0.0f};
+            fin.player.eyePosition = pp::Point{x, 12.0f, 0.0f};
+            fin.player.aimDirection = pp::Point{1.0f, 0.0f, 0.0f};
+            fin.player.stance = stance;
+            const auto out = session.step(fin, dt, flat);
+            for (const auto& c : out.audioCues) {
+                if (c.soundSlot <= 7u) ++cues;
+            }
+            x += speedMps * dt;
+        }
+        return cues;
+    };
+    const int runCues = countFootsteps(10.0f, pp::GroundStance::Standing, 1.02f);
+    const int walkCues = countFootsteps(5.0f, pp::GroundStance::Standing, 1.02f);
+    const int crouchRunCues = countFootsteps(6.0f, pp::GroundStance::Crouching, 1.02f);
+    const int crouchWalkCues = countFootsteps(3.0f, pp::GroundStance::Crouching, 1.52f);
+    check(runCues == 3, "Running (10 m/s) emits 3 footsteps/sec (333ms interval, 0x004B1825)");
+    check(walkCues == 2, "Walking (5 m/s) emits 2 footsteps/sec (500ms interval, 0x004B1825)");
+    check(crouchRunCues == 2, "Crouched running (6 m/s) emits 2 footsteps/sec (500ms = 333ms*1.5, 0x004B1842)");
+    check(crouchWalkCues == 2, "Crouched walking (3 m/s) emits 2 footsteps/1.5s (750ms = 500ms*1.5, 0x004B1842)");
+
+    // 2. Real cretaceous13.zon SMAP bit 0x08 quicksand face sampling (0x5B / 0x6F faces) & PlayerStart grounding.
+    if (const char* envHome = std::getenv("PREY_VERIFY_HOME")) {
+        const std::filesystem::path zpath = std::filesystem::path(envHome) / "maps" / "cretaceous13.zon";
+        if (std::filesystem::exists(zpath)) {
+            pp::Reader r(zpath);
+            pp::ZoneMap map(r);
+            const pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map);
+            int qsFaces = 0;
+            bool sampledQs = false;
+            for (const auto& t : map.triangles) {
+                if ((t.code & 0x08u) != 0u) {
+                    ++qsFaces;
+                    if (!sampledQs) {
+                        const auto& a = map.vertices[t.vertices[0]].position;
+                        const auto& b = map.vertices[t.vertices[1]].position;
+                        const auto& c = map.vertices[t.vertices[2]].position;
+                        const float cx = (a.x + b.x + c.x) / 3.0f;
+                        const float cz = (a.z + b.z + c.z) / 3.0f;
+                        const pp::GroundSample gs = sampler.sample(cx, cz);
+                        if (gs.valid && gs.hasQuicksand && gs.isQuicksand) {
+                            sampledQs = true;
+                        }
+                    }
+                }
+            }
+            check(qsFaces > 0, "cretaceous13.zon contains SMAP bit 0x08 quicksand faces");
+            check(sampledQs, "ZoneWalkSampler samples real cretaceous13.zon quicksand faces as isQuicksand=true");
+
+            // 3. Spawn & camera eye height check at PlayerStart
+            const auto starts = map.playerStarts();
+            check(!starts.empty(), "cretaceous13.zon has PlayerStart");
+            if (!starts.empty()) {
+                const pp::GroundSample startGs = sampler.sample(starts[0].position.x, starts[0].position.z);
+                check(startGs.valid && !startGs.waterOnly, "PlayerStart grounds cleanly on dry terrain");
+                check(std::abs(pp::kDefaultStandEyeHeight - 2.0f) < 1e-4f, "Standing eye height matches PrimalPrey.exe (2.0m)");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     testSwimmingAndQuicksandWalk();
+    testTimedFootstepsZoneQuicksandAndSpawn();
     testEpisodeAtmosphere();
     testTsuHologramAndSpatialChunking();
     if (gFailures > 0) {

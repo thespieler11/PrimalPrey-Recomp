@@ -150,6 +150,7 @@ struct ZoneWalkFrame {
     float waterDepth = 0.0f;
     bool swimming = false;
     bool inQuicksand = false;
+    float quicksandHeightScale = 1.0f;
     float quicksandSinkDepth = 0.0f;
     BoundaryRegion boundaryRegion = BoundaryRegion::Interior;
     float signedBoundaryDistance = 0.0f;
@@ -182,6 +183,9 @@ inline constexpr std::uint32_t kHardMaxGridDim = 256u;
 // and Docs/native/ZON-SPEC.md (archived spawn cells hit face code 7).
 inline constexpr unsigned kTerrainFaceCode = 0x07u;
 inline constexpr unsigned kWaterFaceCode = 0x43u;
+// Exact PrimalPrey.exe SMap::QuerySurfaces table at 0x005ED5FC = [0x04, 0x43, 0x01, 0x08]:
+// bit 0x08 marks quicksand surface faces (e.g. 0x5B and 0x6F in cretaceous13/24.zon).
+inline constexpr unsigned kQuicksandFaceCodeBit = 0x08u;
 
 template <typename T>
 constexpr T minVal(T a, T b) noexcept {
@@ -504,7 +508,8 @@ inline void testTriangleAt(double qx,
                            std::uint32_t triIndex,
                            const std::vector<ZoneWalkTriangle>& allTris,
                            SurfaceCandidate& terrainBest,
-                           SurfaceCandidate& waterBest) noexcept {
+                           SurfaceCandidate& waterBest,
+                           SurfaceCandidate& quicksandBest) noexcept {
     const ZoneWalkTriangle& t = allTris[triIndex];
     if (qx < t.minX || qx > t.maxX || qz < t.minZ || qz > t.maxZ) {
         return;
@@ -541,6 +546,8 @@ inline void testTriangleAt(double qx,
 
     if (t.isWater) {
         waterBest.consider(triIndex, t, allTris, isStrict, minBary, y);
+    } else if (t.isQuicksand) {
+        quicksandBest.consider(triIndex, t, allTris, isStrict, minBary, y);
     } else {
         terrainBest.consider(triIndex, t, allTris, isStrict, minBary, y);
     }
@@ -731,12 +738,17 @@ public:
                 detail::mesh_boundary::classifyFaceMaterial(tri, matMeta);
 
             bool isWater = false;
+            bool isQuicksandCode = false;
             if (hasSurfaceFaceCodes) {
-                // PLACEHOLDER: pending PrimalPrey.exe parity (excludes non-0x07/0x43 codes such as 0x26; see Docs/native/PARITY.md 0044DF01)
+                // Exact PrimalPrey.exe 0x005ED5FC surface query table:
+                // 0x07 = terrain, 0x43 = water, bit 0x08 (0x5B / 0x6F) = quicksand surface.
                 if (tri.code == detail::zone_walk::kTerrainFaceCode) {
                     isWater = false;
                 } else if (tri.code == detail::zone_walk::kWaterFaceCode) {
                     isWater = true;
+                } else if ((tri.code & detail::zone_walk::kQuicksandFaceCodeBit) != 0u) {
+                    isWater = false;
+                    isQuicksandCode = true;
                 } else {
                     ++sampler.stats_.excludedTriangleCount;
                     continue;
@@ -831,7 +843,7 @@ public:
             rec.faceIndex = static_cast<std::uint32_t>(f);
             rec.faceCode = static_cast<std::uint32_t>(tri.code);
             rec.isWater = isWater;
-            rec.isQuicksand = !isWater && fm.anyQuicksandTex;
+            rec.isQuicksand = !isWater && (isQuicksandCode || fm.anyQuicksandTex);
             rec.minX = tMinX - pad;
             rec.maxX = tMaxX + pad;
             rec.minZ = tMinZ - pad;
@@ -1162,6 +1174,7 @@ private:
 
         detail::zone_walk::SurfaceCandidate terrainBest{};
         detail::zone_walk::SurfaceCandidate waterBest{};
+        detail::zone_walk::SurfaceCandidate quicksandBest{};
 
         bool queriedSection18 = false;
         if (useSection18Grid_) {
@@ -1177,7 +1190,7 @@ private:
                     const std::uint32_t end = section18Offsets_[cellIdx + 1u];
                     for (std::uint32_t k = begin; k < end; ++k) {
                         detail::zone_walk::testTriangleAt(
-                            qx, qz, section18TriIndices_[k], triangles_, terrainBest, waterBest);
+                            qx, qz, section18TriIndices_[k], triangles_, terrainBest, waterBest, quicksandBest);
                     }
                     queriedSection18 = true;
                 }
@@ -1199,12 +1212,12 @@ private:
                 const std::uint32_t end = cellOffsets_[cellIdx + 1u];
                 for (std::uint32_t k = begin; k < end; ++k) {
                     detail::zone_walk::testTriangleAt(
-                        qx, qz, cellTriIndices_[k], triangles_, terrainBest, waterBest);
+                        qx, qz, cellTriIndices_[k], triangles_, terrainBest, waterBest, quicksandBest);
                 }
             }
 
             for (std::uint32_t triIdx : globalTriIndices_) {
-                detail::zone_walk::testTriangleAt(qx, qz, triIdx, triangles_, terrainBest, waterBest);
+                detail::zone_walk::testTriangleAt(qx, qz, triIdx, triangles_, terrainBest, waterBest, quicksandBest);
             }
         }
 
@@ -1221,6 +1234,28 @@ private:
             out.ground.normal = t.normal;
             out.ground.waterOnly = false;
             out.ground.isQuicksand = t.isQuicksand;
+        }
+
+        if (quicksandBest.valid()) {
+            const ZoneWalkTriangle& q = triangles_[quicksandBest.triIndex()];
+            out.ground.hasQuicksand = true;
+            out.ground.quicksandY = detail::zone_walk::safeNarrowF(quicksandBest.y());
+            // Exact PrimalPrey.exe 0x00405340..0x00405393 & 0x004A538C..0x004A53A7:
+            // Player is in quicksand whenever hasQuicksand && (!hasTerrain || terrainY <= quicksandY).
+            // Clamp support groundY to quicksandY so the player sinks smoothly into the quicksand
+            // via heightScale instead of falling through the bottom onto the pit floor.
+            if (!out.hasTerrain || terrainBest.y() <= quicksandBest.y() + 1.0e-3) {
+                out.hasTerrain = true;
+                out.terrainFace = q.faceIndex;
+                out.terrainCode = q.faceCode;
+                out.slopeRadians = q.slopeRadians;
+                out.ground.valid = true;
+                out.ground.groundY = out.ground.quicksandY;
+                out.ground.hasNormal = true;
+                out.ground.normal = q.normal;
+                out.ground.waterOnly = false;
+                out.ground.isQuicksand = true;
+            }
         }
 
         if (waterBest.valid()) {
@@ -1491,6 +1526,7 @@ private:
         frame.waterDepth = underFeet.waterDepth;
         frame.swimming = controller_.state().swimming;
         frame.inQuicksand = controller_.state().inQuicksand || underFeet.ground.isQuicksand;
+        frame.quicksandHeightScale = controller_.state().quicksandHeightScale;
         frame.quicksandSinkDepth = controller_.state().quicksandSinkDepth;
         frame.boundaryRegion = underFeet.boundaryRegion;
         frame.signedBoundaryDistance = underFeet.signedBoundaryDistance;

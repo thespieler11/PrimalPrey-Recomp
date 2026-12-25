@@ -349,7 +349,9 @@ struct GroundSample {
     bool waterOnly = false;         // true if surface is impassable water with no walkable bed
     bool hasNormal = false;         // true if normal contains a valid terrain surface normal
     Point normal{0.0f, 1.0f, 0.0f}; // surface normal (normalized internally when hasNormal is true)
-    bool isQuicksand = false;       // true if terrain face uses quicksand material
+    bool isQuicksand = false;       // true if surface is quicksand (groundY <= quicksandY)
+    bool hasQuicksand = false;      // true if SMAP bit 0x08 quicksand surface exists at (x, z)
+    float quicksandY = 0.0f;        // quicksand surface elevation (0x00403F1E)
 };
 
 struct GroundWalkBounds {
@@ -398,10 +400,17 @@ struct GroundWalkConfig {
     float swimDepthThreshold = 1.10f;
     float swimSubmergeOffset = 1.35f;
     bool enableQuicksand = false;
+    // Exact PrimalPrey.exe quicksand constants (0x004A543B..0x004A5548, 0x004B52F0..0x004B530D):
+    //   heightScale starts at 1.0f, sinks at 0.1f/s to 0.0f, recovers at 0.2f/s to 1.0f,
+    //   walk speed scales by max(0.1f, heightScale * heightScale),
+    //   eyeY = groundY + eyeOffset * heightScale, damage starts at heightScale < 0.5f.
+    float quicksandSinkScaleRate = 0.10f;
+    float quicksandRecoverScaleRate = 0.20f;
+    float quicksandMinSpeedMultiplier = 0.10f;
     float quicksandSinkRate = 0.35f;
     float quicksandRecoverRate = 1.50f;
-    float quicksandMaxSinkDepth = 1.95f;
-    float quicksandDamageDepth = 1.05f;
+    float quicksandMaxSinkDepth = 2.00f;
+    float quicksandDamageDepth = 1.00f;
     float quicksandSpeedMultiplier = 0.34f;
     GroundWalkBounds bounds{};
 };
@@ -421,6 +430,7 @@ struct GroundWalkState {
     float waterY = 0.0f;
     float waterDepth = 0.0f;
     bool inQuicksand = false;
+    float quicksandHeightScale = 1.0f; // PrimalPrey.exe [player+0xe0]: 1.0 normal -> 0.0 fully sunk
     float quicksandSinkDepth = 0.0f;
 };
 
@@ -903,9 +913,10 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
         speed *= static_cast<double>(config.swimSpeedMultiplier);
     }
     if (config.enableQuicksand && state.inQuicksand) {
-        const double maxSink = std::max(0.1, static_cast<double>(config.quicksandMaxSinkDepth));
-        const double sinkFrac = ground_detail::clampD(static_cast<double>(state.quicksandSinkDepth) / maxSink, 0.0, 1.0);
-        speed *= static_cast<double>(config.quicksandSpeedMultiplier) * (1.0 - 0.55 * sinkFrac);
+        // Exact PrimalPrey.exe 0x004A5497..0x004A54BB: speed *= max(0.1f, heightScale * heightScale)
+        const double h = ground_detail::clampD(static_cast<double>(state.quicksandHeightScale), 0.0, 1.0);
+        const double minMult = ground_detail::clampD(static_cast<double>(config.quicksandMinSpeedMultiplier), 0.01, 1.0);
+        speed *= std::max(minMult, h * h);
     }
     if (!std::isfinite(speed) || speed < 0.0) {
         speed = 0.0;
@@ -1014,14 +1025,24 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
             state.swimming = false;
             state.waterDepth = 0.0f;
         }
-        state.inQuicksand = config.enableQuicksand && curSample.valid && curSample.isQuicksand && !state.swimming;
+        const bool onQsSurface = curSample.valid &&
+            (curSample.isQuicksand ||
+             (curSample.hasQuicksand && std::isfinite(curSample.quicksandY) &&
+              curSample.groundY <= curSample.quicksandY + 1.0e-3f));
+        state.inQuicksand = config.enableQuicksand && onQsSurface && !state.swimming;
         if (state.inQuicksand) {
-            const double nextSink = static_cast<double>(state.quicksandSinkDepth) + static_cast<double>(config.quicksandSinkRate) * dt;
-            state.quicksandSinkDepth = static_cast<float>(ground_detail::clampD(nextSink, 0.0, static_cast<double>(config.quicksandMaxSinkDepth)));
-        } else if (state.quicksandSinkDepth > 0.0f) {
-            const double nextSink = static_cast<double>(state.quicksandSinkDepth) - static_cast<double>(config.quicksandRecoverRate) * dt;
-            state.quicksandSinkDepth = (nextSink > 0.0) ? static_cast<float>(nextSink) : 0.0f;
+            // Exact PrimalPrey.exe 0x004A543B..0x004A5464: heightScale = max(0.0, heightScale - 0.1 * dt)
+            const double sinkRate = std::max(0.0, static_cast<double>(config.quicksandSinkScaleRate));
+            const double nextH = ground_detail::clampD(static_cast<double>(state.quicksandHeightScale) - sinkRate * dt, 0.0, 1.0);
+            state.quicksandHeightScale = static_cast<float>(nextH);
+        } else if (state.quicksandHeightScale < 1.0f) {
+            // Exact PrimalPrey.exe 0x004A54E3..0x004A5548: heightScale = min(1.0, heightScale + 0.2 * dt)
+            const double recRate = std::max(0.0, static_cast<double>(config.quicksandRecoverScaleRate));
+            const double nextH = ground_detail::clampD(static_cast<double>(state.quicksandHeightScale) + recRate * dt, 0.0, 1.0);
+            state.quicksandHeightScale = static_cast<float>(nextH);
         }
+        state.quicksandSinkDepth = static_cast<float>(
+            std::max(0.0, static_cast<double>(state.eyeOffset) * (1.0 - static_cast<double>(state.quicksandHeightScale))));
     };
 
     if (!std::isfinite(totalDist) || totalDist <= 0.0) {
@@ -1029,8 +1050,11 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
         state.x = ground_detail::safeNarrowFloat(curX, 0.0);
         state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
         state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
+        // Exact PrimalPrey.exe SPlayer::GetCameraEyePosition (0x004B52F0..0x004B530D):
+        // eyeY = footY + eyeOffset * quicksandHeightScale (never sinks below surface floor).
+        const double qsScaleStat = ground_detail::clampD(static_cast<double>(state.quicksandHeightScale), 0.0, 1.0);
         state.eyeY = ground_detail::safeNarrowFloat(
-            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset) - static_cast<double>(state.quicksandSinkDepth),
+            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset) * qsScaleStat,
             static_cast<double>(state.groundY));
         return result;
     }
@@ -1162,8 +1186,11 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
     state.x = ground_detail::safeNarrowFloat(curX, 0.0);
     state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
     state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
+    // Exact PrimalPrey.exe SPlayer::GetCameraEyePosition (0x004B52F0..0x004B530D):
+    // eyeY = footY + eyeOffset * quicksandHeightScale (never sinks below surface floor).
+    const double qsScaleMove = ground_detail::clampD(static_cast<double>(state.quicksandHeightScale), 0.0, 1.0);
     state.eyeY = ground_detail::safeNarrowFloat(
-        static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset) - static_cast<double>(state.quicksandSinkDepth),
+        static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset) * qsScaleMove,
         static_cast<double>(state.groundY));
     result.horizontalDistance = ground_detail::safeNarrowFloat(movedDist, 0.0);
     return result;

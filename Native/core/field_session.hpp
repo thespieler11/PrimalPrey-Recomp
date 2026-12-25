@@ -385,6 +385,9 @@ struct FieldPlayerConfig {
     bool gunshotAlertsWildlife = true;
     bool emitFootstepAudioCues = false;      // Opt-in: emits PlayerSounds slots 0..8 during horizontal travel
     bool emitHunterFootprints = false;       // Opt-in: emits footprint_hunter.stx decals on dry footsteps
+    // Exact PrimalPrey.exe SPlayer::UpdateFootsteps (0x004B181E..0x004B1872):
+    // time-based cadence: 333ms running, 500ms walking, x1.5 crouching (500ms / 750ms).
+    bool useOriginalTimedFootsteps = false;
     float hunterFootprintScale = 1.0f;       // PLACEHOLDER: pending PrimalPrey.exe parity (hunter footprint scale)
     float footstepStrideMeters = 1.6f;       // PLACEHOLDER: pending PrimalPrey.exe parity
     float crouchFootstepStrideMultiplier = 0.75f; // PLACEHOLDER: pending PrimalPrey.exe parity
@@ -443,6 +446,7 @@ struct FieldPlayerPose {
     bool coverScentActive = false;           // Equip.sss CoverScent active state
     PlayerFootstepSurface footstepSurface = PlayerFootstepSurface::Default;
     bool inQuicksand = false;
+    float quicksandHeightScale = 1.0f;
     float quicksandSinkDepth = 0.0f;
 };
 
@@ -488,6 +492,7 @@ struct FieldPlayerState {
     float noiseLevel = 0.0f;
     float visibility = 1.0f;
     float footstepDistanceAccum = 0.0f;
+    float footstepTimerSeconds = 0.0f;
     bool footstepAlternate = false;
     float quicksandSfxCooldownSeconds = 0.0f;
     float quicksandDamageAccum = 0.0f;
@@ -1221,63 +1226,94 @@ public:
         // Emit opt-in PlayerSounds footsteps (slots 0..7) or quicksand (slot 8) and optional
         // dry footprint_hunter.stx decals on horizontal travel.
         if ((config_.player.emitFootstepAudioCues || config_.player.emitHunterFootprints) &&
-            hadPrevPose && input.player.present &&
-            !player_.downed && std::isfinite(config_.player.footstepStrideMeters) &&
-            config_.player.footstepStrideMeters > 0.0f) {
+            hadPrevPose && input.player.present && !player_.downed) {
             const double dx = static_cast<double>(nextFootPos.x) - static_cast<double>(prevFootPos.x);
             const double dz = static_cast<double>(nextFootPos.z) - static_cast<double>(prevFootPos.z);
             const double horizDist = std::hypot(dx, dz);
-            double strideMult = 1.0;
-            if (player_.stance == GroundStance::Crouching &&
-                std::isfinite(config_.player.crouchFootstepStrideMultiplier) &&
-                config_.player.crouchFootstepStrideMultiplier > 0.0f) {
-                strideMult = static_cast<double>(config_.player.crouchFootstepStrideMultiplier);
-            } else if (player_.stance == GroundStance::Sprinting &&
-                       std::isfinite(config_.player.sprintFootstepStrideMultiplier) &&
-                       config_.player.sprintFootstepStrideMultiplier > 0.0f) {
-                strideMult = static_cast<double>(config_.player.sprintFootstepStrideMultiplier);
-            }
-            const double stride = static_cast<double>(config_.player.footstepStrideMeters) * strideMult;
-            if (std::isfinite(horizDist) && horizDist > 0.0 && std::isfinite(stride) && stride > 0.0) {
-                const double accum = static_cast<double>(player_.footstepDistanceAccum) + horizDist;
-                if (accum >= stride) {
-                    if (config_.player.emitFootstepAudioCues) {
-                        FieldAudioCueEvent footstepCue{};
-                        footstepCue.actorId = player_.id;
-                        footstepCue.position = player_.footPosition;
-                        footstepCue.soundGroup = kPlayerSoundGroup;
-                        footstepCue.soundSlot = selectPlayerFootstepSoundSlot(
-                            input.player.footstepSurface, player_.footstepAlternate);
-                        const std::string_view footstepName = resolvePlayerSoundName(footstepCue.soundSlot);
-                        if (!footstepName.empty()) {
-                            footstepCue.soundName = footstepName.data();
-                        }
-                        result.audioCues.push_back(footstepCue);
+            const bool movingHoriz = std::isfinite(horizDist) && horizDist > 1.0e-4;
+            bool emitStep = false;
+            if (config_.player.useOriginalTimedFootsteps) {
+                // Exact PrimalPrey.exe SPlayer::UpdateFootsteps (0x004B181E..0x004B1872):
+                //   IsRunning() -> 333ms (0x14d), Walking -> 500ms (0x1f4), Crouching -> * 1.5f.
+                if (movingHoriz && !input.player.inQuicksand &&
+                    input.player.footstepSurface != PlayerFootstepSurface::Quicksand &&
+                    clampedDt > 0.0) {
+                    const double horizSpeed = horizDist / clampedDt;
+                    const bool isCrouching = (player_.stance == GroundStance::Crouching);
+                    // Base run is 10 m/s (6 m/s crouched), walktoggle is 5 m/s (3 m/s crouched).
+                    const double runThreshold = isCrouching ? 4.5 : 7.5;
+                    const bool isRunning = (horizSpeed >= runThreshold);
+                    double intervalSec = isRunning ? 0.333 : 0.500;
+                    if (isCrouching) {
+                        intervalSec *= 1.5;
                     }
-                    if (config_.player.emitHunterFootprints &&
-                        input.player.footstepSurface != PlayerFootstepSurface::Water &&
-                        input.player.footstepSurface != PlayerFootstepSurface::Quicksand &&
-                        std::isfinite(config_.player.hunterFootprintScale) &&
-                        config_.player.hunterFootprintScale > 0.0f) {
-                        FieldFootprintEvent fp{};
-                        fp.actorId = player_.id;
-                        fp.animalIndex = kInvalidShotTargetIndex;
-                        fp.position = player_.footPosition;
-                        fp.yawRad = std::atan2(input.player.aimDirection.x, input.player.aimDirection.z);
-                        if (!std::isfinite(fp.yawRad)) {
-                            fp.yawRad = 0.0f;
-                        }
-                        fp.scale = config_.player.hunterFootprintScale;
-                        fp.leftFoot = player_.footstepAlternate;
-                        fp.species = DinosaurSpecies::Unknown;
-                        fp.isHunter = true;
-                        result.footprints.push_back(fp);
+                    const double nextTimer = static_cast<double>(player_.footstepTimerSeconds) + clampedDt;
+                    if (nextTimer >= intervalSec) {
+                        emitStep = true;
+                        player_.footstepTimerSeconds = dfs::safeNarrowF(std::fmod(nextTimer, intervalSec));
+                    } else {
+                        player_.footstepTimerSeconds = dfs::safeNarrowF(nextTimer);
                     }
-                    player_.footstepAlternate = !player_.footstepAlternate;
-                    player_.footstepDistanceAccum = dfs::safeNarrowF(std::fmod(accum, stride));
                 } else {
-                    player_.footstepDistanceAccum = dfs::safeNarrowF(accum);
+                    player_.footstepTimerSeconds = 0.0f;
                 }
+            } else if (std::isfinite(config_.player.footstepStrideMeters) &&
+                       config_.player.footstepStrideMeters > 0.0f && movingHoriz) {
+                double strideMult = 1.0;
+                if (player_.stance == GroundStance::Crouching &&
+                    std::isfinite(config_.player.crouchFootstepStrideMultiplier) &&
+                    config_.player.crouchFootstepStrideMultiplier > 0.0f) {
+                    strideMult = static_cast<double>(config_.player.crouchFootstepStrideMultiplier);
+                } else if (player_.stance == GroundStance::Sprinting &&
+                           std::isfinite(config_.player.sprintFootstepStrideMultiplier) &&
+                           config_.player.sprintFootstepStrideMultiplier > 0.0f) {
+                    strideMult = static_cast<double>(config_.player.sprintFootstepStrideMultiplier);
+                }
+                const double stride = static_cast<double>(config_.player.footstepStrideMeters) * strideMult;
+                if (std::isfinite(stride) && stride > 0.0) {
+                    const double accum = static_cast<double>(player_.footstepDistanceAccum) + horizDist;
+                    if (accum >= stride) {
+                        emitStep = true;
+                        player_.footstepDistanceAccum = dfs::safeNarrowF(std::fmod(accum, stride));
+                    } else {
+                        player_.footstepDistanceAccum = dfs::safeNarrowF(accum);
+                    }
+                }
+            }
+            if (emitStep) {
+                if (config_.player.emitFootstepAudioCues) {
+                    FieldAudioCueEvent footstepCue{};
+                    footstepCue.actorId = player_.id;
+                    footstepCue.position = player_.footPosition;
+                    footstepCue.soundGroup = kPlayerSoundGroup;
+                    footstepCue.soundSlot = selectPlayerFootstepSoundSlot(
+                        input.player.footstepSurface, player_.footstepAlternate);
+                    const std::string_view footstepName = resolvePlayerSoundName(footstepCue.soundSlot);
+                    if (!footstepName.empty()) {
+                        footstepCue.soundName = footstepName.data();
+                    }
+                    result.audioCues.push_back(footstepCue);
+                }
+                if (config_.player.emitHunterFootprints &&
+                    input.player.footstepSurface != PlayerFootstepSurface::Water &&
+                    input.player.footstepSurface != PlayerFootstepSurface::Quicksand &&
+                    std::isfinite(config_.player.hunterFootprintScale) &&
+                    config_.player.hunterFootprintScale > 0.0f) {
+                    FieldFootprintEvent fp{};
+                    fp.actorId = player_.id;
+                    fp.animalIndex = kInvalidShotTargetIndex;
+                    fp.position = player_.footPosition;
+                    fp.yawRad = std::atan2(input.player.aimDirection.x, input.player.aimDirection.z);
+                    if (!std::isfinite(fp.yawRad)) {
+                        fp.yawRad = 0.0f;
+                    }
+                    fp.scale = config_.player.hunterFootprintScale;
+                    fp.leftFoot = player_.footstepAlternate;
+                    fp.species = DinosaurSpecies::Unknown;
+                    fp.isHunter = true;
+                    result.footprints.push_back(fp);
+                }
+                player_.footstepAlternate = !player_.footstepAlternate;
             }
         }
 
@@ -1297,12 +1333,15 @@ public:
                     qsCue.soundName = qsName.data();
                 }
                 result.audioCues.push_back(qsCue);
-                player_.quicksandSfxCooldownSeconds = 1.6f;
+                player_.quicksandSfxCooldownSeconds = 0.9f;
             }
-            constexpr float kQuicksandDamageStartDepth = 1.05f;
-            if (input.player.quicksandSinkDepth >= kQuicksandDamageStartDepth && !config_.player.invulnerable) {
-                // Scale damage rate proportionally to player_.maxHealth (~12% HP/sec once chest-deep).
-                const float dmgRate = (std::max)(1.0f, player_.maxHealth * 0.12f);
+            // Exact PrimalPrey.exe 0x004A546B..0x004A548B & 0x004A51D6:
+            // When heightScale < 0.5f, deals 200.0f/s on 2000 raw HP (= 10% maxHealth/s).
+            const bool belowDamageThreshold =
+                (input.player.quicksandHeightScale < 0.5f) ||
+                (input.player.quicksandSinkDepth >= 1.0f);
+            if (belowDamageThreshold && !config_.player.invulnerable) {
+                const float dmgRate = (std::max)(1.0f, player_.maxHealth * 0.10f);
                 player_.quicksandDamageAccum += dmgRate * static_cast<float>(clampedDt);
                 const float tickChunk = (std::max)(1.0f, player_.maxHealth * 0.06f);
                 if (player_.quicksandDamageAccum >= tickChunk) {

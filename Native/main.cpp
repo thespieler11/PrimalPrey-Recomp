@@ -891,6 +891,7 @@ struct LiveGameApp {
     bool appliedVsync = true;
     int appliedFpsCap = 0;
     HWND liveHwnd = nullptr;
+    HCURSOR menuCursor = nullptr;
     float lastMenuMouseX = -1.0f;
     float lastMenuMouseY = -1.0f;
     bool hasMenuMousePos = false;
@@ -1011,7 +1012,20 @@ struct LiveGameApp {
         FieldRuntimeConfig fieldCfg{};
         fieldCfg.maxFootprintDecals = FieldRuntimeConfig::kMatchLongFootprintDecalCap;
         fieldCfg.session.player.emitFootstepAudioCues = true;
+        fieldCfg.session.player.useOriginalTimedFootsteps = true;
         fieldCfg.speciesTuning.emitFootstepAudioCues = true;
+        {
+            // Place the spawn Time Portal 2.5m behind PlayerStart (grounded on terrain) so the player
+            // spawns cleanly in front of the portal rather than clipping inside it.
+            const auto& ws = walkRuntime.session().controller().state();
+            const float backX = ws.x - 2.5f * std::sin(ws.yaw);
+            const float backZ = ws.z - 2.5f * std::cos(ws.yaw);
+            const GroundSample gs = walkRuntime.sampler().sample(backX, backZ);
+            if (gs.valid && !gs.waterOnly) {
+                fieldCfg.session.hasSpawnPortalPosition = true;
+                fieldCfg.session.spawnPortalPosition = Point{backX, gs.groundY, backZ};
+            }
+        }
         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
         // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
         fieldCfg.speciesTuning.maxWaterDepth = 4.0f;
@@ -5392,14 +5406,19 @@ const float sx = maxP.x - minP.x;
                     vmParams.barrelAxis = weaponBarrelAxis;
                     vmParams.barrelSign = weaponBarrelSign;
                     vmParams.aiming = aiming;
-                    vmParams.hipOffset = {0.19f, -0.17f, 0.52f};
+                    const float vmAspect =
+                        static_cast<float>(swapChain.width()) /
+                        static_cast<float>(swapChain.height());
+                    // Preserve 4:3 bottom-right corner weapon framing on 16:9 and 21:9 widescreen displays.
+                    const float vmAspectScaleX = std::clamp(vmAspect / (4.0f / 3.0f), 1.0f, 1.45f);
+                    vmParams.hipOffset = {0.19f * vmAspectScaleX, -0.17f, 0.52f};
                     vmParams.adsOffset = {0.0f, -0.11f, 0.42f};
                     vmParams.hipYawToeInRad = -0.045f;
                     {
                         const std::string lowerWid = toLowerAscii(activeWeaponId);
                         if (lowerWid.find("tranq") != std::string::npos || lowerWid.find("trank") != std::string::npos) {
                             // Authentic Tranq Gun placement: sits lower in the bottom-right corner with pronged muzzle.
-                            vmParams.hipOffset = {0.23f, -0.25f, 0.48f};
+                            vmParams.hipOffset = {0.23f * vmAspectScaleX, -0.25f, 0.48f};
                             vmParams.hipYawToeInRad = -0.075f;
                         }
                     }
@@ -5831,6 +5850,10 @@ const float sx = maxP.x - minP.x;
     }
 
     void shutdown() {
+        if (menuCursor) {
+            DestroyIcon(menuCursor);
+            menuCursor = nullptr;
+        }
         stepper.shutdown();
         actorPlayback = ActorPlaybackScene{};
         weaponViewmodelGpuCache.reset();
@@ -6199,14 +6222,23 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 }
             } else if (hitId == "mission_row" && hitIdx >= 0) {
                 const auto dl = menu->buildDrawList(vw, vh);
+                const auto& cat = app.menusSavesHook.catalog();
                 std::string targetContractId;
                 int visibleIdx = 0;
+                bool sawRandom = false;
                 for (const auto& p : dl.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && !p.text.empty() &&
                         !pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
+                        const pp::ui::ContractEntry* ce = !p.itemId.empty() ? cat.findContract(p.itemId) : nullptr;
+                        const bool isRand = (ce && ce->isRandom) ||
+                                            (toLowerAscii(p.text) == "random mission");
+                        if (isRand) {
+                            if (sawRandom) continue;
+                            sawRandom = true;
+                        }
                         if (visibleIdx == hitIdx) {
-                            targetContractId = p.itemId;
+                            targetContractId = (ce && !ce->objectName.empty()) ? ce->objectName : p.itemId;
                             break;
                         }
                         ++visibleIdx;
@@ -6551,12 +6583,96 @@ static void mapClientToViewport(HWND hwnd, float cx, float cy, float vw, float v
     outY = cy;
 }
 
-static void syncOsCursorHidden(bool hide) noexcept {
+static HCURSOR createMenuCursorFromBmp(const fs::path& homePath) noexcept {
+    if (homePath.empty()) return nullptr;
+    const fs::path curPath = homePath / "Interface" / "cursors" / "c_menu.bmp";
+    HBITMAP hLoaded = reinterpret_cast<HBITMAP>(LoadImageW(
+        nullptr, curPath.c_str(), IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION));
+    if (!hLoaded) return nullptr;
+    BITMAP bm{};
+    if (GetObjectW(hLoaded, sizeof(bm), &bm) == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0) {
+        DeleteObject(hLoaded);
+        return nullptr;
+    }
+    const std::uint32_t w = static_cast<std::uint32_t>(bm.bmWidth);
+    const std::uint32_t h = static_cast<std::uint32_t>(bm.bmHeight);
+    std::vector<std::uint8_t> bgra(static_cast<std::size_t>(w) * h * 4u, 0u);
+    BITMAPINFO srcBi{};
+    srcBi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    srcBi.bmiHeader.biWidth = static_cast<LONG>(w);
+    srcBi.bmiHeader.biHeight = -static_cast<LONG>(h); // top-down
+    srcBi.bmiHeader.biPlanes = 1;
+    srcBi.bmiHeader.biBitCount = 32;
+    srcBi.bmiHeader.biCompression = BI_RGB;
+    HDC srcDc = GetDC(nullptr);
+    const int scanLines = GetDIBits(srcDc, hLoaded, 0u, h, bgra.data(), &srcBi, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, srcDc);
+    DeleteObject(hLoaded);
+    if (scanLines == 0) return nullptr;
+    std::vector<std::uint8_t> rgba(bgra.size(), 255u);
+    for (std::size_t i = 0u; i + 3u < bgra.size(); i += 4u) {
+        rgba[i + 0u] = bgra[i + 2u];
+        rgba[i + 1u] = bgra[i + 1u];
+        rgba[i + 2u] = bgra[i + 0u];
+        rgba[i + 3u] = 255u;
+    }
+    pp::authentic::detail::applyCursorColorKey(rgba);
+    // Scale 2x nearest-neighbor so the 11x19 cursor is crisp on modern 1080p/1440p displays.
+    constexpr std::uint32_t kScale = 2u;
+    const std::uint32_t outW = w * kScale;
+    const std::uint32_t outH = h * kScale;
+    BITMAPV5HEADER bi{};
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = static_cast<LONG>(outW);
+    bi.bV5Height = -static_cast<LONG>(outH); // top-down DIB
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000u;
+    bi.bV5GreenMask = 0x0000FF00u;
+    bi.bV5BlueMask = 0x000000FFu;
+    bi.bV5AlphaMask = 0xFF000000u;
+    void* bits = nullptr;
+    HDC hdc = GetDC(nullptr);
+    HBITMAP hColor = CreateDIBSection(hdc, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0u);
+    ReleaseDC(nullptr, hdc);
+    if (!hColor || !bits) {
+        if (hColor) DeleteObject(hColor);
+        return nullptr;
+    }
+    auto* dst = static_cast<std::uint32_t*>(bits);
+    for (std::uint32_t y = 0u; y < outH; ++y) {
+        const std::uint32_t sy = y / kScale;
+        for (std::uint32_t x = 0u; x < outW; ++x) {
+            const std::uint32_t sx = x / kScale;
+            const std::size_t idx = (static_cast<std::size_t>(sy) * w + sx) * 4u;
+            const std::uint32_t r = rgba[idx + 0u];
+            const std::uint32_t g = rgba[idx + 1u];
+            const std::uint32_t b = rgba[idx + 2u];
+            const std::uint32_t a = rgba[idx + 3u];
+            dst[y * outW + x] = (a << 24u) | (r << 16u) | (g << 8u) | b;
+        }
+    }
+    HBITMAP hMask = CreateBitmap(static_cast<int>(outW), static_cast<int>(outH), 1u, 1u, nullptr);
+    ICONINFO ii{};
+    ii.fIcon = FALSE; // cursor
+    ii.xHotspot = 0u;
+    ii.yHotspot = 0u;
+    ii.hbmMask = hMask;
+    ii.hbmColor = hColor;
+    HCURSOR hc = reinterpret_cast<HCURSOR>(CreateIconIndirect(&ii));
+    if (hMask) DeleteObject(hMask);
+    DeleteObject(hColor);
+    return hc;
+}
+
+static void syncOsCursorHidden(bool hide, HCURSOR menuCursor = nullptr) noexcept {
     if (hide) {
         while (ShowCursor(FALSE) >= 0) {}
         SetCursor(nullptr);
     } else {
         while (ShowCursor(TRUE) < 0) {}
+        SetCursor(menuCursor ? menuCursor : LoadCursorW(nullptr, IDC_ARROW));
     }
 }
 
@@ -6582,7 +6698,15 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     switch (msg) {
         case WM_SETCURSOR: {
             if (LOWORD(lParam) == HTCLIENT) {
-                SetCursor(nullptr);
+                const bool inGameplay = app && app->focused &&
+                    app->stepper.phase() == GameLoopPhase::Playing &&
+                    !app->stepper.isPaused();
+                if (inGameplay) {
+                    SetCursor(nullptr);
+                } else {
+                    HCURSOR hc = (app && app->menuCursor) ? app->menuCursor : LoadCursorW(nullptr, IDC_ARROW);
+                    SetCursor(hc);
+                }
                 return TRUE;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -6607,7 +6731,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                     app->stepper.phase() == GameLoopPhase::Playing &&
                                     !app->stepper.isPaused();
                 app->walkDevice.setCursorEngaged(engage);
-                syncOsCursorHidden(app->focused);
+                syncOsCursorHidden(engage, app->menuCursor);
                 if (app->focused && !engage) { syncMenuMouseFromOsCursor(*app); }
                 if (app->stepper.phase() == GameLoopPhase::Playing) {
                     app->appendHuntInputDiag(app->focused ? "wm_activate_in" : "wm_activate_out");
@@ -6789,7 +6913,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         case WM_INPUT: {
-            if (app) {
+            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
                 UINT size = 0u;
                 GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
                 if (size > 0u && size <= 256u) {
@@ -7288,9 +7412,22 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         : std::string{};
                 require(!row0Contract.empty() && !row1Contract.empty() && row1Contract != row0Contract,
                         "ContractSelect mission_row 1 click did not select different contract");
+                // Move mouse away onto NEXT and step multiple frames: selection must persist without auto-advancing.
+                app.menusSavesHook.setMenuMousePos(vt.offsetX + 566.0f * vt.scale, vt.offsetY + 436.0f * vt.scale);
+                for (int holdFrame = 0; holdFrame < 4; ++holdFrame) {
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    require(menu->currentScreen() == pp::ui::ScreenId::ContractSelect,
+                            "ContractSelect must not auto-advance while holding selected mission");
+                    require(menu->flow().selectedContract().has_value() &&
+                                menu->flow().selectedContract()->objectName == row1Contract,
+                            "ContractSelect lost selected mission across frames");
+                }
                 clickVirt(566.0f, 436.0f); // NEXT -> LoadoutStore
                 require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
                         "ContractSelect NEXT click did not open LoadoutStore");
+                require(menu->flow().selectedContract().has_value() &&
+                            menu->flow().selectedContract()->objectName == row1Contract,
+                        "ContractSelect NEXT did not carry selected mission into LoadoutStore");
                 clickVirt(70.0f, 162.0f); // Weapons tab
                 // Assert Weapons tab actually has selectable rows from the catalog.
                 {
@@ -9579,10 +9716,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     RegisterRawInputDevices(rid, 1u, sizeof(rid[0]));
     app.walkDevice.setFocus(true);
     app.walkDevice.setCursorEngaged(app.stepper.phase() == GameLoopPhase::Playing);
+    app.menuCursor = createMenuCursorFromBmp(app.homePath);
+    app.menusSavesHook.setDrawSoftwareCursor(false); // live window uses zero-latency Win32 hardware cursor
     ShowWindow(hwnd, showCmd);
     UpdateWindow(hwnd);
-    syncOsCursorHidden(true);
+    syncOsCursorHidden(false, app.menuCursor);
     syncMenuMouseFromOsCursor(app);
+
+    using TimePeriodFn = UINT(WINAPI*)(UINT);
+    HMODULE winmmMod = LoadLibraryW(L"winmm.dll");
+    TimePeriodFn pTimeBegin = winmmMod ? reinterpret_cast<TimePeriodFn>(GetProcAddress(winmmMod, "timeBeginPeriod")) : nullptr;
+    TimePeriodFn pTimeEnd = winmmMod ? reinterpret_cast<TimePeriodFn>(GetProcAddress(winmmMod, "timeEndPeriod")) : nullptr;
+    if (pTimeBegin) { (void)pTimeBegin(1u); }
 
     app.lastTime = Clock::now();
     MSG msg{};
@@ -9689,6 +9834,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
         }
     }
 
+    if (pTimeEnd) { (void)pTimeEnd(1u); }
+    if (winmmMod) { FreeLibrary(winmmMod); }
     app.shutdown();
     return 0;
 }
