@@ -994,8 +994,11 @@ struct LiveGameApp {
 
         WalkRuntimeConfig walkCfg{};
         walkCfg.session.sampler.explicitBoundaryPolygon = poly;
-        walkCfg.session.controller.ground.walkSpeed = 8.5f;
-        walkCfg.session.controller.ground.crouchSpeedMultiplier = 0.55f;
+        // Exact PrimalPrey.exe SClientPhysics (0x0042A4A0 / 0x0042A600) & SPlayer (0x004B0381) defaults:
+        // Running=true -> 10.0 m/s forward/strafe, 6.0 m/s backward (0.6x), 0.6x crouch multiplier, no Sprint.
+        walkCfg.session.controller.ground.walkSpeed = kOriginalPlayerDefaultForwardSpeed;
+        walkCfg.session.controller.ground.backwardSpeedMultiplier = kOriginalPlayerBackwardSpeedRatio;
+        walkCfg.session.controller.ground.crouchSpeedMultiplier = kOriginalPlayerCrouchSpeedMultiplier;
         walkCfg.session.controller.ground.sprintSpeedMultiplier = 1.0f;
         walkCfg.session.controller.ground.rejectSteepDownhill = false;
         walkCfg.session.controller.ground.allowSwimming = true;
@@ -5147,21 +5150,14 @@ const float sx = maxP.x - minP.x;
                                         }
                                     }
                                     if (!fa.incapacitated) {
+                                        // Exact PrimalPrey.exe SDinosaur::GetMoveSpeed (0x0044D978..0x0044DB2C):
+                                        // animation playback rate is scaled by stun/foam/tranq status factors
+                                        // rather than arbitrary fixed speed divisors.
                                         const double statusScale =
                                             static_cast<double>(fa.stunDelaySpeedScale) *
                                             static_cast<double>(fa.foamSpeedScale) *
                                             static_cast<double>(fa.tranqSpeedScale);
-                                        double locoScale = 1.0;
-                                        if (!fa.isFlyer && !inAttackStrikeRange && !groundStopped) {
-                                            if (fa.behavior == WildlifeBehaviorState::Wander) {
-                                                locoScale = std::clamp(horizSpeed / 2.2, 0.65, 1.55);
-                                            } else if (fa.behavior == WildlifeBehaviorState::Charge ||
-                                                       fa.behavior == WildlifeBehaviorState::Flee) {
-                                                locoScale = std::clamp(horizSpeed / 9.5, 0.75, 1.65);
-                                            }
-                                        }
-                                        actorPlayback.setActorPlaybackSpeedScale(
-                                            ai, statusScale * locoScale);
+                                        actorPlayback.setActorPlaybackSpeedScale(ai, statusScale);
                                     }
                                     const Matrix liveWorld =
                                         computeFieldActorWorldMatrix(*initWorld, fa, 1.0f);

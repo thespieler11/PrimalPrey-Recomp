@@ -47,6 +47,30 @@ inline constexpr float kOriginalPlayerCrouchEventEyeLevel = 0.5f;
 inline constexpr float kOriginalPlayerCrouchEyeRatio = 0.61f;
 inline constexpr float kOriginalPlayerEyeTransitionSpeed = 2.5f;
 
+// Verified SClientPhysics / SPlayer movement constants from PrimalPrey.exe (v1.0.0.1):
+//   - SClientPhysics::SClientPhysics() @ 0x0042A4A0:
+//       [+0x04] = 5.0f  (0x40a00000) base strafe speed (m/s)
+//       [+0x08] = 5.0f  (0x40a00000) base forward speed (m/s)
+//       [+0x0c] = 3.0f  (0x40400000) base backward speed (m/s)
+//       [+0x10] = 0.6f  (0x3f19999a) crouch speed multiplier
+//       [+0x14] = 2.0f  (0x40000000) Running flag speed multiplier
+//       [+0x18] = 20.0f (0x41a00000) ground acceleration (m/s^2)
+//   - SPlayer::SPlayer() @ 0x004B0381 calls SetRunning(this, 1) -> Running is ON by default.
+//   - SClientPhysics::0x0042A600 applies base * (crouched ? 0.6f : 1.0f) * (running ? 2.0f : 1.0f).
+//   - config.cfg binds lshift to "walktoggle" (0x0042CE54); no Sprint exists in PrimalPrey.exe.
+inline constexpr float kOriginalPlayerBaseStrafeSpeed = 5.0f;
+inline constexpr float kOriginalPlayerBaseForwardSpeed = 5.0f;
+inline constexpr float kOriginalPlayerBaseBackwardSpeed = 3.0f;
+inline constexpr float kOriginalPlayerCrouchSpeedMultiplier = 0.6f;
+inline constexpr float kOriginalPlayerRunSpeedMultiplier = 2.0f;
+inline constexpr float kOriginalPlayerGroundAccel = 20.0f;
+inline constexpr float kOriginalPlayerDefaultForwardSpeed =
+    kOriginalPlayerBaseForwardSpeed * kOriginalPlayerRunSpeedMultiplier; // 10.0 m/s
+inline constexpr float kOriginalPlayerDefaultBackwardSpeed =
+    kOriginalPlayerBaseBackwardSpeed * kOriginalPlayerRunSpeedMultiplier; // 6.0 m/s
+inline constexpr float kOriginalPlayerBackwardSpeedRatio =
+    kOriginalPlayerBaseBackwardSpeed / kOriginalPlayerBaseForwardSpeed; // 0.6f
+
 // Verified from SPlayer / SZoneActor eye-level init & interpolation above.
 constexpr float kDefaultStandEyeHeight = kOriginalPlayerInitEyeLevel; // 2.0f
 constexpr float kDefaultCrouchEyeHeight =
@@ -349,6 +373,8 @@ struct GroundWalkInput {
 struct GroundWalkConfig {
     float walkSpeed = kDefaultGroundWalkSpeed;
     float crouchSpeedMultiplier = kDefaultGroundCrouchMultiplier;
+    // Ratio of backward speed to forward speed (1.0 = symmetric; original PrimalPrey.exe SClientPhysics = 3.0/5.0 = 0.6f).
+    float backwardSpeedMultiplier = 1.0f;
     float sprintSpeedMultiplier = kDefaultGroundSprintMultiplier;
     // Look defaults inherited from standalone Native/core/free_fly.hpp.
     // PLACEHOLDER: pending PrimalPrey.exe parity
@@ -850,6 +876,13 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
         } else {
             normForward = rawForward;
             normRight = rawRight;
+        }
+        const double backMult =
+            (std::isfinite(config.backwardSpeedMultiplier) && config.backwardSpeedMultiplier > 0.0f)
+                ? static_cast<double>(config.backwardSpeedMultiplier)
+                : 1.0;
+        if (normForward < 0.0 && backMult != 1.0) {
+            normForward *= backMult;
         }
     }
 

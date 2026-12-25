@@ -762,8 +762,15 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                 (cue.actorId != pp::kInvalidActorId && dinoVocalCooldownUntilSec_.count(cue.actorId))
                     ? dinoVocalCooldownUntilSec_[cue.actorId]
                     : 0.0;
+            // Exact PrimalPrey.exe SDinoSound 3D cull distance (400.0f @ 0x004C59C0 / 0x004C5A0C)
+            // and SDXSound3DBuffer default minDistance (1.0f @ 0x00592325), with SDinosaur::PlayRoar
+            // (0x0044E40D) juvenile volume/pitch scaling when actorScale < 0.5f.
+            const float cullDist =
+                (std::isfinite(config_.maxAudioDistance) && config_.maxAudioDistance > 0.0f)
+                    ? std::min(config_.maxAudioDistance, pp::kSoundCullDistance)
+                    : pp::kSoundCullDistance;
             const bool vocalAllowed =
-                distSq <= (65.0f * 65.0f) &&
+                distSq <= (cullDist * cullDist) &&
                 elapsedAudioTimeSec_ >= globalDinoVocalCooldownUntilSec_ &&
                 elapsedAudioTimeSec_ >= actorCdUntil;
             if (!vocalAllowed) {
@@ -771,8 +778,11 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
             }
             const std::string_view species = resolveActorSpecies(cue);
             if (!species.empty()) {
-                params.minDistance = std::max(config_.defaultMinDistance, 10.0f);
-                params.maxDistance = std::min(config_.maxAudioDistance, 65.0f);
+                const OriginalDinoRoarPitchVolume roarPV =
+                    computeOriginalDinoRoarPitchVolume(cue.pitchScale);
+                params.minDistance = pp::kOriginalSound3DMinDistance;
+                params.maxDistance = cullDist;
+                params.baseGain *= roarPV.volume;
                 played = playDinoCue(
                     *activeBackend_,
                     sr.bank(),

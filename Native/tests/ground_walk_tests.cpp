@@ -1,4 +1,4 @@
-#include "core/ground_walk.hpp"
+﻿#include "core/ground_walk.hpp"
 #include "core/camera.hpp"
 
 #include <array>
@@ -1360,11 +1360,70 @@ void testCameraIntegrationAndDeterminism() {
     }
 }
 
+void testOriginalSClientPhysicsSpeeds() {
+    // Verify exact PrimalPrey.exe SClientPhysics (0x0042A4A0 / 0x0042A600) & SPlayer (0x004B0381) speeds:
+    // Running=true default -> 10.0 m/s forward/strafe, 6.0 m/s backward (0.6x), 0.6x crouch multiplier.
+    PP_REQUIRE_NEAR(pp::kOriginalPlayerDefaultForwardSpeed, 10.0f, 1e-5);
+    PP_REQUIRE_NEAR(pp::kOriginalPlayerDefaultBackwardSpeed, 6.0f, 1e-5);
+    PP_REQUIRE_NEAR(pp::kOriginalPlayerCrouchSpeedMultiplier, 0.6f, 1e-5);
+    PP_REQUIRE_NEAR(pp::kOriginalPlayerBackwardSpeedRatio, 0.6f, 1e-5);
+
+    pp::GroundWalkConfig cfg{};
+    cfg.walkSpeed = pp::kOriginalPlayerDefaultForwardSpeed;
+    cfg.backwardSpeedMultiplier = pp::kOriginalPlayerBackwardSpeedRatio;
+    cfg.crouchSpeedMultiplier = pp::kOriginalPlayerCrouchSpeedMultiplier;
+    cfg.sprintSpeedMultiplier = 1.0f;
+
+    auto flat = [](float, float) {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        return gs;
+    };
+
+    const float dt = 0.1f;
+    // Forward: +10.0 * 0.1 = +1.0 m
+    {
+        pp::GroundWalkState st{};
+        pp::GroundWalkInput in{};
+        in.forward = 1.0f;
+        (void)pp::stepGroundWalk(st, in, dt, flat, cfg);
+        PP_REQUIRE_NEAR(st.z, 1.0, 1e-4);
+    }
+    // Backward: -6.0 * 0.1 = -0.6 m
+    {
+        pp::GroundWalkState st{};
+        pp::GroundWalkInput in{};
+        in.forward = -1.0f;
+        (void)pp::stepGroundWalk(st, in, dt, flat, cfg);
+        PP_REQUIRE_NEAR(st.z, -0.6, 1e-4);
+    }
+    // Crouched forward: +6.0 * 0.1 = +0.6 m
+    {
+        pp::GroundWalkState st{};
+        pp::GroundWalkInput in{};
+        in.forward = 1.0f;
+        in.crouch = true;
+        (void)pp::stepGroundWalk(st, in, dt, flat, cfg);
+        PP_REQUIRE_NEAR(st.z, 0.6, 1e-4);
+    }
+    // Crouched backward: -3.6 * 0.1 = -0.36 m
+    {
+        pp::GroundWalkState st{};
+        pp::GroundWalkInput in{};
+        in.forward = -1.0f;
+        in.crouch = true;
+        (void)pp::stepGroundWalk(st, in, dt, flat, cfg);
+        PP_REQUIRE_NEAR(st.z, -0.36, 1e-4);
+    }
+}
+
 } // namespace
 
 int main() {
     try {
         testApiContractsAndDefaults();
+        testOriginalSClientPhysicsSpeeds();
         testPlacementAndLazyGrounding();
         testNormalizedYawMovementAndPitchIndependence();
         testMouseLookWrapAndPitchClamp();
