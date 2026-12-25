@@ -6,6 +6,7 @@
 #include "renderer/field_runtime.hpp"
 
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -14,6 +15,21 @@
 #include <vector>
 
 namespace pp::audio {
+
+// Verified PrimalPrey.exe SDinosaur::PlayRoar (0x0044E40D) juvenile pitch & volume scaling:
+//   if (scale < 0.5f): pitch = 2.0f - scale (0x5c1630), volume = 0.85f + 0.15f * scale (0x5c1a20, 0x5c1f68)
+//   else:              pitch = 1.0f, volume = 1.0f
+struct OriginalDinoRoarPitchVolume {
+    float pitch = 1.0f;
+    float volume = 1.0f;
+};
+
+inline OriginalDinoRoarPitchVolume computeOriginalDinoRoarPitchVolume(float actorScale) noexcept {
+    if (std::isfinite(actorScale) && actorScale > 0.0f && actorScale < 0.5f) {
+        return OriginalDinoRoarPitchVolume{2.0f - actorScale, 0.85f + 0.15f * actorScale};
+    }
+    return OriginalDinoRoarPitchVolume{1.0f, 1.0f};
+}
 
 struct LiveAudioHudConfig {
     bool useWasapiIfAvailable = true;

@@ -22985,6 +22985,19 @@ int main(int argc, char** argv) {
         check(!deb.note("main|", false), "leaving buttons does not play rollover sound");
     }
 
+    {
+        // Verify exact PrimalPrey.exe SDinosaur::PlayRoar (0x0044E40D) juvenile pitch & volume scaling.
+        const auto juv = pp::audio::computeOriginalDinoRoarPitchVolume(0.4f);
+        check(std::fabs(juv.pitch - 1.6f) < 1e-5f && std::fabs(juv.volume - 0.91f) < 1e-5f,
+              "juvenile roar scale < 0.5 uses pitch=2-scale, volume=0.85+0.15*scale");
+        const auto adult = pp::audio::computeOriginalDinoRoarPitchVolume(0.5f);
+        check(std::fabs(adult.pitch - 1.0f) < 1e-5f && std::fabs(adult.volume - 1.0f) < 1e-5f,
+              "adult roar scale >= 0.5 uses pitch=1.0, volume=1.0");
+        const auto trophy = pp::audio::computeOriginalDinoRoarPitchVolume(1.35f);
+        check(std::fabs(trophy.pitch - 1.0f) < 1e-5f && std::fabs(trophy.volume - 1.0f) < 1e-5f,
+              "large dino roar uses pitch=1.0, volume=1.0");
+    }
+
     std::cout << "AUDIO_HUD_TESTS passed\n";
     return 0;
 }
