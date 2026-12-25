@@ -199,6 +199,7 @@ private:
     std::string backendStatus_;
     VoiceHandle ambientLoopVoice_ = kInvalidVoice;
     float ambientLoopGain_ = -1.0f;
+    VoiceHandle portalLoopVoice_ = kInvalidVoice;
     VoiceHandle menuMusicVoice_ = kInvalidVoice;
     bool menuMusicIntroStarted_ = false;
     bool menuMusicLoopStarted_ = false;
@@ -222,6 +223,9 @@ public:
     bool isLoadingSfxPlaying() const noexcept;
     // Authentic GUI rollover sound (sound/ms-mouseover.wav, cue ui:mouseover).
     bool playMenuHoverSfx(float volume01 = 1.0f);
+    // Authentic TSU Mapping Device open/close SFX (tsu-on.wav / tsu-off.wav, 0x00445C5E..0x00445DAE).
+    bool playTsuToggleSfx(bool open, float volume01 = 1.0f);
+    VoiceHandle portalLoopVoice() const noexcept { return portalLoopVoice_; }
     std::uint32_t menuHoverSfxCount() const noexcept { return menuHoverSfxCount_; }
     std::uint32_t menuMusicStartCount() const noexcept { return menuMusicStartCount_; }
 private:

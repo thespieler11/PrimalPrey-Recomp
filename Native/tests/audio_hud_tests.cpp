@@ -21082,42 +21082,39 @@ static void testCombatBannersAndOpticsToggle() {
                   dinoBridge.session().sound().stats().pendingScheduled == 0u,
               "Dino sedation dispatches spatial DinoPain cue without scheduling death drop");
 
-        // 12d. Provoked / Charge transition / wake-up dispatch spatial DinoVocal;
-        //      hit + provoked in the same tick dispatches only DinoPain (no duplicate vocal).
+        // 12d. Authentic hit-only dino shot reaction: provoked / Charge / Flee / wake-up
+        //      without a hit do NOT dispatch synthetic DinoVocal cues (prevents missed shots
+        //      from triggering reaction cries); hit + provoked dispatches only DinoPain.
         target.asleep = false;
         target.incapacitatedThisTick = false;
         target.hitThisTick = false;
         target.provokedThisTick = true;
         auto rProv = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
-        check(rProv.fieldSoundEvents.size() == 1u &&
-                  rProv.fieldSoundEvents[0].stem == "raptor_vocal" &&
-                  dinoBridge.session().sound().stats().playedDinoCues == 4u,
-              "Dino provokedThisTick dispatches spatial DinoVocal cue");
+        check(rProv.fieldSoundEvents.empty() &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 3u,
+              "Dino provokedThisTick without hit does not dispatch synthetic vocal");
 
         target.provokedThisTick = false;
         target.behaviorChangedThisTick = true;
         target.behavior = pp::WildlifeBehaviorState::Charge;
         auto rCharge = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
-        check(rCharge.fieldSoundEvents.size() == 1u &&
-                  rCharge.fieldSoundEvents[0].stem == "raptor_vocal" &&
-                  dinoBridge.session().sound().stats().playedDinoCues == 5u,
-              "Dino Charge transition dispatches spatial DinoVocal cue");
+        check(rCharge.fieldSoundEvents.empty() &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 3u,
+              "Dino Charge transition without hit does not dispatch synthetic vocal");
 
         target.behaviorChangedThisTick = true;
         target.behavior = pp::WildlifeBehaviorState::Flee;
         auto rFlee = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
-        check(rFlee.fieldSoundEvents.size() == 1u &&
-                  rFlee.fieldSoundEvents[0].stem == "raptor_vocal" &&
-                  dinoBridge.session().sound().stats().playedDinoCues == 6u,
-              "Dino Flee transition dispatches spatial DinoVocal cue");
+        check(rFlee.fieldSoundEvents.empty() &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 3u,
+              "Dino Flee transition without hit does not dispatch synthetic vocal");
 
         target.behaviorChangedThisTick = false;
         target.wokeThisTick = true;
         auto rWake = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
-        check(rWake.fieldSoundEvents.size() == 1u &&
-                  rWake.fieldSoundEvents[0].stem == "raptor_vocal" &&
-                  dinoBridge.session().sound().stats().playedDinoCues == 7u,
-              "Dino wokeThisTick dispatches spatial DinoVocal cue");
+        check(rWake.fieldSoundEvents.empty() &&
+                  dinoBridge.session().sound().stats().playedDinoCues == 3u,
+              "Dino wokeThisTick without hit does not dispatch synthetic vocal");
 
         target.wokeThisTick = false;
         target.hitThisTick = true;
@@ -21125,7 +21122,7 @@ static void testCombatBannersAndOpticsToggle() {
         auto rHitProv = dinoBridge.updateFromFieldTick(dTick, {target}, dIn);
         check(rHitProv.fieldSoundEvents.size() == 1u &&
                   rHitProv.fieldSoundEvents[0].stem == "raptor_pain" &&
-                  dinoBridge.session().sound().stats().playedDinoCues == 8u,
+                  dinoBridge.session().sound().stats().playedDinoCues == 4u,
               "Dino hit + provoked in same tick dispatches only DinoPain");
 
         // 12e. Mission status edge transitions display HUNT COMPLETE / MISSION FAILED banners.

@@ -39,6 +39,12 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         outCategory = AudioCueCategory::PlayerDeath;
         return std::string(kPlayerCueDeath);
     }
+    if ((cue.soundGroup != nullptr && std::strcmp(cue.soundGroup, pp::kPlayerSoundGroup) == 0 &&
+         cue.soundSlot == pp::kPlayerQuicksandSoundSlot) ||
+        toLowerAsciiLocal(name) == "player-in-quicksand") {
+        outCategory = AudioCueCategory::AmbientLoop;
+        return std::string(kPlayerCueQuicksand);
+    }
     if (pp::isPlayerFootstepCue(cue.soundGroup, cue.soundSlot)) {
         const std::string lowerName = toLowerAsciiLocal(name);
         outCategory = AudioCueCategory::FootstepDirt;
@@ -691,6 +697,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
         if (cue.stopLoop) {
             if (!cueId.empty()) {
                 outStoppedCount += activeBackend_->stopStem(cueId);
+                if (cueId == kPlayerCueQuicksand) {
+                    outStoppedCount += activeBackend_->stopStem("player-in-quicksand");
+                }
             }
             ++stats_.fieldAudioCuesStopped;
             continue;
@@ -1150,19 +1159,10 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 (tick.sim.shotHitAnimal &&
                  tick.sim.hitAnimalId != pp::kInvalidActorId &&
                  actor.actorId == tick.sim.hitAnimalId);
-            // Never trigger an animal reaction sound on a tick where a shot fired
-            // and missed all animals (e.g. hitting a tree or terrain).
-            const bool missedShotThisTick =
-                tick.sim.weapon.fired && !tick.sim.shotHitAnimal;
-            const bool isVocalReaction =
-                !missedShotThisTick &&
-                (actor.provokedThisTick ||
-                 actor.wokeThisTick ||
-                 (actor.behaviorChangedThisTick &&
-                  (actor.behavior == pp::WildlifeBehaviorState::Charge ||
-                   actor.behavior == pp::WildlifeBehaviorState::Alert ||
-                   actor.behavior == pp::WildlifeBehaviorState::Flee)));
-            if (!actor.incapacitatedThisTick && !isHitTarget && !isVocalReaction) {
+            // Match PrimalPrey.exe: shot reaction/pain audio ONLY fires when a shot
+            // actually hits or incapacitates the dinosaur (never on missed shots or
+            // alert/flee/charge transitions; ambient roars come from FieldSession::step).
+            if (!actor.incapacitatedThisTick && !isHitTarget) {
                 continue;
             }
             const std::string_view speciesOrName =
@@ -1197,35 +1197,6 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 if (res.ok()) {
                     out.fieldSoundEvents.push_back(res);
                     ++stats_.fieldAudioCuesDispatched;
-                }
-            } else if (isVocalReaction) {
-                const float dx = actor.position.x - out.listener.position.x;
-                const float dz = actor.position.z - out.listener.position.z;
-                const float distSq = dx * dx + dz * dz;
-                const double actorCdUntil =
-                    dinoVocalCooldownUntilSec_.count(actor.actorId)
-                        ? dinoVocalCooldownUntilSec_[actor.actorId]
-                        : 0.0;
-                if (distSq <= (65.0f * 65.0f) &&
-                    elapsedAudioTimeSec_ >= globalDinoVocalCooldownUntilSec_ &&
-                    elapsedAudioTimeSec_ >= actorCdUntil) {
-                    dinoParams.minDistance = std::max(config_.defaultMinDistance, 10.0f);
-                    dinoParams.maxDistance = std::min(config_.maxAudioDistance, 65.0f);
-                    const CuePlayResult res =
-                        sr.playDinoCueAt(speciesOrName, DinoCueKind::Vocal, dinoParams, variant);
-                    if (res.ok()) {
-                        if (config_.dinoVocalActorCooldownSec > 0.0) {
-                            const double jitter = static_cast<double>((actor.actorId * 2654435761u) % 8000u) * 0.001;
-                            dinoVocalCooldownUntilSec_[actor.actorId] =
-                                elapsedAudioTimeSec_ + config_.dinoVocalActorCooldownSec + jitter;
-                        }
-                        if (config_.dinoVocalGlobalCooldownSec > 0.0) {
-                            globalDinoVocalCooldownUntilSec_ =
-                                elapsedAudioTimeSec_ + config_.dinoVocalGlobalCooldownSec;
-                        }
-                        out.fieldSoundEvents.push_back(res);
-                        ++stats_.fieldAudioCuesDispatched;
-                    }
                 }
             }
             ++dispatchedActors;
@@ -1295,6 +1266,50 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         out.ambientLoopActive =
             (ambientLoopVoice_ != kInvalidVoice && activeBackend_->isPlaying(ambientLoopVoice_));
         stats_.ambientLoopActive = out.ambientLoopActive;
+
+        // Exact PrimalPrey.exe STimePortal (0x004CD639..0x004CD6FE): 3D looping "vortex2" at portal pos.
+        const bool hasPortalPos =
+            std::isfinite(tick.sim.spawnPortalPosition.x) &&
+            std::isfinite(tick.sim.spawnPortalPosition.y) &&
+            std::isfinite(tick.sim.spawnPortalPosition.z) &&
+            (tick.sim.spawnPortalPosition.x != 0.0f ||
+             tick.sim.spawnPortalPosition.y != 0.0f ||
+             tick.sim.spawnPortalPosition.z != 0.0f);
+        const bool wantPortalLoop = sr.soundEnabled() &&
+                                    tick.mission.status == pp::MissionStatus::Active &&
+                                    !missionOutcomeTriggered &&
+                                    hasPortalPos;
+        if (!wantPortalLoop) {
+            if (portalLoopVoice_ != kInvalidVoice) {
+                activeBackend_->stop(portalLoopVoice_);
+                portalLoopVoice_ = kInvalidVoice;
+            }
+        } else if (portalLoopVoice_ == kInvalidVoice || !activeBackend_->isPlaying(portalLoopVoice_)) {
+            SpatialSoundParams portalParams{};
+            portalParams.positional = true;
+            portalParams.loop = true;
+            portalParams.baseGain = 0.85f;
+            portalParams.minDistance = 4.0f;
+            portalParams.maxDistance = 45.0f;
+            portalParams.position = Vec3{
+                tick.sim.spawnPortalPosition.x,
+                tick.sim.spawnPortalPosition.y,
+                tick.sim.spawnPortalPosition.z};
+            portalParams = sr.buses().applyBusGain(AudioBus::Sfx, portalParams);
+            if (const AudioClip* clip = sr.bank().findClip("vortex2")) {
+                activeBackend_->setListener(out.listener);
+                portalLoopVoice_ = activeBackend_->play(*clip, portalParams);
+            } else {
+                CuePlayResult pRes = playCueAt(
+                    *activeBackend_, sr.bank(), sr.cues(), kWorldCueVortex, out.listener, portalParams);
+                portalLoopVoice_ = pRes.handle;
+            }
+        } else {
+            activeBackend_->setVoicePosition(portalLoopVoice_, Vec3{
+                tick.sim.spawnPortalPosition.x,
+                tick.sim.spawnPortalPosition.y,
+                tick.sim.spawnPortalPosition.z});
+        }
 
         WeatherAudioController& weather = sr.weather();
         if (!config_.enableWeatherAudio || !config_.enableAmbientLoop || !sr.soundEnabled()) {
@@ -1397,6 +1412,10 @@ void LiveAudioHudIntegration::reset() {
     }
     ambientLoopVoice_ = kInvalidVoice;
     ambientLoopGain_ = -1.0f;
+    if (portalLoopVoice_ != kInvalidVoice && activeBackend_) {
+        activeBackend_->stop(portalLoopVoice_);
+    }
+    portalLoopVoice_ = kInvalidVoice;
     if (activeBackend_) {
         if (menuMusicVoice_ != kInvalidVoice) {
             activeBackend_->stop(menuMusicVoice_);
@@ -1466,6 +1485,27 @@ bool LiveAudioHudIntegration::playMenuHoverSfx(float volume01) {
     return true;
 }
 
+bool LiveAudioHudIntegration::playTsuToggleSfx(bool open, float volume01) {
+    if (!activeBackend_ || !session_) {
+        return false;
+    }
+    SoundRuntime& sr = session_->sound();
+    if (!sr.soundEnabled()) {
+        return false;
+    }
+    const float vol = std::isfinite(volume01) ? std::clamp(volume01, 0.0f, 1.0f) : 1.0f;
+    SpatialSoundParams p{};
+    p.positional = false;
+    p.loop = false;
+    p.baseGain = 0.85f * vol;
+    p.position = Vec3{0.0f, 0.0f, 0.0f};
+    p = sr.buses().applyBusGain(AudioBus::Ui, p);
+    ListenerState listener{};
+    const std::string_view cueId = open ? kUiCueTsuOn : kUiCueTsuOff;
+    const CuePlayResult res = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, p);
+    return res.handle != kInvalidVoice;
+}
+
 void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
                                              bool inLoading,
                                              bool musicEnabled,
@@ -1499,6 +1539,10 @@ void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
             activeBackend_->stop(ambientLoopVoice_);
             ambientLoopVoice_ = kInvalidVoice;
             ambientLoopGain_ = -1.0f;
+        }
+        if (portalLoopVoice_ != kInvalidVoice) {
+            activeBackend_->stop(portalLoopVoice_);
+            portalLoopVoice_ = kInvalidVoice;
         }
         sr.stopWeather();
         sr.stopCallBoxLoop();

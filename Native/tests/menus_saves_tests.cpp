@@ -6184,6 +6184,9 @@ void testDec22PlaytestSpecs() {
     pp::require(saw16x9 && saw21x9, "Settings cycles through standard 16:9 and 21:9 ultrawide resolutions");
 }
 
+
+
+
 } // namespace
 
 static void testLoadoutEquipmentCapEnforcement() {
@@ -22581,6 +22584,86 @@ void testModernGraphicsOptionsAndHomeDiscovery() {
     }
 }
 
+void testContractSelectEpisodeTabSwitching() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+    ScopedTempDir tmp("contract_ep_tabs");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog cat;
+    auto addMission = [&](std::string obj, std::string disp, int ep, bool isRand = false, bool isTrophy = false) {
+        ContractEntry ce;
+        ce.objectName = std::move(obj);
+        ce.displayName = std::move(disp);
+        ce.mapName = "cretaceous13.zon";
+        ce.requiredBaseEpisode = ep;
+        ce.requiredSubEpisode = 1;
+        ce.isRandom = isRand;
+        ce.isTrophyHunt = isTrophy;
+        ce.rewardCredits = 1000;
+        cat.contracts.push_back(std::move(ce));
+    };
+    addMission("Mission11", "Ep1 Mission 1", 1);
+    addMission("Mission12", "Ep1 Mission 2", 1);
+    addMission("Mission21", "Ep2 Mission 1", 2);
+    addMission("Mission22", "Ep2 Mission 2", 2);
+    addMission("Mission31", "Ep3 Mission 1", 3);
+    addMission("Mission41", "Ep4 Mission 1", 4);
+    addMission("RandomHunt", "Random Mission", 1, true, false);
+    addMission("TrophyHunt", "Trophy Hunt", 1, false, true);
+
+    LiveMenuIntegration live(store, cat, nullptr, nullptr, nullptr, false);
+    pp::require(live.createAndSelectProfile("EpTester"), "ep_tabs: createProfile");
+    pp::require(live.menu().flow().transitionTo(ScreenId::ContractSelect).ok, "ep_tabs: to ContractSelect");
+    pp::require(live.selectedEpisodeTab() == 1, "ep_tabs: default tab is 1");
+
+    auto collectVisibleIds = [&](const UiDrawList& dl) {
+        std::vector<std::string> ids;
+        for (const auto& pr : dl.primitives) {
+            if (pr.kind == UiPrimitiveKind::Text && pr.itemIndex >= 0 && !pr.itemId.empty()) {
+                if (cat.findContract(pr.itemId) != nullptr) {
+                    ids.push_back(pr.itemId);
+                }
+            }
+        }
+        return ids;
+    };
+
+    {
+        const auto dl1 = live.buildDrawList(1280u, 720u);
+        const auto ids1 = collectVisibleIds(dl1);
+        pp::require(ids1.size() == 4u, "ep_tabs: ep1 row count");
+        pp::require(ids1[0] == "Mission11" && ids1[1] == "Mission12", "ep_tabs: ep1 missions shown");
+    }
+
+    pp::require(live.setSelectedEpisodeTab(2), "ep_tabs: switch to ep2");
+    pp::require(live.selectedEpisodeTab() == 2, "ep_tabs: active tab is 2");
+    pp::require(live.menu().flow().selectedContract().has_value() &&
+                live.menu().flow().selectedContract()->objectName == "Mission21",
+                "ep_tabs: switching to ep2 selects Mission21");
+    {
+        const auto dl2 = live.buildDrawList(1280u, 720u);
+        const auto ids2 = collectVisibleIds(dl2);
+        pp::require(ids2.size() == 4u, "ep_tabs: ep2 row count");
+        pp::require(ids2[0] == "Mission21" && ids2[1] == "Mission22", "ep_tabs: ep2 missions shown");
+        pp::require(live.selectContract(ids2[1]), "ep_tabs: click 2nd visible row in ep2");
+        pp::require(live.menu().flow().selectedContract().has_value() &&
+                    live.menu().flow().selectedContract()->objectName == "Mission22",
+                    "ep_tabs: 2nd visible row in ep2 selects Mission22 not Mission12");
+    }
+
+    pp::require(live.setSelectedEpisodeTab(3), "ep_tabs: switch to ep3");
+    pp::require(live.menu().flow().selectedContract().has_value() &&
+                live.menu().flow().selectedContract()->objectName == "Mission31",
+                "ep_tabs: ep3 selects Mission31");
+    pp::require(live.setSelectedEpisodeTab(4), "ep_tabs: switch to ep4");
+    pp::require(live.menu().flow().selectedContract().has_value() &&
+                live.menu().flow().selectedContract()->objectName == "Mission41",
+                "ep_tabs: ep4 selects Mission41");
+}
+
+
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -22777,6 +22860,7 @@ int main(int argc, char** argv) {
         testDec22PlaytestSpecs();
         testDec22FidelityEconomyDeathAmmoDamage();
         testModernGraphicsOptionsAndHomeDiscovery();
+        testContractSelectEpisodeTabSwitching();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

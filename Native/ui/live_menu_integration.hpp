@@ -233,6 +233,8 @@ public:
     bool selectProfile(std::string_view hunterName);
     bool openContractSelect();
     bool selectContract(std::string_view contractObjectName);
+    int selectedEpisodeTab() const noexcept { return selectedEpisodeTab_; }
+    bool setSelectedEpisodeTab(int episode);
     bool openLoadoutStore();
     bool openHuntBriefing();
     bool beginHuntLoad();
@@ -354,6 +356,7 @@ private:
     bool settingsOpen_ = false;
     LoadoutTab loadoutTab_ = LoadoutTab::Weapons;
     SettingsTab settingsTab_ = SettingsTab::Graphics;
+    int selectedEpisodeTab_ = 1;
     ScreenId settingsReturnScreen_ = ScreenId::MainMenu;
     bool settingsReturnToPause_ = false;
     int hoveredIndex_ = -1;
