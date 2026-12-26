@@ -478,6 +478,137 @@ struct FieldPlayerConfig {
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell session policy defaults (dt cap, trace/freeze/exhaustion flags).
+struct StuckDartLocalAttachment {
+    Point localOffset{};
+    float localYaw = 0.0f;
+    float localPitch = 0.0f;
+};
+
+struct StuckDartWorldPose {
+    Point worldPosition{};
+    float worldYaw = 0.0f;
+    float worldPitch = 0.0f;
+};
+
+// Project a tranq dart hit onto the dinosaur's tight inner torso ellipsoid in actor-local
+// space (matching makeActorEuler3x3 rotY) and embed slightly inward so the dart visibly
+// contacts and sticks into the dinosaur body rather than floating on the outer AABB.
+inline StuckDartLocalAttachment computeStuckTranqDartLocalAttachment(
+    Point actorPosition,
+    float actorYawRadians,
+    const Bounds& actorWorldBounds,
+    Point hitWorld,
+    Point incomingDirection,
+    float actorShrinkScale = 1.0f) noexcept {
+    const float shrink = (std::isfinite(actorShrinkScale) && actorShrinkScale > 0.05f)
+                             ? actorShrinkScale
+                             : 1.0f;
+    const float dx = hitWorld.x - actorPosition.x;
+    const float dy = hitWorld.y - actorPosition.y;
+    const float dz = hitWorld.z - actorPosition.z;
+    const float ca = std::cos(-actorYawRadians);
+    const float sa = std::sin(-actorYawRadians);
+    const Point localHit{ca * dx + sa * dz, dy, -sa * dx + ca * dz};
+
+    const float dirLen = std::sqrt(incomingDirection.x * incomingDirection.x +
+                                   incomingDirection.y * incomingDirection.y +
+                                   incomingDirection.z * incomingDirection.z);
+    const Point normDir = (std::isfinite(dirLen) && dirLen > 1.0e-5f)
+                              ? Point{incomingDirection.x / dirLen,
+                                      incomingDirection.y / dirLen,
+                                      incomingDirection.z / dirLen}
+                              : Point{0.0f, 0.0f, 1.0f};
+    const Point localDir{
+        ca * normDir.x + sa * normDir.z,
+        normDir.y,
+        -sa * normDir.x + ca * normDir.z};
+
+    const float halfX = (std::max)(0.18f, 0.5f * (actorWorldBounds.max.x - actorWorldBounds.min.x));
+    const float halfY = (std::max)(0.22f, 0.5f * (actorWorldBounds.max.y - actorWorldBounds.min.y));
+    const float halfZ = (std::max)(0.18f, 0.5f * (actorWorldBounds.max.z - actorWorldBounds.min.z));
+    const float torsoCenterY = std::clamp(
+        0.5f * (actorWorldBounds.min.y + actorWorldBounds.max.y) - actorPosition.y,
+        0.20f * shrink,
+        halfY * 1.25f);
+    // Inner torso ellipsoid radii inside the outer AABB so darts seat directly on the body mesh.
+    const float rx = (std::max)(0.12f, halfX * 0.36f);
+    const float ry = (std::max)(0.16f, halfY * 0.44f);
+    const float rz = (std::max)(0.12f, halfZ * 0.42f);
+
+    const float ox = localHit.x;
+    const float oy = localHit.y - torsoCenterY;
+    const float oz = localHit.z;
+
+    // Intersect shot ray with inner torso ellipsoid; fall back to radial projection if grazing.
+    const float a = (localDir.x * localDir.x) / (rx * rx) +
+                    (localDir.y * localDir.y) / (ry * ry) +
+                    (localDir.z * localDir.z) / (rz * rz);
+    const float b = 2.0f * ((ox * localDir.x) / (rx * rx) +
+                            (oy * localDir.y) / (ry * ry) +
+                            (oz * localDir.z) / (rz * rz));
+    const float c = (ox * ox) / (rx * rx) +
+                    (oy * oy) / (ry * ry) +
+                    (oz * oz) / (rz * rz) - 1.0f;
+    const float disc = b * b - 4.0f * a * c;
+
+    Point surfaceLocal{};
+    if (a > 1.0e-6f && disc >= 0.0f) {
+        const float sqrtDisc = std::sqrt(disc);
+        const float t0 = (-b - sqrtDisc) / (2.0f * a);
+        const float t1 = (-b + sqrtDisc) / (2.0f * a);
+        const float t = (t0 >= 0.0f) ? t0 : ((t1 >= 0.0f) ? t1 : t0);
+        surfaceLocal = Point{
+            localHit.x + localDir.x * t,
+            localHit.y + localDir.y * t,
+            localHit.z + localDir.z * t};
+    } else {
+        const float q = std::sqrt((std::max)(1.0e-6f,
+            (ox * ox) / (rx * rx) + (oy * oy) / (ry * ry) + (oz * oz) / (rz * rz)));
+        surfaceLocal = Point{
+            ox / q,
+            torsoCenterY + oy / q,
+            oz / q};
+    }
+
+    // Embed needle slightly into the body along the shot direction so the dart seats firmly.
+    const float embedDepth = (std::min)(0.06f, 0.25f * (std::min)(rx, rz));
+    const Point embedded{
+        surfaceLocal.x + localDir.x * embedDepth,
+        surfaceLocal.y + localDir.y * embedDepth,
+        surfaceLocal.z + localDir.z * embedDepth};
+
+    StuckDartLocalAttachment out{};
+    out.localOffset = Point{embedded.x / shrink, embedded.y / shrink, embedded.z / shrink};
+    const float shotYaw = std::atan2(normDir.x, normDir.z);
+    const float horiz = std::sqrt(normDir.x * normDir.x + normDir.z * normDir.z);
+    out.localYaw = shotYaw - actorYawRadians;
+    out.localPitch = std::atan2(-normDir.y, (std::max)(horiz, 1.0e-4f));
+    return out;
+}
+
+inline StuckDartWorldPose computeStuckTranqDartWorldPose(
+    const StuckDartLocalAttachment& att,
+    Point actorPosition,
+    float actorYawRadians,
+    float actorShrinkScale = 1.0f) noexcept {
+    const float shrink = (std::isfinite(actorShrinkScale) && actorShrinkScale > 0.05f)
+                             ? actorShrinkScale
+                             : 1.0f;
+    const float ca = std::cos(actorYawRadians);
+    const float sa = std::sin(actorYawRadians);
+    const float lx = att.localOffset.x * shrink;
+    const float ly = att.localOffset.y * shrink;
+    const float lz = att.localOffset.z * shrink;
+    StuckDartWorldPose out{};
+    out.worldPosition = Point{
+        actorPosition.x + ca * lx + sa * lz,
+        actorPosition.y + ly,
+        actorPosition.z - sa * lx + ca * lz};
+    out.worldYaw = actorYawRadians + att.localYaw;
+    out.worldPitch = att.localPitch;
+    return out;
+}
+
 struct FieldSessionConfig {
     FieldMissionConfig mission{};
     FieldWeaponConfig weapon{};

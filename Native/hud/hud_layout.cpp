@@ -886,15 +886,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthIcon.layer = 3;
     layout.sprites.push_back(std::move(healthIcon));
 
-    // Left strip: segmented bright green health bars (authentic bars_empty / bars_full).
+    // Left strip: 10-segment health bar using authentic bars_unavailable (RED boxes inside
+    // intact dark-green wireframe outline) for lost health on the inner-right side, and
+    // bars_full (GREEN boxes inside intact dark-green outline) for remaining health on the left.
+    // Never tint the bar texture red — the green outline stays constant at all health levels.
     HudSpriteCommand healthBg;
     healthBg.id = "hud_health_bar_bg";
-    healthBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
+    healthBg.textureStem = hudBarSpriteStem(HudBarState::Unavailable, false);
     healthBg.rect = {clampToFloat(leftBarX), clampToFloat(barTop),
                      clampToFloat(barW), clampToFloat(barH)};
-    // Lost health segments (inner/right side of the left bar) are red in the original;
-    // the green fill covers the remaining health from the left.
-    healthBg.tint = healthFrac < 0.999f ? HudColorRgba{255, 40, 32, 255} : HudColorRgba{40, 120, 50, 210};
+    healthBg.tint = {255, 255, 255, 255};
     healthBg.layer = 2;
     layout.sprites.push_back(std::move(healthBg));
 
@@ -906,39 +907,90 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthFill.uvOffsetU = 0.0f;
     healthFill.uvWidth = healthFrac;
     healthFill.fillFraction = healthFrac;
-    // Preserve authentic bright green segmented bars_full.jpg artwork.
     healthFill.tint = {255, 255, 255, 255};
     healthFill.layer = 3;
     layout.sprites.push_back(std::move(healthFill));
 
-    // Right strip: mirrored segmented bars (curved left edge hugs the compass).
+    // Right strip: 10-segment mirrored ammo/charge bar (curved left edge hugs the compass).
+    // For discrete magazine weapons (e.g. Tranq Pistol maxMag=5):
+    //   - Inner (10 - maxMag) slots closest to compass = RED (hud_bar_unavailable) inside green outline.
+    //   - Outer maxMag slots = active magazine: spent slots turn YELLOW (hud_bar_empty) left-to-right
+    //     as shots are fired, while remaining loaded rounds stay GREEN (hud_bar_full) on the right.
+    // All three bar textures share the exact same (0,128,33) green outline, so only interior boxes change.
+    const bool useDiscreteMagSlots = (!snapshot.weapon.chargeMode && snapshot.weapon.maxMag > 0);
+
     HudSpriteCommand staminaBg;
     staminaBg.id = "hud_stamina_bar_bg";
     staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, snapshot.weapon.chargeMode);
     staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
                       clampToFloat(barW), clampToFloat(barH)};
     staminaBg.flipX = true;
-    // Preserve authentic yellow/gold bars_empty.jpg so spent magazine shots
-    // show as yellow segments while unspent magazine rounds show as green.
-    staminaBg.tint = snapshot.weapon.chargeMode ? HudColorRgba{30, 90, 40, 200} : HudColorRgba{255, 255, 255, 255};
+    staminaBg.tint = {255, 255, 255, 255};
     staminaBg.layer = 2;
     layout.sprites.push_back(std::move(staminaBg));
 
-    HudSpriteCommand staminaFill;
-    staminaFill.id = "hud_stamina_bar_fill";
-    staminaFill.textureStem = hudBarSpriteStem(
-        staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, snapshot.weapon.chargeMode);
-    staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
-                        clampToFloat(barW * static_cast<double>(staminaFrac)), clampToFloat(barH)};
-    // With flipX=true, u=1.0 (curved end) sits on the left edge hugging the
-    // compass; cropping from [1 - staminaFrac, 1] keeps that curve anchored.
-    staminaFill.uvOffsetU = 1.0f - staminaFrac;
-    staminaFill.uvWidth = staminaFrac;
-    staminaFill.flipX = true;
-    staminaFill.fillFraction = staminaFrac;
-    staminaFill.tint = {255, 255, 255, 255};
-    staminaFill.layer = 3;
-    layout.sprites.push_back(std::move(staminaFill));
+    if (useDiscreteMagSlots) {
+        constexpr int kHudBarSegments = 10;
+        const int activeSlots = std::clamp(snapshot.weapon.maxMag, 1, kHudBarSegments);
+        const int unavailSlots = kHudBarSegments - activeSlots;
+        const int loadedSlots = (snapshot.weapon.maxMag <= kHudBarSegments)
+            ? std::clamp(snapshot.weapon.ammoInMag, 0, activeSlots)
+            : static_cast<int>(std::lround(
+                  clampf(static_cast<float>(std::max(0, snapshot.weapon.ammoInMag)) /
+                             static_cast<float>(snapshot.weapon.maxMag),
+                         0.0f, 1.0f) *
+                  static_cast<float>(kHudBarSegments)));
+        const float unavailFrac = static_cast<float>(unavailSlots) / static_cast<float>(kHudBarSegments);
+        const float loadedFrac = static_cast<float>(loadedSlots) / static_cast<float>(kHudBarSegments);
+
+        if (unavailSlots > 0) {
+            HudSpriteCommand staminaUnavail;
+            staminaUnavail.id = "hud_stamina_bar_unavail";
+            staminaUnavail.textureStem = hudBarSpriteStem(HudBarState::Unavailable, false);
+            staminaUnavail.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
+                                   clampToFloat(barW * static_cast<double>(unavailFrac)), clampToFloat(barH)};
+            // With flipX=true, u=1.0 is the left (compass) edge, so [1 - unavailFrac, 1] covers inner slots.
+            staminaUnavail.uvOffsetU = 1.0f - unavailFrac;
+            staminaUnavail.uvWidth = unavailFrac;
+            staminaUnavail.flipX = true;
+            staminaUnavail.fillFraction = unavailFrac;
+            staminaUnavail.tint = {255, 255, 255, 255};
+            staminaUnavail.layer = 3;
+            layout.sprites.push_back(std::move(staminaUnavail));
+        }
+
+        HudSpriteCommand staminaFill;
+        staminaFill.id = "hud_stamina_bar_fill";
+        staminaFill.textureStem = hudBarSpriteStem(
+            loadedSlots > 0 ? HudBarState::Full : HudBarState::Empty, false);
+        // Loaded rounds anchor to the outer-right edge (u=0.0 with flipX=true), so firing drains
+        // left-to-right across the active magazine slots (uncovering yellow hud_bar_empty).
+        staminaFill.rect = {clampToFloat(rightBarX + barW * (1.0 - static_cast<double>(loadedFrac))),
+                            clampToFloat(barTop),
+                            clampToFloat(barW * static_cast<double>(loadedFrac)),
+                            clampToFloat(barH)};
+        staminaFill.uvOffsetU = 0.0f;
+        staminaFill.uvWidth = loadedFrac;
+        staminaFill.flipX = true;
+        staminaFill.fillFraction = loadedFrac;
+        staminaFill.tint = {255, 255, 255, 255};
+        staminaFill.layer = 4;
+        layout.sprites.push_back(std::move(staminaFill));
+    } else {
+        HudSpriteCommand staminaFill;
+        staminaFill.id = "hud_stamina_bar_fill";
+        staminaFill.textureStem = hudBarSpriteStem(
+            staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, snapshot.weapon.chargeMode);
+        staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
+                            clampToFloat(barW * static_cast<double>(staminaFrac)), clampToFloat(barH)};
+        staminaFill.uvOffsetU = 1.0f - staminaFrac;
+        staminaFill.uvWidth = staminaFrac;
+        staminaFill.flipX = true;
+        staminaFill.fillFraction = staminaFrac;
+        staminaFill.tint = {255, 255, 255, 255};
+        staminaFill.layer = 3;
+        layout.sprites.push_back(std::move(staminaFill));
+    }
 
     // Cover scent indicator if active.
     if (snapshot.vitals.coverScentActive) {
@@ -982,9 +1034,21 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         snapshot.reticleMode == ReticleMode::Scope);
     const float ammoIconY = clampToFloat(stripY + (stripH - ammoIconSize) * 0.5);
     const float ammoIconX = clampToFloat(rightBarRight + ammoGap);
-    // Battery weapons show the spare-battery count beside the battery icon.
-    const int clampedAmmo = std::max(0, snapshot.weapon.chargeMode ? snapshot.weapon.ammoReserve
-                                                                   : snapshot.weapon.ammoInMag);
+    // Original Primal Prey shows spare magazines/clips beside the dart/bullet/shell icon
+    // (e.g. Tranq Pistol starts at 5 spare clips and decrements on reload, not per shot)
+    // and spare batteries beside the battery icon for charge weapons.
+    int displayedReserveCount = 0;
+    if (snapshot.weapon.chargeMode) {
+        displayedReserveCount = std::max(0, snapshot.weapon.ammoReserve);
+    } else if (snapshot.weapon.maxMag > 0 && snapshot.weapon.ammoReserve > 0) {
+        displayedReserveCount =
+            (snapshot.weapon.ammoReserve + snapshot.weapon.maxMag - 1) / snapshot.weapon.maxMag;
+    } else if (snapshot.weapon.maxMag > 0) {
+        displayedReserveCount = 0;
+    } else {
+        displayedReserveCount = std::max(0, snapshot.weapon.ammoInMag);
+    }
+    const int clampedAmmo = std::max(0, displayedReserveCount);
     const std::size_t digitCount = std::to_string(clampedAmmo).size();
     const double digitsTotalW =
         static_cast<double>(digitCount) * digitW +

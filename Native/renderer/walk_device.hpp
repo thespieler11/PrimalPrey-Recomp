@@ -819,6 +819,12 @@ struct WalkKeyboardState {
 
     void setCursorEngaged(bool value, bool suppressPrimaryClick = false) noexcept {
         const bool nextEngaged = value && hasFocus;
+        if (engaged == nextEngaged) {
+            if (nextEngaged && suppressPrimaryClick) {
+                suppressPrimaryUntilRelease = true;
+            }
+            return;
+        }
         engaged = nextEngaged;
         clearMouseDelta();
         clearMouseButtonsAndWheel();
