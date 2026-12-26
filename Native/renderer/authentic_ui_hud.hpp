@@ -120,6 +120,36 @@ struct VirtualScreenTransform {
     float toVirtualY(float py) const noexcept { return (py - offsetY) / scale; }
 };
 
+struct MenuMouseMapping {
+    float viewportX = 0.0f;
+    float viewportY = 0.0f;
+    float virtualX = 0.0f;
+    float virtualY = 0.0f;
+};
+
+inline MenuMouseMapping mapClientToVirtualMenu(float clientX,
+                                               float clientY,
+                                               float clientW,
+                                               float clientH,
+                                               float viewportW,
+                                               float viewportH) noexcept {
+    MenuMouseMapping out{};
+    const float vw = (std::isfinite(viewportW) && viewportW > 0.0f) ? viewportW : 640.0f;
+    const float vh = (std::isfinite(viewportH) && viewportH > 0.0f) ? viewportH : 480.0f;
+    if (std::isfinite(clientW) && clientW > 0.0f &&
+        std::isfinite(clientH) && clientH > 0.0f) {
+        out.viewportX = clientX * (vw / clientW);
+        out.viewportY = clientY * (vh / clientH);
+    } else {
+        out.viewportX = clientX;
+        out.viewportY = clientY;
+    }
+    const VirtualScreenTransform vt = VirtualScreenTransform::compute(vw, vh);
+    out.virtualX = vt.toVirtualX(out.viewportX);
+    out.virtualY = vt.toVirtualY(out.viewportY);
+    return out;
+}
+
 // Minimal clean 8/24/32bpp uncompressed & RLE TGA decoder returning top-down RGBA8.
 inline bool decodeTgaFile(const std::filesystem::path& path,
                           std::uint32_t& outW,

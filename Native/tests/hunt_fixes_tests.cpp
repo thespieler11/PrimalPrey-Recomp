@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "core/field_session.hpp"
+#include "renderer/authentic_ui_hud.hpp"
+#include "hud/hud_layout.hpp"
+#include "renderer/walk_device.hpp"
 #include "core/ground_walk.hpp"
 #include "core/zone.hpp"
 #include "core/zone_walk.hpp"
@@ -560,12 +563,153 @@ void testObsRecordingParity() {
     }
 }
 
+
+void testObsPolishPass() {
+    // 1. In-game mouse look: repeated setCursorEngaged(true) (as in main loop)
+    // must NOT wipe pending raw mouse deltas before pollFrame() consumes them.
+    {
+        pp::WalkDevice dev;
+        dev.setFocus(true);
+        dev.setCursorEngaged(true);
+        dev.onRawMouseDelta(24, -12, false);
+        dev.setCursorEngaged(true);
+        const pp::WalkDeviceSample s1 = dev.pollFrame(true, 1.0f / 60.0f, 100u);
+        check(std::fabs(s1.input.lookYawDeltaRad) > 1e-4f,
+              "in-game mouse yaw delta survives idempotent setCursorEngaged(true)");
+        check(std::fabs(s1.input.lookPitchDeltaRad) > 1e-4f,
+              "in-game mouse pitch delta survives idempotent setCursorEngaged(true)");
+
+        dev.onRawMouseDelta(50, 50, false);
+        dev.setCursorEngaged(false);
+        dev.setCursorEngaged(true);
+        const pp::WalkDeviceSample sCleared = dev.pollFrame(true, 1.0f / 60.0f, 116u);
+        check(std::fabs(sCleared.input.lookYawDeltaRad) < 1e-6f &&
+                  std::fabs(sCleared.input.lookPitchDeltaRad) < 1e-6f,
+              "disengage->engage transition clears stale mouse deltas");
+        dev.onRawMouseDelta(-18, 9, false);
+        const pp::WalkDeviceSample s2 = dev.pollFrame(true, 1.0f / 60.0f, 132u);
+        check(std::fabs(s2.input.lookYawDeltaRad) > 1e-4f &&
+                  std::fabs(s2.input.lookPitchDeltaRad) > 1e-4f,
+              "fresh mouse look deltas accumulate immediately after re-engaging capture");
+    }
+
+    // 2. Menu client-to-virtual 640x480 coordinate mapping across 16:9, 21:9, and mismatched client sizes.
+    {
+        const auto checkHuntCenter = [&](float cw, float ch, float vw, float vh, const char* label) {
+            const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(vw, vh);
+            const float targetPxX = vt.toPxX(320.5f);
+            const float targetPxY = vt.toPxY(206.0f);
+            const float clientX = targetPxX * (cw / vw);
+            const float clientY = targetPxY * (ch / vh);
+            const auto mapped = pp::authentic::detail::mapClientToVirtualMenu(clientX, clientY, cw, ch, vw, vh);
+            check(std::fabs(mapped.virtualX - 320.5f) < 0.05f &&
+                      std::fabs(mapped.virtualY - 206.0f) < 0.05f,
+                  label);
+            std::string hitId;
+            int hitIdx = -1;
+            const bool hit = pp::authentic::AuthenticUiRenderer::hitTestButton(
+                pp::ui::ScreenId::MainMenu, false, false,
+                mapped.viewportX, mapped.viewportY, vw, vh, hitId, hitIdx);
+            check(hit && hitId == "hunt", label);
+        };
+        checkHuntCenter(1920.0f, 1080.0f, 1920.0f, 1080.0f, "menu mapping 16:9 1920x1080");
+        checkHuntCenter(2560.0f, 1080.0f, 2560.0f, 1080.0f, "menu mapping 21:9 2560x1080");
+        checkHuntCenter(3440.0f, 1440.0f, 3440.0f, 1440.0f, "menu mapping 21:9 3440x1440");
+        checkHuntCenter(1280.0f, 720.0f, 2560.0f, 1440.0f, "menu mapping mismatched client/backbuffer");
+    }
+
+    // 3. Stuck tranq darts project onto the dinosaur's inner torso surface and track move/yaw/shrink.
+    {
+        const pp::Point dinoPos{10.0f, 2.0f, 20.0f};
+        const pp::Bounds dinoBounds{pp::Point{8.5f, 2.0f, 18.0f}, pp::Point{11.5f, 4.4f, 22.0f}};
+        const pp::Point outerGrazeHit{11.5f, 3.2f, 20.0f};
+        const pp::Point incomingDir{-1.0f, 0.0f, 0.0f};
+        const auto att = pp::computeStuckTranqDartLocalAttachment(
+            dinoPos, 0.0f, dinoBounds, outerGrazeHit, incomingDir, 1.0f);
+        const float horizDist = std::hypot(att.localOffset.x, att.localOffset.z);
+        check(horizDist < 0.70f && horizDist > 0.25f,
+              "stuck tranq dart projects inward from outer AABB onto dinosaur torso body");
+
+        const pp::Point movedPos{15.0f, 3.0f, 25.0f};
+        const float turnedYaw = 1.57079633f;
+        const auto pose = pp::computeStuckTranqDartWorldPose(att, movedPos, turnedYaw, 0.5f);
+        const float movedHorizDist = std::hypot(pose.worldPosition.x - movedPos.x,
+                                                pose.worldPosition.z - movedPos.z);
+        check(std::fabs(movedHorizDist - horizDist * 0.5f) < 0.02f,
+              "stuck tranq dart tracks dinosaur movement, yaw rotation, and shrinkScale");
+    }
+
+    // 4. Authentic Health & Tranq Pistol 10-segment HUD bars (intact green outlines + spare clips).
+    {
+        pp::hud::HudConfig cfg{};
+        cfg.viewportWidth = 1280.0f;
+        cfg.viewportHeight = 720.0f;
+        pp::hud::HudSnapshot snap{};
+        snap.vitals.health = 60.0f;
+        snap.vitals.maxHealth = 100.0f;
+        snap.weapon.name = "TrankPistol";
+        snap.weapon.ammoIcon = pp::hud::HudAmmoIcon::Tranq;
+        snap.weapon.chargeMode = false;
+        snap.weapon.maxMag = 5;
+        snap.weapon.ammoReserve = 25;
+
+        for (int mag = 5; mag >= 0; --mag) {
+            snap.weapon.ammoInMag = mag;
+            const auto lay = pp::hud::computeHudLayout(cfg, snap);
+            const pp::hud::HudSpriteCommand* hBg = nullptr;
+            const pp::hud::HudSpriteCommand* hFill = nullptr;
+            const pp::hud::HudSpriteCommand* aBg = nullptr;
+            const pp::hud::HudSpriteCommand* aUnavail = nullptr;
+            const pp::hud::HudSpriteCommand* aFill = nullptr;
+            std::vector<std::string> digits;
+            for (const auto& sp : lay.sprites) {
+                if (sp.id == "hud_health_bar_bg") hBg = &sp;
+                else if (sp.id == "hud_health_bar_fill") hFill = &sp;
+                else if (sp.id == "hud_stamina_bar_bg") aBg = &sp;
+                else if (sp.id == "hud_stamina_bar_unavail") aUnavail = &sp;
+                else if (sp.id == "hud_stamina_bar_fill") aFill = &sp;
+                else if (sp.id.rfind("hud_ammo_digit", 0) == 0) digits.push_back(sp.textureStem);
+            }
+            check(hBg != nullptr && hBg->textureStem == "hud_bar_unavailable" &&
+                      hBg->tint.r == 255 && hBg->tint.g == 255 && hBg->tint.b == 255,
+                  "health bar background uses untinted hud_bar_unavailable so green outline stays intact");
+            check(hFill != nullptr && hFill->textureStem == "hud_bar_full" &&
+                      std::fabs(hFill->fillFraction - 0.6f) < 1e-4f,
+                  "health bar fill covers remaining 60% green on left");
+            check(aBg != nullptr && aBg->textureStem == "hud_bar_empty" &&
+                      aBg->tint.r == 255 && aBg->tint.g == 255 && aBg->tint.b == 255,
+                  "ammo bar background uses untinted yellow hud_bar_empty");
+            check(aUnavail != nullptr && aUnavail->textureStem == "hud_bar_unavailable" &&
+                      std::fabs(aUnavail->fillFraction - 0.5f) < 1e-4f &&
+                      std::fabs(aUnavail->uvOffsetU - 0.5f) < 1e-4f,
+                  "Tranq Pistol inner 5 slots are red hud_bar_unavailable");
+            const float expectedLoaded = static_cast<float>(mag) / 10.0f;
+            check(aFill != nullptr && std::fabs(aFill->fillFraction - expectedLoaded) < 1e-4f &&
+                      std::fabs(aFill->uvOffsetU - 0.0f) < 1e-4f &&
+                      aFill->textureStem == (mag > 0 ? "hud_bar_full" : "hud_bar_empty"),
+                  "Tranq Pistol outer 5 slots drain yellow left-to-right as shots are fired");
+            check(digits.size() == 1u && digits[0] == "hud_icon_5",
+                  "Tranq Pistol reserve counter stays at 5 spare clips across shots 5..0");
+        }
+        snap.weapon.ammoInMag = 5;
+        snap.weapon.ammoReserve = 20;
+        const auto layReloaded = pp::hud::computeHudLayout(cfg, snap);
+        std::vector<std::string> reloadDigits;
+        for (const auto& sp : layReloaded.sprites) {
+            if (sp.id.rfind("hud_ammo_digit", 0) == 0) reloadDigits.push_back(sp.textureStem);
+        }
+        check(reloadDigits.size() == 1u && reloadDigits[0] == "hud_icon_4",
+              "Tranq Pistol reserve counter decrements to 4 spare clips after reload");
+    }
+}
+
 int main() {
     testSwimmingAndQuicksandWalk();
     testTimedFootstepsZoneQuicksandAndSpawn();
     testEpisodeAtmosphere();
     testTsuHologramAndSpatialChunking();
     testObsRecordingParity();
+    testObsPolishPass();
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;

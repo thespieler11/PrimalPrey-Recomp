@@ -709,6 +709,10 @@ static std::optional<pp::ui::TrophyRecord> buildHuntTrophyRecord(
 static void applyMenuStepResult(LiveGameApp& app,
                                 pp::ui::LiveMenuIntegration& menu,
                                 const pp::ui::LiveMenuStepResult& res);
+static void syncGameplayMouseCapture(LiveGameApp& app,
+                                     bool forceRecenter,
+                                     bool refreshClip) noexcept;
+static void syncMenuMouseFromOsCursor(LiveGameApp& app) noexcept;
 static void processPadMenuOrPause(LiveGameApp& app, const pp::input::Pad& pad);
 
 struct LiveGameApp {
@@ -912,6 +916,7 @@ struct LiveGameApp {
     pp::audio::MenuHoverSfxDebounce menuHoverSfxDebounce;
     std::uint64_t rawMouseEventsThisFrame = 0u;
     bool rawMouseRegistered = false;
+    bool rawMouseRelativeSeen = false;
     bool mouseCaptured = false;
     std::uint32_t huntInputLogCount = 0u;
     Clock::time_point lastTime = Clock::now();
@@ -5107,19 +5112,18 @@ const float sx = maxP.x - minP.x;
                                 Point hitWorld = (sim.weapon.shot.trace.hitKind == pp::ShotHitKind::Actor)
                                     ? sim.weapon.shot.trace.hitPoint
                                     : Point{actor.position.x, actor.position.y + 1.0f, actor.position.z};
-                                const float dx = hitWorld.x - actor.position.x;
-                                const float dy = hitWorld.y - actor.position.y;
-                                const float dz = hitWorld.z - actor.position.z;
-                                const float ca = std::cos(-actor.yawRadians);
-                                const float sa = std::sin(-actor.yawRadians);
+                                const auto att = pp::computeStuckTranqDartLocalAttachment(
+                                    actor.position,
+                                    actor.yawRadians,
+                                    actor.worldBounds,
+                                    hitWorld,
+                                    sim.weapon.shot.trace.incomingDirection,
+                                    actor.shrinkScale);
                                 StuckTranqDart d{};
                                 d.actorId = actor.actorId;
-                                d.localOffset = Point{ca * dx + sa * dz, dy, -sa * dx + ca * dz};
-                                const Point dir = sim.weapon.shot.trace.incomingDirection;
-                                const float shotYaw = std::atan2(dir.x, dir.z);
-                                const float horiz = std::sqrt(dir.x * dir.x + dir.z * dir.z);
-                                d.localYaw = shotYaw - actor.yawRadians;
-                                d.localPitch = std::atan2(-dir.y, (std::max)(horiz, 1.0e-4f));
+                                d.localOffset = att.localOffset;
+                                d.localYaw = att.localYaw;
+                                d.localPitch = att.localPitch;
                                 if (stuckTranqDarts.size() >= 64u) {
                                     stuckTranqDarts.erase(stuckTranqDarts.begin());
                                 }
@@ -5136,14 +5140,14 @@ const float sx = maxP.x - minP.x;
                                 if (a.actorId == d.actorId) { target = &a; break; }
                             }
                             if (!target || target->portaledAway) continue;
-                            const float ca = std::cos(target->yawRadians);
-                            const float sa = std::sin(target->yawRadians);
-                            const float wx = target->position.x + ca * d.localOffset.x + sa * d.localOffset.z;
-                            const float wy = target->position.y + d.localOffset.y;
-                            const float wz = target->position.z - sa * d.localOffset.x + ca * d.localOffset.z;
-                            const float wyaw = target->yawRadians + d.localYaw;
-                            const float cy = std::cos(wyaw), sy = std::sin(wyaw);
-                            const float cp = std::cos(d.localPitch), sp = std::sin(d.localPitch);
+                            const pp::StuckDartLocalAttachment att{d.localOffset, d.localYaw, d.localPitch};
+                            const pp::StuckDartWorldPose pose = pp::computeStuckTranqDartWorldPose(
+                                att, target->position, target->yawRadians, target->shrinkScale);
+                            const float wx = pose.worldPosition.x;
+                            const float wy = pose.worldPosition.y;
+                            const float wz = pose.worldPosition.z;
+                            const float cy = std::cos(pose.worldYaw), sy = std::sin(pose.worldYaw);
+                            const float cp = std::cos(pose.worldPitch), sp = std::sin(pose.worldPitch);
                             for (std::size_t i = 0; i < dartModel.batches.size(); ++i) {
                                 auto& pmb = dartModel.batches[i];
                                 auto& batch = pmb.batch;
@@ -5844,7 +5848,8 @@ const float sx = maxP.x - minP.x;
                     visualsHook.clearOpticsState();
                     menusSavesHook.setMissionOverDialogOpen(true);
                     audioHudHook.setSuppressOverlay(true);
-                    walkDevice.setCursorEngaged(false);
+                    syncGameplayMouseCapture(*this, false, false);
+                    syncMenuMouseFromOsCursor(*this);
                 }
             } else if (missionStatus == MissionStatus::Succeeded ||
                        missionStatus == MissionStatus::Failed) {
@@ -6111,8 +6116,7 @@ static void applyMenuStepResult(LiveGameApp& app,
         app.hasPlayMousePos = false;
         app.stepper.setPaused(false);
         app.stepper.setPhase(GameLoopPhase::Playing);
-        app.walkDevice.setFocus(app.focused);
-        app.walkDevice.setCursorEngaged(true);
+        syncGameplayMouseCapture(app, true, false);
     } else if (res.returnedToMenu) {
         if (app.stepper.phase() == GameLoopPhase::Playing || app.stepper.isPaused()) {
             app.huntAbortedToMenu = true;
@@ -6782,22 +6786,24 @@ static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
 
 static void mapClientToViewport(HWND hwnd, float cx, float cy, float vw, float vh, float& outX, float& outY) noexcept {
     RECT rc{};
+    float cw = 0.0f;
+    float ch = 0.0f;
     if (hwnd && GetClientRect(hwnd, &rc)) {
-        const float cw = static_cast<float>(rc.right - rc.left);
-        const float ch = static_cast<float>(rc.bottom - rc.top);
-        if (cw > 0.0f && ch > 0.0f && vw > 0.0f && vh > 0.0f) {
-            outX = cx * (vw / cw);
-            outY = cy * (vh / ch);
-            return;
-        }
+        cw = static_cast<float>(rc.right - rc.left);
+        ch = static_cast<float>(rc.bottom - rc.top);
     }
-    outX = cx;
-    outY = cy;
+    const auto mapped = pp::authentic::detail::mapClientToVirtualMenu(cx, cy, cw, ch, vw, vh);
+    outX = mapped.viewportX;
+    outY = mapped.viewportY;
 }
 
 static HCURSOR createMenuCursorFromBmp(const fs::path& homePath) noexcept {
     if (homePath.empty()) return nullptr;
-    const fs::path curPath = homePath / "Interface" / "cursors" / "c_menu.bmp";
+    fs::path curPath = homePath / "2d art" / "Interface" / "cursors" / "c_menu.bmp";
+    std::error_code ec;
+    if (!fs::exists(curPath, ec)) {
+        curPath = homePath / "Interface" / "cursors" / "c_menu.bmp";
+    }
     HBITMAP hLoaded = reinterpret_cast<HBITMAP>(LoadImageW(
         nullptr, curPath.c_str(), IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION));
     if (!hLoaded) return nullptr;
@@ -6888,30 +6894,42 @@ static void syncOsCursorHidden(bool hide, HCURSOR menuCursor = nullptr) noexcept
     }
 }
 
-static void syncGameplayMouseCapture(LiveGameApp& app, bool forceRecenter = false) noexcept {
+static void syncGameplayMouseCapture(LiveGameApp& app,
+                                     bool forceRecenter = false,
+                                     bool refreshClip = false) noexcept {
     const bool engage = app.focused &&
                         app.stepper.phase() == GameLoopPhase::Playing &&
-                        !app.stepper.isPaused();
+                        !app.stepper.isPaused() &&
+                        !app.missionOverDialogOpen;
+    const bool stateChanged = (engage != app.mouseCaptured);
     const bool entering = engage && !app.mouseCaptured;
     app.mouseCaptured = engage;
-    app.walkDevice.setFocus(app.focused);
-    app.walkDevice.setCursorEngaged(engage);
-    syncOsCursorHidden(engage, app.menuCursor);
+    if (app.walkDevice.keyboard().hasFocus != app.focused) {
+        app.walkDevice.setFocus(app.focused);
+    }
+    if (stateChanged || (app.walkDevice.keyboard().engaged != engage)) {
+        app.walkDevice.setCursorEngaged(engage);
+    }
+    if (stateChanged || forceRecenter) {
+        syncOsCursorHidden(engage, app.menuCursor);
+    }
     if (engage && app.liveHwnd != nullptr) {
-        RECT rc{};
-        if (GetClientRect(app.liveHwnd, &rc) && (rc.right > rc.left) && (rc.bottom > rc.top)) {
-            POINT tl{rc.left, rc.top};
-            POINT br{rc.right, rc.bottom};
-            ClientToScreen(app.liveHwnd, &tl);
-            ClientToScreen(app.liveHwnd, &br);
-            RECT clip{tl.x, tl.y, br.x, br.y};
-            ClipCursor(&clip);
-            if (entering || forceRecenter) {
-                SetCursorPos((tl.x + br.x) / 2, (tl.y + br.y) / 2);
-                app.hasPlayMousePos = false;
+        if (entering || forceRecenter || refreshClip) {
+            RECT rc{};
+            if (GetClientRect(app.liveHwnd, &rc) && (rc.right > rc.left) && (rc.bottom > rc.top)) {
+                POINT tl{rc.left, rc.top};
+                POINT br{rc.right, rc.bottom};
+                ClientToScreen(app.liveHwnd, &tl);
+                ClientToScreen(app.liveHwnd, &br);
+                RECT clip{tl.x, tl.y, br.x, br.y};
+                ClipCursor(&clip);
+                if (entering || forceRecenter) {
+                    SetCursorPos((tl.x + br.x) / 2, (tl.y + br.y) / 2);
+                    app.hasPlayMousePos = false;
+                }
             }
         }
-    } else {
+    } else if (stateChanged) {
         ClipCursor(nullptr);
     }
 }
@@ -6940,7 +6958,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (LOWORD(lParam) == HTCLIENT) {
                 const bool inGameplay = app && app->focused &&
                     app->stepper.phase() == GameLoopPhase::Playing &&
-                    !app->stepper.isPaused();
+                    !app->stepper.isPaused() &&
+                    !app->missionOverDialogOpen;
                 if (inGameplay) {
                     SetCursor(nullptr);
                 } else {
@@ -6959,13 +6978,13 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_SIZE: {
             if (app) {
                 app->handleResize(LOWORD(lParam), HIWORD(lParam));
-                syncGameplayMouseCapture(*app, false);
+                syncGameplayMouseCapture(*app, false, true);
             }
             return 0;
         }
         case WM_MOVE: {
             if (app) {
-                syncGameplayMouseCapture(*app, false);
+                syncGameplayMouseCapture(*app, false, true);
             }
             return 0;
         }
@@ -6996,7 +7015,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         case WM_MOUSEMOVE: {
-            if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
+            if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused() || app->missionOverDialogOpen)) {
                 app->hasPlayMousePos = false;
                 const float vw = static_cast<float>(app->stepper.width());
                 const float vh = static_cast<float>(app->stepper.height());
@@ -7016,7 +7035,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 return 0;
             }
-            if (app && !app->rawMouseRegistered && app->rawMouseEventsThisFrame == 0u) {
+            if (app && !app->rawMouseRelativeSeen && app->rawMouseEventsThisFrame == 0u) {
                 const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
                 const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
                 if (app->hasPlayMousePos) {
@@ -7187,7 +7206,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         case WM_INPUT: {
-            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+            if (app && app->stepper.phase() == GameLoopPhase::Playing &&
+                !app->stepper.isPaused() && !app->missionOverDialogOpen) {
                 UINT size = 0u;
                 GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
                 if (size > 0u && size <= 256u) {
@@ -7198,6 +7218,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             const bool isAbs =
                                 (raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0u;
                             if (!isAbs) {
+                                app->rawMouseRelativeSeen = true;
                                 ++app->rawMouseEventsThisFrame;
                                 app->hasPlayMousePos = false;
                             }
@@ -10063,7 +10084,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             }
         }
         if (app.liveHwnd &&
-            (app.stepper.phase() != GameLoopPhase::Playing || app.stepper.isPaused())) {
+            (app.stepper.phase() != GameLoopPhase::Playing || app.stepper.isPaused() || app.missionOverDialogOpen)) {
             syncMenuMouseFromOsCursor(app);
         }
         const auto now = Clock::now();

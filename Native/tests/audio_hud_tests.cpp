@@ -495,10 +495,9 @@ void testHudReticleCompassAndLayout() {
         }
         if (sp.id == "hud_stamina_bar_fill") {
             check(sp.textureStem == "hud_bar_full",
-                  "hud_stamina_bar_fill uses hud_bar_full when stamina > 0");
-            check(sp.flipX && near(sp.uvOffsetU, 1.0f - sp.fillFraction) &&
-                      near(sp.uvWidth, sp.fillFraction),
-                  "hud_stamina_bar_fill mirrors horizontally with curved end anchored to compass");
+                  "hud_stamina_bar_fill uses hud_bar_full when ammo/stamina > 0");
+            check(sp.flipX && near(sp.uvWidth, sp.fillFraction),
+                  "hud_stamina_bar_fill mirrors horizontally with matching uvWidth");
         }
         if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
             sp.id == "hud_cover_scent") {
@@ -739,11 +738,12 @@ void testHudReticleCompassAndLayout() {
                 rightUvWidth = sp.uvWidth;
             }
         }
+        // Tranq Pistol (maxMag=5, ammoInMag=4): 5 inner red unavailable slots + 1 yellow spent slot + 4 green loaded slots on the right.
         check(staminaStemActive == "hud_bar_full" &&
-                  near(rightFillFrac, 0.8f) &&
-                  near(rightUvOffset, 0.2f) &&
-                  near(rightUvWidth, 0.8f),
-              "hud_stamina_bar_fill binds to weapon ammoInMag/maxMag when maxMag > 0 (ignoring stamina=0)");
+                  near(rightFillFrac, 0.4f) &&
+                  near(rightUvOffset, 0.0f) &&
+                  near(rightUvWidth, 0.4f),
+              "hud_stamina_bar_fill binds to outer loaded magazine slots anchored right (4/10 for 4 of 5 shots)");
         noScentSnap.weapon.ammoInMag = 0;
         std::string staminaStemEmpty;
         float rightEmptyFrac = -1.0f;
@@ -915,6 +915,8 @@ void testHudReticleCompassAndLayout() {
         for (const int ammoVal : {5, 120}) {
             HudSnapshot ammoSnap = snap;
             ammoSnap.weapon.ammoInMag = ammoVal;
+            ammoSnap.weapon.maxMag = 5;
+            ammoSnap.weapon.ammoReserve = ammoVal * ammoSnap.weapon.maxMag;
             const HudLayout ammoLayout = computeHudLayout(cfg, ammoSnap);
             bool foundIcon = false;
             HudRect iconRect{};
@@ -13924,8 +13926,8 @@ void testHudD3D11OverlayWarp() {
                               << " red=" << nRed << "@" << avgRed << " yellow=" << nYellow << "@" << avgYellow
                               << " green=" << nGreen << "@" << avgGreen
                               << " edgeLitLeft=" << leftLit << " edgeLitRight=" << rightLit << std::endl;
-                    check(nGreen > 100u && nRed == 0u,
-                          "right-hand HUD full ammo bar renders authentic bright green unspent segments");
+                    check(nGreen > 100u && nRed > 100u && avgRed < avgGreen,
+                          "right-hand HUD ammo bar renders inner red unavailable slots and outer green loaded slots");
                     check(leftLit < rightLit,
                           "right-hand HUD bar curved taper is on the compass side (left edge shorter than right edge)");
                 } else {
@@ -18420,6 +18422,7 @@ void testAudioHudGameLoopHook() {
 
                                     pp::hud::HudSnapshot ammo5Snap = ammo12Snap;
                                     ammo5Snap.weapon.ammoInMag = 5;
+                                    ammo5Snap.weapon.ammoReserve = 15;
 
                                     pp::hud::HudSnapshot barEmptySnap = ammo12Snap;
                                     barEmptySnap.crosshairBarValue = 0.0f;
