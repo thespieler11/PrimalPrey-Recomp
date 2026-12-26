@@ -1154,6 +1154,22 @@ public:
     bool isQuickExitDialogOpen() const noexcept { return quickExitDialogOpen_; }
     void setMappingDeviceOpen(bool open) noexcept { mappingDeviceOpen_ = open; }
     bool isMappingDeviceOpen() const noexcept { return mappingDeviceOpen_; }
+    void setTsuAnimProgress(float deviceRise01, bool beamActive) noexcept {
+        tsuDeviceRise01_ = std::clamp(deviceRise01, 0.0f, 1.0f);
+        tsuBeamActive_ = beamActive;
+    }
+    bool isTsuDeviceVisible() const noexcept { return mappingDeviceOpen_ || tsuDeviceRise01_ > 0.01f; }
+    void setMissionOverDialogOpen(bool open) noexcept { missionOverDialogOpen_ = open; }
+    bool isMissionOverDialogOpen() const noexcept { return missionOverDialogOpen_; }
+    static bool hitTestMissionOverOk(float px, float py, float vw, float vh) noexcept {
+        const detail::VirtualScreenTransform vt = detail::VirtualScreenTransform::compute(vw, vh);
+        const float vx = vt.toVirtualX(px);
+        const float vy = vt.toVirtualY(py);
+        // Centered OK button inside in_game:dialog_bg (320-121, 240-57):
+        // button at (320 - 38, 240 + 32), size 76 x 20
+        return vx >= (320.0f - 40.0f) && vx <= (320.0f + 40.0f) &&
+               vy >= (240.0f + 30.0f) && vy <= (240.0f + 54.0f);
+    }
 
     void setModalFocusYes(bool focusYes) noexcept {
         modalFocusYes_ = focusYes;
@@ -1491,8 +1507,22 @@ public:
 
         // screens.scr trophydialog / missioncompletedialog. The trophy string
         // is assembled at 0x450A03..450B06, including the optional cash amount.
-        const bool tsuOnlyOverlay = (fieldDialog == nullptr && mappingDeviceOpen_ && menu.isInLiveHunt() && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
-        if (fieldDialog || tsuOnlyOverlay) {
+        const bool tsuVisibleNow = (mappingDeviceOpen_ || tsuDeviceRise01_ > 0.01f) && !missionOverDialogOpen_;
+        const bool tsuOnlyOverlay = (fieldDialog == nullptr && (tsuVisibleNow || missionOverDialogOpen_) && menu.isInLiveHunt() && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
+        if (fieldDialog || tsuOnlyOverlay || missionOverDialogOpen_) {
+            if (missionOverDialogOpen_) {
+                // Centered translucent dark-green Mission Over dialog matching OBS 11_mission_over.png
+                drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
+                drawText(fDlg, "Mission Over", 320.0f, 240.0f - 55.0f, true);
+                drawText(fDlg, "You have been killed.", 320.0f, 240.0f - 30.0f, true);
+                drawText(fDlg, "Click OK to exit", 320.0f, 240.0f + 12.0f, true);
+                const bool hiOk = false;
+                drawImg(hiOk ? "in_game:button_down" : "in_game:button_up",
+                        320.0f - 38.0f, 240.0f + 32.0f);
+                drawText(fDlg, "OK", 320.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
+                drawText(fDlg, "OK", 320.0f, 240.0f + 35.0f, true);
+                return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+            }
             if (fieldDialog) {
             const auto& sim = *fieldDialog;
             if (sim.inspectingDownedAnimal) {
@@ -1521,10 +1551,14 @@ public:
                 drawText(fDlg, "Enter the portal to return home.", 25.0f, 302.0f, false);
             }
             }
-            if (mappingDeviceOpen_) {
+            if (tsuVisibleNow) {
+                const float riseT = (tsuDeviceRise01_ > 0.0f) ? tsuDeviceRise01_ : (mappingDeviceOpen_ ? 1.0f : 0.0f);
+                const float smoothRise = riseT * riseT * (3.0f - 2.0f * riseT);
+                const float tsuY = 412.0f + (1.0f - smoothRise) * 78.0f;
                 if (hasKey("tsu")) {
-                    drawImg("tsu", 284.0f, 412.0f, 72.0f, 68.0f);
+                    drawImg("tsu", 284.0f, tsuY, 72.0f, 68.0f);
                 }
+                if (tsuBeamActive_) {
                 // Clint 2026-12-23: move Map Key right (and slightly up) so it clears the bottom-HUD ammo
                 // counter (bullet icon + reserve count, up to 3 digits) with a clear gap, while staying
                 // inside the right screen margin at 16:9 and 21:9.
@@ -1575,6 +1609,7 @@ public:
                                     0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.75f);
                     }
                     drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
+                }
                 }
             }
             return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
@@ -2992,6 +3027,9 @@ private:
     bool confirmDeleteHunterOpen_ = false;
     bool quickExitDialogOpen_ = false;
     bool mappingDeviceOpen_ = false;
+    float tsuDeviceRise01_ = 0.0f;
+    bool tsuBeamActive_ = false;
+    bool missionOverDialogOpen_ = false;
     bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;

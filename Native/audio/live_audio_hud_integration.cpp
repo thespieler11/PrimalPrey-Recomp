@@ -715,7 +715,9 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
         const bool spatial = pp::isVoiceSpatialized(cue.soundGroup);
         params.positional = spatial;
         params.loop = cue.looping;
-        params.baseGain = 1.0f;
+        params.baseGain = (std::isfinite(cue.gainScale) && cue.gainScale > 0.0f)
+                              ? cue.gainScale
+                              : 1.0f;
         params.playbackRate = (std::isfinite(cue.pitchScale) && cue.pitchScale > 0.0f)
                                   ? cue.pitchScale
                                   : 1.0f;
@@ -1285,16 +1287,32 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 portalLoopVoice_ = kInvalidVoice;
             }
         } else if (portalLoopVoice_ == kInvalidVoice || !activeBackend_->isPlaying(portalLoopVoice_)) {
-            SpatialSoundParams portalParams{};
-            portalParams.positional = true;
-            portalParams.loop = true;
-            portalParams.baseGain = 0.85f;
-            portalParams.minDistance = 4.0f;
-            portalParams.maxDistance = 45.0f;
-            portalParams.position = Vec3{
+            const Vec3 portalPos{
                 tick.sim.spawnPortalPosition.x,
                 tick.sim.spawnPortalPosition.y,
                 tick.sim.spawnPortalPosition.z};
+            if (!spawnPortalArrivalPlayed_) {
+                spawnPortalArrivalPlayed_ = true;
+                SpatialSoundParams arrivalParams{};
+                arrivalParams.positional = true;
+                arrivalParams.loop = false;
+                arrivalParams.baseGain = kSpawnPortalArrivalBurstGain;
+                arrivalParams.minDistance = kSpawnPortalHumMinDist;
+                arrivalParams.maxDistance = kSpawnPortalHumMaxDist;
+                arrivalParams.position = portalPos;
+                arrivalParams = sr.buses().applyBusGain(AudioBus::Sfx, arrivalParams);
+                if (const AudioClip* arrivalClip = sr.bank().findClip("vortex1")) {
+                    activeBackend_->setListener(out.listener);
+                    (void)activeBackend_->play(*arrivalClip, arrivalParams);
+                }
+            }
+            SpatialSoundParams portalParams{};
+            portalParams.positional = true;
+            portalParams.loop = true;
+            portalParams.baseGain = kSpawnPortalHumBaseGain;
+            portalParams.minDistance = kSpawnPortalHumMinDist;
+            portalParams.maxDistance = kSpawnPortalHumMaxDist;
+            portalParams.position = portalPos;
             portalParams = sr.buses().applyBusGain(AudioBus::Sfx, portalParams);
             if (const AudioClip* clip = sr.bank().findClip("vortex2")) {
                 activeBackend_->setListener(out.listener);
@@ -1416,6 +1434,7 @@ void LiveAudioHudIntegration::reset() {
         activeBackend_->stop(portalLoopVoice_);
     }
     portalLoopVoice_ = kInvalidVoice;
+    spawnPortalArrivalPlayed_ = false;
     if (activeBackend_) {
         if (menuMusicVoice_ != kInvalidVoice) {
             activeBackend_->stop(menuMusicVoice_);
@@ -1483,6 +1502,35 @@ bool LiveAudioHudIntegration::playMenuHoverSfx(float volume01) {
     }
     ++menuHoverSfxCount_;
     return true;
+}
+
+bool LiveAudioHudIntegration::playTeleportPortalWhoosh(
+    bool isClose, Vec3 position, const ListenerState& listener) {
+    if (!activeBackend_ || !session_ || !session_->sound().soundEnabled()) {
+        return false;
+    }
+    auto& sr = session_->sound();
+    SpatialSoundParams p{};
+    p.positional = true;
+    p.loop = false;
+    p.baseGain = isClose ? 0.55f : 0.85f;
+    p.playbackRate = isClose ? 1.35f : 1.0f;
+    p.minDistance = 4.0f;
+    p.maxDistance = 40.0f;
+    p.position = position;
+    p = sr.buses().applyBusGain(AudioBus::Sfx, p);
+    activeBackend_->setListener(listener);
+    const char* preferred = isClose ? "vortex1" : "claimvortex";
+    if (const AudioClip* clip = sr.bank().findClip(preferred)) {
+        return activeBackend_->play(*clip, p) != kInvalidVoice;
+    }
+    if (const AudioClip* fallback = sr.bank().findClip("vortex1")) {
+        return activeBackend_->play(*fallback, p) != kInvalidVoice;
+    }
+    const CuePlayResult res = playCueAt(
+        *activeBackend_, sr.bank(), sr.cues(),
+        isClose ? kWorldCueVortex : kWorldCueVortexClaim, listener, p);
+    return res.handle != kInvalidVoice;
 }
 
 bool LiveAudioHudIntegration::playTsuToggleSfx(bool open, float volume01) {

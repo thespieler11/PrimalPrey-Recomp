@@ -359,6 +359,20 @@ struct ViewmodelBarrelOrientation {
     return out;
 }
 
+// Authentic Primal Prey weapon viewmodel hip offset: fixed camera-space offset
+// regardless of 16:9 / 21:9 widescreen aspect ratio so weapons remain compactly
+// framed right beside the centered bottom HUD bar (~60-65% across screen on 21:9,
+// matching OBS 03_spawn_hud.png & 08_styra_dart.png).
+inline std::array<float, 3> computeAuthenticWeaponHipOffset(
+    std::string_view weaponIdLower,
+    float /*aspectRatio*/) noexcept {
+    if (weaponIdLower.find("tranq") != std::string_view::npos ||
+        weaponIdLower.find("trank") != std::string_view::npos) {
+        return {0.21f, -0.24f, 0.48f};
+    }
+    return {0.19f, -0.17f, 0.52f};
+}
+
 // Parameters for building a camera-space first-person viewmodel MVP matrix.
 // Barrel axis+sign maps cleanly to D3D LH camera forward (+Z) with +Y preserved up.
 struct ViewmodelCameraSpaceParams {

@@ -31,6 +31,13 @@ inline OriginalDinoRoarPitchVolume computeOriginalDinoRoarPitchVolume(float acto
     return OriginalDinoRoarPitchVolume{1.0f, 1.0f};
 }
 
+// OBS Dec 26 2026 spawn Time Portal proximity hum & arrival burst tuning:
+// Standing near the spawn portal is a subtle -31.6 dB hum after a brief ~184ms arrival burst.
+inline constexpr float kSpawnPortalHumBaseGain = 0.12f;
+inline constexpr float kSpawnPortalHumMinDist = 2.0f;
+inline constexpr float kSpawnPortalHumMaxDist = 22.0f;
+inline constexpr float kSpawnPortalArrivalBurstGain = 0.35f;
+
 struct LiveAudioHudConfig {
     bool useWasapiIfAvailable = true;
     std::uint32_t sampleRate = 44100u;
@@ -225,6 +232,8 @@ public:
     bool playMenuHoverSfx(float volume01 = 1.0f);
     // Authentic TSU Mapping Device open/close SFX (tsu-on.wav / tsu-off.wav, 0x00445C5E..0x00445DAE).
     bool playTsuToggleSfx(bool open, float volume01 = 1.0f);
+    // Egg-nest / objective teleport mini-portal warp-in (~600ms) and close (~140ms) whoosh SFX.
+    bool playTeleportPortalWhoosh(bool isClose, Vec3 position, const ListenerState& listener);
     VoiceHandle portalLoopVoice() const noexcept { return portalLoopVoice_; }
     std::uint32_t menuHoverSfxCount() const noexcept { return menuHoverSfxCount_; }
     std::uint32_t menuMusicStartCount() const noexcept { return menuMusicStartCount_; }
@@ -240,6 +249,7 @@ private:
     double elapsedAudioTimeSec_ = 0.0;
     double globalDinoVocalCooldownUntilSec_ = 0.0;
     std::unordered_map<pp::ActorId, double> dinoVocalCooldownUntilSec_;
+    bool spawnPortalArrivalPlayed_ = false;
 };
 
 } // namespace pp::audio
