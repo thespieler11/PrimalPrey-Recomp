@@ -770,6 +770,8 @@ struct FieldFootprintEvent {
     bool leftFoot = false;
     DinosaurSpecies species = DinosaurSpecies::Unknown;
     bool isHunter = false;
+    bool hasCornerHeights = false;
+    std::array<float, 4> cornerGroundY{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 struct FieldSessionStepResult {

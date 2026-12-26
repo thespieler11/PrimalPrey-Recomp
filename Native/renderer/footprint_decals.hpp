@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <functional>
 #include <vector>
 
 namespace pp {
@@ -83,6 +84,12 @@ struct FootprintDecalBatchOptions {
     Matrix viewProjection = identityMatrix();
     FogParams fog{};
     bool enableDepthTest = true;
+    // Maximum world half-extent cap so large FootPrintScale species (e.g. TRex 750)
+    // stay realistic and hug terrain slopes cleanly instead of spanning meters of air.
+    float maxHalfExtent = 1.35f;
+    // Optional terrain height sampler (x, z) -> outGroundY; when provided, each of the
+    // 4 footprint quad corners is projected individually onto the terrain surface.
+    std::function<bool(float, float, float&)> sampleGroundY{};
 };
 
 // Builds a single indexed DrawBatch containing one yaw-oriented horizontal quad per
@@ -140,12 +147,16 @@ inline bool buildFootprintDecalBatchFiltered(const std::vector<FieldFootprintEve
             !std::isfinite(fp.scale) || !(fp.scale > 0.0f)) {
             continue;
         }
-        const float half = options.baseHalfExtent * fp.scale;
+        float half = options.baseHalfExtent * fp.scale;
+        if (std::isfinite(options.maxHalfExtent) && options.maxHalfExtent > 0.0f &&
+            half > options.maxHalfExtent) {
+            half = options.maxHalfExtent;
+        }
         if (!std::isfinite(half) || !(half > 0.0f)) {
             continue;
         }
-        const float y = fp.position.y + options.yOffset;
-        if (!std::isfinite(y)) {
+        const float baseY = fp.position.y + options.yOffset;
+        if (!std::isfinite(baseY)) {
             continue;
         }
 
@@ -157,14 +168,37 @@ inline bool buildFootprintDecalBatchFiltered(const std::vector<FieldFootprintEve
         const float rx = cy * half;
         const float rz = -sy * half;
 
+        const float cx[4] = {
+            fp.position.x - rx - fx,
+            fp.position.x + rx - fx,
+            fp.position.x + rx + fx,
+            fp.position.x - rx + fx,
+        };
+        const float cz[4] = {
+            fp.position.z - rz - fz,
+            fp.position.z + rz - fz,
+            fp.position.z + rz + fz,
+            fp.position.z - rz + fz,
+        };
+        float cyArr[4] = {baseY, baseY, baseY, baseY};
+        for (std::size_t ci = 0u; ci < 4u; ++ci) {
+            float sampledGround = 0.0f;
+            if (options.sampleGroundY && options.sampleGroundY(cx[ci], cz[ci], sampledGround) &&
+                std::isfinite(sampledGround)) {
+                cyArr[ci] = sampledGround + options.yOffset;
+            } else if (fp.hasCornerHeights && std::isfinite(fp.cornerGroundY[ci])) {
+                cyArr[ci] = fp.cornerGroundY[ci] + options.yOffset;
+            }
+        }
+
         const float uLeft = fp.leftFoot ? 1.0f : 0.0f;
         const float uRight = fp.leftFoot ? 0.0f : 1.0f;
 
         const std::uint32_t base = static_cast<std::uint32_t>(out.vertices.size());
-        const Point p0{fp.position.x - rx - fx, y, fp.position.z - rz - fz};
-        const Point p1{fp.position.x + rx - fx, y, fp.position.z + rz - fz};
-        const Point p2{fp.position.x + rx + fx, y, fp.position.z + rz + fz};
-        const Point p3{fp.position.x - rx + fx, y, fp.position.z - rz + fz};
+        const Point p0{cx[0], cyArr[0], cz[0]};
+        const Point p1{cx[1], cyArr[1], cz[1]};
+        const Point p2{cx[2], cyArr[2], cz[2]};
+        const Point p3{cx[3], cyArr[3], cz[3]};
 
         out.vertices.push_back(SceneVertex{p0, uLeft, 1.0f, options.color, options.alpha});
         out.vertices.push_back(SceneVertex{p1, uRight, 1.0f, options.color, options.alpha});

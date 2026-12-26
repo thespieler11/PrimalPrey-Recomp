@@ -1207,6 +1207,10 @@ public:
         keyboard_.setCursorEngaged(engaged, suppressPrimaryClick);
     }
 
+    void clearMouseDelta() noexcept {
+        keyboard_.clearMouseDelta();
+    }
+
     void onPrimaryMouseButtonUp() noexcept {
         keyboard_.onPrimaryMouseButtonUp();
     }

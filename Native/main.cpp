@@ -899,6 +899,7 @@ struct LiveGameApp {
     bool running = true;
     bool headless = false;
     bool hasPlayMousePos = false;
+    std::uint64_t suppressMouseLookUntilMs = 0u;
     int lastPlayMouseX = 0;
     int lastPlayMouseY = 0;
     bool prevClaimKeyDown = false;
@@ -4568,6 +4569,10 @@ const float sx = maxP.x - minP.x;
             processPadMenuOrPause(*this, sample.pad);
             if (stepper.phase() == GameLoopPhase::Playing && !stepper.isPaused()) {
                 tickInput.walk = sample.input;
+                if (nowMs < suppressMouseLookUntilMs) {
+                    tickInput.walk.lookYawDeltaRad = 0.0f;
+                    tickInput.walk.lookPitchDeltaRad = 0.0f;
+                }
                 // Authentic Primal Prey has no Sprint mechanic: never pass sprint stance.
                 tickInput.walk.sprint = false;
                 if (tickInput.walk.stance == pp::input::WalkStance::Sprint) {
@@ -5283,10 +5288,12 @@ const float sx = maxP.x - minP.x;
                                     const double distToPlayer = std::hypot(
                                         static_cast<double>(fa.position.x - wf.footPosition.x),
                                         static_cast<double>(fa.position.z - wf.footPosition.z));
+                                    const double attackStrikeRange =
+                                        (fa.species == DinosaurSpecies::TRex) ? 5.0 : 3.5;
                                     const bool inAttackStrikeRange =
                                         !fa.isFlyer && !fa.incapacitated &&
                                         fa.behavior == WildlifeBehaviorState::Charge &&
-                                        distToPlayer <= 3.5;
+                                        distToPlayer <= attackStrikeRange;
                                     const bool groundStopped =
                                         !fa.isFlyer && !fa.incapacitated &&
                                         (fa.behavior == WildlifeBehaviorState::Wander ||
@@ -5988,6 +5995,8 @@ const float sx = maxP.x - minP.x;
         const bool needsSpawnRefresh =
             huntSpawnResult.spawns.empty() && !homePath.empty() && fs::is_directory(homePath);
         if (!forceReload && !zoneChanged && !missionChanged && !huntFinished && !needsSpawnRefresh) {
+            (void)walkRuntime.mutableSession().placeAtPlayerStart();
+            walkRuntime.mutableSession().mutableController().mutableState().pitch = 0.0f;
             if (weaponChanged || weaponSpecMismatch) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
@@ -6112,6 +6121,9 @@ static void applyMenuStepResult(LiveGameApp& app,
                 const bool forceReload = (res.activatedId == "restart_hunt");
                 app.reloadWorldForLaunch(*pending, forceReload);
             }
+            (void)app.walkRuntime.mutableSession().placeAtPlayerStart();
+            app.walkRuntime.mutableSession().mutableController().mutableState().pitch = 0.0f;
+            app.walkDevice.clearMouseDelta();
         }
         app.hasPlayMousePos = false;
         app.stepper.setPaused(false);
@@ -6835,14 +6847,18 @@ static HCURSOR createMenuCursorFromBmp(const fs::path& homePath) noexcept {
         rgba[i + 3u] = 255u;
     }
     pp::authentic::detail::applyCursorColorKey(rgba);
-    // Scale 2x nearest-neighbor so the 11x19 cursor is crisp on modern 1080p/1440p displays.
+    // Scale 2x nearest-neighbor into a standard 64x64 premultiplied BGRA cursor with a
+    // zero-filled monochrome AND mask so Windows WDDM/DWM keeps it on the hardware cursor plane.
     constexpr std::uint32_t kScale = 2u;
-    const std::uint32_t outW = w * kScale;
-    const std::uint32_t outH = h * kScale;
+    const std::uint32_t scaledW = w * kScale;
+    const std::uint32_t scaledH = h * kScale;
+    const std::uint32_t curSize = (scaledW <= 32u && scaledH <= 32u) ? 32u : 64u;
+    const std::uint32_t drawW = std::min(scaledW, curSize);
+    const std::uint32_t drawH = std::min(scaledH, curSize);
     BITMAPV5HEADER bi{};
     bi.bV5Size = sizeof(bi);
-    bi.bV5Width = static_cast<LONG>(outW);
-    bi.bV5Height = -static_cast<LONG>(outH); // top-down DIB
+    bi.bV5Width = static_cast<LONG>(curSize);
+    bi.bV5Height = -static_cast<LONG>(curSize); // top-down DIB
     bi.bV5Planes = 1;
     bi.bV5BitCount = 32;
     bi.bV5Compression = BI_BITFIELDS;
@@ -6859,19 +6875,22 @@ static HCURSOR createMenuCursorFromBmp(const fs::path& homePath) noexcept {
         return nullptr;
     }
     auto* dst = static_cast<std::uint32_t*>(bits);
-    for (std::uint32_t y = 0u; y < outH; ++y) {
+    std::fill_n(dst, static_cast<std::size_t>(curSize) * curSize, 0u);
+    for (std::uint32_t y = 0u; y < drawH; ++y) {
         const std::uint32_t sy = y / kScale;
-        for (std::uint32_t x = 0u; x < outW; ++x) {
+        for (std::uint32_t x = 0u; x < drawW; ++x) {
             const std::uint32_t sx = x / kScale;
             const std::size_t idx = (static_cast<std::size_t>(sy) * w + sx) * 4u;
-            const std::uint32_t r = rgba[idx + 0u];
-            const std::uint32_t g = rgba[idx + 1u];
-            const std::uint32_t b = rgba[idx + 2u];
             const std::uint32_t a = rgba[idx + 3u];
-            dst[y * outW + x] = (a << 24u) | (r << 16u) | (g << 8u) | b;
+            const std::uint32_t r = (rgba[idx + 0u] * a + 127u) / 255u;
+            const std::uint32_t g = (rgba[idx + 1u] * a + 127u) / 255u;
+            const std::uint32_t b = (rgba[idx + 2u] * a + 127u) / 255u;
+            dst[y * curSize + x] = (a << 24u) | (r << 16u) | (g << 8u) | b;
         }
     }
-    HBITMAP hMask = CreateBitmap(static_cast<int>(outW), static_cast<int>(outH), 1u, 1u, nullptr);
+    const std::size_t maskStride = ((curSize + 15u) / 16u) * 2u;
+    std::vector<std::uint8_t> maskBits(maskStride * curSize, 0u);
+    HBITMAP hMask = CreateBitmap(static_cast<int>(curSize), static_cast<int>(curSize), 1u, 1u, maskBits.data());
     ICONINFO ii{};
     ii.fIcon = FALSE; // cursor
     ii.xHotspot = 0u;
@@ -6924,8 +6943,14 @@ static void syncGameplayMouseCapture(LiveGameApp& app,
                 RECT clip{tl.x, tl.y, br.x, br.y};
                 ClipCursor(&clip);
                 if (entering || forceRecenter) {
+                    const int centerClientX = (rc.right - rc.left) / 2;
+                    const int centerClientY = (rc.bottom - rc.top) / 2;
                     SetCursorPos((tl.x + br.x) / 2, (tl.y + br.y) / 2);
-                    app.hasPlayMousePos = false;
+                    app.lastPlayMouseX = centerClientX;
+                    app.lastPlayMouseY = centerClientY;
+                    app.hasPlayMousePos = true;
+                    app.suppressMouseLookUntilMs = static_cast<std::uint64_t>(GetTickCount64()) + 120u;
+                    app.walkDevice.clearMouseDelta();
                 }
             }
         }
@@ -7038,10 +7063,11 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (app && !app->rawMouseRelativeSeen && app->rawMouseEventsThisFrame == 0u) {
                 const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
                 const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
-                if (app->hasPlayMousePos) {
+                const std::uint64_t nowMs = static_cast<std::uint64_t>(GetTickCount64());
+                if (app->hasPlayMousePos && nowMs >= app->suppressMouseLookUntilMs) {
                     const int dx = mx - app->lastPlayMouseX;
                     const int dy = my - app->lastPlayMouseY;
-                    if (dx != 0 || dy != 0) {
+                    if ((dx != 0 || dy != 0) && std::abs(dx) <= 250 && std::abs(dy) <= 250) {
                         app->walkDevice.onRawMouseDelta(dx, dy, false);
                     }
                 }
@@ -10083,7 +10109,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 }
             }
         }
-        if (app.liveHwnd &&
+        if (app.liveHwnd && !app.hasMenuMousePos &&
             (app.stepper.phase() != GameLoopPhase::Playing || app.stepper.isPaused() || app.missionOverDialogOpen)) {
             syncMenuMouseFromOsCursor(app);
         }
@@ -10117,7 +10143,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 }
             }
         }
-        if (!app.headless && app.appliedFpsCap > 0) {
+        if (!app.headless && app.appliedFpsCap > 0 && app.config.syncInterval == 0u) {
             const double target = 1.0 / static_cast<double>(app.appliedFpsCap);
             const auto frameEnd = Clock::now();
             const double elapsed = chrono::duration<double>(frameEnd - now).count();

@@ -485,9 +485,10 @@ void testHudReticleCompassAndLayout() {
     };
     for (const auto& sp : layout.sprites) {
         if (sp.id == "hud_health_bar_fill") {
-            sawHealth = near(sp.fillFraction, 0.75f);
-            check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, sp.fillFraction),
-                  "hud_health_bar_fill crops uvWidth proportionally to fillFraction");
+            // Exact PrimalPrey.exe bar_left_10..100: 0.75f > 0.7 -> 8 discrete columns (813.5/1024 divider UV).
+            sawHealth = near(sp.fillFraction, 0.8f);
+            check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, 813.5f / 1024.0f, 1e-3f),
+                  "hud_health_bar_fill crops uvWidth cleanly at exact discrete 1x10 divider UV");
         }
         if (sp.id == "hud_stamina_bar_bg") {
             check(sp.flipX || (near(sp.uvOffsetU, 1.0f) && near(sp.uvWidth, -1.0f)),
@@ -496,8 +497,8 @@ void testHudReticleCompassAndLayout() {
         if (sp.id == "hud_stamina_bar_fill") {
             check(sp.textureStem == "hud_bar_full",
                   "hud_stamina_bar_fill uses hud_bar_full when ammo/stamina > 0");
-            check(sp.flipX && near(sp.uvWidth, sp.fillFraction),
-                  "hud_stamina_bar_fill mirrors horizontally with matching uvWidth");
+            check(sp.flipX && sp.uvWidth > 0.0f && std::fabs(sp.uvWidth - sp.fillFraction) < 0.015f,
+                  "hud_stamina_bar_fill mirrors horizontally with discrete divider uvWidth");
         }
         if (sp.id == "hud_health_bar_bg" || sp.id == "hud_stamina_bar_bg" ||
             sp.id == "hud_cover_scent") {
@@ -592,17 +593,39 @@ void testHudReticleCompassAndLayout() {
                                         0.75, 4.0);
             const HudLayout rl = computeHudLayout(rc, snap);
             const HudSpriteCommand* compass = nullptr;
-            const HudSpriteCommand* health = nullptr;
-            const HudSpriteCommand* ammo = nullptr;
+            auto unionBar = [&](const char* prefix) {
+                HudRect u{1e9f, 1e9f, 0.0f, 0.0f};
+                float rMax = -1e9f, bMax = -1e9f;
+                bool any = false;
+                for (const auto& sp : rl.sprites) {
+                    if (sp.id.rfind(prefix, 0) == 0 && sp.rect.h > 0.0f) {
+                        u.x = std::min(u.x, sp.rect.x);
+                        u.y = std::min(u.y, sp.rect.y);
+                        rMax = std::max(rMax, sp.rect.right());
+                        bMax = std::max(bMax, sp.rect.bottom());
+                        any = true;
+                    }
+                }
+                if (!any) return HudRect{0, 0, 0, 0};
+                u.w = rMax - u.x;
+                u.h = bMax - u.y;
+                return u;
+            };
+            bool ammoFlipped = false;
             for (const auto& sp : rl.sprites) {
                 if (sp.id == "hud_compass_strip") compass = &sp;
-                if (sp.id == "hud_health_bar_bg") health = &sp;
-                if (sp.id == "hud_stamina_bar_bg") ammo = &sp;
+                if (sp.id == "hud_stamina_bar_bg") ammoFlipped = sp.flipX;
             }
-            if (compass == nullptr || health == nullptr || ammo == nullptr) {
+            const HudRect healthRectU = unionBar("hud_health_bar_");
+            const HudRect ammoRectU = unionBar("hud_stamina_bar_");
+            if (compass == nullptr || healthRectU.w <= 0.0f || ammoRectU.w <= 0.0f) {
                 proportions = false;
                 continue;
             }
+            HudSpriteCommand healthBox{}; healthBox.rect = healthRectU;
+            HudSpriteCommand ammoBox{}; ammoBox.rect = ammoRectU; ammoBox.flipX = ammoFlipped;
+            const HudSpriteCommand* health = &healthBox;
+            const HudSpriteCommand* ammo = &ammoBox;
             const double cx = static_cast<double>(r.w) * 0.5;
             const double dia = compass->rect.w;
             const double cy = compass->rect.centerY();
@@ -742,7 +765,7 @@ void testHudReticleCompassAndLayout() {
         check(staminaStemActive == "hud_bar_full" &&
                   near(rightFillFrac, 0.4f) &&
                   near(rightUvOffset, 0.0f) &&
-                  near(rightUvWidth, 0.4f),
+                  near(rightUvWidth, 411.0f / 1024.0f, 1e-3f),
               "hud_stamina_bar_fill binds to outer loaded magazine slots anchored right (4/10 for 4 of 5 shots)");
         noScentSnap.weapon.ammoInMag = 0;
         std::string staminaStemEmpty;
@@ -946,13 +969,23 @@ void testHudReticleCompassAndLayout() {
                 } else if (sp.id == "hud_health_icon") {
                     foundHealthIcon = true;
                     healthIconRect = sp.rect;
-                } else if (sp.id == "hud_health_bar_bg") {
-                    healthBarRect = sp.rect;
+                } else if (sp.id.rfind("hud_health_bar_", 0) == 0) {
+                    if (healthBarRect.w <= 0.0f) healthBarRect = sp.rect;
+                    else {
+                        const float x0 = std::min(healthBarRect.x, sp.rect.x);
+                        const float x1 = std::max(healthBarRect.right(), sp.rect.right());
+                        healthBarRect.x = x0; healthBarRect.w = x1 - x0;
+                    }
                 } else if (sp.id == "hud_ammo_strip_bg" && sp.textureStem == "hud_icon_back" && sp.layer == 2) {
                     foundRightBg = true;
                     rightBgRect = sp.rect;
-                } else if (sp.id == "hud_stamina_bar_bg") {
-                    staminaBarRect = sp.rect;
+                } else if (sp.id.rfind("hud_stamina_bar_", 0) == 0) {
+                    if (staminaBarRect.w <= 0.0f) staminaBarRect = sp.rect;
+                    else {
+                        const float x0 = std::min(staminaBarRect.x, sp.rect.x);
+                        const float x1 = std::max(staminaBarRect.right(), sp.rect.right());
+                        staminaBarRect.x = x0; staminaBarRect.w = x1 - x0;
+                    }
                 }
             }
             check(foundLeftBg && near(leftBgRect.right(), healthBarRect.x, 1.0f),
@@ -13871,8 +13904,8 @@ void testHudD3D11OverlayWarp() {
                 float rbX0 = 1e9f, rbX1 = -1e9f, rbY0 = 1e9f, rbY1 = -1e9f;
                 for (const pp::hud::HudOverlayQuad& q : frame640.overlay.quads) {
                     if (q.x <= static_cast<float>(kW) * 0.5f) continue;
-                    if (q.stem == "hud_bar_empty") {
-                        rightBarBgMirrored = (q.uvMinX > q.uvMaxX);
+                    if (q.stem == "hud_bar_empty" || q.stem == "hud_bar_unavailable") {
+                        rightBarBgMirrored = rightBarBgMirrored || (q.uvMinX > q.uvMaxX);
                         rbX0 = std::min(rbX0, q.x);
                         rbX1 = std::max(rbX1, q.x + q.width);
                         rbY0 = std::min(rbY0, q.y);
@@ -13880,6 +13913,10 @@ void testHudD3D11OverlayWarp() {
                     }
                     if (q.stem == "hud_bar_full" || q.stem == "hud_stamina_bar_ryg") {
                         rightBarFillMirrored = rightBarFillMirrored || (q.uvMinX > q.uvMaxX);
+                        rbX0 = std::min(rbX0, q.x);
+                        rbX1 = std::max(rbX1, q.x + q.width);
+                        rbY0 = std::min(rbY0, q.y);
+                        rbY1 = std::max(rbY1, q.y + q.height);
                     }
                 }
                 check(rightBarBgMirrored && rightBarFillMirrored,
@@ -18369,8 +18406,22 @@ void testAudioHudGameLoopHook() {
                                     pp::hud::HudRect hpRect{0.0f, 0.0f, 0.0f, 0.0f};
                                     pp::hud::HudRect stamRect{0.0f, 0.0f, 0.0f, 0.0f};
                                     for (const auto& sp : fvLay.sprites) {
-                                        if (sp.id == "hud_health_bar_bg") hpRect = sp.rect;
-                                        if (sp.id == "hud_stamina_bar_bg") stamRect = sp.rect;
+                                        if (sp.id.rfind("hud_health_bar_", 0) == 0 && sp.rect.h > 0.0f) {
+                                            if (hpRect.w <= 0.0f) hpRect = sp.rect;
+                                            else {
+                                                const float x0 = std::min(hpRect.x, sp.rect.x);
+                                                const float x1 = std::max(hpRect.right(), sp.rect.right());
+                                                hpRect.x = x0; hpRect.w = x1 - x0;
+                                            }
+                                        }
+                                        if (sp.id.rfind("hud_stamina_bar_", 0) == 0 && sp.rect.h > 0.0f) {
+                                            if (stamRect.w <= 0.0f) stamRect = sp.rect;
+                                            else {
+                                                const float x0 = std::min(stamRect.x, sp.rect.x);
+                                                const float x1 = std::max(stamRect.right(), sp.rect.right());
+                                                stamRect.x = x0; stamRect.w = x1 - x0;
+                                            }
+                                        }
                                     }
                                     const auto scLay = pp::hud::computeHudLayout(full640Cfg, scentOnSnap);
                                     pp::hud::HudRect scentRect{0.0f, 0.0f, 0.0f, 0.0f};

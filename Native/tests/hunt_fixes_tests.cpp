@@ -681,8 +681,8 @@ void testObsPolishPass() {
                   "ammo bar background uses untinted yellow hud_bar_empty");
             check(aUnavail != nullptr && aUnavail->textureStem == "hud_bar_unavailable" &&
                       std::fabs(aUnavail->fillFraction - 0.5f) < 1e-4f &&
-                      std::fabs(aUnavail->uvOffsetU - 0.5f) < 1e-4f,
-                  "Tranq Pistol inner 5 slots are red hud_bar_unavailable");
+                      std::fabs(aUnavail->uvOffsetU - (511.5f / 1024.0f)) < 1e-3f,
+                  "Tranq Pistol inner 5 slots are red hud_bar_unavailable at exact divider UV");
             const float expectedLoaded = static_cast<float>(mag) / 10.0f;
             check(aFill != nullptr && std::fabs(aFill->fillFraction - expectedLoaded) < 1e-4f &&
                       std::fabs(aFill->uvOffsetU - 0.0f) < 1e-4f &&
@@ -703,6 +703,160 @@ void testObsPolishPass() {
     }
 }
 
+static void testBinaryReHudDinosTracksMenu() {
+    // 1. HUD 1x10 discrete columns (PrimalPrey.exe 0x44018a..0x440c55) + zero overlap.
+    {
+        pp::hud::HudConfig cfg{};
+        cfg.viewportWidth = 1280.0f;
+        cfg.viewportHeight = 720.0f;
+        const struct { float hp; int expectedCols; } kCases[] = {
+            {0.0f, 0}, {5.0f, 1}, {25.0f, 3}, {60.0f, 6}, {73.0f, 8}, {100.0f, 10},
+        };
+        for (const auto& tc : kCases) {
+            pp::hud::HudSnapshot snap{};
+            snap.vitals.health = tc.hp;
+            snap.vitals.maxHealth = 100.0f;
+            snap.weapon.maxMag = 5;
+            snap.weapon.ammoInMag = 3;
+            snap.weapon.ammoReserve = 25;
+            const auto lay = pp::hud::computeHudLayout(cfg, snap);
+            const pp::hud::HudSpriteCommand* hBg = nullptr;
+            const pp::hud::HudSpriteCommand* hFill = nullptr;
+            const pp::hud::HudSpriteCommand* aBg = nullptr;
+            const pp::hud::HudSpriteCommand* aUnav = nullptr;
+            const pp::hud::HudSpriteCommand* aFill = nullptr;
+            for (const auto& sp : lay.sprites) {
+                if (sp.id == "hud_health_bar_bg") hBg = &sp;
+                else if (sp.id == "hud_health_bar_fill") hFill = &sp;
+                else if (sp.id == "hud_stamina_bar_bg") aBg = &sp;
+                else if (sp.id == "hud_stamina_bar_unavail") aUnav = &sp;
+                else if (sp.id == "hud_stamina_bar_fill") aFill = &sp;
+            }
+            check(hFill != nullptr && hBg != nullptr &&
+                      std::fabs(hFill->fillFraction - static_cast<float>(tc.expectedCols) / 10.0f) < 1e-4f,
+                  "Health bar quantizes strictly to discrete 1x10 columns (no slivers)");
+            check(hFill != nullptr && hBg != nullptr &&
+                      std::fabs(hFill->rect.right() - hBg->rect.x) < 0.05f &&
+                      std::fabs((hFill->uvWidth + hBg->uvWidth) - 1.0f) < 1e-4f,
+                  "Health bar full and unavailable slices are strictly disjoint (no outline double-blend)");
+            check(aUnav != nullptr && aBg != nullptr && aFill != nullptr &&
+                      std::fabs(aUnav->rect.right() - aBg->rect.x) < 0.05f &&
+                      std::fabs(aBg->rect.right() - aFill->rect.x) < 0.05f &&
+                      std::fabs((aUnav->uvWidth + aBg->uvWidth + aFill->uvWidth) - 1.0f) < 1e-4f,
+                  "Tranq Pistol unavail/empty/full slices are strictly disjoint (no outline double-blend)");
+        }
+    }
+
+    // 2. Animal tracks terrain grounding on sloped terrain + TRex scale cap.
+    {
+        pp::FieldFootprintEvent fp{};
+        fp.position = pp::Point{10.0f, 0.0f, 20.0f};
+        fp.yawRad = 0.5f;
+        fp.scale = 12.75f; // TRex FootPrintScale=750 * 1.7 scale
+        fp.species = pp::DinosaurSpecies::TRex;
+        pp::FootprintDecalBatchOptions opts{};
+        opts.yOffset = 0.03f;
+        auto slopeHeight = [](float x, float z) { return 2.0f + 0.35f * x - 0.20f * z; };
+        opts.sampleGroundY = [&](float x, float z, float& outY) {
+            outY = slopeHeight(x, z);
+            return true;
+        };
+        pp::DrawBatch batch{};
+        check(pp::buildFootprintDecalBatch({fp}, opts, batch) && batch.vertices.size() == 4u,
+              "buildFootprintDecalBatch emits 4 vertices for sloped TRex footprint");
+        float minY = 1e9f, maxY = -1e9f;
+        bool allGrounded = true;
+        for (const auto& v : batch.vertices) {
+            const float expectedY = slopeHeight(v.position.x, v.position.z) + opts.yOffset;
+            if (std::fabs(v.position.y - expectedY) > 1e-4f) allGrounded = false;
+            minY = std::min(minY, v.position.y);
+            maxY = std::max(maxY, v.position.y);
+        }
+        check(allGrounded && (maxY - minY) > 0.2f,
+              "All 4 footprint quad corners hug sloped terrain individually without floating");
+        const float dx = batch.vertices[1].position.x - batch.vertices[0].position.x;
+        const float dz = batch.vertices[1].position.z - batch.vertices[0].position.z;
+        const float width = std::hypot(dx, dz);
+        check(width <= opts.maxHalfExtent * 2.0f + 0.01f,
+              "TRex FootPrintScale=750 quad is capped to realistic ground-hugging extent");
+    }
+
+    // 3. TRex & all 9 dinosaur species audio + movement + vocal callTimer parity.
+    {
+        const std::array<const char*, 9> kAllSpecies = {
+            "Gastonia", "Styracosaurus", "Triceratops", "Iguanodon",
+            "Lambeosaurus", "Quetzalcoatlus", "Utahraptor", "Troodon", "TRex"
+        };
+        pp::DinosaurSpec trexSpec{};
+        trexSpec.walkSpeed = 3.0f; trexSpec.hasWalkSpeed = true;
+        trexSpec.runSpeed = 16.0f; trexSpec.hasRunSpeed = true;
+        trexSpec.walkTurnRateDeg = 80.0f; trexSpec.hasWalkTurnRate = true;
+        trexSpec.runTurnRateDeg = 90.0f; trexSpec.hasRunTurnRate = true;
+        trexSpec.attackTurnRateDeg = 40.0f; trexSpec.hasAttackTurnRate = true;
+        trexSpec.damageRange = 4.5f; trexSpec.hasDamageRange = true;
+        pp::FieldLoadedActor loaded{};
+        loaded.spawn.species = pp::DinosaurSpecies::TRex;
+        loaded.spawn.speciesName = "TRex";
+        loaded.spawn.scale = 1.6f;
+        const auto tuning = pp::makeDefaultSpeciesTuning(loaded.spawn, &trexSpec);
+        check(tuning.chargeTurnRate >= 1.35f,
+              "TRex chargeTurnRate uses RunTurnRate (>= 1.35 rad/s) instead of sluggish AttackTurnRate");
+
+        const auto spawns = pp::convertLoadedActorsToFieldSpawns({loaded}, nullptr, 12.0f, 42u);
+        check(spawns.size() == 1u && spawns[0].callTimer.active &&
+                  spawns[0].callTimer.minIntervalMs >= 10000 &&
+                  spawns[0].callTimer.remainingMs > 1000000,
+              "convertLoadedActorsToFieldSpawns activates ambient vocal callTimer for TRex and all species");
+
+        // Verify all 9 species resolve real roar and pain WAV clips when PREY_VERIFY_HOME is set.
+        if (const char* envHome = std::getenv("PREY_VERIFY_HOME"); envHome != nullptr && envHome[0] != 0) {
+            pp::audio::AudioBank bank;
+            const std::filesystem::path soundDir = std::filesystem::path(envHome) / "sound";
+            if (std::filesystem::exists(soundDir)) {
+                (void)bank.loadDirectory(soundDir);
+                pp::audio::AudioCueTable cues;
+                cues.populateDefaultsFromBank(bank);
+                pp::audio::SoftwareAudioMixer backend;
+                pp::audio::ListenerState listener{};
+                pp::audio::SpatialSoundParams sp{};
+                sp.maxDistance = 400.0f;
+                bool allResolved = true;
+                for (const char* name : kAllSpecies) {
+                    const auto roarRes = pp::audio::playDinoCue(backend, bank, cues, name, pp::audio::DinoCueKind::Vocal, listener, sp, 0u);
+                    const auto painRes = pp::audio::playDinoCue(backend, bank, cues, name, pp::audio::DinoCueKind::Pain, listener, sp, 0u);
+                    const auto footRes = pp::audio::playDinoCue(backend, bank, cues, name, pp::audio::DinoCueKind::Foot, listener, sp, 0u);
+                    if (roarRes.handle == pp::audio::kInvalidVoice ||
+                        painRes.handle == pp::audio::kInvalidVoice ||
+                        footRes.handle == pp::audio::kInvalidVoice) {
+                        std::cerr << "  [DINO AUDIO MISS] species=" << name << std::endl;
+                        allResolved = false;
+                    }
+                }
+                check(allResolved, "All 9 dinosaur species resolve valid Vocal, Pain, and Foot WAV clips on disk");
+            }
+        }
+    }
+
+    // 4. Spawn orientation & mouse capture engagement must start dead-level (pitch == 0)
+    //    and ignore absolute/pre-capture mouse warps so the player never stares at the sky.
+    {
+        pp::WalkDevice wd;
+        wd.setFocus(true);
+        // Simulate pre-capture mouse delta and absolute warp (e.g. SetCursorPos / remote desktop)
+        wd.onRawMouseDelta(-510, -320, false);
+        wd.setCursorEngaged(true);
+        wd.onRawMouseDelta(-510, -320, true); // absolute move must be ignored
+        const auto s = wd.pollFrame(true, 0.016f, 100u);
+        check(std::fabs(s.input.lookYawDeltaRad) < 1e-6f &&
+                  std::fabs(s.input.lookPitchDeltaRad) < 1e-6f,
+              "WalkDevice capture engagement clears pre-capture deltas and ignores absolute warps");
+
+        pp::GroundWalkState ws{};
+        check(std::fabs(ws.pitch) < 1e-6f && std::isfinite(ws.yaw),
+              "Default GroundWalkState spawn pitch is dead-level (0 rad)");
+    }
+}
+
 int main() {
     testSwimmingAndQuicksandWalk();
     testTimedFootstepsZoneQuicksandAndSpawn();
@@ -710,6 +864,7 @@ int main() {
     testTsuHologramAndSpatialChunking();
     testObsRecordingParity();
     testObsPolishPass();
+    testBinaryReHudDinosTracksMenu();
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;

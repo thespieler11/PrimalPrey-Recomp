@@ -908,7 +908,7 @@ OBJECT TRex:Dinosaur
         FR_REQUIRE_NEAR(tUta.chargeSpeed, 17.0, 1e-4);
         FR_REQUIRE_NEAR(tUta.wanderTurnRate, 90.0 * kDegToRad, 1e-4);
         FR_REQUIRE_NEAR(tUta.fleeTurnRate, 90.0 * kDegToRad, 1e-4);
-        FR_REQUIRE_NEAR(tUta.chargeTurnRate, 0.0, 1e-6);
+        FR_REQUIRE_NEAR(tUta.chargeTurnRate, 90.0 * kDegToRad, 1e-4);
         // Blood-drop & footprint ranges transferred into WildlifeSpeciesTuning.
         FR_REQUIRE(tUta.minBloodDropRateMs == 200);
         FR_REQUIRE(tUta.maxBloodDropRateMs == 600);
@@ -931,7 +931,7 @@ OBJECT TRex:Dinosaur
         FR_REQUIRE_NEAR(tRex.chargeSpeed, 16.0, 1e-4);
         FR_REQUIRE_NEAR(tRex.wanderTurnRate, 80.0 * kDegToRad, 1e-4);
         FR_REQUIRE_NEAR(tRex.fleeTurnRate, 90.0 * kDegToRad, 1e-4);
-        FR_REQUIRE_NEAR(tRex.chargeTurnRate, 40.0 * kDegToRad, 1e-4);
+        FR_REQUIRE_NEAR(tRex.chargeTurnRate, 90.0 * kDegToRad, 1e-4);
         FR_REQUIRE_NEAR(tRex.chargeContactRadius, 4.5, 1e-4);
         FR_REQUIRE_NEAR(tRex.sightRange, 100.0, 1e-4);
         FR_REQUIRE_NEAR(tRex.hearingRange, 100.0, 1e-4);

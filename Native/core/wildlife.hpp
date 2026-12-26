@@ -1959,7 +1959,10 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         agent.yaw = dw::narrowYawF(nextYaw);
 
         const double yawErr = std::abs(dw::wrapYawD(desiredYaw - nextYaw));
-        const double align = (yawErr >= dw::kHalfPi) ? 0.0 : (yawErr > 1.0e-4 ? std::cos(yawErr) : 1.0);
+        const double minAlign = clampToTarget ? 0.0 : 0.20;
+        const double align = (yawErr >= dw::kHalfPi)
+                                 ? minAlign
+                                 : (yawErr > 1.0e-4 ? (std::cos(yawErr) > minAlign ? std::cos(yawErr) : minAlign) : 1.0);
         double dist = speed * dt * align;
         if (clampToTarget && dist > hDist) dist = hDist;
         return dw::advanceOnGround(agent, nextYaw, dist, true, sampler, species, mission,
@@ -2137,8 +2140,18 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         agent.velocity = Point{0.0f, 0.0f, 0.0f};
     }
 
+    // 5.45. Emit immediate aggro roar when escalating into Charge (e.g. TRex/Utahraptor).
+    if (result.previousBehavior != WildlifeBehaviorState::Charge &&
+        agent.behavior == WildlifeBehaviorState::Charge &&
+        agent.behavior != WildlifeBehaviorState::Asleep &&
+        agent.behavior != WildlifeBehaviorState::Defeated) {
+        result.emittedCall = true;
+        result.callScale = wildlifeShrinkSpeedFactor(agent.vitals);
+    }
+
     // 5.5. Timed vocal/call emitter (SDinosaur::vtable[42], 0x0044F08A).
-    if (agent.callTimer.active &&
+    if (!result.emittedCall &&
+        agent.callTimer.active &&
         agent.behavior != WildlifeBehaviorState::Asleep &&
         agent.behavior != WildlifeBehaviorState::Defeated) {
         const double pitchRand = dw::nextRngUnitD(agent.rngState);

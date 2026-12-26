@@ -980,9 +980,12 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
         }
         if (spec->hasRunTurnRate && std::isfinite(spec->runTurnRateDeg) && spec->runTurnRateDeg >= 0.0f) {
             t.fleeTurnRate = dfr::safeNarrowF(static_cast<double>(spec->runTurnRateDeg) * dfr::kDegToRad);
-        }
-        if (spec->hasAttackTurnRate && std::isfinite(spec->attackTurnRateDeg) && spec->attackTurnRateDeg >= 0.0f) {
-            t.chargeTurnRate = dfr::safeNarrowF(static_cast<double>(spec->attackTurnRateDeg) * dfr::kDegToRad);
+            // During a running Charge, PrimalPrey.exe uses RunTurnRate (90 deg/s for TRex)
+            // rather than the close-quarters AttackTurnRate (40 deg/s), which caused TRex to
+            // overshoot and stall mid-charge at high run speeds.
+            t.chargeTurnRate = std::max(t.fleeTurnRate, 1.35f);
+        } else if (spec->hasAttackTurnRate && std::isfinite(spec->attackTurnRateDeg) && spec->attackTurnRateDeg >= 0.0f) {
+            t.chargeTurnRate = std::max(dfr::safeNarrowF(static_cast<double>(spec->attackTurnRateDeg) * dfr::kDegToRad), 1.35f);
         }
         // Prevent state thrashing and give wildlife natural grazing/wandering cadence.
         t.idleMinSeconds = 3.0f;
@@ -1121,6 +1124,11 @@ inline std::vector<FieldAnimalSpawn> convertLoadedActorsToFieldSpawns(
         spawn.position = Point{dino.x, dino.y, dino.z};
         spawn.yawRadians = std::isfinite(dino.yawRadians) ? dino.yawRadians : 0.0f;
         spawn.rngSeed = detail::field_runtime::deriveActorSeed(huntSeed, i, dino);
+        spawn.callTimer.active = true;
+        spawn.callTimer.minIntervalMs = 12000;
+        spawn.callTimer.maxIntervalMs = 28000;
+        spawn.callTimer.nextCallMs = 4000 + static_cast<std::int32_t>(spawn.rngSeed % 12000u);
+        spawn.callTimer.remainingMs = 0x7FFFFFFF;
         spawn.species = loaded.speciesOverride.has_value()
                             ? *loaded.speciesOverride
                             : makeDefaultSpeciesTuning(
@@ -1524,7 +1532,7 @@ public:
         FieldSessionStepResult simStep = session_->step(sessionIn, dtSeconds, walkSampler, occ, los);
         syncActorsFromSession(&walkSampler, &simStep);
         recordBloodDrops(simStep);
-        recordFootprints(simStep);
+        recordFootprints(simStep, &walkSampler);
         recordStepStats(simStep);
         refreshMissionSnapshot();
 
@@ -1858,11 +1866,51 @@ private:
         }
     }
 
-    void recordFootprints(const FieldSessionStepResult& step) {
+    void recordFootprints(const FieldSessionStepResult& step,
+                          const ZoneWalkSampler* walkSampler = nullptr) {
         if (step.footprints.empty()) return;
-        for (const FieldFootprintEvent& fp : step.footprints) {
+        for (FieldFootprintEvent fp : step.footprints) {
             ++stats_.footprintsEmitted;
             if (config_.maxFootprintDecals == 0u) continue;
+            if (walkSampler != nullptr &&
+                std::isfinite(fp.position.x) && std::isfinite(fp.position.z) &&
+                std::isfinite(fp.yawRad) && std::isfinite(fp.scale) && fp.scale > 0.0f) {
+                const GroundSample centerSample = walkSampler->sample(fp.position.x, fp.position.z);
+                if (centerSample.valid && std::isfinite(centerSample.groundY)) {
+                    fp.position.y = centerSample.groundY;
+                }
+                const FootprintDecalBatchOptions defOpts{};
+                const float half = std::min(defOpts.baseHalfExtent * fp.scale, defOpts.maxHalfExtent);
+                const float sy = std::sin(fp.yawRad);
+                const float cy = std::cos(fp.yawRad);
+                const float fx = sy * half;
+                const float fz = cy * half;
+                const float rx = cy * half;
+                const float rz = -sy * half;
+                const float cx[4] = {
+                    fp.position.x - rx - fx,
+                    fp.position.x + rx - fx,
+                    fp.position.x + rx + fx,
+                    fp.position.x - rx + fx,
+                };
+                const float cz[4] = {
+                    fp.position.z - rz - fz,
+                    fp.position.z + rz - fz,
+                    fp.position.z + rz + fz,
+                    fp.position.z - rz + fz,
+                };
+                bool anyValid = false;
+                for (std::size_t ci = 0u; ci < 4u; ++ci) {
+                    const GroundSample cs = walkSampler->sample(cx[ci], cz[ci]);
+                    if (cs.valid && std::isfinite(cs.groundY)) {
+                        fp.cornerGroundY[ci] = cs.groundY;
+                        anyValid = true;
+                    } else {
+                        fp.cornerGroundY[ci] = fp.position.y;
+                    }
+                }
+                fp.hasCornerHeights = anyValid;
+            }
             if (footprintDecals_.size() >= config_.maxFootprintDecals) {
                 footprintDecals_.erase(footprintDecals_.begin());
             }

@@ -886,15 +886,46 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthIcon.layer = 3;
     layout.sprites.push_back(std::move(healthIcon));
 
-    // Left strip: 10-segment health bar using authentic bars_unavailable (RED boxes inside
-    // intact dark-green wireframe outline) for lost health on the inner-right side, and
-    // bars_full (GREEN boxes inside intact dark-green outline) for remaining health on the left.
-    // Never tint the bar texture red — the green outline stays constant at all health levels.
+    // Measured exact vertical green divider centers in the authentic 1024x256 hud_bar_*.png /
+    // 256x128 bars_*.jpg 1x10 grid textures. Splitting strictly at these divider UVs guarantees
+    // every notch lands dead-center on a vertical green grid line with ZERO partial box slivers.
+    constexpr int kHudBarSegments = 10;
+    constexpr std::array<float, 11> kHudBarDividerU = {
+        0.0f,
+        109.0f / 1024.0f,
+        210.0f / 1024.0f,
+        309.5f / 1024.0f,
+        411.0f / 1024.0f,
+        511.5f / 1024.0f,
+        612.5f / 1024.0f,
+        713.0f / 1024.0f,
+        813.5f / 1024.0f,
+        914.0f / 1024.0f,
+        1.0f,
+    };
+
+    // Exact PrimalPrey.exe bar_left_10..100 logic (VA 0x004407D0..0x00440C55):
+    // segment k (0..9) is GREEN (hud_bar_full) iff healthFrac > k * 0.1, else RED (hud_bar_unavailable).
+    // Emit strictly DISJOINT, NON-OVERLAPPING UV slices so the green wireframe outline is never
+    // double-blended into a different shade of green between filled and lost sections.
+    int filledHealthCols = 0;
+    for (int k = 0; k < kHudBarSegments; ++k) {
+        if (healthFrac > static_cast<float>(k) * 0.1f + 1.0e-6f) {
+            filledHealthCols = k + 1;
+        }
+    }
+    const float healthSplitU = kHudBarDividerU[static_cast<std::size_t>(filledHealthCols)];
+    const float healthDiscreteFrac = static_cast<float>(filledHealthCols) / static_cast<float>(kHudBarSegments);
+
     HudSpriteCommand healthBg;
     healthBg.id = "hud_health_bar_bg";
     healthBg.textureStem = hudBarSpriteStem(HudBarState::Unavailable, false);
-    healthBg.rect = {clampToFloat(leftBarX), clampToFloat(barTop),
-                     clampToFloat(barW), clampToFloat(barH)};
+    healthBg.rect = {clampToFloat(leftBarX + barW * static_cast<double>(healthSplitU)),
+                     clampToFloat(barTop),
+                     clampToFloat(barW * static_cast<double>(1.0f - healthSplitU)),
+                     clampToFloat(barH)};
+    healthBg.uvOffsetU = healthSplitU;
+    healthBg.uvWidth = 1.0f - healthSplitU;
     healthBg.tint = {255, 255, 255, 255};
     healthBg.layer = 2;
     layout.sprites.push_back(std::move(healthBg));
@@ -903,34 +934,20 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     healthFill.id = "hud_health_bar_fill";
     healthFill.textureStem = hudBarSpriteStem(HudBarState::Full, false);
     healthFill.rect = {clampToFloat(leftBarX), clampToFloat(barTop),
-                       clampToFloat(barW * static_cast<double>(healthFrac)), clampToFloat(barH)};
+                       clampToFloat(barW * static_cast<double>(healthSplitU)), clampToFloat(barH)};
     healthFill.uvOffsetU = 0.0f;
-    healthFill.uvWidth = healthFrac;
-    healthFill.fillFraction = healthFrac;
+    healthFill.uvWidth = healthSplitU;
+    healthFill.fillFraction = healthDiscreteFrac;
     healthFill.tint = {255, 255, 255, 255};
     healthFill.layer = 3;
     layout.sprites.push_back(std::move(healthFill));
 
-    // Right strip: 10-segment mirrored ammo/charge bar (curved left edge hugs the compass).
-    // For discrete magazine weapons (e.g. Tranq Pistol maxMag=5):
-    //   - Inner (10 - maxMag) slots closest to compass = RED (hud_bar_unavailable) inside green outline.
-    //   - Outer maxMag slots = active magazine: spent slots turn YELLOW (hud_bar_empty) left-to-right
-    //     as shots are fired, while remaining loaded rounds stay GREEN (hud_bar_full) on the right.
-    // All three bar textures share the exact same (0,128,33) green outline, so only interior boxes change.
+    // Right strip: exact PrimalPrey.exe bar_right_10..100 logic (VA 0x0044018A..0x0044079B),
+    // mirrored horizontally (flipX=true so u=0 is outer-right and u=1 is inner-left near compass).
+    // Strictly DISJOINT, NON-OVERLAPPING slices so the green outline stays uniform across all 10 columns.
     const bool useDiscreteMagSlots = (!snapshot.weapon.chargeMode && snapshot.weapon.maxMag > 0);
 
-    HudSpriteCommand staminaBg;
-    staminaBg.id = "hud_stamina_bar_bg";
-    staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, snapshot.weapon.chargeMode);
-    staminaBg.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
-                      clampToFloat(barW), clampToFloat(barH)};
-    staminaBg.flipX = true;
-    staminaBg.tint = {255, 255, 255, 255};
-    staminaBg.layer = 2;
-    layout.sprites.push_back(std::move(staminaBg));
-
     if (useDiscreteMagSlots) {
-        constexpr int kHudBarSegments = 10;
         const int activeSlots = std::clamp(snapshot.weapon.maxMag, 1, kHudBarSegments);
         const int unavailSlots = kHudBarSegments - activeSlots;
         const int loadedSlots = (snapshot.weapon.maxMag <= kHudBarSegments)
@@ -940,53 +957,100 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                              static_cast<float>(snapshot.weapon.maxMag),
                          0.0f, 1.0f) *
                   static_cast<float>(kHudBarSegments)));
-        const float unavailFrac = static_cast<float>(unavailSlots) / static_cast<float>(kHudBarSegments);
-        const float loadedFrac = static_cast<float>(loadedSlots) / static_cast<float>(kHudBarSegments);
+        const float uLoaded = kHudBarDividerU[static_cast<std::size_t>(loadedSlots)];
+        const float uActive = kHudBarDividerU[static_cast<std::size_t>(activeSlots)];
+        const float loadedDiscreteFrac = static_cast<float>(loadedSlots) / static_cast<float>(kHudBarSegments);
+        const float unavailDiscreteFrac = static_cast<float>(unavailSlots) / static_cast<float>(kHudBarSegments);
 
+        // Middle YELLOW slice [uLoaded, uActive]: spent active magazine slots (zero width when full mag).
+        HudSpriteCommand staminaBg;
+        staminaBg.id = "hud_stamina_bar_bg";
+        staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, false);
+        staminaBg.rect = {clampToFloat(rightBarX + barW * (1.0 - static_cast<double>(uActive))),
+                          clampToFloat(barTop),
+                          clampToFloat(barW * static_cast<double>(uActive - uLoaded)),
+                          clampToFloat(barH)};
+        staminaBg.uvOffsetU = uLoaded;
+        staminaBg.uvWidth = uActive - uLoaded;
+        staminaBg.flipX = true;
+        staminaBg.tint = {255, 255, 255, 255};
+        staminaBg.layer = 2;
+        layout.sprites.push_back(std::move(staminaBg));
+
+        // Inner-left RED slice [uActive, 1.0]: unavailable magazine slots closest to compass.
         if (unavailSlots > 0) {
             HudSpriteCommand staminaUnavail;
             staminaUnavail.id = "hud_stamina_bar_unavail";
             staminaUnavail.textureStem = hudBarSpriteStem(HudBarState::Unavailable, false);
-            staminaUnavail.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
-                                   clampToFloat(barW * static_cast<double>(unavailFrac)), clampToFloat(barH)};
-            // With flipX=true, u=1.0 is the left (compass) edge, so [1 - unavailFrac, 1] covers inner slots.
-            staminaUnavail.uvOffsetU = 1.0f - unavailFrac;
-            staminaUnavail.uvWidth = unavailFrac;
+            staminaUnavail.rect = {clampToFloat(rightBarX),
+                                   clampToFloat(barTop),
+                                   clampToFloat(barW * static_cast<double>(1.0f - uActive)),
+                                   clampToFloat(barH)};
+            staminaUnavail.uvOffsetU = uActive;
+            staminaUnavail.uvWidth = 1.0f - uActive;
             staminaUnavail.flipX = true;
-            staminaUnavail.fillFraction = unavailFrac;
+            staminaUnavail.fillFraction = unavailDiscreteFrac;
             staminaUnavail.tint = {255, 255, 255, 255};
             staminaUnavail.layer = 3;
             layout.sprites.push_back(std::move(staminaUnavail));
         }
 
+        // Outer-right GREEN slice [0.0, uLoaded]: remaining loaded rounds.
         HudSpriteCommand staminaFill;
         staminaFill.id = "hud_stamina_bar_fill";
         staminaFill.textureStem = hudBarSpriteStem(
             loadedSlots > 0 ? HudBarState::Full : HudBarState::Empty, false);
-        // Loaded rounds anchor to the outer-right edge (u=0.0 with flipX=true), so firing drains
-        // left-to-right across the active magazine slots (uncovering yellow hud_bar_empty).
-        staminaFill.rect = {clampToFloat(rightBarX + barW * (1.0 - static_cast<double>(loadedFrac))),
+        staminaFill.rect = {clampToFloat(rightBarX + barW * (1.0 - static_cast<double>(uLoaded))),
                             clampToFloat(barTop),
-                            clampToFloat(barW * static_cast<double>(loadedFrac)),
+                            clampToFloat(barW * static_cast<double>(uLoaded)),
                             clampToFloat(barH)};
         staminaFill.uvOffsetU = 0.0f;
-        staminaFill.uvWidth = loadedFrac;
+        staminaFill.uvWidth = uLoaded;
         staminaFill.flipX = true;
-        staminaFill.fillFraction = loadedFrac;
+        staminaFill.fillFraction = loadedDiscreteFrac;
         staminaFill.tint = {255, 255, 255, 255};
         staminaFill.layer = 4;
         layout.sprites.push_back(std::move(staminaFill));
     } else {
+        // Solid battery/charge bar (chargeMode=true) or fallback stamina bar (maxMag=0):
+        // also drawn as strictly DISJOINT slices so outline never double-blends.
+        float splitU = staminaFrac;
+        float reportedFrac = staminaFrac;
+        if (!snapshot.weapon.chargeMode) {
+            int filledCols = 0;
+            for (int k = 0; k < kHudBarSegments; ++k) {
+                if (staminaFrac > static_cast<float>(k) * 0.1f + 1.0e-6f) {
+                    filledCols = k + 1;
+                }
+            }
+            splitU = kHudBarDividerU[static_cast<std::size_t>(filledCols)];
+            reportedFrac = static_cast<float>(filledCols) / static_cast<float>(kHudBarSegments);
+        }
+
+        HudSpriteCommand staminaBg;
+        staminaBg.id = "hud_stamina_bar_bg";
+        staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, snapshot.weapon.chargeMode);
+        staminaBg.rect = {clampToFloat(rightBarX + barW * static_cast<double>(splitU)),
+                          clampToFloat(barTop),
+                          clampToFloat(barW * static_cast<double>(1.0f - splitU)),
+                          clampToFloat(barH)};
+        staminaBg.uvOffsetU = 0.0f;
+        staminaBg.uvWidth = 1.0f - splitU;
+        staminaBg.flipX = true;
+        staminaBg.tint = {255, 255, 255, 255};
+        staminaBg.layer = 2;
+        layout.sprites.push_back(std::move(staminaBg));
+
         HudSpriteCommand staminaFill;
         staminaFill.id = "hud_stamina_bar_fill";
         staminaFill.textureStem = hudBarSpriteStem(
-            staminaFrac > 0.0f ? HudBarState::Full : HudBarState::Empty, snapshot.weapon.chargeMode);
+            splitU > 0.0f ? HudBarState::Full : HudBarState::Empty, snapshot.weapon.chargeMode);
         staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
-                            clampToFloat(barW * static_cast<double>(staminaFrac)), clampToFloat(barH)};
-        staminaFill.uvOffsetU = 1.0f - staminaFrac;
-        staminaFill.uvWidth = staminaFrac;
+                            clampToFloat(barW * static_cast<double>(splitU)), clampToFloat(barH)};
+        staminaFill.uvOffsetU = 1.0f - splitU;
+        staminaFill.uvWidth = splitU;
         staminaFill.flipX = true;
-        staminaFill.fillFraction = staminaFrac;
+        staminaFill.fillFraction = reportedFrac;
         staminaFill.tint = {255, 255, 255, 255};
         staminaFill.layer = 3;
         layout.sprites.push_back(std::move(staminaFill));
