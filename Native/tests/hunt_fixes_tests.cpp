@@ -12,6 +12,9 @@
 #include "renderer/episode_atmosphere.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/tsu_hologram_map.hpp"
+#include "visuals/d3d11_visuals_adapter.hpp"
+#include "audio/live_audio_hud_integration.hpp"
+#include "hud/hud_d3d11_overlay.hpp"
 
 namespace {
 
@@ -387,11 +390,182 @@ void testTimedFootstepsZoneQuicksandAndSpawn() {
 
 } // namespace
 
+void testObsRecordingParity() {
+    // 1. Alternating left/right footstep gain (1.0 vs 0.55) + water transition spacing
+    {
+        check(std::abs(pp::computeAlternatingFootstepGain(false) - 1.0f) < 1e-5f &&
+              std::abs(pp::computeAlternatingFootstepGain(true) - 0.55f) < 1e-5f,
+              "footstep gain alternates 1.0f and 0.55f between left and right feet");
+        FlatSurfaceSampler flat{};
+        pp::FieldSessionConfig fcfg{};
+        fcfg.player.emitFootstepAudioCues = true;
+        fcfg.player.useOriginalTimedFootsteps = true;
+        fcfg.freezeSimulationOnMissionEnd = false;
+        pp::FieldSession sess(fcfg);
+        std::vector<float> stepGains;
+        float posZ = 0.0f;
+        for (int i = 0; i < 40; ++i) {
+            pp::FieldSessionInput fin{};
+            fin.player.present = true;
+            posZ += 0.5f; // 10 m/s at dt=0.05s
+            fin.player.footPosition = pp::Point{0.0f, 10.0f, posZ};
+            fin.player.eyePosition = pp::Point{0.0f, 12.0f, posZ};
+            fin.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            fin.player.footstepSurface = (i >= 20) ? pp::PlayerFootstepSurface::Water
+                                                   : pp::PlayerFootstepSurface::Default;
+            const auto out = sess.step(fin, 0.05, flat);
+            for (const auto& c : out.audioCues) {
+                if (c.soundGroup != nullptr && std::string_view(c.soundGroup) == pp::kPlayerSoundGroup && c.soundSlot < 8u) {
+                    stepGains.push_back(c.gainScale);
+                }
+            }
+        }
+        check(stepGains.size() >= 4u &&
+              std::abs(stepGains[0] - 1.0f) < 1e-5f &&
+              std::abs(stepGains[1] - 0.55f) < 1e-5f &&
+              std::abs(stepGains[2] - 1.0f) < 1e-5f &&
+              std::abs(stepGains[3] - 0.55f) < 1e-5f,
+              "FieldSession footsteps emit alternating 1.0 / 0.55 gainScale");
+    }
+
+    // 2. Subtle spawn portal hum gain + egg-nest TeleportMiniPortalState lifecycle
+    {
+        check(pp::audio::kSpawnPortalHumBaseGain > 0.05f &&
+              pp::audio::kSpawnPortalHumBaseGain <= 0.15f,
+              "spawn portal hum base gain is dialed down to a subtle hum");
+        pp::TeleportMiniPortalState mini{};
+        mini.spawn(pp::Point{10.0f, 2.0f, 20.0f}, 0.75f, 5.0);
+        check(mini.active && !mini.closeWhooshPlayed, "mini-portal spawns active");
+        int closeTriggers = 0;
+        for (int i = 0; i < 60; ++i) {
+            if (mini.step(0.1)) ++closeTriggers;
+        }
+        check(closeTriggers == 1 && !mini.active,
+              "mini-portal fires close whoosh once near expiry and deactivates at 5s");
+    }
+
+    // 3. Centered 21:9 viewmodel framing (no outward rightward aspect scaling)
+    {
+        const auto tranq43 = pp::visuals::d3d11_adapter::computeAuthenticWeaponHipOffset("tranqgun", 4.0f / 3.0f);
+        const auto tranq169 = pp::visuals::d3d11_adapter::computeAuthenticWeaponHipOffset("tranqgun", 16.0f / 9.0f);
+        const auto tranq219 = pp::visuals::d3d11_adapter::computeAuthenticWeaponHipOffset("tranqgun", 21.0f / 9.0f);
+        check(std::abs(tranq43[0] - tranq169[0]) < 1e-6f &&
+              std::abs(tranq169[0] - tranq219[0]) < 1e-6f &&
+              tranq219[0] <= 0.22f,
+              "21:9 viewmodel hipOffset stays compact beside HUD with no rightward aspect push");
+    }
+
+    // 4. Full-screen translucent red damage tint overlay
+    {
+        pp::audio::AudioHudStepResult step{};
+        step.hasHurtFlashOverlay = true;
+        step.hurtFlashAlpha = 0.8f;
+        step.hurtFlashOverlay.id = "player_hurt_flash";
+        step.hurtFlashOverlay.rect = {0.0f, 0.0f, 1280.0f, 720.0f};
+        step.hurtFlashOverlay.layer = 50;
+        const auto dl = pp::hud::buildHudOverlayDrawList(step, 1280.0f, 720.0f, false);
+        bool foundHurt = false;
+        for (const auto& q : dl.quads) {
+            if (q.category == pp::hud::HudOverlayCategory::HurtFlash) {
+                foundHurt = true;
+                check(q.color.r > 0.9f && q.color.g < 0.1f &&
+                      q.color.a >= 0.45f && q.color.a <= 0.55f &&
+                      q.layer == 1000,
+                      "HurtFlash overlay draws full-screen translucent bright red tint (~0.52 alpha, top layer)");
+            }
+        }
+        check(foundHurt, "HurtFlash quad emitted when hurtFlashAlpha > 0");
+    }
+
+    // 5. Intermittent quicksand squelch cadence (~1.15-1.35s, non-looping) + clean stop on exit
+    {
+        FlatSurfaceSampler qsSampler{};
+        qsSampler.isQuicksand = true;
+        pp::FieldSessionConfig fcfg{};
+        fcfg.player.maxHealth = 500.0f;
+        fcfg.player.invulnerable = true;
+        fcfg.freezeSimulationOnMissionEnd = false;
+        pp::FieldSession sess(fcfg);
+        std::vector<double> burstTimes;
+        bool anyLooping = false;
+        double t = 0.0;
+        for (int i = 0; i < 40; ++i) {
+            pp::FieldSessionInput fin{};
+            fin.player.present = true;
+            fin.player.footPosition = pp::Point{0.0f, 10.0f, 0.0f};
+            fin.player.eyePosition = pp::Point{0.0f, 11.0f, 0.0f};
+            fin.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            fin.player.inQuicksand = true;
+            const auto out = sess.step(fin, 0.1, qsSampler);
+            for (const auto& c : out.audioCues) {
+                if (c.soundSlot == pp::kPlayerQuicksandSoundSlot && !c.stopLoop) {
+                    burstTimes.push_back(t);
+                    if (c.looping) anyLooping = true;
+                }
+            }
+            t += 0.1;
+        }
+        check(!anyLooping && burstTimes.size() >= 3u && burstTimes.size() <= 5u,
+              "quicksand emits intermittent non-looping squelch bursts every ~1.15-1.35s");
+        if (burstTimes.size() >= 2u) {
+            const double gap = burstTimes[1] - burstTimes[0];
+            check(gap >= 1.05 && gap <= 1.45,
+                  "quicksand squelch gap matches 1.1-1.4s OBS recording cadence");
+        }
+        // Exit quicksand -> clean stopLoop cue
+        pp::FieldSessionInput exitIn{};
+        exitIn.player.present = true;
+        exitIn.player.footPosition = pp::Point{0.0f, 10.0f, 0.0f};
+        exitIn.player.eyePosition = pp::Point{0.0f, 12.0f, 0.0f};
+        exitIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        exitIn.player.inQuicksand = false;
+        const auto exitOut = sess.step(exitIn, 0.1, qsSampler);
+        bool sawStop = false;
+        for (const auto& c : exitOut.audioCues) {
+            if (c.soundSlot == pp::kPlayerQuicksandSoundSlot && c.stopLoop) sawStop = true;
+        }
+        check(sawStop, "quicksand emits clean stopLoop cue on exit");
+    }
+
+    // 6. TSU map load-up & stow animation progression
+    {
+        pp::TsuMapAnimState anim{};
+        anim.step(0.10f, true);
+        check(anim.weaponStow01 > 0.45f && !anim.beamActive,
+              "TSU open lowers weapon before activating projection beam");
+        for (int i = 0; i < 4; ++i) anim.step(0.05f, true);
+        check(anim.deviceRise01 > 0.5f && anim.deviceRise01 < 1.0f && !anim.beamActive,
+              "TSU device rises smoothly before beam snaps on");
+        for (int i = 0; i < 10; ++i) anim.step(0.05f, true);
+        check(anim.deviceRise01 >= 1.0f && anim.beamActive && anim.hologramScale01 >= 0.99f,
+              "TSU beam and hologram activate after device rise + settle");
+        anim.step(0.05f, false);
+        check(!anim.beamActive && anim.hologramScale01 == 0.0f && anim.deviceRise01 < 1.0f,
+              "TSU close shuts off beam immediately and begins lowering device");
+        for (int i = 0; i < 20; ++i) anim.step(0.05f, false);
+        check(anim.deviceRise01 == 0.0f && anim.weaponStow01 == 0.0f,
+              "TSU stow finishes with device hidden and weapon raised back into view");
+    }
+
+    // 7. Vortex proximity screen distortion factor
+    {
+        const auto farV = pp::computeVortexProximityDistortion(20.0f, 1.0, 12.0f);
+        const auto midV = pp::computeVortexProximityDistortion(6.0f, 1.0, 12.0f);
+        const auto nearV = pp::computeVortexProximityDistortion(1.0f, 1.0, 12.0f);
+        check(farV.intensity01 == 0.0f && farV.fovDeltaDeg == 0.0f && std::abs(farV.aspectScale - 1.0f) < 1e-6f,
+              "vortex distortion is zero outside effect radius");
+        check(midV.intensity01 > 0.0f && nearV.intensity01 > midV.intensity01 &&
+              nearV.fovDeltaDeg > midV.fovDeltaDeg && nearV.fovDeltaDeg > 2.0f,
+              "vortex distortion ramps smoothly with proximity and peaks near vortex");
+    }
+}
+
 int main() {
     testSwimmingAndQuicksandWalk();
     testTimedFootstepsZoneQuicksandAndSpawn();
     testEpisodeAtmosphere();
     testTsuHologramAndSpatialChunking();
+    testObsRecordingParity();
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;

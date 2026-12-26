@@ -355,12 +355,95 @@ struct FieldAudioCueEvent {
     std::size_t animalIndex = 0u;
     Point position{0.0f, 0.0f, 0.0f};
     float pitchScale = 1.0f;
+    float gainScale = 1.0f;
     const char* soundName = nullptr;
     const char* soundGroup = nullptr;
     std::uint32_t soundSlot = 0u;
     bool looping = false;
     bool stopLoop = false;
 };
+
+// OBS Dec 26 2026 original-game audio & portal parity constants/helpers:
+inline constexpr float kFootstepPrimaryGain = 1.0f;
+inline constexpr float kFootstepAlternateGain = 0.55f;
+inline constexpr float kQuicksandSquelchIntervalMinSec = 1.15f;
+inline constexpr float kQuicksandSquelchIntervalMaxSec = 1.35f;
+inline constexpr float kQuicksandSquelchGain = 0.72f;
+inline constexpr float kQuicksandSquelchPitchLow = 0.88f;
+inline constexpr float kQuicksandSquelchPitchHigh = 0.94f;
+inline constexpr double kTeleportMiniPortalDurationSec = 5.0;
+inline constexpr double kTeleportMiniPortalCloseWhooshLeadSec = 0.20;
+
+inline constexpr float computeAlternatingFootstepGain(bool isAlternateFoot) noexcept {
+    return isAlternateFoot ? kFootstepAlternateGain : kFootstepPrimaryGain;
+}
+
+struct TeleportMiniPortalState {
+    bool active = false;
+    Point position{0.0f, 0.0f, 0.0f};
+    double elapsedSec = 0.0;
+    double durationSec = kTeleportMiniPortalDurationSec;
+    float scale = 0.75f;
+    bool closeWhooshPlayed = false;
+
+    void spawn(Point pos, float portalScale = 0.75f, double duration = kTeleportMiniPortalDurationSec) noexcept {
+        active = true;
+        position = pos;
+        elapsedSec = 0.0;
+        durationSec = (duration > 0.1) ? duration : kTeleportMiniPortalDurationSec;
+        scale = (portalScale > 0.05f) ? portalScale : 0.75f;
+        closeWhooshPlayed = false;
+    }
+
+    void reset() noexcept {
+        active = false;
+        elapsedSec = 0.0;
+        closeWhooshPlayed = false;
+    }
+
+    // Returns true on the single tick when the ~140ms close whoosh should fire.
+    bool step(double dtSec) noexcept {
+        if (!active) return false;
+        if (std::isfinite(dtSec) && dtSec > 0.0) {
+            elapsedSec += dtSec;
+        }
+        bool fireCloseWhoosh = false;
+        const double remaining = durationSec - elapsedSec;
+        if (!closeWhooshPlayed && remaining <= kTeleportMiniPortalCloseWhooshLeadSec) {
+            closeWhooshPlayed = true;
+            fireCloseWhoosh = true;
+        }
+        if (elapsedSec >= durationSec) {
+            active = false;
+        }
+        return fireCloseWhoosh;
+    }
+};
+
+struct VortexProximityDistortion {
+    float intensity01 = 0.0f;
+    float fovDeltaDeg = 0.0f;
+    float aspectScale = 1.0f;
+};
+
+inline VortexProximityDistortion computeVortexProximityDistortion(
+    float distanceMeters,
+    double elapsedSeconds,
+    float effectRadiusMeters = 12.0f) noexcept {
+    VortexProximityDistortion out{};
+    if (!std::isfinite(distanceMeters) || !std::isfinite(effectRadiusMeters) ||
+        effectRadiusMeters <= 0.0f || distanceMeters >= effectRadiusMeters) {
+        return out;
+    }
+    const float clampedDist = (distanceMeters < 0.0f) ? 0.0f : distanceMeters;
+    const float norm = 1.0f - (clampedDist / effectRadiusMeters);
+    const float intensity = std::pow(std::clamp(norm, 0.0f, 1.0f), 1.6f);
+    const double t = std::isfinite(elapsedSeconds) ? elapsedSeconds : 0.0;
+    out.intensity01 = intensity;
+    out.fovDeltaDeg = intensity * (5.5f + 2.8f * static_cast<float>(std::sin(t * 5.2)));
+    out.aspectScale = 1.0f + intensity * 0.045f * static_cast<float>(std::cos(t * 4.3));
+    return out;
+}
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell player vitals, charge damage/cooldown, stance visibility/noise, and gunshot impulse defaults.
 struct FieldPlayerConfig {
@@ -494,7 +577,9 @@ struct FieldPlayerState {
     float footstepDistanceAccum = 0.0f;
     float footstepTimerSeconds = 0.0f;
     bool footstepAlternate = false;
+    PlayerFootstepSurface lastFootstepSurface = PlayerFootstepSurface::Default;
     float quicksandSfxCooldownSeconds = 0.0f;
+    bool quicksandSquelchAlternate = false;
     bool wasInQuicksand = false;
     float quicksandDamageAccum = 0.0f;
     std::uint64_t chargeHitsTaken = 0u;
@@ -1248,6 +1333,14 @@ public:
                     if (isCrouching) {
                         intervalSec *= 1.5;
                     }
+                    if (input.player.footstepSurface != player_.lastFootstepSurface) {
+                        // Avoid rapid double-firing when crossing dry/water surface edges.
+                        const float maxCarry = dfs::safeNarrowF(intervalSec * 0.55);
+                        if (player_.footstepTimerSeconds > maxCarry) {
+                            player_.footstepTimerSeconds = maxCarry;
+                        }
+                        player_.lastFootstepSurface = input.player.footstepSurface;
+                    }
                     const double nextTimer = static_cast<double>(player_.footstepTimerSeconds) + clampedDt;
                     if (nextTimer >= intervalSec) {
                         emitStep = true;
@@ -1289,6 +1382,7 @@ public:
                     footstepCue.soundGroup = kPlayerSoundGroup;
                     footstepCue.soundSlot = selectPlayerFootstepSoundSlot(
                         input.player.footstepSurface, player_.footstepAlternate);
+                    footstepCue.gainScale = computeAlternatingFootstepGain(player_.footstepAlternate);
                     const std::string_view footstepName = resolvePlayerSoundName(footstepCue.soundSlot);
                     if (!footstepName.empty()) {
                         footstepCue.soundName = footstepName.data();
@@ -1318,10 +1412,11 @@ public:
             }
         }
 
-        // 2b. Quicksand hazard: exact PrimalPrey.exe 0x004B1987..0x004B1A23 looping SFX
-        // on enter/exit (slot 8 = "player-in-quicksand") + damage once sunk past depth threshold.
+        // 2b. Quicksand hazard: intermittent low-frequency squelch bursts every ~1.15-1.35s
+        // while sinking (matching OBS Dec 26 recording), stopping cleanly on exit/death,
+        // plus binary-accurate damage once sunk past depth threshold.
         const bool inQuicksandActive = input.player.present && !player_.downed && input.player.inQuicksand;
-        if (inQuicksandActive != player_.wasInQuicksand) {
+        auto emitQuicksandSquelch = [&](bool stopCue) {
             FieldAudioCueEvent qsCue{};
             qsCue.actorId = player_.id;
             qsCue.position = player_.footPosition;
@@ -1331,10 +1426,31 @@ public:
             if (!qsName.empty()) {
                 qsCue.soundName = qsName.data();
             }
-            qsCue.looping = inQuicksandActive;
-            qsCue.stopLoop = !inQuicksandActive;
+            qsCue.looping = false;
+            qsCue.stopLoop = stopCue;
+            if (!stopCue) {
+                qsCue.gainScale = kQuicksandSquelchGain;
+                qsCue.pitchScale = player_.quicksandSquelchAlternate
+                                       ? kQuicksandSquelchPitchHigh
+                                       : kQuicksandSquelchPitchLow;
+                player_.quicksandSquelchAlternate = !player_.quicksandSquelchAlternate;
+                player_.quicksandSfxCooldownSeconds = player_.quicksandSquelchAlternate
+                                                          ? kQuicksandSquelchIntervalMinSec
+                                                          : kQuicksandSquelchIntervalMaxSec;
+            }
             result.audioCues.push_back(qsCue);
-            player_.wasInQuicksand = inQuicksandActive;
+        };
+        if (inQuicksandActive && !player_.wasInQuicksand) {
+            emitQuicksandSquelch(false);
+            player_.wasInQuicksand = true;
+        } else if (!inQuicksandActive && player_.wasInQuicksand) {
+            emitQuicksandSquelch(true);
+            player_.wasInQuicksand = false;
+        } else if (inQuicksandActive) {
+            player_.quicksandSfxCooldownSeconds -= static_cast<float>(clampedDt);
+            if (player_.quicksandSfxCooldownSeconds <= 0.0f) {
+                emitQuicksandSquelch(false);
+            }
         }
         if (inQuicksandActive) {
             // Exact PrimalPrey.exe 0x004A546B..0x004A548B & 0x004A51D6:

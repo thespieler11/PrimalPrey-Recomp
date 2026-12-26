@@ -273,6 +273,69 @@ struct TsuHologramTerrainCache {
     }
 };
 
+// Authentic TSU Map load-up & stow animation state machine (OBS map_open1/2 strips):
+// Open:  weapon lowers (0.18s) -> TSU device rises from bottom-center (0.38s)
+//        -> brief settle (0.08s) -> white projection beam & 3D hologram snap on.
+// Close: beam & hologram shut off immediately -> TSU device lowers (0.30s) -> weapon raises.
+struct TsuMapAnimState {
+    static constexpr float kWeaponStowDurationSec = 0.18f;
+    static constexpr float kDeviceRiseDurationSec = 0.38f;
+    static constexpr float kDeviceLowerDurationSec = 0.30f;
+    static constexpr float kSettleDurationSec = 0.08f;
+    static constexpr float kBeamFadeInDurationSec = 0.08f;
+
+    float weaponStow01 = 0.0f;
+    float deviceRise01 = 0.0f;
+    float settleElapsedSec = 0.0f;
+    float hologramScale01 = 0.0f;
+    bool beamActive = false;
+
+    void reset() noexcept {
+        weaponStow01 = 0.0f;
+        deviceRise01 = 0.0f;
+        settleElapsedSec = 0.0f;
+        hologramScale01 = 0.0f;
+        beamActive = false;
+    }
+
+    void snapTo(bool open) noexcept {
+        if (open) {
+            weaponStow01 = 1.0f;
+            deviceRise01 = 1.0f;
+            settleElapsedSec = kSettleDurationSec;
+            hologramScale01 = 1.0f;
+            beamActive = true;
+        } else {
+            reset();
+        }
+    }
+
+    void step(float dtSec, bool targetOpen) noexcept {
+        const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
+        if (targetOpen) {
+            weaponStow01 = std::min(1.0f, weaponStow01 + dt / kWeaponStowDurationSec);
+            if (weaponStow01 >= 0.45f) {
+                deviceRise01 = std::min(1.0f, deviceRise01 + dt / kDeviceRiseDurationSec);
+            }
+            if (deviceRise01 >= 1.0f) {
+                settleElapsedSec = std::min(kSettleDurationSec, settleElapsedSec + dt);
+                if (settleElapsedSec >= kSettleDurationSec) {
+                    beamActive = true;
+                    hologramScale01 = std::min(1.0f, hologramScale01 + dt / kBeamFadeInDurationSec);
+                }
+            }
+        } else {
+            beamActive = false;
+            hologramScale01 = 0.0f;
+            settleElapsedSec = 0.0f;
+            deviceRise01 = std::max(0.0f, deviceRise01 - dt / kDeviceLowerDurationSec);
+            if (deviceRise01 <= 0.35f) {
+                weaponStow01 = std::max(0.0f, weaponStow01 - dt / kWeaponStowDurationSec);
+            }
+        }
+    }
+};
+
 struct TsuHologramDrawBatches {
     DrawBatch beamBatch;          // Radiant white-pale-green projector cone (uses tsu_beam.jpg / additive)
     // (Compass ring intentionally omitted: Clint 2026-12-23 - "No compass around the map,
@@ -291,10 +354,12 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     float aspectRatio,
     const std::vector<TsuHologramPin>& pins,
     bool hasMapTexture = false,
-    bool hasBeamTexture = false) {
+    bool hasBeamTexture = false,
+    float hologramScale01 = 1.0f) {
     using namespace detail::tsu_holo;
     TsuHologramDrawBatches out{};
-    if (!terrain.built) {
+    const float holoAnim = std::clamp(std::isfinite(hologramScale01) ? hologramScale01 : 1.0f, 0.0f, 1.0f);
+    if (!terrain.built || holoAnim <= 0.001f) {
         return out;
     }
 
@@ -305,7 +370,16 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
     const Matrix vp = mulMatrix(view, proj);
-    const Matrix worldRot = makeRotationY(-playerYawRad);
+    Matrix worldRot = makeRotationY(-playerYawRad);
+    if (holoAnim < 0.999f) {
+        const float s = 0.25f + 0.75f * holoAnim;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                worldRot[r][c] *= s;
+            }
+        }
+        worldRot[3][1] -= (1.0f - holoAnim) * 0.28f;
+    }
 
     auto initBatch = [&](DrawBatch& b, DepthMode depthMode, bool rotateWithPlayer, AlphaMode alphaMode) {
         b.source = BatchSourceKind::Custom;

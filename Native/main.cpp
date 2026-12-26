@@ -749,8 +749,12 @@ struct LiveGameApp {
     Point claimPosition{};
     float claimScale = 1.f;
     double claimStartSeconds = -1.0;
+    TeleportMiniPortalState eggNestPortal{};
     float timePortalGroundClearance = 1.45f;
     std::size_t timePortalDraws = 0, claimPortalDraws = 0;
+    TsuMapAnimState tsuAnimState{};
+    bool missionOverDialogOpen = false;
+    float deathCameraDrop01 = 0.0f;
     std::vector<StaticPropChunkBounds> staticPropChunkBounds{};
     TsuHologramTerrainCache tsuTerrainCache{};
     d3d11::ComRef<ID3D11ShaderResourceView> pureWhiteSrv;
@@ -1064,6 +1068,12 @@ struct LiveGameApp {
         timePortal = ActorPlaybackScene{};
         claimPortal = ActorPlaybackScene{};
         claimStartSeconds = -1.0;
+        eggNestPortal.reset();
+        tsuAnimState.reset();
+        missionOverDialogOpen = false;
+        deathCameraDrop01 = 0.0f;
+        menusSavesHook.setMissionOverDialogOpen(false);
+        menusSavesHook.setTsuAnimProgress(0.0f, false);
         timePortalDraws = claimPortalDraws = 0;
         actorPlayback = ActorPlaybackScene{};
         huntSpawnResult = HuntSpawnResult{};
@@ -2151,6 +2161,10 @@ const float sx = maxP.x - minP.x;
         audioHudHook.setRadarDiscVisible(false);
         audioHudHook.setMappingDeviceOpen(open);
         menusSavesHook.setMappingDeviceOpen(open);
+        if (headless) {
+            tsuAnimState.snapTo(open);
+            menusSavesHook.setTsuAnimProgress(tsuAnimState.deviceRise01, tsuAnimState.beamActive);
+        }
         if (changed && stepper.phase() == GameLoopPhase::Playing) {
             audioHudHook.playTsuToggleSfx(open);
         }
@@ -4873,8 +4887,54 @@ const float sx = maxP.x - minP.x;
                 submitter.setNightVisionActive(nightVisionActive && !thermalOpticsActive);
                 submitter.setThermalVisionActive(thermalOpticsActive);
                 submitter.setActorBatchSubmission(false);
-                // Mandatory 5-face textured skybox + fog wall backdrop (falls back to gradient sky).
-                const double baseFovDeg = 60.0;
+                // Step TSU load-up/stow animation & Mission Over death camera drop.
+                const float frameAnimDt = static_cast<float>(
+                    (std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
+                        ? std::min(ctx.rawDtSeconds, 0.1)
+                        : (1.0 / 60.0));
+                if (!headless) {
+                    tsuAnimState.step(frameAnimDt, mappingDeviceOpen && !missionOverDialogOpen);
+                    menusSavesHook.setTsuAnimProgress(tsuAnimState.deviceRise01, tsuAnimState.beamActive);
+                }
+                ZoneWalkFrame renderWf = wf;
+                if (missionOverDialogOpen) {
+                    deathCameraDrop01 = std::min(1.0f, deathCameraDrop01 + frameAnimDt / 0.65f);
+                    const float smoothDrop = deathCameraDrop01 * deathCameraDrop01 * (3.0f - 2.0f * deathCameraDrop01);
+                    const GroundSample gsDeath = walkRuntime.sampler().sample(renderWf.cameraPose.eye.x, renderWf.cameraPose.eye.z);
+                    const float targetGroundEyeY = (gsDeath.valid ? gsDeath.groundY : renderWf.cameraPose.eye.y - 1.4f) + 0.25f;
+                    renderWf.cameraPose.eye.y = renderWf.cameraPose.eye.y + (targetGroundEyeY - renderWf.cameraPose.eye.y) * smoothDrop;
+                }
+
+                // Vortex proximity screen/camera distortion (OBS vortex_near_strip & vortex_summon_strip).
+                VortexProximityDistortion vortexDist{};
+                if (ctx.lastTick != nullptr && fieldRuntime.hasSession() && ctx.phase == GameLoopPhase::Playing) {
+                    const auto& simV = ctx.lastTick->sim;
+                    vortexDist = computeVortexProximityDistortion(
+                        simV.distanceToSpawnPortalMeters, simV.elapsedSeconds, 12.0f);
+                    if (eggNestPortal.active) {
+                        const float dx = renderWf.cameraPose.eye.x - eggNestPortal.position.x;
+                        const float dy = renderWf.cameraPose.eye.y - eggNestPortal.position.y;
+                        const float dz = renderWf.cameraPose.eye.z - eggNestPortal.position.z;
+                        const auto nestDist = computeVortexProximityDistortion(
+                            std::sqrt(dx * dx + dy * dy + dz * dz), simV.elapsedSeconds, 9.0f);
+                        if (nestDist.intensity01 > vortexDist.intensity01) {
+                            vortexDist = nestDist;
+                        }
+                    } else if (claimStartSeconds >= 0.0 && !claimPortal.actors().empty() &&
+                               (simV.elapsedSeconds - claimStartSeconds) < claimPortal.actors()[0].clip.totalDuration) {
+                        const float dx = renderWf.cameraPose.eye.x - claimPosition.x;
+                        const float dy = renderWf.cameraPose.eye.y - claimPosition.y;
+                        const float dz = renderWf.cameraPose.eye.z - claimPosition.z;
+                        const auto claimDist = computeVortexProximityDistortion(
+                            std::sqrt(dx * dx + dy * dy + dz * dz), simV.elapsedSeconds, 9.0f);
+                        if (claimDist.intensity01 > vortexDist.intensity01) {
+                            vortexDist = claimDist;
+                        }
+                    }
+                }
+                const double zoomDamp = 1.0 / std::max(1.0, static_cast<double>(
+                    (ctx.lastTick != nullptr) ? ctx.lastTick->sim.effectiveZoom : 1.0f));
+                const double baseFovDeg = 60.0 + static_cast<double>(vortexDist.fovDeltaDeg) * zoomDamp;
                 const double fovRad =
                     fieldRuntime.zoomedVerticalFovDegrees(baseFovDeg) * (3.14159265358979323846 / 180.0);
                 bool drewSkybox = false;
@@ -4919,13 +4979,19 @@ const float sx = maxP.x - minP.x;
                 // Live multi-layer terrain submission using current FieldRuntime camera matrices.
                 // Defer translucent water sheets until after props/decals/actors so water never
                 // writes opaque depth over trees or dinosaurs.
-                const WalkFrameView view = fieldRuntime.buildFrameView(
-                    wf,
+                WalkFrameView view = fieldRuntime.buildFrameView(
+                    renderWf,
                     frameBoundaryFog ? *frameBoundaryFog : *boundaryFog,
                     swapChain.width(),
                     swapChain.height(),
                     baseFovDeg,
                     zoneInradius);
+                if (vortexDist.intensity01 > 0.001f && std::isfinite(vortexDist.aspectScale)) {
+                    const float invAspect = 1.0f / std::clamp(vortexDist.aspectScale, 0.90f, 1.10f);
+                    for (int r = 0; r < 4; ++r) {
+                        view.matrices.viewProjection[r][0] *= invAspect;
+                    }
+                }
                 {
                     auto& mg = pp::modern::liveModernGraphicsRef();
                     mg.cameraPos = {wf.cameraPose.eye.x, wf.cameraPose.eye.y, wf.cameraPose.eye.z};
@@ -5150,11 +5216,37 @@ const float sx = maxP.x - minP.x;
                             break;
                         }
                     }
+                    // Egg-nest / objective pickup teleport mini-portal (~5s ground swirl + warp/close whoosh).
+                    if (sim.objectiveEventSubmitted && !sim.animalClaimedThisTick) {
+                        const GroundSample gsNest = walkRuntime.sampler().sample(
+                            wf.cameraPose.eye.x + wf.cameraPose.lookDirection.x * 2.0f,
+                            wf.cameraPose.eye.z + wf.cameraPose.lookDirection.z * 2.0f);
+                        const Point nestPos{
+                            wf.cameraPose.eye.x + wf.cameraPose.lookDirection.x * 2.0f,
+                            gsNest.valid ? gsNest.groundY : wf.cameraPose.eye.y - 1.4f,
+                            wf.cameraPose.eye.z + wf.cameraPose.lookDirection.z * 2.0f};
+                        eggNestPortal.spawn(nestPos, 0.75f, kTeleportMiniPortalDurationSec);
+                        audioHudHook.playTeleportPortalWhoosh(false, nestPos, wf);
+                    }
+                    if (eggNestPortal.active) {
+                        const bool playClose = eggNestPortal.step(static_cast<double>(frameAnimDt));
+                        if (playClose) {
+                            audioHudHook.playTeleportPortalWhoosh(true, eggNestPortal.position, wf);
+                        }
+                    }
                     // SClaimPortal opens clip 0 once, then retires (0x425727).
                     const double age = sim.elapsedSeconds - claimStartSeconds;
                     claimPortalDraws = claimStartSeconds >= 0.0 && !claimPortal.actors().empty() &&
                         age < claimPortal.actors()[0].clip.totalDuration
                         ? drawPortal(claimPortal, claimPosition, age) : 0u;
+                    if (eggNestPortal.active && !claimPortal.actors().empty()) {
+                        const float savedScale = claimScale;
+                        claimScale = eggNestPortal.scale;
+                        Point groundPortalPos = eggNestPortal.position;
+                        groundPortalPos.y -= 1.65f; // offset drawPortal's +2.0f so it hugs the ground nest
+                        (void)drawPortal(claimPortal, groundPortalPos, eggNestPortal.elapsedSec);
+                        claimScale = savedScale;
+                    }
                 }
 
                 // World decals (blood drops + per-species & hunter footprints) under actors.
@@ -5482,7 +5574,7 @@ const float sx = maxP.x - minP.x;
                 // Uses W4's buildViewmodelCameraSpaceMvp so barrel axis+sign map cleanly
                 // to +Z forward with buttstock anchored at the bottom-right shoulder/hip
                 // and live recoil/reload/sway animation applied.
-                if (has3dWeapon && !mappingDeviceOpen && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
+                if (has3dWeapon && !missionOverDialogOpen && tsuAnimState.weaponStow01 < 0.99f && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
                     if (sceneDepthDsv()) {
                         context->ClearDepthStencilView(sceneDepthDsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
                     }
@@ -5508,18 +5600,16 @@ const float sx = maxP.x - minP.x;
                     const float vmAspect =
                         static_cast<float>(swapChain.width()) /
                         static_cast<float>(swapChain.height());
-                    // Preserve 4:3 bottom-right corner weapon framing on 16:9 and 21:9 widescreen displays.
-                    const float vmAspectScaleX = std::clamp(vmAspect / (4.0f / 3.0f), 1.0f, 1.45f);
-                    vmParams.hipOffset = {0.19f * vmAspectScaleX, -0.17f, 0.52f};
+                    const std::string lowerWid = toLowerAscii(activeWeaponId);
+                    vmParams.hipOffset = pp::visuals::d3d11_adapter::computeAuthenticWeaponHipOffset(lowerWid, vmAspect);
                     vmParams.adsOffset = {0.0f, -0.11f, 0.42f};
-                    vmParams.hipYawToeInRad = -0.045f;
-                    {
-                        const std::string lowerWid = toLowerAscii(activeWeaponId);
-                        if (lowerWid.find("tranq") != std::string::npos || lowerWid.find("trank") != std::string::npos) {
-                            // Authentic Tranq Gun placement: sits lower in the bottom-right corner with pronged muzzle.
-                            vmParams.hipOffset = {0.23f * vmAspectScaleX, -0.25f, 0.48f};
-                            vmParams.hipYawToeInRad = -0.075f;
-                        }
+                    vmParams.hipYawToeInRad =
+                        (lowerWid.find("tranq") != std::string::npos || lowerWid.find("trank") != std::string::npos)
+                            ? -0.075f
+                            : -0.045f;
+                    if (tsuAnimState.weaponStow01 > 0.001f) {
+                        const float stow = tsuAnimState.weaponStow01;
+                        vmParams.hipOffset[1] -= stow * stow * 0.42f;
                     }
                     vmParams.animOffsetScale = 0.20f;
                     vmParams.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
@@ -5557,7 +5647,7 @@ const float sx = maxP.x - minP.x;
                     pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
                 }
                 // Authentic 3D Holographic TSU Map (replaces fake 2D top-left minimap when M is active).
-                if (mappingDeviceOpen && ctx.phase == GameLoopPhase::Playing && tsuTerrainCache.built) {
+                if (tsuAnimState.beamActive && !missionOverDialogOpen && ctx.phase == GameLoopPhase::Playing && tsuTerrainCache.built) {
                     std::vector<TsuHologramPin> holoPins;
                     holoPins.push_back(TsuHologramPin{wf.cameraPose.eye.x, wf.cameraPose.eye.z, TsuPinKind::Player});
                     if (ctx.lastTick != nullptr && fieldRuntime.hasSession()) {
@@ -5586,7 +5676,8 @@ const float sx = maxP.x - minP.x;
                         holoAspect,
                         holoPins,
                         hasMapTex,
-                        hasBeamTex);
+                        hasBeamTex,
+                        tsuAnimState.hologramScale01);
                     if (passTarget.depthTarget != nullptr) {
                         context->ClearDepthStencilView(
                             passTarget.depthTarget,
@@ -5738,30 +5829,54 @@ const float sx = maxP.x - minP.x;
              stepper.phase() == GameLoopPhase::Summary) &&
             !stepper.isPaused() &&
             fieldRuntime.hasSession()) {
-            const MissionStatus missionStatus = fieldRuntime.missionSnapshot().status;
-            if (missionStatus == MissionStatus::Succeeded ||
-                missionStatus == MissionStatus::Failed) {
-                huntCompletionRouted = true;
-                binocularsActive = false;
-                nightVisionActive = false;
-                muzzleFlashTimer = 0.0f;
-                lastCombatAudioCues = 0u;
-                audioHudHook.resetForHuntTransition();
-                visualsHook.clearOpticsState();
-                const std::optional<pp::ui::TrophyRecord> trophy =
-                    buildHuntTrophyRecord(fieldRuntime, activeZoneName);
-                appendTrophyDiag(missionStatus, trophy);
-                if (auto* menu = menusSavesHook.menu()) {
-                    menu->setWeaponUsedInHunt(activeWeaponId);
-                    (void)menu->completeHuntFromFieldRuntime(
-                        fieldRuntime,
-                        trophy);
+            const auto missionSnap = fieldRuntime.missionSnapshot();
+            const MissionStatus missionStatus = missionSnap.status;
+            if (missionStatus == MissionStatus::Failed &&
+                missionSnap.failureReason == MissionFailureReason::HunterDowned &&
+                !headless) {
+                if (!missionOverDialogOpen) {
+                    missionOverDialogOpen = true;
+                    deathCameraDrop01 = 0.0f;
+                    binocularsActive = false;
+                    nightVisionActive = false;
+                    thermalOpticsActive = false;
+                    setMappingDeviceOpen(false);
+                    visualsHook.clearOpticsState();
+                    menusSavesHook.setMissionOverDialogOpen(true);
+                    audioHudHook.setSuppressOverlay(true);
+                    walkDevice.setCursorEngaged(false);
                 }
-                stepper.setPaused(false);
-                stepper.setPhase(GameLoopPhase::Menu);
-                walkDevice.setCursorEngaged(false);
+            } else if (missionStatus == MissionStatus::Succeeded ||
+                       missionStatus == MissionStatus::Failed) {
+                completeHuntToMenu(missionStatus);
             }
         }
+    }
+
+    void completeHuntToMenu(MissionStatus missionStatus) {
+        if (huntCompletionRouted) return;
+        huntCompletionRouted = true;
+        missionOverDialogOpen = false;
+        deathCameraDrop01 = 0.0f;
+        menusSavesHook.setMissionOverDialogOpen(false);
+        binocularsActive = false;
+        nightVisionActive = false;
+        muzzleFlashTimer = 0.0f;
+        lastCombatAudioCues = 0u;
+        audioHudHook.resetForHuntTransition();
+        visualsHook.clearOpticsState();
+        const std::optional<pp::ui::TrophyRecord> trophy =
+            buildHuntTrophyRecord(fieldRuntime, activeZoneName);
+        appendTrophyDiag(missionStatus, trophy);
+        if (auto* menu = menusSavesHook.menu()) {
+            menu->setWeaponUsedInHunt(activeWeaponId);
+            (void)menu->completeHuntFromFieldRuntime(
+                fieldRuntime,
+                trophy);
+        }
+        stepper.setPaused(false);
+        stepper.setPhase(GameLoopPhase::Menu);
+        walkDevice.setCursorEngaged(false);
     }
 
     void reloadWorldForLaunch(const pp::ui::HuntLaunchDescriptor& launch,
@@ -6919,6 +7034,17 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_LBUTTONDOWN: {
+            if (app && app->missionOverDialogOpen) {
+                const float vw = static_cast<float>(app->stepper.width());
+                const float vh = static_cast<float>(app->stepper.height());
+                float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                mapClientToViewport(hwnd, mx, my, vw, vh, mx, my);
+                if (pp::authentic::AuthenticUiRenderer::hitTestMissionOverOk(mx, my, vw, vh)) {
+                    app->completeHuntToMenu(MissionStatus::Failed);
+                }
+                return 0;
+            }
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
                 const float vw = static_cast<float>(app->stepper.width());
                 const float vh = static_cast<float>(app->stepper.height());
@@ -7004,6 +7130,12 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_KEYUP: {
             if (app) {
                 const bool isDown = (msg == WM_KEYDOWN);
+                if (isDown && app->missionOverDialogOpen) {
+                    if (wParam == VK_RETURN || wParam == VK_SPACE || wParam == VK_ESCAPE) {
+                        app->completeHuntToMenu(MissionStatus::Failed);
+                    }
+                    return 0;
+                }
                 if (isDown && wParam >= '1' && wParam <= '9' &&
                     app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
                     const std::size_t slot = static_cast<std::size_t>(wParam - '1');

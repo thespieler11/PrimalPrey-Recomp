@@ -347,9 +347,13 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             hf.layer = 1000;
             hf.stem = "hud_hurt_flash";
         }
+        // Full-screen translucent bright red damage wash matching OBS 09_raptor_red_tint.png
+        // (peaks around ~0.52 alpha on full hit and decays smoothly over hurtFlash duration).
+        const float visualRedAlpha = std::min(clampedHurtAlpha, 0.55f);
+        hf.layer = 1000;
         hf.blendMode = CrosshairBlendMode::AlphaBlend;
         hf.category = HudOverlayCategory::HurtFlash;
-        hf.color = {1.0f, 0.05f, 0.05f, clampedHurtAlpha};
+        hf.color = {1.0f, 0.05f, 0.05f, visualRedAlpha};
         hf.spriteTint = hf.color;
         fillQuadNdc(hf, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, hf.category);

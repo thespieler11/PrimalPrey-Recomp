@@ -859,7 +859,7 @@ if(BUILD_TESTING)
     add_test(NAME game_loop_synthetic COMMAND PreyGameLoopTests)
 
     add_executable(PreyHuntFixesTests tests/hunt_fixes_tests.cpp)
-    target_link_libraries(PreyHuntFixesTests PRIVATE PreyCore)
+    target_link_libraries(PreyHuntFixesTests PRIVATE PreyCore PreyAudioHud)
     if(WIN32)
         target_compile_definitions(PreyHuntFixesTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     endif()

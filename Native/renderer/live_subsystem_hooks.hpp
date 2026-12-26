@@ -697,7 +697,7 @@ public:
                              ctx.lastTick->sim.showPortalPrompt) &&
             authenticUi_.isReady() ? &ctx.lastTick->sim : nullptr;
         const bool shouldDrawTsuOverlay = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
-            authenticUi_.isMappingDeviceOpen() && authenticUi_.isReady();
+            (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen()) && authenticUi_.isReady();
         if ((shouldDrawMenu || fieldDialog || shouldDrawTsuOverlay) &&
             ctx.rendererSubmitter != nullptr &&
             ctx.backBufferRtv != nullptr &&
@@ -913,6 +913,27 @@ public:
         authenticUi_.setMappingDeviceOpen(open);
 #else
         (void)open;
+#endif
+    }
+    void setTsuAnimProgress(float deviceRise01, bool beamActive) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setTsuAnimProgress(deviceRise01, beamActive);
+#else
+        (void)deviceRise01; (void)beamActive;
+#endif
+    }
+    void setMissionOverDialogOpen(bool open) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setMissionOverDialogOpen(open);
+#else
+        (void)open;
+#endif
+    }
+    bool isMissionOverDialogOpen() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.isMissionOverDialogOpen();
+#else
+        return false;
 #endif
     }
     bool isQuickExitDialogOpen() const noexcept {
@@ -1210,6 +1231,12 @@ public:
     }
     void playTsuToggleSfx(bool open, float volume01 = 0.85f) {
         if (audioHud_) audioHud_->playTsuToggleSfx(open, volume01);
+    }
+    void playTeleportPortalWhoosh(bool isClose, Point pos, const pp::ZoneWalkFrame& walk) {
+        if (!audioHud_) return;
+        const auto listener = pp::audio::buildListenerFromZoneWalk(walk);
+        (void)audioHud_->playTeleportPortalWhoosh(
+            isClose, pp::audio::Vec3{pos.x, pos.y, pos.z}, listener);
     }
     void setAiming(bool aiming) noexcept {
         viewmodelAiming_ = aiming;
