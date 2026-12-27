@@ -2398,29 +2398,64 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 agent.position.y = dw::safeNarrowF(nextY);
                 agent.grounded = (nextY <= groundY + 0.05);
             } else {
-                const double cruiseHeight = static_cast<double>(species.flightHeight);
+                const double cruiseHeight = (std::max)(static_cast<double>(species.flightHeight), 52.0);
                 const double thermalWave = std::sin(static_cast<double>(agent.stateElapsedSeconds) * 0.65 +
-                                                    static_cast<double>(agent.id) * 1.7) * 1.8;
+                                                    static_cast<double>(agent.id) * 1.7) * 2.2;
                 const double minAirY = groundY + 1.4;
-                const double maxAirY = groundY + cruiseHeight + 5.0; // Verified [0x5C1674]=5.0f slack
+                const double maxAirY = groundY + cruiseHeight + 6.0; // Verified [0x5C1674]=5.0f slack
                 double targetY = groundY + cruiseHeight + thermalWave;
                 if (agent.behavior == WildlifeBehaviorState::Charge && stimulus.present &&
                     dw::isFinitePoint(stimulus.position)) {
                     const double hd = dw::horizDistD(agent.position, stimulus.position);
-                    const double diveT = dw::clampD(1.0 - (hd / 95.0), 0.0, 1.0);
+                    const double diveT = dw::clampD(1.0 - (hd / 105.0), 0.0, 1.0);
                     const double smoothDive = diveT * diveT * (3.0 - 2.0 * diveT);
                     const double strikeY = static_cast<double>(stimulus.position.y) + 1.4;
                     targetY = targetY + (strikeY - targetY) * smoothDive;
+                    // Emit echoing Quetzalcoatlus screech when initiating DiveStrike.
+                    if (agent.behavior != result.previousBehavior) {
+                        result.emittedCall = true;
+                        result.callScale = 1.0f;
+                    }
                 }
                 targetY = dw::clampD(targetY, minAirY, maxAirY);
                 const double curY = static_cast<double>(agent.position.y);
-                const double maxClimb = (agent.behavior == WildlifeBehaviorState::Charge ? 34.0 : 14.0) * dt;
+                const double maxClimb = (agent.behavior == WildlifeBehaviorState::Charge ? 38.0 : 15.0) * dt;
                 const double dy = targetY - curY;
                 const double nextY = (std::abs(dy) <= maxClimb)
                                          ? targetY
                                          : (curY + (dy > 0.0 ? maxClimb : -maxClimb));
-                agent.position.y = dw::safeNarrowF(dw::clampD(nextY, minAirY, maxAirY));
+                const double clampedNextY = dw::clampD(nextY, minAirY, maxAirY);
+                agent.position.y = dw::safeNarrowF(clampedNextY);
                 agent.grounded = false;
+
+                // Aerodynamic beak-down dive pitch, climb-out pitch, and soaring wing bank.
+                const double vy = (dt > 1e-4) ? ((clampedNextY - curY) / dt) : 0.0;
+                const double vh = std::hypot(static_cast<double>(agent.velocity.x),
+                                             static_cast<double>(agent.velocity.z));
+                constexpr double kRadToDeg = 57.29577951308232;
+                double targetPitchDeg = 0.0;
+                double targetRollDeg = 0.0;
+                if (agent.behavior == WildlifeBehaviorState::Charge && vy < -0.5) {
+                    // Steep beak-down dive-bomb angle toward player.
+                    targetPitchDeg = dw::clampD(
+                        -std::atan2(-vy, (std::max)(vh, 4.5)) * kRadToDeg * 1.35, -54.0, -16.0);
+                    targetRollDeg = 0.0;
+                } else if (vy > 0.5) {
+                    // Smooth nose-up climb-out after strike or ascending to canopy clearance.
+                    targetPitchDeg = dw::clampD(
+                        std::atan2(vy, (std::max)(vh, 4.5)) * kRadToDeg * 1.15, 8.0, 34.0);
+                    targetRollDeg = std::sin(static_cast<double>(agent.stateElapsedSeconds) * 0.8 +
+                                             static_cast<double>(agent.id)) * 8.0;
+                } else {
+                    targetPitchDeg = dw::clampD(vy * 3.0, -6.0, 6.0);
+                    targetRollDeg = std::sin(static_cast<double>(agent.stateElapsedSeconds) * 0.85 +
+                                             static_cast<double>(agent.id) * 1.3) * 16.0;
+                }
+                const double slew = dw::clampD(dt * 6.5, 0.0, 1.0);
+                agent.pitchDeg = dw::safeNarrowF(
+                    static_cast<double>(agent.pitchDeg) + (targetPitchDeg - static_cast<double>(agent.pitchDeg)) * slew);
+                agent.rollDeg = dw::safeNarrowF(
+                    static_cast<double>(agent.rollDeg) + (targetRollDeg - static_cast<double>(agent.rollDeg)) * slew);
             }
         }
     }
@@ -2478,7 +2513,9 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 }
             }
         }
-        if (incapacitated && agent.grounded) {
+        if (isFlyerSpecies && !incapacitated) {
+            // Preserve airborne dive/climb pitch and soaring bank roll computed above.
+        } else if (incapacitated && agent.grounded) {
             const float blend = static_cast<float>(dw::clampD(dt * 8.0, 0.0, 1.0));
             agent.pitchDeg = agent.pitchDeg + (slopeDeg - agent.pitchDeg) * blend;
             agent.rollDeg = agent.rollDeg + (slopeRollDeg - agent.rollDeg) * blend;

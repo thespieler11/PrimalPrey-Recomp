@@ -1837,24 +1837,30 @@ private:
                 out.behaviorChangedThisTick = info.behaviorChanged;
             }
 
-            if (config_.alignActorPitchToTerrainSlope &&
-                walkSampler != nullptr &&
-                out.grounded &&
-                !out.incapacitated) {
-                const ZoneWalkSample s = walkSampler->sampleRaw(out.position.x, out.position.z);
-                if (s.hasTerrain && s.ground.hasNormal) {
-                    const std::array<float, 3> n{s.ground.normal.x, s.ground.normal.y, s.ground.normal.z};
-                    out.pitchRadians = computeHuntTerrainSlopePitchRadians(n, out.yawRadians);
+            constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+            if (out.isFlyer && !out.incapacitated && !out.grounded) {
+                out.pitchRadians = std::isfinite(sim.agent.pitchDeg) ? (sim.agent.pitchDeg * kDegToRad) : 0.0f;
+                out.rollRadians = std::isfinite(sim.agent.rollDeg) ? (sim.agent.rollDeg * kDegToRad) : 0.0f;
+            } else {
+                if (config_.alignActorPitchToTerrainSlope &&
+                    walkSampler != nullptr &&
+                    out.grounded &&
+                    !out.incapacitated) {
+                    const ZoneWalkSample s = walkSampler->sampleRaw(out.position.x, out.position.z);
+                    if (s.hasTerrain && s.ground.hasNormal) {
+                        const std::array<float, 3> n{s.ground.normal.x, s.ground.normal.y, s.ground.normal.z};
+                        out.pitchRadians = computeHuntTerrainSlopePitchRadians(n, out.yawRadians);
+                    } else {
+                        out.pitchRadians = 0.0f;
+                    }
                 } else {
                     out.pitchRadians = 0.0f;
                 }
-            } else {
-                out.pitchRadians = 0.0f;
-            }
 
-            out.rollRadians = (out.incapacitated && std::isfinite(config_.incapacitatedRollRadians))
-                                  ? config_.incapacitatedRollRadians
-                                  : 0.0f;
+                out.rollRadians = (out.incapacitated && std::isfinite(config_.incapacitatedRollRadians))
+                                      ? config_.incapacitatedRollRadians
+                                      : 0.0f;
+            }
 
             dfr::Mat3d rotDelta = dfr::makeActorRotationDelta3x3(
                 out.initialPitchRadians, out.initialYawRadians, out.initialRollRadians,
