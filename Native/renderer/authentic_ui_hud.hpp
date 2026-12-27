@@ -1674,12 +1674,9 @@ public:
             // Subtle menu-only CRT filter: thin scanlines, soft vignette, gentle phosphor warmth.
             // Drawn under the authentic cursor; low alpha keeps uprez'd 2D art crisp.
             if (menu.workingSettings().menuCrtFilterEnabled && whiteSrv_) {
-                const float lineStep = std::max(2.0f, std::floor(vt.scale * 2.0f + 0.5f));
-                const float lineH = std::max(1.0f, std::floor(vt.scale * 0.75f));
-                for (float y = 0.0f; y < viewportH; y += lineStep) {
-                    drawQuadNdc(whiteSrv_.get(), 0.0f, y, viewportW, lineH,
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.13f);
-                }
+                // Procedural 1px horizontal scanline quads removed: they caused flickering
+                // horizontal moire lines against the authentic baked CRT scanlines in
+                // pp_screen_02.bmp / options_bg.bmp. Keep only neutral contrast + soft vignette.
                 // Match the original menu monitor: the old warm phosphor wash lifted
                 // the dark green background and made the menus look brighter/washed out.
                 // A neutral darkening brings the monitor background and green text back
@@ -1701,7 +1698,9 @@ public:
                 }
             }
             if (drawSoftwareCursor_ && hasMousePos_ && cursorSrv_) {
-                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
+                // c_menu.bmp (11x19) arrow tip pixel sits at (0, 1); shift Y by -1*scale so
+                // the literal green arrow tip aligns 1:1 with the hit-tested (mouseX_, mouseY_).
+                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_ - 1.0f * vt.scale,
                             cursorW_ * vt.scale, cursorH_ * vt.scale,
                             0.0f, 0.0f, 1.0f, 1.0f);
             }
@@ -1891,8 +1890,10 @@ public:
                     ? (hoveredBtnId == "settings_row" && hoveredBtnIdx == row)
                     : (p.focused || focused == row);
                 if (isHi) {
+                    // Match buttonRectsForScreen [ry, ry + rowStep) exactly so cursor tip and
+                    // highlighted row never diverge by a gap at the bottom edge of a row.
                     drawQuadNdc(whiteSrv_.get(),
-                                vt.toPxX(48.0f), vt.toPxY(ry - 1.0f), vt.toPxW(540.0f), vt.toPxH(rowStep - 2.0f),
+                                vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(std::max(1.0f, rowStep - 1.0f)),
                                 0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
                 }
                 const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
@@ -1911,9 +1912,10 @@ public:
                 while (!label.empty() && fSmall.measureWidth(label) > maxTextW) {
                     label.pop_back();
                 }
+                const float textPadY = std::max(1.0f, (rowStep - 11.0f) * 0.5f);
                 drawText(fSmall,
                          label,
-                         52.0f, ry + 1.0f, false, 1.0f,
+                         52.0f, ry + textPadY, false, 1.0f,
                          isHi ? 1.0f : 0.85f,
                          isHi ? 1.0f : 0.90f,
                          isHi ? 1.0f : 0.85f,

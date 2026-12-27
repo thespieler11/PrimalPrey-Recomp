@@ -240,6 +240,7 @@ struct ViewmodelBarrelOrientation {
     pp::Point center{0.0f, 0.0f, 0.0f};
     float normScale = 1.0f;
     float barrelHalfLength = 0.0f; // Half-length in normalized camera-space meters.
+    pp::Point muzzleTipLocal{0.0f, 0.0f, 0.0f}; // Exact local-space barrel bore tip centroid.
     bool valid = false;
 };
 
@@ -354,6 +355,40 @@ struct ViewmodelBarrelOrientation {
         } else {
             out.sign = 1;
         }
+    }
+    // Compute exact local-space barrel bore tip centroid from vertices within the outermost 3%
+    // of the muzzle end along axis in direction out.sign. This handles stocks/grips that
+    // shift AABB boundsCenter below the actual barrel bore (rifles, pistols, railgun, etc.).
+    const float tipCoord = (out.sign > 0) ? maxP[static_cast<std::size_t>(axis)]
+                                          : minP[static_cast<std::size_t>(axis)];
+    const float tipSlice = std::max(maxDim * 0.03f, 1e-4f);
+    double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+    std::size_t tipCount = 0u;
+    for (const pp::DrawBatch* batch : batches) {
+        if (batch == nullptr) continue;
+        for (const pp::SceneVertex& v : batch->vertices) {
+            const float p[3]{v.position.x, v.position.y, v.position.z};
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
+            if (std::fabs(p[static_cast<std::size_t>(axis)] - tipCoord) <= tipSlice) {
+                sumX += static_cast<double>(p[0]);
+                sumY += static_cast<double>(p[1]);
+                sumZ += static_cast<double>(p[2]);
+                ++tipCount;
+            }
+        }
+    }
+    if (tipCount > 0u) {
+        float tip[3]{
+            static_cast<float>(sumX / static_cast<double>(tipCount)),
+            static_cast<float>(sumY / static_cast<double>(tipCount)),
+            static_cast<float>(sumZ / static_cast<double>(tipCount)),
+        };
+        tip[static_cast<std::size_t>(axis)] = tipCoord;
+        out.muzzleTipLocal = pp::Point{tip[0], tip[1], tip[2]};
+    } else {
+        float tip[3]{out.center.x, out.center.y, out.center.z};
+        tip[static_cast<std::size_t>(axis)] = tipCoord;
+        out.muzzleTipLocal = pp::Point{tip[0], tip[1], tip[2]};
     }
     out.valid = true;
     return out;
@@ -561,6 +596,34 @@ struct ViewmodelCameraSpaceParams {
             : 10.0f;
     const pp::CameraMatrices vmCam = pp::buildCameraMatrices(vmPose, vmPersp);
     return multiplyRowMajor(model, vmCam.viewProjection);
+}
+
+// Projects a weapon-local 3D point (e.g. muzzleTipLocal) through the exact same row-major
+// viewmodel MVP used to draw the 3D gun into viewport pixel coordinates (origin top-left).
+[[nodiscard]] inline bool projectViewmodelPointToViewport(
+    const pp::Point& localPoint,
+    const pp::Matrix& vmMvp,
+    float viewportW,
+    float viewportH,
+    float& outX,
+    float& outY) noexcept {
+    if (!std::isfinite(viewportW) || !std::isfinite(viewportH) || viewportW <= 0.0f || viewportH <= 0.0f) {
+        return false;
+    }
+    const float cx = localPoint.x * vmMvp[0][0] + localPoint.y * vmMvp[1][0] + localPoint.z * vmMvp[2][0] + vmMvp[3][0];
+    const float cy = localPoint.x * vmMvp[0][1] + localPoint.y * vmMvp[1][1] + localPoint.z * vmMvp[2][1] + vmMvp[3][1];
+    const float cw = localPoint.x * vmMvp[0][3] + localPoint.y * vmMvp[1][3] + localPoint.z * vmMvp[2][3] + vmMvp[3][3];
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(cw) || cw <= 1e-4f) {
+        return false;
+    }
+    const float ndcX = cx / cw;
+    const float ndcY = cy / cw;
+    if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) {
+        return false;
+    }
+    outX = (ndcX * 0.5f + 0.5f) * viewportW;
+    outY = (0.5f - ndcY * 0.5f) * viewportH;
+    return true;
 }
 
 // Upright 3D Loadout / Equipment store preview transform.

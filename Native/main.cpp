@@ -800,6 +800,7 @@ struct LiveGameApp {
     std::uint64_t lastLoadoutPreviewDraws = 0u;
     Point weaponBoundsCenter{};
     Point weaponBoundsSize{};
+    Point weaponMuzzleTipLocal{};
     float weaponNormScale = 1.0f;
     int weaponBarrelAxis = 2; // 0=X, 1=Y, 2=Z
     int weaponBarrelSign = 1;
@@ -824,7 +825,7 @@ struct LiveGameApp {
     bool deployUseHeld = false;
     std::vector<std::string> huntEquipmentIds;
     float muzzleFlashTimer = 0.0f;
-    static constexpr float kMuzzleFlashDurationSec = 0.14f;
+    static constexpr float kMuzzleFlashDurationSec = 0.10f;
     std::uint32_t muzzleDiagLogCount = 0u;
     d3d11::ComRef<ID3D11ShaderResourceView> bloodDropDecalSrv;
     d3d11::ComRef<ID3D11ShaderResourceView> footprintDecalSrv;
@@ -1874,6 +1875,7 @@ struct LiveGameApp {
             pp::visuals::d3d11_adapter::inferViewmodelBarrelOrientation(vmBatchPtrs, 0.58f);
         if (barrel.valid) {
             weaponBoundsCenter = barrel.center;
+            weaponMuzzleTipLocal = barrel.muzzleTipLocal;
             weaponNormScale = barrel.normScale;
             weaponBarrelAxis = barrel.axis;
             weaponBarrelSign = barrel.sign;
@@ -1893,8 +1895,20 @@ struct LiveGameApp {
                 weaponBarrelAxis = 2;
             }
             weaponBarrelSign = 1;
+            weaponMuzzleTipLocal = weaponBoundsCenter;
+            if (weaponBarrelAxis == 0) weaponMuzzleTipLocal.x = maxP.x;
+            else if (weaponBarrelAxis == 1) weaponMuzzleTipLocal.y = maxP.y;
+            else weaponMuzzleTipLocal.z = maxP.z;
         }
         weaponBoundsSize = Point{sx, sy, sz};
+        // Sync active weapon id to audioHudHook for per-gun flash_*.jpg lookup without
+        // clobbering the formatted HUD weapon label (e.g. "[2/2] Shotgun").
+        if (!weaponId.empty()) {
+            const std::string lowerW = toLowerAscii(std::string(weaponId));
+            if (lowerW != "dino_bait" && lowerW != "stasis_mine") {
+                audioHudHook.setActiveWeaponFlashId(std::string(weaponId));
+            }
+        }
     }
 
     void uploadWeaponViewmodelTextures() {
@@ -2232,6 +2246,7 @@ const float sx = maxP.x - minP.x;
         if (headless) {
             tsuAnimState.snapTo(open);
             menusSavesHook.setTsuAnimProgress(tsuAnimState.deviceRise01, tsuAnimState.beamActive);
+            audioHudHook.setTsuHudHidden(tsuAnimState.deviceRise01 > 0.05f);
         }
         if (changed && stepper.phase() == GameLoopPhase::Playing) {
             audioHudHook.playTsuToggleSfx(open);
@@ -4979,6 +4994,7 @@ const float sx = maxP.x - minP.x;
                 if (!headless) {
                     tsuAnimState.step(frameAnimDt, mappingDeviceOpen && !missionOverDialogOpen);
                     menusSavesHook.setTsuAnimProgress(tsuAnimState.deviceRise01, tsuAnimState.beamActive);
+                    audioHudHook.setTsuHudHidden(tsuAnimState.deviceRise01 > 0.05f);
                 }
                 ZoneWalkFrame renderWf = wf;
                 if (missionOverDialogOpen) {
@@ -5840,7 +5856,10 @@ const float sx = maxP.x - minP.x;
                     !stepper.isPaused() &&
                     ((visualsHook.hasBinding() && visualsHook.lastOutput().weaponFiredThisFrame) ||
                      (ctx.lastTick != nullptr && ctx.lastTick->sim.weapon.fired));
-                if (shotFiredThisFrame) {
+                const std::string lowerFiredWid = toLowerAscii(activeWeaponId);
+                const bool weaponHasMuzzleFlash =
+                    lowerFiredWid != "dino_bait" && lowerFiredWid != "stasis_mine";
+                if (shotFiredThisFrame && weaponHasMuzzleFlash) {
                     muzzleFlashTimer = kMuzzleFlashDurationSec;
                     audioHudHook.setMuzzleFlashActive(1.0f);
                 }
@@ -5884,7 +5903,10 @@ const float sx = maxP.x - minP.x;
                             : -0.045f;
                     if (tsuAnimState.weaponStow01 > 0.001f) {
                         const float stow = tsuAnimState.weaponStow01;
-                        vmParams.hipOffset[1] -= stow * stow * 0.42f;
+                        const float smoothStow = stow * stow * (3.0f - 2.0f * stow);
+                        // Original OBS TSU open sequence: weapon swings left-and-down off bottom.
+                        vmParams.hipOffset[0] -= smoothStow * 0.28f;
+                        vmParams.hipOffset[1] -= smoothStow * 0.44f;
                     }
                     vmParams.animOffsetScale = 0.20f;
                     vmParams.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
@@ -5895,6 +5917,23 @@ const float sx = maxP.x - minP.x;
                     vmParams.farPlane = 10.0f;
                     const Matrix vmMvp =
                         pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceMvp(vmParams, vmTransform);
+                    // Project exact 3D barrel bore tip through vmMvp so the muzzle flash sits
+                    // dead-center on the tip of the barrel on every gun at any aspect ratio / FOV.
+                    float muzzlePxX = 0.0f;
+                    float muzzlePxY = 0.0f;
+                    if (pp::visuals::d3d11_adapter::projectViewmodelPointToViewport(
+                            weaponMuzzleTipLocal, vmMvp,
+                            static_cast<float>(swapChain.width()),
+                            static_cast<float>(swapChain.height()),
+                            muzzlePxX, muzzlePxY)) {
+                        float flashScaleMul = 1.0f;
+                        if (lowerWid.find("shot") != std::string::npos) flashScaleMul = 1.15f;
+                        else if (lowerWid.find("pistol") != std::string::npos) flashScaleMul = 0.82f;
+                        else if (lowerWid.find("tranq") != std::string::npos || lowerWid.find("trank") != std::string::npos) flashScaleMul = 0.88f;
+                        audioHudHook.setMuzzleFlashScreenPos(muzzlePxX, muzzlePxY, flashScaleMul);
+                    } else {
+                        audioHudHook.clearMuzzleFlashScreenPos();
+                    }
 
                     d3d11::OffscreenPassTarget vmTarget = passTarget;
                     vmTarget.boundaryFog = nullptr;
@@ -6496,6 +6535,15 @@ static void processPadMenuOrPause(LiveGameApp& app, const pp::input::Pad& pad) {
 
 static bool launchHuntFromMenu(pp::ui::LiveMenuIntegration& menu) {
     // Strict original flow: LoadoutStore -> Loading directly (never detour through Mission Briefing).
+    // If the active hunter owns a weapon (e.g. free starter Tranq Pistol) but hasn't clicked
+    // to equip it yet, auto-equip their first owned weapon so clicking HUNT on Equipment works.
+    if (menu.flow().activeProfile().has_value()) {
+        const auto& prof = *menu.flow().activeProfile();
+        const bool hasWeapon = !prof.equippedWeaponId.empty() || !prof.equippedWeaponIds.empty();
+        if (!hasWeapon && !prof.ownedWeapons.empty()) {
+            (void)menu.flow().equipWeapon(*prof.ownedWeapons.begin());
+        }
+    }
     const bool started = menu.beginHuntLoad();
     if (!started) {
         std::cerr << "[menu] launchHuntFromMenu: beginHuntLoad returned false\n";
@@ -8287,8 +8335,23 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 }
             }
             if (!smokeCapDir.empty()) {
-                // Verification-only: render the M Mapping Device overlay (TSU radar disc).
+                // Verification-only: capture mid-opening TSU animation frame, then fully open TSU.
                 app.setMappingDeviceOpen(true);
+                app.tsuAnimState.reset();
+                for (int k = 0; k < 44; ++k) app.tsuAnimState.step(1.0f / 60.0f, true);
+                app.menusSavesHook.setTsuAnimProgress(app.tsuAnimState.deviceRise01, app.tsuAnimState.beamActive);
+                app.audioHudHook.setTsuHudHidden(app.tsuAnimState.deviceRise01 > 0.05f);
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                {
+                    std::vector<std::uint8_t> mapOpenBgra;
+                    if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                              mapOpenBgra, fbW, fbH)) {
+                        (void)saveBgraBmp(smokeCapDir / "04a_hunt_mapping_opening.bmp", mapOpenBgra, fbW, fbH);
+                    }
+                }
+                app.tsuAnimState.snapTo(true);
+                app.menusSavesHook.setTsuAnimProgress(app.tsuAnimState.deviceRise01, app.tsuAnimState.beamActive);
+                app.audioHudHook.setTsuHudHidden(true);
                 app.stepOneFrame(app.config.fixedDtSeconds);
                 std::vector<std::uint8_t> mapBgra;
                 if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
