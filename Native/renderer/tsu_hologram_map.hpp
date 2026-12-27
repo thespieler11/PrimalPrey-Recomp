@@ -205,7 +205,8 @@ struct TsuHologramTerrainCache {
     std::vector<float> normHeights;      // (kGridRes + 1)^2 in [0, 1]
     std::vector<bool> isWaterCell;       // (kGridRes + 1)^2
 
-    void build(const ZoneWalkSampler& sampler) {
+    void build(const ZoneWalkSampler& sampler,
+               const std::vector<BoundaryPoint2D>* playableBoundary = nullptr) {
         built = false;
         normHeights.clear();
         isWaterCell.clear();
@@ -214,6 +215,28 @@ struct TsuHologramTerrainCache {
         maxX = st.maxX;
         minZ = st.minZ;
         maxZ = st.maxZ;
+        // Prefer the exact playable zone boundary polygon bounds so the TSU hologram matches
+        // the playable hunting map 1:1 instead of shrinking the map with out-of-bounds terrain skirts.
+        if (playableBoundary != nullptr && playableBoundary->size() >= 3u) {
+            float pMinX = (*playableBoundary)[0].x;
+            float pMaxX = pMinX;
+            float pMinZ = (*playableBoundary)[0].y;
+            float pMaxZ = pMinZ;
+            for (const BoundaryPoint2D& pt : *playableBoundary) {
+                if (std::isfinite(pt.x) && std::isfinite(pt.y)) {
+                    pMinX = std::min(pMinX, pt.x);
+                    pMaxX = std::max(pMaxX, pt.x);
+                    pMinZ = std::min(pMinZ, pt.y);
+                    pMaxZ = std::max(pMaxZ, pt.y);
+                }
+            }
+            if (pMaxX > pMinX + 4.0f && pMaxZ > pMinZ + 4.0f) {
+                minX = pMinX;
+                maxX = pMaxX;
+                minZ = pMinZ;
+                maxZ = pMaxZ;
+            }
+        }
         if (!(maxX > minX + 1.0f)) { minX = -200.0f; maxX = 200.0f; }
         if (!(maxZ > minZ + 1.0f)) { minZ = -200.0f; maxZ = 200.0f; }
 

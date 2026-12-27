@@ -2136,6 +2136,65 @@ LiveMenuStepResult LiveMenuIntegration::handleInputImpl(const LiveMenuInputEvent
     return out;
 }
 
+LiveMenuStepResult LiveMenuIntegration::activateSettingsVisibleRow(int visibleRow, float sliderNormalized) {
+    LiveMenuStepResult out{};
+    if (!settingsOpen_ || visibleRow < 0) {
+        return out;
+    }
+    const auto& items = nav_.items();
+    int row = 0;
+    for (std::size_t i = 0u; i < items.size(); ++i) {
+        const auto& item = items[i];
+        if (!item.enabled) continue;
+        if (item.id == "apply_settings" || item.id == "apply" ||
+            item.id == "save_settings" || item.id == "back" || item.id == "cancel") {
+            continue;
+        }
+        if (row == visibleRow) {
+            nav_.selectIndex(static_cast<int>(i));
+            hoveredIndex_ = static_cast<int>(i);
+            if (sliderNormalized >= 0.0f && sliderNormalized <= 1.0f) {
+                const float t = clampFloat(sliderNormalized, 0.0f, 1.0f);
+                if (item.id == "fov_slider") {
+                    workingSettings_.fov =
+                        clampInt(static_cast<int>(std::lround(60.0f + t * 60.0f)), 60, 120);
+                    out.handled = true;
+                    out.stateChanged = true;
+                    out.activatedId = item.id;
+                    out.message = "FOV: " + std::to_string(workingSettings_.fov);
+                    lastStatus_ = out.message;
+                    return out;
+                }
+                if (item.id == "volume_slider") {
+                    workingSettings_.masterVolume =
+                        clampInt(static_cast<int>(std::lround(t * 100.0f)), 0, 100);
+                    out.handled = true;
+                    out.stateChanged = true;
+                    out.activatedId = item.id;
+                    out.message = "Master Volume: " +
+                                  std::to_string(workingSettings_.masterVolume) + "%";
+                    lastStatus_ = out.message;
+                    return out;
+                }
+                if (item.id == "sensitivity_slider") {
+                    workingSettings_.mouseSensitivity =
+                        clampInt(static_cast<int>(std::lround(20.0f + t * 280.0f)), 20, 300);
+                    out.handled = true;
+                    out.stateChanged = true;
+                    out.activatedId = item.id;
+                    out.message = "Mouse Sensitivity: " +
+                                  std::to_string(workingSettings_.mouseSensitivity) + "%";
+                    lastStatus_ = out.message;
+                    return out;
+                }
+            }
+            return activateItem(item.id);
+        }
+        ++row;
+    }
+    return out;
+}
+
 std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const {
     if (id == "display_mode") {
         return std::string("Display Mode: ") +

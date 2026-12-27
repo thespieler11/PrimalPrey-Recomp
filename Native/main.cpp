@@ -1024,10 +1024,15 @@ struct LiveGameApp {
             zoneInradius = (std::max)(1.0, (std::min)(halfSpanX, halfSpanY));
         }
 
-        boundaryFog.emplace(BoundaryZonePolygon(poly), makeDefaultBoundaryFogConfig(), 20.0f);
+        // Place the physical player walk boundary strictly INSIDE the fog wall so the
+        // player stops before reaching the fog wall and can never walk into it.
+        const float playBoundaryMargin = static_cast<float>((std::min)(22.0, zoneInradius * 0.08));
+        const float fogWallFadeWidth = (std::max)(4.0f, playBoundaryMargin - 2.0f);
+        boundaryFog.emplace(BoundaryZonePolygon(poly), makeDefaultBoundaryFogConfig(), fogWallFadeWidth);
 
         WalkRuntimeConfig walkCfg{};
         walkCfg.session.sampler.explicitBoundaryPolygon = poly;
+        walkCfg.session.sampler.boundaryMargin = playBoundaryMargin;
         // Exact PrimalPrey.exe SClientPhysics (0x0042A4A0 / 0x0042A600) & SPlayer (0x004B0381) defaults:
         // Running=true -> 10.0 m/s forward/strafe, 6.0 m/s backward (0.6x), 0.6x crouch multiplier, no Sprint.
         walkCfg.session.controller.ground.walkSpeed = kOriginalPlayerDefaultForwardSpeed;
@@ -1038,7 +1043,7 @@ struct LiveGameApp {
         walkCfg.session.controller.ground.allowSwimming = true;
         walkCfg.session.controller.ground.enableQuicksand = true;
         walkRuntime = WalkRuntime::create(*zoneMap, walkCfg);
-        tsuTerrainCache.build(walkRuntime.sampler());
+        tsuTerrainCache.build(walkRuntime.sampler(), &poly);
         staticPropChunkBounds.clear();
         hasEpisodeAtmosphere = false;
 
@@ -3129,7 +3134,7 @@ const float sx = maxP.x - minP.x;
         mg.shadowMapValid = false;
         if (mg.shadows != 2 || mg.shadowStrength <= 0.10f) return;
         if (FAILED(submitter.ensureShadowMap(2048u)) || !submitter.shadowMapReady()) return;
-        const float radius = std::clamp(activeFogEnd * 0.72f, 55.0f, 115.0f);
+        const float radius = std::clamp(activeFogEnd * 0.92f, 75.0f, 220.0f);
         Point center = cameraEye;
         buildLightViewProj(mg.sunDirection, center, radius, mg.lightViewProj);
         if (FAILED(submitter.beginShadowPass())) return;
@@ -5093,7 +5098,8 @@ const float sx = maxP.x - minP.x;
                     }
                     mg.surfaceKind = pp::modern::kSurfaceNormal;
                     const float activeFogEnd = frameBoundaryFog
-                        ? frameBoundaryFog->viewConfig().original.fogEnd
+                        ? (std::max)(frameBoundaryFog->viewConfig().original.fogEnd,
+                                     frameBoundaryFog->viewConfig().custom.fogEnd)
                         : (hasEpisodeAtmosphere ? activeEpisodeAtmosphere.fogEndMeters : 160.0f);
                     renderDynamicShadowMap(wf.cameraPose.eye, activeFogEnd);
                 }
@@ -5115,7 +5121,7 @@ const float sx = maxP.x - minP.x;
 
                 // Placed static props/flora submission (distance-culled spatial chunks: opaque+alpha-test, then alpha-blend).
                 if (!placedModelScene.batches.empty()) {
-                    const float cullDist = (frameBoundaryFog ? frameBoundaryFog->viewConfig().original.farClip : 240.0f) + 32.0f;
+                    const float cullDist = (frameBoundaryFog ? (std::max)(frameBoundaryFog->viewConfig().original.farClip, frameBoundaryFog->viewConfig().custom.farClip) : 240.0f) + 80.0f;
                     const bool hasChunkBounds = (staticPropChunkBounds.size() == placedModelScene.batches.size());
                     auto submitStaticPropPass = [&](bool wantAlphaBlend) {
                         for (std::size_t bi = 0; bi < placedModelScene.batches.size(); ++bi) {
@@ -5172,247 +5178,6 @@ const float sx = maxP.x - minP.x;
 
                 if (ctx.lastTick && fieldRuntime.hasSession()) {
                     const auto& sim = ctx.lastTick->sim;
-                    // Attach visible dart.SSM to hit dinosaur for Tranq Pistol / Tranq Rifle shots.
-                    if (sim.shotHitAnimal && sim.hitAnimalId != kInvalidActorId &&
-                        sim.tickIndex != lastDartAttachTick) {
-                        const std::string lowerWep = toLowerAscii(activeWeaponId);
-                        const bool isTranqWep =
-                            (lowerWep.find("trank") != std::string::npos ||
-                             lowerWep.find("tranq") != std::string::npos);
-                        if (isTranqWep) {
-                            lastDartAttachTick = sim.tickIndex;
-                            for (const auto& actor : fieldRuntime.actors()) {
-                                if (actor.actorId != sim.hitAnimalId) continue;
-                                Point hitWorld = (sim.weapon.shot.trace.hitKind == pp::ShotHitKind::Actor)
-                                    ? sim.weapon.shot.trace.hitPoint
-                                    : Point{actor.position.x, actor.position.y + 1.0f, actor.position.z};
-                                Point rayDir = sim.weapon.shot.trace.incomingDirection;
-                                {
-                                    const float dlen = std::sqrt(rayDir.x * rayDir.x + rayDir.y * rayDir.y + rayDir.z * rayDir.z);
-                                    if (!std::isfinite(dlen) || dlen < 1.0e-5f) {
-                                        rayDir = Point{hitWorld.x - wf.cameraPose.eye.x, hitWorld.y - wf.cameraPose.eye.y, hitWorld.z - wf.cameraPose.eye.z};
-                                        const float flen = std::sqrt(rayDir.x * rayDir.x + rayDir.y * rayDir.y + rayDir.z * rayDir.z);
-                                        if (std::isfinite(flen) && flen > 1.0e-5f) {
-                                            rayDir = Point{rayDir.x / flen, rayDir.y / flen, rayDir.z / flen};
-                                        } else {
-                                            rayDir = Point{0.0f, 0.0f, 1.0f};
-                                        }
-                                    } else {
-                                        rayDir = Point{rayDir.x / dlen, rayDir.y / dlen, rayDir.z / dlen};
-                                    }
-                                }
-                                const auto att = pp::computeStuckTranqDartLocalAttachment(
-                                    actor.position,
-                                    actor.yawRadians,
-                                    actor.worldBounds,
-                                    hitWorld,
-                                    rayDir,
-                                    actor.shrinkScale);
-                                StuckTranqDart d{};
-                                d.actorId = actor.actorId;
-                                d.localOffset = att.localOffset;
-                                d.localYaw = att.localYaw;
-                                d.localPitch = att.localPitch;
-
-                                // Bind directly to the exact hit triangle on the posed dinosaur mesh so the dart
-                                // physically contacts the dino surface and moves/rotates/collapses 1:1 with it.
-                                if (actor.playbackActorIndex < actorPlayback.actors().size()) {
-                                    const AnimatedActorState& animActor = actorPlayback.actors()[actor.playbackActorIndex];
-                                    const Point rayO = wf.cameraPose.eye;
-                                    bool foundRayTri = false;
-                                    float bestRayT = (std::numeric_limits<float>::max)();
-                                    bool foundNearTri = false;
-                                    float bestNearDistSq = (std::numeric_limits<float>::max)();
-                                    std::size_t bestBatch = 0u, nearBatch = 0u;
-                                    std::uint32_t bI0 = 0u, bI1 = 0u, bI2 = 0u;
-                                    std::uint32_t nI0 = 0u, nI1 = 0u, nI2 = 0u;
-                                    float bestU = 0.333f, bestV = 0.333f;
-
-                                    for (std::size_t bi = 0u; bi < animActor.batches.size(); ++bi) {
-                                        const auto& ab = animActor.batches[bi];
-                                        const auto& verts = ab.pmb.batch.vertices;
-                                        const auto& idx = ab.pmb.batch.indices;
-                                        const Matrix& wMat = ab.pmb.batch.world;
-                                        for (std::size_t ti = 0u; ti + 2u < idx.size(); ti += 3u) {
-                                            const std::uint32_t i0 = idx[ti], i1 = idx[ti + 1u], i2 = idx[ti + 2u];
-                                            if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
-                                            const Point v0 = transformPoint(verts[i0].position, wMat);
-                                            const Point v1 = transformPoint(verts[i1].position, wMat);
-                                            const Point v2 = transformPoint(verts[i2].position, wMat);
-                                            // Moller-Trumbore ray-triangle intersection
-                                            const float e1x = v1.x - v0.x, e1y = v1.y - v0.y, e1z = v1.z - v0.z;
-                                            const float e2x = v2.x - v0.x, e2y = v2.y - v0.y, e2z = v2.z - v0.z;
-                                            const float hx = rayDir.y * e2z - rayDir.z * e2y;
-                                            const float hy = rayDir.z * e2x - rayDir.x * e2z;
-                                            const float hz = rayDir.x * e2y - rayDir.y * e2x;
-                                            const float a = e1x * hx + e1y * hy + e1z * hz;
-                                            if (std::fabs(a) > 1.0e-7f) {
-                                                const float f = 1.0f / a;
-                                                const float sx = rayO.x - v0.x, sy = rayO.y - v0.y, sz = rayO.z - v0.z;
-                                                const float u = f * (sx * hx + sy * hy + sz * hz);
-                                                if (u >= 0.0f && u <= 1.0f) {
-                                                    const float qx = sy * e1z - sz * e1y;
-                                                    const float qy = sz * e1x - sx * e1z;
-                                                    const float qz = sx * e1y - sy * e1x;
-                                                    const float v = f * (rayDir.x * qx + rayDir.y * qy + rayDir.z * qz);
-                                                    if (v >= 0.0f && u + v <= 1.0f) {
-                                                        const float t = f * (e2x * qx + e2y * qy + e2z * qz);
-                                                        if (t > 0.05f && t < bestRayT) {
-                                                            bestRayT = t;
-                                                            foundRayTri = true;
-                                                            bestBatch = bi;
-                                                            bI0 = i0; bI1 = i1; bI2 = i2;
-                                                            bestU = u; bestV = v;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            // Nearest triangle centroid fallback if shot grazed outer AABB
-                                            const float cx = (v0.x + v1.x + v2.x) * (1.0f / 3.0f);
-                                            const float cy = (v0.y + v1.y + v2.y) * (1.0f / 3.0f);
-                                            const float cz = (v0.z + v1.z + v2.z) * (1.0f / 3.0f);
-                                            const float dx = cx - hitWorld.x, dy = cy - hitWorld.y, dz = cz - hitWorld.z;
-                                            const float dsq = dx * dx + dy * dy + dz * dz;
-                                            if (dsq < bestNearDistSq) {
-                                                bestNearDistSq = dsq;
-                                                foundNearTri = true;
-                                                nearBatch = bi;
-                                                nI0 = i0; nI1 = i1; nI2 = i2;
-                                            }
-                                        }
-                                    }
-
-                                    if (foundRayTri || foundNearTri) {
-                                        const std::size_t chosenBatch = foundRayTri ? bestBatch : nearBatch;
-                                        d.hasMeshTri = true;
-                                        d.playbackActorIndex = actor.playbackActorIndex;
-                                        d.batchIndex = chosenBatch;
-                                        d.i0 = foundRayTri ? bI0 : nI0;
-                                        d.i1 = foundRayTri ? bI1 : nI1;
-                                        d.i2 = foundRayTri ? bI2 : nI2;
-                                        d.baryU = foundRayTri ? bestU : 0.333f;
-                                        d.baryV = foundRayTri ? bestV : 0.333f;
-                                        // Transform world rayDir into batch.world inverse 3x3 linear space (row-vector convention).
-                                        const Matrix& m = animActor.batches[chosenBatch].pmb.batch.world;
-                                        const float m00 = m[0][0], m01 = m[0][1], m02 = m[0][2];
-                                        const float m10 = m[1][0], m11 = m[1][1], m12 = m[1][2];
-                                        const float m20 = m[2][0], m21 = m[2][1], m22 = m[2][2];
-                                        const float det = m00 * (m11 * m22 - m12 * m21)
-                                                        - m01 * (m10 * m22 - m12 * m20)
-                                                        + m02 * (m10 * m21 - m11 * m20);
-                                        if (std::isfinite(det) && std::fabs(det) > 1.0e-7f) {
-                                            const float invDet = 1.0f / det;
-                                            const float inv00 = (m11 * m22 - m12 * m21) * invDet;
-                                            const float inv01 = (m02 * m21 - m01 * m22) * invDet;
-                                            const float inv02 = (m01 * m12 - m02 * m11) * invDet;
-                                            const float inv10 = (m12 * m20 - m10 * m22) * invDet;
-                                            const float inv11 = (m00 * m22 - m02 * m20) * invDet;
-                                            const float inv12 = (m02 * m10 - m00 * m12) * invDet;
-                                            const float inv20 = (m10 * m21 - m11 * m20) * invDet;
-                                            const float inv21 = (m01 * m20 - m00 * m21) * invDet;
-                                            const float inv22 = (m00 * m11 - m01 * m10) * invDet;
-                                            const float lx = rayDir.x * inv00 + rayDir.y * inv10 + rayDir.z * inv20;
-                                            const float ly = rayDir.x * inv01 + rayDir.y * inv11 + rayDir.z * inv21;
-                                            const float lz = rayDir.x * inv02 + rayDir.y * inv12 + rayDir.z * inv22;
-                                            const float llen = std::sqrt(lx * lx + ly * ly + lz * lz);
-                                            if (std::isfinite(llen) && llen > 1.0e-5f) {
-                                                d.localDir = Point{lx / llen, ly / llen, lz / llen};
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (stuckTranqDarts.size() >= 64u) {
-                                    stuckTranqDarts.erase(stuckTranqDarts.begin());
-                                }
-                                stuckTranqDarts.push_back(d);
-                                break;
-                            }
-                        }
-                    }
-                    if (!dartModel.batches.empty() && !stuckTranqDarts.empty()) {
-                        const auto& actors = fieldRuntime.actors();
-                        for (const StuckTranqDart& d : stuckTranqDarts) {
-                            const FieldActorSyncState* target = nullptr;
-                            for (const auto& a : actors) {
-                                if (a.actorId == d.actorId) { target = &a; break; }
-                            }
-                            if (!target || target->portaledAway) continue;
-                            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
-                            float worldYaw = 0.0f, worldPitch = 0.0f;
-                            bool usedMeshTri = false;
-                            if (d.hasMeshTri && d.playbackActorIndex < actorPlayback.actors().size()) {
-                                const auto& animActor = actorPlayback.actors()[d.playbackActorIndex];
-                                if (d.batchIndex < animActor.batches.size()) {
-                                    const auto& ab = animActor.batches[d.batchIndex];
-                                    const auto& verts = ab.pmb.batch.vertices;
-                                    if (d.i0 < verts.size() && d.i1 < verts.size() && d.i2 < verts.size()) {
-                                        const float w0 = 1.0f - d.baryU - d.baryV;
-                                        const Point& p0 = verts[d.i0].position;
-                                        const Point& p1 = verts[d.i1].position;
-                                        const Point& p2 = verts[d.i2].position;
-                                        const Point localPos{
-                                            w0 * p0.x + d.baryU * p1.x + d.baryV * p2.x,
-                                            w0 * p0.y + d.baryU * p1.y + d.baryV * p2.y,
-                                            w0 * p0.z + d.baryU * p1.z + d.baryV * p2.z};
-                                        const Matrix& m = ab.pmb.batch.world;
-                                        const Point wp = transformPoint(localPos, m);
-                                        float dx = d.localDir.x * m[0][0] + d.localDir.y * m[1][0] + d.localDir.z * m[2][0];
-                                        float dy = d.localDir.x * m[0][1] + d.localDir.y * m[1][1] + d.localDir.z * m[2][1];
-                                        float dz = d.localDir.x * m[0][2] + d.localDir.y * m[1][2] + d.localDir.z * m[2][2];
-                                        const float dlen = std::sqrt(dx * dx + dy * dy + dz * dz);
-                                        if (std::isfinite(dlen) && dlen > 1.0e-5f) {
-                                            dx /= dlen; dy /= dlen; dz /= dlen;
-                                        } else {
-                                            dx = 0.0f; dy = 0.0f; dz = 1.0f;
-                                        }
-                                        // Seat dart slightly inward along shot direction so needle embeds in skin.
-                                        constexpr float kDartEmbedMeters = 0.04f;
-                                        wx = wp.x + dx * kDartEmbedMeters;
-                                        wy = wp.y + dy * kDartEmbedMeters;
-                                        wz = wp.z + dz * kDartEmbedMeters;
-                                        worldYaw = std::atan2(dx, dz);
-                                        const float horiz = std::sqrt(dx * dx + dz * dz);
-                                        worldPitch = std::atan2(-dy, (std::max)(horiz, 1.0e-4f));
-                                        usedMeshTri = true;
-                                    }
-                                }
-                            }
-                            if (!usedMeshTri) {
-                                const pp::StuckDartLocalAttachment att{d.localOffset, d.localYaw, d.localPitch};
-                                const pp::StuckDartWorldPose pose = pp::computeStuckTranqDartWorldPose(
-                                    att, target->position, target->yawRadians, target->shrinkScale);
-                                wx = pose.worldPosition.x;
-                                wy = pose.worldPosition.y;
-                                wz = pose.worldPosition.z;
-                                worldYaw = pose.worldYaw;
-                                worldPitch = pose.worldPitch;
-                            }
-                            const float cy = std::cos(worldYaw), sy = std::sin(worldYaw);
-                            const float cp = std::cos(worldPitch), sp = std::sin(worldPitch);
-                            const float dartScale = 1.5f * std::clamp(target->shrinkScale, 0.25f, 1.0f);
-                            for (std::size_t i = 0; i < dartModel.batches.size(); ++i) {
-                                auto& pmb = dartModel.batches[i];
-                                auto& batch = pmb.batch;
-                                batch.world = dartBases[i];
-                                for (auto& row : batch.world) {
-                                    const float x0 = row[0] * dartScale, y0 = row[1] * dartScale, z0 = row[2] * dartScale;
-                                    const float y1 = cp * y0 - sp * z0;
-                                    const float z1 = sp * y0 + cp * z0;
-                                    row[0] = cy * x0 + sy * z1;
-                                    row[1] = y1;
-                                    row[2] = cy * z1 - sy * x0;
-                                }
-                                batch.world[3][0] += wx;
-                                batch.world[3][1] += wy;
-                                batch.world[3][2] += wz;
-                                batch.viewProjection = view.matrices.viewProjection;
-                                if (visualsHook.hasBinding())
-                                    visualsHook.lastBinding().applyFogToBatch(batch, true, pmb.materialFogEnabled);
-                            }
-                            (void)d3d11::submitPlacedModelPass(submitter, passTarget, dartModel, placedModelGpuCache);
-                        }
-                    }
                     auto drawPortal = [&](ActorPlaybackScene& portal, Point position, double seconds) {
                         d3d11::PlacedModelSubmitStats stats{};
                         if (const auto* initial = portal.actorInitialWorld(0)) {
@@ -5667,6 +5432,251 @@ const float sx = maxP.x - minP.x;
                         view.matrices.viewProjection,
                         wf.cameraPose.eye,
                         actorFrameFog);
+                if (ctx.lastTick && fieldRuntime.hasSession()) {
+                    const auto& sim = ctx.lastTick->sim;
+                    // Attach visible dart.SSM to hit dinosaur for Tranq Pistol / Tranq Rifle shots.
+                    if (sim.shotHitAnimal && sim.hitAnimalId != kInvalidActorId &&
+                        sim.tickIndex != lastDartAttachTick) {
+                        const std::string lowerWep = toLowerAscii(activeWeaponId);
+                        const bool isTranqWep =
+                            (lowerWep.find("trank") != std::string::npos ||
+                             lowerWep.find("tranq") != std::string::npos);
+                        if (isTranqWep) {
+                            lastDartAttachTick = sim.tickIndex;
+                            for (const auto& actor : fieldRuntime.actors()) {
+                                if (actor.actorId != sim.hitAnimalId) continue;
+                                Point hitWorld = (sim.weapon.shot.trace.hitKind == pp::ShotHitKind::Actor)
+                                    ? sim.weapon.shot.trace.hitPoint
+                                    : Point{actor.position.x, actor.position.y + 1.0f, actor.position.z};
+                                Point rayDir = sim.weapon.shot.trace.incomingDirection;
+                                {
+                                    const float dlen = std::sqrt(rayDir.x * rayDir.x + rayDir.y * rayDir.y + rayDir.z * rayDir.z);
+                                    if (!std::isfinite(dlen) || dlen < 1.0e-5f) {
+                                        rayDir = Point{hitWorld.x - wf.cameraPose.eye.x, hitWorld.y - wf.cameraPose.eye.y, hitWorld.z - wf.cameraPose.eye.z};
+                                        const float flen = std::sqrt(rayDir.x * rayDir.x + rayDir.y * rayDir.y + rayDir.z * rayDir.z);
+                                        if (std::isfinite(flen) && flen > 1.0e-5f) {
+                                            rayDir = Point{rayDir.x / flen, rayDir.y / flen, rayDir.z / flen};
+                                        } else {
+                                            rayDir = Point{0.0f, 0.0f, 1.0f};
+                                        }
+                                    } else {
+                                        rayDir = Point{rayDir.x / dlen, rayDir.y / dlen, rayDir.z / dlen};
+                                    }
+                                }
+                                const auto att = pp::computeStuckTranqDartLocalAttachment(
+                                    actor.position,
+                                    actor.yawRadians,
+                                    actor.worldBounds,
+                                    hitWorld,
+                                    rayDir,
+                                    actor.shrinkScale);
+                                StuckTranqDart d{};
+                                d.actorId = actor.actorId;
+                                d.localOffset = att.localOffset;
+                                d.localYaw = att.localYaw;
+                                d.localPitch = att.localPitch;
+
+                                // Bind directly to the exact hit triangle on the posed dinosaur mesh so the dart
+                                // physically contacts the dino surface and moves/rotates/collapses 1:1 with it.
+                                if (actor.playbackActorIndex < actorPlayback.actors().size()) {
+                                    const AnimatedActorState& animActor = actorPlayback.actors()[actor.playbackActorIndex];
+                                    const Point rayO = wf.cameraPose.eye;
+                                    bool foundRayTri = false;
+                                    float bestRayT = (std::numeric_limits<float>::max)();
+                                    bool foundNearTri = false;
+                                    float bestNearDistSq = (std::numeric_limits<float>::max)();
+                                    std::size_t bestBatch = 0u, nearBatch = 0u;
+                                    std::uint32_t bI0 = 0u, bI1 = 0u, bI2 = 0u;
+                                    std::uint32_t nI0 = 0u, nI1 = 0u, nI2 = 0u;
+                                    float bestU = 0.333f, bestV = 0.333f;
+
+                                    for (std::size_t bi = 0u; bi < animActor.batches.size(); ++bi) {
+                                        const auto& ab = animActor.batches[bi];
+                                        const auto& verts = ab.pmb.batch.vertices;
+                                        const auto& idx = ab.pmb.batch.indices;
+                                        const Matrix& wMat = ab.pmb.batch.world;
+                                        for (std::size_t ti = 0u; ti + 2u < idx.size(); ti += 3u) {
+                                            const std::uint32_t i0 = idx[ti], i1 = idx[ti + 1u], i2 = idx[ti + 2u];
+                                            if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
+                                            const Point v0 = transformPoint(verts[i0].position, wMat);
+                                            const Point v1 = transformPoint(verts[i1].position, wMat);
+                                            const Point v2 = transformPoint(verts[i2].position, wMat);
+                                            // Moller-Trumbore ray-triangle intersection
+                                            const float e1x = v1.x - v0.x, e1y = v1.y - v0.y, e1z = v1.z - v0.z;
+                                            const float e2x = v2.x - v0.x, e2y = v2.y - v0.y, e2z = v2.z - v0.z;
+                                            const float hx = rayDir.y * e2z - rayDir.z * e2y;
+                                            const float hy = rayDir.z * e2x - rayDir.x * e2z;
+                                            const float hz = rayDir.x * e2y - rayDir.y * e2x;
+                                            const float a = e1x * hx + e1y * hy + e1z * hz;
+                                            if (std::fabs(a) > 1.0e-7f) {
+                                                const float f = 1.0f / a;
+                                                const float sx = rayO.x - v0.x, sy = rayO.y - v0.y, sz = rayO.z - v0.z;
+                                                const float u = f * (sx * hx + sy * hy + sz * hz);
+                                                if (u >= 0.0f && u <= 1.0f) {
+                                                    const float qx = sy * e1z - sz * e1y;
+                                                    const float qy = sz * e1x - sx * e1z;
+                                                    const float qz = sx * e1y - sy * e1x;
+                                                    const float v = f * (rayDir.x * qx + rayDir.y * qy + rayDir.z * qz);
+                                                    if (v >= 0.0f && u + v <= 1.0f) {
+                                                        const float t = f * (e2x * qx + e2y * qy + e2z * qz);
+                                                        if (t > 0.05f && t < bestRayT) {
+                                                            bestRayT = t;
+                                                            foundRayTri = true;
+                                                            bestBatch = bi;
+                                                            bI0 = i0; bI1 = i1; bI2 = i2;
+                                                            bestU = u; bestV = v;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            // Nearest triangle centroid fallback if shot grazed outer AABB
+                                            const float cx = (v0.x + v1.x + v2.x) * (1.0f / 3.0f);
+                                            const float cy = (v0.y + v1.y + v2.y) * (1.0f / 3.0f);
+                                            const float cz = (v0.z + v1.z + v2.z) * (1.0f / 3.0f);
+                                            const float dx = cx - hitWorld.x, dy = cy - hitWorld.y, dz = cz - hitWorld.z;
+                                            const float dsq = dx * dx + dy * dy + dz * dz;
+                                            if (dsq < bestNearDistSq) {
+                                                bestNearDistSq = dsq;
+                                                foundNearTri = true;
+                                                nearBatch = bi;
+                                                nI0 = i0; nI1 = i1; nI2 = i2;
+                                            }
+                                        }
+                                    }
+
+                                    if (foundRayTri || foundNearTri) {
+                                        const std::size_t chosenBatch = foundRayTri ? bestBatch : nearBatch;
+                                        d.hasMeshTri = true;
+                                        d.playbackActorIndex = actor.playbackActorIndex;
+                                        d.batchIndex = chosenBatch;
+                                        d.i0 = foundRayTri ? bI0 : nI0;
+                                        d.i1 = foundRayTri ? bI1 : nI1;
+                                        d.i2 = foundRayTri ? bI2 : nI2;
+                                        d.baryU = foundRayTri ? bestU : 0.333f;
+                                        d.baryV = foundRayTri ? bestV : 0.333f;
+                                        // Transform world rayDir into batch.world inverse 3x3 linear space (row-vector convention).
+                                        const Matrix& m = animActor.batches[chosenBatch].pmb.batch.world;
+                                        const float m00 = m[0][0], m01 = m[0][1], m02 = m[0][2];
+                                        const float m10 = m[1][0], m11 = m[1][1], m12 = m[1][2];
+                                        const float m20 = m[2][0], m21 = m[2][1], m22 = m[2][2];
+                                        const float det = m00 * (m11 * m22 - m12 * m21)
+                                                        - m01 * (m10 * m22 - m12 * m20)
+                                                        + m02 * (m10 * m21 - m11 * m20);
+                                        if (std::isfinite(det) && std::fabs(det) > 1.0e-7f) {
+                                            const float invDet = 1.0f / det;
+                                            const float inv00 = (m11 * m22 - m12 * m21) * invDet;
+                                            const float inv01 = (m02 * m21 - m01 * m22) * invDet;
+                                            const float inv02 = (m01 * m12 - m02 * m11) * invDet;
+                                            const float inv10 = (m12 * m20 - m10 * m22) * invDet;
+                                            const float inv11 = (m00 * m22 - m02 * m20) * invDet;
+                                            const float inv12 = (m02 * m10 - m00 * m12) * invDet;
+                                            const float inv20 = (m10 * m21 - m11 * m20) * invDet;
+                                            const float inv21 = (m01 * m20 - m00 * m21) * invDet;
+                                            const float inv22 = (m00 * m11 - m01 * m10) * invDet;
+                                            const float lx = rayDir.x * inv00 + rayDir.y * inv10 + rayDir.z * inv20;
+                                            const float ly = rayDir.x * inv01 + rayDir.y * inv11 + rayDir.z * inv21;
+                                            const float lz = rayDir.x * inv02 + rayDir.y * inv12 + rayDir.z * inv22;
+                                            const float llen = std::sqrt(lx * lx + ly * ly + lz * lz);
+                                            if (std::isfinite(llen) && llen > 1.0e-5f) {
+                                                d.localDir = Point{lx / llen, ly / llen, lz / llen};
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (stuckTranqDarts.size() >= 64u) {
+                                    stuckTranqDarts.erase(stuckTranqDarts.begin());
+                                }
+                                stuckTranqDarts.push_back(d);
+                                break;
+                            }
+                        }
+                    }
+                    if (!dartModel.batches.empty() && !stuckTranqDarts.empty()) {
+                        const auto& actors = fieldRuntime.actors();
+                        for (const StuckTranqDart& d : stuckTranqDarts) {
+                            const FieldActorSyncState* target = nullptr;
+                            for (const auto& a : actors) {
+                                if (a.actorId == d.actorId) { target = &a; break; }
+                            }
+                            if (!target || target->portaledAway) continue;
+                            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+                            float worldYaw = 0.0f, worldPitch = 0.0f;
+                            bool usedMeshTri = false;
+                            if (d.hasMeshTri && d.playbackActorIndex < actorPlayback.actors().size()) {
+                                const auto& animActor = actorPlayback.actors()[d.playbackActorIndex];
+                                if (d.batchIndex < animActor.batches.size()) {
+                                    const auto& ab = animActor.batches[d.batchIndex];
+                                    const auto& verts = ab.pmb.batch.vertices;
+                                    if (d.i0 < verts.size() && d.i1 < verts.size() && d.i2 < verts.size()) {
+                                        const float w0 = 1.0f - d.baryU - d.baryV;
+                                        const Point& p0 = verts[d.i0].position;
+                                        const Point& p1 = verts[d.i1].position;
+                                        const Point& p2 = verts[d.i2].position;
+                                        const Point localPos{
+                                            w0 * p0.x + d.baryU * p1.x + d.baryV * p2.x,
+                                            w0 * p0.y + d.baryU * p1.y + d.baryV * p2.y,
+                                            w0 * p0.z + d.baryU * p1.z + d.baryV * p2.z};
+                                        const Matrix& m = ab.pmb.batch.world;
+                                        const Point wp = transformPoint(localPos, m);
+                                        float dx = d.localDir.x * m[0][0] + d.localDir.y * m[1][0] + d.localDir.z * m[2][0];
+                                        float dy = d.localDir.x * m[0][1] + d.localDir.y * m[1][1] + d.localDir.z * m[2][1];
+                                        float dz = d.localDir.x * m[0][2] + d.localDir.y * m[1][2] + d.localDir.z * m[2][2];
+                                        const float dlen = std::sqrt(dx * dx + dy * dy + dz * dz);
+                                        if (std::isfinite(dlen) && dlen > 1.0e-5f) {
+                                            dx /= dlen; dy /= dlen; dz /= dlen;
+                                        } else {
+                                            dx = 0.0f; dy = 0.0f; dz = 1.0f;
+                                        }
+                                        // Seat dart slightly inward along shot direction so needle embeds in skin.
+                                        constexpr float kDartEmbedMeters = 0.06f;
+                                        wx = wp.x + dx * kDartEmbedMeters;
+                                        wy = wp.y + dy * kDartEmbedMeters;
+                                        wz = wp.z + dz * kDartEmbedMeters;
+                                        worldYaw = std::atan2(dx, dz);
+                                        const float horiz = std::sqrt(dx * dx + dz * dz);
+                                        worldPitch = std::atan2(-dy, (std::max)(horiz, 1.0e-4f));
+                                        usedMeshTri = true;
+                                    }
+                                }
+                            }
+                            if (!usedMeshTri) {
+                                const pp::StuckDartLocalAttachment att{d.localOffset, d.localYaw, d.localPitch};
+                                const pp::StuckDartWorldPose pose = pp::computeStuckTranqDartWorldPose(
+                                    att, target->position, target->yawRadians, target->shrinkScale);
+                                wx = pose.worldPosition.x;
+                                wy = pose.worldPosition.y;
+                                wz = pose.worldPosition.z;
+                                worldYaw = pose.worldYaw;
+                                worldPitch = pose.worldPitch;
+                            }
+                            const float cy = std::cos(worldYaw), sy = std::sin(worldYaw);
+                            const float cp = std::cos(worldPitch), sp = std::sin(worldPitch);
+                            const float dartScale = 1.5f * std::clamp(target->shrinkScale, 0.25f, 1.0f);
+                            for (std::size_t i = 0; i < dartModel.batches.size(); ++i) {
+                                auto& pmb = dartModel.batches[i];
+                                auto& batch = pmb.batch;
+                                batch.world = dartBases[i];
+                                for (auto& row : batch.world) {
+                                    const float x0 = row[0] * dartScale, y0 = row[1] * dartScale, z0 = row[2] * dartScale;
+                                    const float y1 = cp * y0 - sp * z0;
+                                    const float z1 = sp * y0 + cp * z0;
+                                    row[0] = cy * x0 + sy * z1;
+                                    row[1] = y1;
+                                    row[2] = cy * z1 - sy * x0;
+                                }
+                                batch.world[3][0] += wx;
+                                batch.world[3][1] += wy;
+                                batch.world[3][2] += wz;
+                                batch.viewProjection = view.matrices.viewProjection;
+                                if (visualsHook.hasBinding())
+                                    visualsHook.lastBinding().applyFogToBatch(batch, true, pmb.materialFogEnabled);
+                            }
+                            (void)d3d11::submitPlacedModelPass(submitter, passTarget, dartModel, placedModelGpuCache);
+                        }
+                    }
+                }
+
                     // Classic shadows: original Generic_Shadow blobs under dinosaurs
                     // (after updateFrame so this frame's actor world bounds are available).
                     if (pp::modern::liveModernGraphics().shadows == 1 && ctx.phase == GameLoopPhase::Playing) {
@@ -6684,13 +6694,17 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                                      : hitId == "settings_tab_keys" ? STab::Keys
                                      : STab::Graphics);
             } else if (hitId == "settings_row" && hitIdx >= 0) {
-                // Clicking a Graphics/Options row selects and activates exactly that row.
-                pp::ui::LiveMenuInputEvent clickEv{};
-                clickEv.hasMousePos = true;
-                clickEv.mouseX = mx;
-                clickEv.mouseY = my;
-                clickEv.mouseClick = true;
-                res = menu->handleInput(clickEv, vw, vh);
+                // Clicking a Graphics/Options row activates EXACTLY that AuthenticUiRenderer row
+                // (never passing raw viewport coords into LiveMenuIntegration's fallback layout).
+                const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(vw, vh);
+                const float vx = vt.toVirtualX(mx);
+                float sliderNorm = -1.0f;
+                constexpr float kSliderX = 330.0f;
+                constexpr float kSliderW = 240.0f;
+                if (vx >= kSliderX - 6.0f && vx <= kSliderX + kSliderW + 6.0f) {
+                    sliderNorm = std::clamp((vx - kSliderX) / kSliderW, 0.0f, 1.0f);
+                }
+                res = menu->activateSettingsVisibleRow(hitIdx, sliderNorm);
             } else if (hitId == "episode" && hitIdx >= 0 && hitIdx < 4) {
                 const int targetEp = hitIdx + 1;
                 if (menu->setSelectedEpisodeTab(targetEp)) {
@@ -6863,6 +6877,10 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
 }
 
 static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
+    if (wParam == VK_UP || wParam == VK_DOWN || wParam == VK_LEFT || wParam == VK_RIGHT ||
+        wParam == VK_TAB || wParam == 'W' || wParam == 'S' || wParam == 'A' || wParam == 'D') {
+        app.menusSavesHook.notifyKeyboardNavigation();
+    }
     if (app.menusSavesHook.isConfirmDeleteHunterOpen()) {
         if (wParam == VK_ESCAPE) {
             app.menusSavesHook.setConfirmDeleteHunterOpen(false);
@@ -7306,13 +7324,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 app->lastMenuMouseX = mx;
                 app->lastMenuMouseY = my;
                 app->hasMenuMousePos = true;
-                if (auto* menu = app->menusSavesHook.menu(); menu != nullptr && menu->isSettingsOpen()) {
-                    pp::ui::LiveMenuInputEvent mev{};
-                    mev.hasMousePos = true;
-                    mev.mouseX = mx;
-                    mev.mouseY = my;
-                    (void)menu->handleInput(mev, vw, vh);
-                }
+                // AuthenticUiRenderer drives settings hover directly via setMenuMousePos(mx, my).
                 return 0;
             }
             if (app && !app->rawMouseRelativeSeen && app->rawMouseEventsThisFrame == 0u) {

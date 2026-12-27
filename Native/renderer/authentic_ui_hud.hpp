@@ -1087,10 +1087,18 @@ public:
     std::size_t loadedTextureCount() const noexcept { return textures_.size(); }
 
     void setMousePos(float px, float py) noexcept {
+        const bool finite = std::isfinite(px) && std::isfinite(py);
+        if (finite && (!hasMousePos_ || std::fabs(px - mouseX_) > 0.25f || std::fabs(py - mouseY_) > 0.25f)) {
+            mouseDrivenFocus_ = true;
+        }
         mouseX_ = px;
         mouseY_ = py;
-        hasMousePos_ = std::isfinite(px) && std::isfinite(py);
+        hasMousePos_ = finite;
     }
+    void notifyKeyboardNavigation() noexcept {
+        mouseDrivenFocus_ = false;
+    }
+    bool isMouseDrivenFocus() const noexcept { return mouseDrivenFocus_; }
     void setDrawSoftwareCursor(bool enabled) noexcept {
         drawSoftwareCursor_ = enabled;
     }
@@ -1728,6 +1736,7 @@ public:
             drawText(fDlg, "Are you sure?", 320.0f, 240.0f + 10.0f, true);
 
             const bool hoverPauseBtn =
+                mouseDrivenFocus_ ||
                 (hoveredBtnId == "exit_hunt" || hoveredBtnId == "resume" ||
                  hoveredBtnId == "pause_options");
             const bool focusYes =
@@ -1878,10 +1887,9 @@ public:
                 }
                 seenItemIndices.push_back(p.itemIndex);
                 const float ry = kSettingsTabRowsTop + static_cast<float>(row) * rowStep;
-                const bool hoverSettingsRow = (hoveredBtnId == "settings_row" && hoveredBtnIdx >= 0);
-                const bool isHi = hoverSettingsRow
-                    ? (hoveredBtnIdx == row)
-                    : (p.focused || p.hovered || focused == row || hovered == row);
+                const bool isHi = mouseDrivenFocus_
+                    ? (hoveredBtnId == "settings_row" && hoveredBtnIdx == row)
+                    : (p.focused || focused == row);
                 if (isHi) {
                     drawQuadNdc(whiteSrv_.get(),
                                 vt.toPxX(48.0f), vt.toPxY(ry - 1.0f), vt.toPxW(540.0f), vt.toPxH(rowStep - 2.0f),
@@ -1995,9 +2003,9 @@ public:
                 // Hide the main-menu buttons while quickExitDialogOpen_ is active so they do not bleed
                 // through or below the modal dialog.
                 if (!quickExitDialogOpen_) {
-                    const bool anyMainHover = !hoveredBtnId.empty();
+                    const bool useMouseHover = mouseDrivenFocus_ || !hoveredBtnId.empty();
                     for (std::size_t i = 0u; i < 5u; ++i) {
-                        const bool hi = anyMainHover
+                        const bool hi = useMouseHover
                                             ? (hoveredBtnId == kBtns[i].first)
                                             : (focused == static_cast<int>(i));
                         const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
@@ -3048,6 +3056,7 @@ private:
     float mouseX_ = 0.0f;
     float mouseY_ = 0.0f;
     bool hasMousePos_ = false;
+    bool mouseDrivenFocus_ = false;
     bool drawSoftwareCursor_ = true;
     int activeLoadoutTab_ = 0;
     int loadoutCursorRow_ = 0;

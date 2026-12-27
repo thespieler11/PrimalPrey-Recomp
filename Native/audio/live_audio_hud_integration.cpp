@@ -1167,6 +1167,11 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             if (!actor.incapacitatedThisTick && !isHitTarget) {
                 continue;
             }
+            // Exact PrimalPrey.exe SDinosaur::PlaySound (0x0044E43C..0x0044E476):
+            // already-incapacitated (Asleep/Defeated/laying down) dinos never play shot reaction/pain SFX.
+            if (actor.incapacitated && !actor.incapacitatedThisTick) {
+                continue;
+            }
             const std::string_view speciesOrName =
                 !actor.speciesName.empty()
                     ? std::string_view(actor.speciesName)

@@ -381,8 +381,8 @@ float modernShadowFactor(float3 wp, float distanceFogFactor) {
     // Smoothly fade shadow attenuation to 0 near the shadow frustum boundary and as
     // atmospheric fog thickens, preventing any visible shadow cutoff or near-dark/far-bright pop-in.
     float edgeDist = max(abs(ndc.x), abs(ndc.y));
-    float frustumFade = 1.0f - smoothstep(0.65f, 0.97f, edgeDist);
-    float fogFade = 1.0f - smoothstep(0.45f, 0.92f, saturate(distanceFogFactor));
+    float frustumFade = 1.0f - smoothstep(0.50f, 0.96f, edgeDist);
+    float fogFade = 1.0f - smoothstep(0.35f, 0.88f, saturate(distanceFogFactor));
     float effectiveStrength = saturate(gModernParams.y) * frustumFade * fogFade;
     if (effectiveStrength <= 0.001f) {
         return 1.0f;
