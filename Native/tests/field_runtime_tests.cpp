@@ -3515,13 +3515,13 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(std::fabs(ag.pitchDeg - (-5.0f)) < 1e-4f);
         FR_REQUIRE(std::fabs(w1.terrainPitchDeg - (-5.0f)) < 1e-4f);
 
-        // Incapacitated agent preserves current pitch.
+        // Incapacitated agent smoothly conforms to terrain slope pitch so downed dinos never float on hills.
         ag.behavior = pp::WildlifeBehaviorState::Asleep;
         ag.vitals.status = pp::ActorVitalStatus::Asleep;
         ag.vitals.sleepRemainingSeconds = 10.0f;
         const auto wSleep = pp::stepWildlifeAgent(ag, noPlayer, 0.05f, sp, mission, slopedGround);
-        FR_REQUIRE(std::fabs(ag.pitchDeg - (-5.0f)) < 1e-4f);
-        FR_REQUIRE(std::fabs(wSleep.terrainPitchDeg - (-5.0f)) < 1e-4f);
+        FR_REQUIRE(std::isfinite(ag.pitchDeg) && ag.pitchDeg > -5.0f);
+        FR_REQUIRE(std::fabs(wSleep.terrainPitchDeg - ag.pitchDeg) < 1e-4f);
 
         // Idle active agent snaps pitch back to 0.0f.
         ag.behavior = pp::WildlifeBehaviorState::Idle;

@@ -995,7 +995,14 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
         t.wanderRadius = 24.0f;
         t.alertMinDurationSeconds = 2.5f;
         t.fleeCooldownSeconds = 5.0f;
-        t.chargeCooldownSeconds = 4.0f;
+        t.chargeCooldownSeconds = (spec->species == DinosaurSpecies::TRex ||
+                                   spec->species == DinosaurSpecies::Utahraptor ||
+                                   spec->species == DinosaurSpecies::Troodon)
+                                      ? 1.25f
+                                      : 3.0f;
+        if (std::isfinite(spec->flightHeight) && spec->flightHeight > kHuntFlightHeightThreshold) {
+            t.flightHeight = spec->flightHeight;
+        }
         if (spec->hasDamageRange && std::isfinite(spec->damageRange) && spec->damageRange > 0.0f) {
             t.chargeContactRadius = spec->damageRange;
         }

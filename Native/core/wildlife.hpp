@@ -401,6 +401,7 @@ struct WildlifeSpeciesTuning {
     float chargeAggressionThreshold = 0.5f;
     float chargeTriggerRange = 18.0f;
     float chargeContactRadius = 1.5f;
+    float flightHeight = 0.0f;            // Dinosaurs.sss FlightHeight (>0.1f => airborne flyer, e.g. Quetzalcoatlus = 50)
     float chargeMaxDurationSeconds = 6.0f;
     float chargeLeashDistance = 35.0f;
     float chargeCooldownSeconds = 3.0f;
@@ -592,6 +593,7 @@ struct WildlifeAgent {
     DinosaurCallTimerState callTimer{};
     DinosaurBloodDropState bloodDropTimer{};
     float pitchDeg = 0.0f;
+    float rollDeg = 0.0f;
     float pitchBaseOffsetDeg = 0.0f;
     bool animBlocked = false;
     bool currentAnimPlaying = false;
@@ -643,6 +645,7 @@ struct WildlifeStepResult {
     float noiseSignal = 0.0f;
     float scentSignal = 0.0f;
     float terrainPitchDeg = 0.0f;
+    float terrainRollDeg = 0.0f;
     bool tickGated = false;
     DinosaurTickGateResult tickGate{};
 };
@@ -929,7 +932,31 @@ inline MoveAttemptResult advanceOnGround(WildlifeAgent& agent, double moveYaw, d
         0.5235987756, -0.5235987756, 1.0471975512, -1.0471975512, 1.5707963268, -1.5707963268,
     };
 
+    const bool isAirborneFlyer =
+        (std::isfinite(species.flightHeight) && species.flightHeight > 0.1f &&
+         agent.behavior != WildlifeBehaviorState::Asleep &&
+         agent.behavior != WildlifeBehaviorState::Defeated);
+
     for (std::uint32_t i = 0u; i < substeps; ++i) {
+        if (isAirborneFlyer) {
+            const double nextX = curX + std::sin(activeYaw) * stepLen;
+            const double nextZ = curZ + std::cos(activeYaw) * stepLen;
+            const bool inBounds = !mission.worldBounds.enabled ||
+                                  (nextX >= static_cast<double>(mission.worldBounds.minX) &&
+                                   nextX <= static_cast<double>(mission.worldBounds.maxX) &&
+                                   nextZ >= static_cast<double>(mission.worldBounds.minZ) &&
+                                   nextZ <= static_cast<double>(mission.worldBounds.maxZ));
+            if (inBounds) {
+                curX = nextX;
+                curZ = nextZ;
+                out.movedDist += stepLen;
+                if (stepLen > 0.0) out.moved = true;
+                continue;
+            }
+            out.blocked = true;
+            out.rejectReason = GroundRejectReason::OutOfBounds;
+            break;
+        }
         const GroundEval eval = evaluateGround(
             curX + std::sin(activeYaw) * stepLen, curZ + std::cos(activeYaw) * stepLen, true,
             curX, curY, curZ, sampler, mission.worldBounds, cosMaxSlope, tanMaxSlope, maxWaterDepth);
@@ -1716,10 +1743,73 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         agent.fleeCooldownSeconds = dw::safeNarrowF(nextFleeCd > 0.0 ? nextFleeCd : 0.0);
     }
 
+    auto applyDownedFallAndSlope = [&]() {
+        const bool isFlyerSpecies = (std::isfinite(species.flightHeight) && species.flightHeight > 0.1f);
+        const GroundSample gs = sampler(agent.position.x, agent.position.z);
+        if (isFlyerSpecies && gs.valid && std::isfinite(gs.groundY)) {
+            const double groundY = static_cast<double>(gs.groundY);
+            const double curY = static_cast<double>(agent.position.y);
+            const double fallStep = 18.0 * dt;
+            const double nextY = (curY - fallStep > groundY) ? (curY - fallStep) : groundY;
+            agent.position.y = dw::safeNarrowF(nextY);
+            agent.grounded = (nextY <= groundY + 0.05);
+        } else if (!isFlyerSpecies && gs.valid && std::isfinite(gs.groundY)) {
+            agent.position.y = gs.groundY;
+            agent.grounded = true;
+        }
+        if (agent.grounded) {
+            const float halfLen = (std::isfinite(species.halfExtents.z) && species.halfExtents.z > 0.5f)
+                                      ? species.halfExtents.z
+                                      : 0.5f;
+            const float halfWid = (std::isfinite(species.halfExtents.x) && species.halfExtents.x > 0.35f)
+                                      ? species.halfExtents.x
+                                      : 0.35f;
+            const double sinY = std::sin(static_cast<double>(agent.yaw));
+            const double cosY = std::cos(static_cast<double>(agent.yaw));
+            const double fx = sinY * static_cast<double>(halfLen);
+            const double fz = cosY * static_cast<double>(halfLen);
+            const double rx = cosY * static_cast<double>(halfWid);
+            const double rz = -sinY * static_cast<double>(halfWid);
+            const GroundSample fwd = sampler(
+                dw::safeNarrowF(static_cast<double>(agent.position.x) + fx),
+                dw::safeNarrowF(static_cast<double>(agent.position.z) + fz));
+            const GroundSample back = sampler(
+                dw::safeNarrowF(static_cast<double>(agent.position.x) - fx),
+                dw::safeNarrowF(static_cast<double>(agent.position.z) - fz));
+            const GroundSample rightS = sampler(
+                dw::safeNarrowF(static_cast<double>(agent.position.x) + rx),
+                dw::safeNarrowF(static_cast<double>(agent.position.z) + rz));
+            const GroundSample leftS = sampler(
+                dw::safeNarrowF(static_cast<double>(agent.position.x) - rx),
+                dw::safeNarrowF(static_cast<double>(agent.position.z) - rz));
+            constexpr double kRadToDeg = 57.29577951308232;
+            const float basePitch = std::isfinite(agent.pitchBaseOffsetDeg) ? agent.pitchBaseOffsetDeg : 0.0f;
+            float targetPitch = basePitch;
+            float targetRoll = 0.0f;
+            if (fwd.valid && back.valid && std::isfinite(fwd.groundY) && std::isfinite(back.groundY)) {
+                const double rise = static_cast<double>(fwd.groundY) - static_cast<double>(back.groundY);
+                const float slopePitch = static_cast<float>(dw::clampD(
+                    std::atan2(rise, 2.0 * static_cast<double>(halfLen)) * kRadToDeg, -38.0, 38.0));
+                targetPitch = basePitch + slopePitch;
+            }
+            if (rightS.valid && leftS.valid && std::isfinite(rightS.groundY) && std::isfinite(leftS.groundY)) {
+                const double rRise = static_cast<double>(rightS.groundY) - static_cast<double>(leftS.groundY);
+                targetRoll = static_cast<float>(dw::clampD(
+                    std::atan2(rRise, 2.0 * static_cast<double>(halfWid)) * kRadToDeg, -35.0, 35.0));
+            }
+            const float blend = static_cast<float>(dw::clampD(dt * 8.0, 0.0, 1.0));
+            agent.pitchDeg = agent.pitchDeg + (targetPitch - agent.pitchDeg) * blend;
+            agent.rollDeg = agent.rollDeg + (targetRoll - agent.rollDeg) * blend;
+        }
+        result.terrainPitchDeg = agent.pitchDeg;
+        result.terrainRollDeg = agent.rollDeg;
+    };
+
     if (agent.vitals.status == ActorVitalStatus::Defeated) {
         agent.behavior = WildlifeBehaviorState::Defeated;
         agent.velocity = Point{0.0f, 0.0f, 0.0f};
         agent.awareness = 0.0f;
+        applyDownedFallAndSlope();
         result.newBehavior = agent.behavior;
         result.stateChanged = (result.newBehavior != result.previousBehavior);
         return result;
@@ -1733,6 +1823,7 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         } else {
             agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
         }
+        applyDownedFallAndSlope();
         result.newBehavior = agent.behavior;
         result.stateChanged = (result.newBehavior != result.previousBehavior);
         return result;
@@ -1802,7 +1893,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         }
     };
 
-    if (!agent.grounded || !dw::isFinitePoint(agent.position)) {
+    const bool isAliveFlyer = (std::isfinite(species.flightHeight) && species.flightHeight > 0.1f);
+    if ((!isAliveFlyer && !agent.grounded) || !dw::isFinitePoint(agent.position)) {
         const GroundRejectReason groundErr = placeWildlifeAgent(agent, species, mission, sampler);
         if (groundErr != GroundRejectReason::None) {
             agent.velocity = Point{0.0f, 0.0f, 0.0f};
@@ -1959,7 +2051,9 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         agent.yaw = dw::narrowYawF(nextYaw);
 
         const double yawErr = std::abs(dw::wrapYawD(desiredYaw - nextYaw));
-        const double minAlign = clampToTarget ? 0.0 : 0.20;
+        // Pivot tightly when target is far off-axis (>~45 deg) so large predators (TRex) turn
+        // directly onto the player instead of orbiting/spinning in wide circles.
+        const double minAlign = clampToTarget ? 0.0 : 0.04;
         const double align = (yawErr >= dw::kHalfPi)
                                  ? minAlign
                                  : (yawErr > 1.0e-4 ? (std::cos(yawErr) > minAlign ? std::cos(yawErr) : minAlign) : 1.0);
@@ -2081,7 +2175,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
             const double preDistPlayer = dw::horizDistD(agent.position, targetPos);
             Point steerTarget = targetPos;
             if (species.canSurround && agent.surroundAngleOffsetRadians != 0.0f &&
-                preDistPlayer > dw::sanitizeNonNegativeD(species.chargeContactRadius) * 1.5) {
+                preDistPlayer > 12.0 &&
+                preDistPlayer > dw::sanitizeNonNegativeD(species.chargeContactRadius) * 2.0) {
                 // Flank around the threat using the herd-assigned angular offset before converging to strike.
                 const double toAgentYaw = std::atan2(
                     static_cast<double>(agent.position.x) - static_cast<double>(targetPos.x),
@@ -2115,7 +2210,7 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
             const bool reachedStale = !perceivedAny && dw::horizDistD(agent.position, targetPos) <= arrivalRadius;
 
             if (hitPlayer) result.chargeContact = true;
-            if (hitPlayer || timedOut || leashExceeded || reachedStale || mv.blocked) {
+            if (hitPlayer || timedOut || leashExceeded || reachedStale) {
                 agent.chargeCooldownSeconds = dw::safeNarrowF(
                     dw::sanitizeNonNegativeD(species.chargeCooldownSeconds) * policy.cooldownScale);
                 if (awarenessD >= thresh.alert || hitPlayer) dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
@@ -2202,38 +2297,114 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     }
 
     // 5.6. Terrain pitch slew (SDinosaur::vtable[45], 0x0044F73A).
-    // Uses a symmetric forward/back terrain probe along actor heading to derive slope in degrees.
+    // 5.8. Airborne flyer altitude controller (PrimalPrey.exe 0x0044DE11..0x0044E01B:
+    // Quetzalcoatlus cruises at groundY + FlightHeight [50], dives toward player during Charge/DiveStrike,
+    // and falls smoothly to groundY only when incapacitated/Asleep/Defeated).
+    {
+        const bool isFlyerSpecies = (std::isfinite(species.flightHeight) && species.flightHeight > 0.1f);
+        if (isFlyerSpecies) {
+            const GroundSample gs = sampler(agent.position.x, agent.position.z);
+            const double groundY = (gs.valid && std::isfinite(gs.groundY))
+                                       ? static_cast<double>(gs.groundY)
+                                       : static_cast<double>(agent.position.y);
+            const bool incapacitatedFlyer =
+                (agent.behavior == WildlifeBehaviorState::Asleep ||
+                 agent.behavior == WildlifeBehaviorState::Defeated);
+            if (incapacitatedFlyer) {
+                const double curY = static_cast<double>(agent.position.y);
+                const double fallStep = 18.0 * dt;
+                const double nextY = (curY - fallStep > groundY) ? (curY - fallStep) : groundY;
+                agent.position.y = dw::safeNarrowF(nextY);
+                agent.grounded = (nextY <= groundY + 0.05);
+            } else {
+                const double cruiseHeight = static_cast<double>(species.flightHeight);
+                const double minAirY = groundY + 1.0;
+                const double maxAirY = groundY + cruiseHeight + 5.0; // Verified [0x5C1674]=5.0f slack
+                double targetY = groundY + cruiseHeight;
+                if (agent.behavior == WildlifeBehaviorState::Charge && stimulus.present &&
+                    dw::isFinitePoint(stimulus.position)) {
+                    const double hd = dw::horizDistD(agent.position, stimulus.position);
+                    const double diveT = dw::clampD(1.0 - (hd / 55.0), 0.0, 1.0);
+                    const double strikeY = static_cast<double>(stimulus.position.y) + 1.4;
+                    targetY = targetY + (strikeY - targetY) * diveT;
+                }
+                targetY = dw::clampD(targetY, minAirY, maxAirY);
+                const double curY = static_cast<double>(agent.position.y);
+                const double maxClimb = (agent.behavior == WildlifeBehaviorState::Charge ? 22.0 : 12.0) * dt;
+                const double dy = targetY - curY;
+                const double nextY = (std::abs(dy) <= maxClimb)
+                                         ? targetY
+                                         : (curY + (dy > 0.0 ? maxClimb : -maxClimb));
+                agent.position.y = dw::safeNarrowF(dw::clampD(nextY, minAirY, maxAirY));
+                agent.grounded = false;
+            }
+        }
+    }
+
+    // Uses symmetric forward/back and left/right terrain probes along actor heading to derive
+    // terrain pitch and roll in degrees, including downed carcasses so T-Rex conforms to slopes.
     {
         const bool incapacitated =
             (agent.behavior == WildlifeBehaviorState::Asleep ||
              agent.behavior == WildlifeBehaviorState::Defeated);
+        const bool isFlyerSpecies = (std::isfinite(species.flightHeight) && species.flightHeight > 0.1f);
         const bool activePitchState =
             agent.grounded &&
             (agent.behavior == WildlifeBehaviorState::Wander ||
              agent.behavior == WildlifeBehaviorState::Flee ||
              agent.behavior == WildlifeBehaviorState::Charge);
         float slopeDeg = 0.0f;
-        if (activePitchState && !incapacitated) {
+        float slopeRollDeg = 0.0f;
+        if ((activePitchState || (incapacitated && agent.grounded)) && (!isFlyerSpecies || incapacitated)) {
             const float halfLen = (std::isfinite(species.halfExtents.z) && species.halfExtents.z > 0.5f)
                                       ? species.halfExtents.z
                                       : 0.5f;
-            const double fx = std::sin(static_cast<double>(agent.yaw)) * static_cast<double>(halfLen);
-            const double fz = std::cos(static_cast<double>(agent.yaw)) * static_cast<double>(halfLen);
+            const float halfWid = (std::isfinite(species.halfExtents.x) && species.halfExtents.x > 0.35f)
+                                      ? species.halfExtents.x
+                                      : 0.35f;
+            const double sinY = std::sin(static_cast<double>(agent.yaw));
+            const double cosY = std::cos(static_cast<double>(agent.yaw));
+            const double fx = sinY * static_cast<double>(halfLen);
+            const double fz = cosY * static_cast<double>(halfLen);
             const GroundSample fwd = sampler(
                 dw::safeNarrowF(static_cast<double>(agent.position.x) + fx),
                 dw::safeNarrowF(static_cast<double>(agent.position.z) + fz));
             const GroundSample back = sampler(
                 dw::safeNarrowF(static_cast<double>(agent.position.x) - fx),
                 dw::safeNarrowF(static_cast<double>(agent.position.z) - fz));
+            constexpr double kRadToDeg = 57.29577951308232;
             if (fwd.valid && back.valid && std::isfinite(fwd.groundY) && std::isfinite(back.groundY)) {
-                constexpr double kRadToDeg = 57.29577951308232;
                 const double rise = static_cast<double>(fwd.groundY) - static_cast<double>(back.groundY);
-                slopeDeg = static_cast<float>(std::atan2(rise, 2.0 * static_cast<double>(halfLen)) * kRadToDeg);
+                slopeDeg = static_cast<float>(dw::clampD(
+                    std::atan2(rise, 2.0 * static_cast<double>(halfLen)) * kRadToDeg, -38.0, 38.0));
+            }
+            if (incapacitated) {
+                const double rx = cosY * static_cast<double>(halfWid);
+                const double rz = -sinY * static_cast<double>(halfWid);
+                const GroundSample rightS = sampler(
+                    dw::safeNarrowF(static_cast<double>(agent.position.x) + rx),
+                    dw::safeNarrowF(static_cast<double>(agent.position.z) + rz));
+                const GroundSample leftS = sampler(
+                    dw::safeNarrowF(static_cast<double>(agent.position.x) - rx),
+                    dw::safeNarrowF(static_cast<double>(agent.position.z) - rz));
+                if (rightS.valid && leftS.valid && std::isfinite(rightS.groundY) && std::isfinite(leftS.groundY)) {
+                    const double rRise = static_cast<double>(rightS.groundY) - static_cast<double>(leftS.groundY);
+                    slopeRollDeg = static_cast<float>(dw::clampD(
+                        std::atan2(rRise, 2.0 * static_cast<double>(halfWid)) * kRadToDeg, -35.0, 35.0));
+                }
             }
         }
-        agent.pitchDeg = stepDinosaurTerrainPitch(
-            agent.pitchDeg, activePitchState, incapacitated, agent.pitchBaseOffsetDeg, slopeDeg);
+        if (incapacitated && agent.grounded) {
+            const float blend = static_cast<float>(dw::clampD(dt * 8.0, 0.0, 1.0));
+            agent.pitchDeg = agent.pitchDeg + (slopeDeg - agent.pitchDeg) * blend;
+            agent.rollDeg = agent.rollDeg + (slopeRollDeg - agent.rollDeg) * blend;
+        } else {
+            agent.pitchDeg = stepDinosaurTerrainPitch(
+                agent.pitchDeg, activePitchState, incapacitated, agent.pitchBaseOffsetDeg, slopeDeg);
+            agent.rollDeg = agent.rollDeg * static_cast<float>(dw::clampD(1.0 - dt * 8.0, 0.0, 1.0));
+        }
         result.terrainPitchDeg = agent.pitchDeg;
+        result.terrainRollDeg = agent.rollDeg;
     }
 
     result.newBehavior = agent.behavior;

@@ -253,6 +253,7 @@ public:
     bool adjustSensitivity(int deltaPercent);
     bool toggleSetting(std::string_view settingKey);
     bool applyWorkingSettings();
+    LiveMenuStepResult activateSettingsVisibleRow(int visibleRow, float sliderNormalized = -1.0f);
     void applySettingsToShell(const SettingsSnapshot& s) noexcept;
     std::uint64_t settingsApplyCount() const noexcept { return settingsApplyCount_; }
     std::uint64_t huntStartCount() const noexcept { return huntStartCount_; }

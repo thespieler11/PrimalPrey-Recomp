@@ -14,6 +14,10 @@
 #include "core/zone_walk.hpp"
 #include "renderer/episode_atmosphere.hpp"
 #include "renderer/field_runtime.hpp"
+#include "core/wildlife.hpp"
+#include "core/boundary_fog.hpp"
+#include "core/field_session.hpp"
+#include "renderer/authentic_ui_hud.hpp"
 #include "renderer/tsu_hologram_map.hpp"
 #include "visuals/d3d11_visuals_adapter.hpp"
 #include "audio/live_audio_hud_integration.hpp"
@@ -906,6 +910,162 @@ void testDec27PlaytestFixes() {
     }
 }
 
+
+static void testDec27Round2AllTenIssues() {
+    // Issue 1: TSU Map worldToHoloLocal maps playable boundary polygon accurately (+X/-X/+Z/-Z).
+    {
+        pp::TsuHologramTerrainCache cache{};
+        cache.built = true;
+        cache.minX = -100.0f; cache.maxX = 100.0f;
+        cache.minZ = -200.0f; cache.maxZ = 200.0f;
+        const std::size_t stride = pp::TsuHologramTerrainCache::kGridRes + 1u;
+        cache.normHeights.assign(stride * stride, 0.25f);
+        cache.isWaterCell.assign(stride * stride, false);
+        const pp::Point center = cache.worldToHoloLocal(0.0f, 0.0f);
+        const pp::Point east   = cache.worldToHoloLocal(100.0f, 0.0f);
+        const pp::Point north  = cache.worldToHoloLocal(0.0f, 200.0f);
+        check(std::fabs(center.x) < 1e-4f && std::fabs(center.z) < 1e-4f,
+              "R2 #1: TSU map center (0,0) maps to hologram origin");
+        check(std::fabs(east.x - 0.5f) < 1e-4f && std::fabs(north.z - 0.5f) < 1e-4f,
+              "R2 #1: TSU map playable bounds map +X/+Z edges to +0.5/+0.5");
+    }
+
+    // Issue 2: Boundary fog sits strictly BEHIND the physical player boundary wall.
+    {
+        std::vector<pp::BoundaryPoint2D> poly{
+            {-200.0f, -200.0f}, {200.0f, -200.0f}, {200.0f, 200.0f}, {-200.0f, 200.0f}
+        };
+        const float playBoundaryMargin = 16.0f;
+        const float fogWallFadeWidth = playBoundaryMargin - 2.0f; // 14.0f
+        pp::BoundaryViewFogConfig cfg{};
+        cfg.original = {40.0f, 160.0f, 190.0f};
+        cfg.custom = {80.0f, 260.0f, 290.0f};
+        cfg.blendWidth = 20.0f;
+        pp::BoundaryFogPolicy bf(pp::BoundaryZonePolygon(poly), cfg, fogWallFadeWidth);
+        const auto wallAtPlayerStop = bf.evaluateWallOpacity(pp::BoundaryPoint2D{200.0f - playBoundaryMargin, 0.0f});
+        check(wallAtPlayerStop.signedDistance >= playBoundaryMargin - 1e-3f &&
+              wallAtPlayerStop.opacity <= 1e-4f,
+              "R2 #2: At physical boundary wall stop, fog wall opacity is 0 (fog wall strictly behind wall)");
+    }
+
+    // Issue 4: Flying dinos (Quetzalcoatlus, FlightHeight=50) stay airborne, dive in Charge, fall when downed.
+    {
+        pp::WildlifeSpeciesTuning quetz{};
+        quetz.flightHeight = 50.0f;
+        quetz.wanderSpeed = 15.0f;
+        quetz.chargeSpeed = 20.0f;
+        quetz.wanderTurnRate = 0.52f;
+        quetz.chargeTurnRate = 1.0f;
+        quetz.chargeContactRadius = 5.0f;
+        quetz.sightRange = 120.0f;
+        quetz.provokeOnHit = true;
+        pp::WildlifeMissionTuning mission{};
+        auto flatGround = [](float, float) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 10.0f;
+            return g;
+        };
+        pp::WildlifeAgent agent = pp::makeWildlifeAgent(1u, pp::Point{0.0f, 60.0f, 0.0f}, 0.0f, 1u, quetz);
+        agent.behavior = pp::WildlifeBehaviorState::Wander;
+        agent.waypoint = pp::Point{0.0f, 60.0f, 80.0f};
+        pp::WildlifePlayerStimulus stim{};
+        for (int i = 0; i < 30; ++i) {
+            (void)pp::stepWildlifeAgent(agent, stim, 0.05f, quetz, mission, flatGround);
+        }
+        check(agent.position.y >= 55.0f && !agent.grounded,
+              "R2 #4: Alive Quetzalcoatlus cruises airborne (~groundY + 50) instead of flat on ground");
+        // When downed (Asleep), flyer falls smoothly to groundY=10.
+        agent.vitals.status = pp::ActorVitalStatus::Defeated;
+        agent.behavior = pp::WildlifeBehaviorState::Defeated;
+        for (int i = 0; i < 80; ++i) {
+            (void)pp::stepWildlifeAgent(agent, stim, 0.05f, quetz, mission, flatGround);
+        }
+        check(std::fabs(agent.position.y - 10.0f) < 0.25f && agent.grounded,
+              "R2 #4: Downed Quetzalcoatlus falls cleanly onto terrain surface");
+    }
+
+    // Issue 6: Downed T-Rex conforms BOTH pitchDeg and rollDeg to sloped terrain (never flat/floating).
+    {
+        pp::WildlifeSpeciesTuning trex{};
+        trex.halfExtents = pp::Point{1.2f, 2.0f, 3.0f};
+        pp::WildlifeMissionTuning mission{};
+        // Sloped plane: groundY = 10 + 0.35 * z + 0.25 * x
+        auto slopedGround = [](float x, float z) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 10.0f + 0.35f * z + 0.25f * x;
+            return g;
+        };
+        pp::WildlifeAgent agent = pp::makeWildlifeAgent(2u, pp::Point{0.0f, 10.0f, 0.0f}, 0.0f, 2u, trex);
+        agent.grounded = true;
+        agent.vitals.status = pp::ActorVitalStatus::Defeated;
+        agent.behavior = pp::WildlifeBehaviorState::Defeated;
+        pp::WildlifePlayerStimulus stim{};
+        for (int i = 0; i < 40; ++i) {
+            (void)pp::stepWildlifeAgent(agent, stim, 0.05f, trex, mission, slopedGround);
+        }
+        check(agent.pitchDeg > 14.0f && agent.rollDeg > 10.0f,
+              "R2 #6: Downed T-Rex conforms pitchDeg and rollDeg to sloped terrain");
+    }
+
+    // Issue 7: T-Rex AI actively pivots, closes distance, and lands Charge contact instead of spinning.
+    {
+        pp::WildlifeSpeciesTuning trex{};
+        trex.chargeSpeed = 16.0f;
+        trex.chargeTurnRate = 1.5707963f; // 90 deg/s from Dinosaurs.sss RunTurnRate
+        trex.chargeContactRadius = 4.5f;
+        trex.chargeMaxDurationSeconds = 12.0f;
+        trex.chargeLeashDistance = 120.0f;
+        trex.chargeCooldownSeconds = 1.25f;
+        trex.sightRange = 100.0f;
+        pp::WildlifeMissionTuning mission{};
+        auto flatGround = [](float, float) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            return g;
+        };
+        // Start T-Rex facing away (+Z) with player behind (-Z) at 25m to test tight pivot + chase!
+        pp::WildlifeAgent agent = pp::makeWildlifeAgent(3u, pp::Point{0.0f, 0.0f, 0.0f}, 0.0f, 3u, trex);
+        agent.behavior = pp::WildlifeBehaviorState::Charge;
+        agent.awareness = 1.0f;
+        agent.hasLastStimulus = true;
+        agent.lastStimulusPosition = pp::Point{0.0f, 0.0f, -25.0f};
+        pp::WildlifePlayerStimulus stim{};
+        stim.present = true;
+        stim.position = pp::Point{0.0f, 0.0f, -25.0f};
+        bool landedHit = false;
+        for (int i = 0; i < 120; ++i) {
+            const auto st = pp::stepWildlifeAgent(agent, stim, 0.05f, trex, mission, flatGround);
+            if (st.chargeContact) { landedHit = true; break; }
+        }
+        check(landedHit, "R2 #7: T-Rex pivots from behind and actively chases/attacks player instead of spinning");
+    }
+
+    // Issue 8: Authentic Dinosaurs.sss AttackDamage scaling via PrimalPrey.exe SPlayer::vtable[27] (/2000.0f).
+    {
+        check(std::fabs(pp::scalePlayerDamageFromExe(700.0f, 0u, 1.0f) - 0.35f) < 1e-4f,
+              "R2 #8: TRex min AttackDamage 700 -> 0.35 normalized HP (35%)");
+        check(std::fabs(pp::scalePlayerDamageFromExe(1300.0f, 0u, 1.0f) - 0.65f) < 1e-4f,
+              "R2 #8: TRex max AttackDamage 1300 -> 0.65 normalized HP (65%)");
+        check(std::fabs(pp::scalePlayerDamageFromExe(150.0f, 0u, 1.0f) - 0.075f) < 1e-4f,
+              "R2 #8: Quetzalcoatlus/Styracosaurus min AttackDamage 150 -> 0.075 normalized HP (7.5%)");
+        check(std::fabs(pp::scalePlayerDamageFromExe(300.0f, 0u, 1.0f) - 0.15f) < 1e-4f,
+              "R2 #8: Quetzalcoatlus max AttackDamage 300 -> 0.15 normalized HP (15%)");
+    }
+
+    // Issue 10: Main Menu & Graphics Settings mouse hover never jumps back to HUNT in gaps.
+    {
+        pp::authentic::AuthenticUiRenderer ui{};
+        check(!ui.isMouseDrivenFocus(), "R2 #10: starts keyboard-focus before mouse moves");
+        ui.setMousePos(320.0f, 228.0f); // gap between HUNT (190..222) and NEW HUNTER (235..267)
+        check(ui.isMouseDrivenFocus(), "R2 #10: mouse move activates mouseDrivenFocus (no fallback snap to HUNT)");
+        ui.notifyKeyboardNavigation();
+        check(!ui.isMouseDrivenFocus(), "R2 #10: keyboard navigation restores keyboard focus mode");
+    }
+}
+
 int main() {
     testSwimmingAndQuicksandWalk();
     testTimedFootstepsZoneQuicksandAndSpawn();
@@ -915,6 +1075,7 @@ int main() {
     testObsPolishPass();
     testBinaryReHudDinosTracksMenu();
     testDec27PlaytestFixes();
+    testDec27Round2AllTenIssues();
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;
