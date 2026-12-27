@@ -1442,6 +1442,7 @@ struct LiveGameApp {
 
                 if (!allPlacements.empty() && !modelCorpus.entries.empty()) {
                     PlacedModelAssemblyOptions modelOpts{};
+        modelOpts.allowSameDirExternRgbHint = true;
                     modelOpts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
                     modelOpts.transform.applyNormalAnchorTransform = true;
                     modelOpts.groupVisibility =
@@ -1773,6 +1774,7 @@ struct LiveGameApp {
             activeWeaponId,
             hasRealCatalog ? &realCatalog : nullptr);
         PlacedModelAssemblyOptions vmOpts{};
+        vmOpts.allowSameDirExternRgbHint = true;
         vmOpts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
         vmOpts.transform.applyNormalAnchorTransform = false;
         vmOpts.groupVisibility = ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
@@ -8432,7 +8434,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 const auto savedEquipped = app.equippedWeaponIds;
                 const auto savedSlot = app.activeWeaponSlot;
                 const auto savedWeapon = app.activeWeaponId;
-                for (const char* wid : {"railproj", "trankproj", "electroproj", "shrinkproj"}) {
+                for (const char* wid : {"railproj", "rifleproj", "shotgunproj", "shrinkproj", "sonicproj", "stasisproj", "trankproj", "trankrifleproj", "electroproj", "foamproj"}) {
                     app.equippedWeaponIds = {wid};
                     app.activeWeaponSlot = 0u;
                     app.activeWeaponId = wid;

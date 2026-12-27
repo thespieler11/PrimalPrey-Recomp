@@ -1314,7 +1314,7 @@ public:
                 break;
             case pp::ui::ScreenId::ProfileSelect:
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "ok", -1});
-                out.push_back({453.0f, 396.0f, 100.0f, 24.0f, "delete_hunter", -1});
+                out.push_back({453.0f, 396.0f, 138.0f, 21.0f, "delete_hunter", -1});
                 for (int r = 0; r < 8; ++r) {
                     out.push_back({33.0f, 180.0f + static_cast<float>(r) * 30.0f, 400.0f, 30.0f, "hunter_row", r});
                 }
@@ -2570,6 +2570,46 @@ public:
                         }
                         drawText(fBody, p.text.substr(0u, 24u), 40.0f, ry + 5.0f, false);
                         ++row;
+                    }
+                }
+                // Populate right-hand 4x6 Episode/Mission completion star grid & Trophies summary
+                // aligned to pp_02_newhunter.bmp (cols 373/435/498/560, rows 202..302, Trophies y=328).
+                {
+                    static constexpr float kEpColX[4] = {373.0f, 435.0f, 498.0f, 560.0f};
+                    static constexpr float kMissionRowY[6] = {202.0f, 222.0f, 242.0f, 262.0f, 282.0f, 302.0f};
+                    const auto& profOpt = menu.flow().activeProfile();
+                    auto isMissionDone = [&](int ep, int m) -> bool {
+                        if (!profOpt.has_value()) return false;
+                        const std::string key = "mission" + std::to_string(ep) + std::to_string(m);
+                        for (const std::string& cm : profOpt->completedMissions) {
+                            if (detail::toLowerAscii(cm) == key) return true;
+                        }
+                        return false;
+                    };
+                    for (int ep = 1; ep <= 4; ++ep) {
+                        for (int m = 1; m <= 6; ++m) {
+                            const bool done = isMissionDone(ep, m);
+                            const char* starKey = done ? "choose_mission:small_star_hi" : "choose_mission:small_star_lo";
+                            const float cx = kEpColX[ep - 1];
+                            const float cy = kMissionRowY[m - 1];
+                            for (int s = -1; s <= 1; ++s) {
+                                drawImg(starKey, cx + static_cast<float>(s) * 14.0f - 7.0f, cy - 7.0f, 14.0f, 14.0f, done ? 1.0f : 0.75f);
+                            }
+                        }
+                    }
+                    if (profOpt.has_value()) {
+                        const std::size_t tCount = profOpt->trophies.size();
+                        drawText(fSmall, std::to_string(tCount) + (tCount == 1u ? " Claimed" : " Claimed"),
+                                 342.0f, 323.0f, false, 0.95f);
+                        const std::size_t maxShow = std::min<std::size_t>(tCount, 3u);
+                        for (std::size_t ti = 0; ti < maxShow; ++ti) {
+                            const auto& tr = profOpt->trophies[ti];
+                            std::string line = tr.species;
+                            if (tr.weight > 0) {
+                                line += " (" + std::to_string(static_cast<int>(tr.weight)) + " lbs)";
+                            }
+                            drawText(fSmall, line.substr(0u, 32u), 278.0f, 342.0f + static_cast<float>(ti) * 15.0f, false, 0.85f);
+                        }
                     }
                 }
                 const char* delArt = "create_hunter:delete_hunter_up";
