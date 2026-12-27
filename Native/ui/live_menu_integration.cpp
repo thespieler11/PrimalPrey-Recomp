@@ -839,6 +839,15 @@ bool LiveMenuIntegration::beginHuntLoad() {
             return false;
         }
     }
+    // Prepare launch briefing data in-place without ever showing an intermediate Mission Briefing screen.
+    if (menu_.currentScreen() == ScreenId::LoadoutStore ||
+        menu_.currentScreen() == ScreenId::ContractSelect) {
+        const auto prep = menu_.flow().prepareHuntBriefing();
+        if (!prep.ok) {
+            lastStatus_ = prep.error;
+            return false;
+        }
+    }
     const auto res = menu_.flow().transitionTo(ScreenId::Loading);
     if (!res.ok) {
         lastStatus_ = res.error;
@@ -1623,18 +1632,19 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         out.message = lastStatus_;
         return out;
     }
+    if (screen == ScreenId::ContractSelect &&
+        (itemId == "next" || itemId == "briefing" ||
+         itemId == "loadout" || itemId == "select_contract")) {
+        // Strict original flow: Select Episode/Mission -> Select Guns & Equipment (never Mission Briefing).
+        out.handled = openLoadoutStore();
+        out.stateChanged = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
     if (screen == ScreenId::LoadoutStore &&
         (itemId == "hunt" || itemId == "briefing" ||
          itemId == "launch_hunt" || itemId == "start_hunt")) {
-        // screens.scr:chooseequipment HUNT (textbutton 175) launches the hunt directly
-        // after refreshing the briefing with the latest equipped loadout.
-        const auto prep = menu_.flow().enterHuntBriefing();
-        if (!prep.ok) {
-            lastStatus_ = prep.error;
-            out.handled = false;
-            out.message = lastStatus_;
-            return out;
-        }
+        // screens.scr:chooseequipment HUNT launches the hunt directly without entering Mission Briefing.
         out.handled = beginHuntLoad();
         out.stateChanged = out.handled;
         out.launchedHunt = out.handled;

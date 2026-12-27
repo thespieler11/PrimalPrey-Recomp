@@ -909,10 +909,15 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     // Emit strictly DISJOINT, NON-OVERLAPPING UV slices so the green wireframe outline is never
     // double-blended into a different shade of green between filled and lost sections.
     int filledHealthCols = 0;
-    for (int k = 0; k < kHudBarSegments; ++k) {
-        if (healthFrac > static_cast<float>(k) * 0.1f + 1.0e-6f) {
-            filledHealthCols = k + 1;
-        }
+    if (healthFrac >= 1.0f - 1.0e-4f) {
+        filledHealthCols = kHudBarSegments;
+    } else if (healthFrac > 1.0e-6f) {
+        // Any real damage (e.g. Styracosaurus 150/2000 = 7.5% -> 92.5% HP) immediately drops
+        // at least one discrete column so the red lost-health segment is visible right away.
+        filledHealthCols = std::clamp(
+            static_cast<int>(std::floor(healthFrac * static_cast<float>(kHudBarSegments) + 1.0e-4f)),
+            1,
+            kHudBarSegments - 1);
     }
     const float healthSplitU = kHudBarDividerU[static_cast<std::size_t>(filledHealthCols)];
     const float healthDiscreteFrac = static_cast<float>(filledHealthCols) / static_cast<float>(kHudBarSegments);

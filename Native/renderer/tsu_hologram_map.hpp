@@ -279,10 +279,11 @@ struct TsuHologramTerrainCache {
 // Close: beam & hologram shut off immediately -> TSU device lowers (0.30s) -> weapon raises.
 struct TsuMapAnimState {
     static constexpr float kWeaponStowDurationSec = 0.18f;
-    static constexpr float kDeviceRiseDurationSec = 0.38f;
-    static constexpr float kDeviceLowerDurationSec = 0.30f;
-    static constexpr float kSettleDurationSec = 0.08f;
-    static constexpr float kBeamFadeInDurationSec = 0.08f;
+    static constexpr float kDeviceRiseDurationSec = 0.32f;
+    static constexpr float kDeviceLowerDurationSec = 0.26f;
+    static constexpr float kSettleDurationSec = 0.05f;
+    static constexpr float kBeamFadeInDurationSec = 0.18f;
+    static constexpr float kBeamFadeOutDurationSec = 0.14f;
 
     float weaponStow01 = 0.0f;
     float deviceRise01 = 0.0f;
@@ -325,12 +326,16 @@ struct TsuMapAnimState {
                 }
             }
         } else {
-            beamActive = false;
-            hologramScale01 = 0.0f;
             settleElapsedSec = 0.0f;
-            deviceRise01 = std::max(0.0f, deviceRise01 - dt / kDeviceLowerDurationSec);
-            if (deviceRise01 <= 0.35f) {
-                weaponStow01 = std::max(0.0f, weaponStow01 - dt / kWeaponStowDurationSec);
+            if (hologramScale01 > 0.0f) {
+                hologramScale01 = std::max(0.0f, hologramScale01 - dt / kBeamFadeOutDurationSec);
+                beamActive = (hologramScale01 > 0.01f);
+            } else {
+                beamActive = false;
+                deviceRise01 = std::max(0.0f, deviceRise01 - dt / kDeviceLowerDurationSec);
+                if (deviceRise01 <= 0.35f) {
+                    weaponStow01 = std::max(0.0f, weaponStow01 - dt / kWeaponStowDurationSec);
+                }
             }
         }
     }

@@ -1582,10 +1582,10 @@ public:
             }
             }
             if (tsuVisibleNow) {
-                const float riseT = (tsuDeviceRise01_ > 0.0f) ? tsuDeviceRise01_ : (mappingDeviceOpen_ ? 1.0f : 0.0f);
+                const float riseT = std::clamp(tsuDeviceRise01_, 0.0f, 1.0f);
                 const float smoothRise = riseT * riseT * (3.0f - 2.0f * riseT);
                 const float tsuY = 412.0f + (1.0f - smoothRise) * 78.0f;
-                if (hasKey("tsu")) {
+                if (riseT > 0.005f && hasKey("tsu")) {
                     drawImg("tsu", 284.0f, tsuY, 72.0f, 68.0f);
                 }
                 if (tsuBeamActive_) {

@@ -999,6 +999,14 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
         if (spec->hasDamageRange && std::isfinite(spec->damageRange) && spec->damageRange > 0.0f) {
             t.chargeContactRadius = spec->damageRange;
         }
+        // Ensure chargeContactRadius always exceeds (dino horizontal collision radius + player radius)
+        // so solid dinosaur collision never prevents attacking herbivores or carnivores from landing hits.
+        const float bodyHorizR = std::clamp(
+            std::hypot(t.halfExtents.x, t.halfExtents.z), 0.55f, 2.20f);
+        const float minReachableContactR = bodyHorizR + 1.25f;
+        if (t.chargeContactRadius < minReachableContactR) {
+            t.chargeContactRadius = minReachableContactR;
+        }
         if (spec->hasDeathDropSoundDelay && std::isfinite(spec->deathDropSoundDelay) &&
             spec->deathDropSoundDelay >= 0.0f) {
             t.deathDropSoundDelay = spec->deathDropSoundDelay;
