@@ -365,15 +365,14 @@ struct TsuMapAnimState {
 };
 
 struct TsuHologramDrawBatches {
-    DrawBatch beamBatch;          // Radiant white-pale-green projector cone (uses tsu_beam.jpg / additive)
-    // (Compass ring intentionally omitted: Clint 2026-12-23 - "No compass around the map,
-    //  just the hologram map that spins live according to the players direction".)
+    DrawBatch beamBatch;          // Radiant white-pale-green shimmering projector cone
+    DrawBatch compassBatch;       // Semi-transparent dark circular compass ring (N/E/S/W + ticks) wrapping the 3D map
     DrawBatch terrainBatch;       // Shaded 3D heightmap terrain mesh (uses tsu_map.jpg or procedural biome+water)
     DrawBatch gridAndPinsBatch;   // Crisp thin bright-green grid lines + 3D sphere pin stalks (uses pure white texture)
     DrawBatch glowBatch;          // Intentionally empty: Clint 2026-12-23 - hologram edges must end cleanly
                                   // with no glowing border/frame around the terrain mesh.
     static constexpr float kHoloScale = 0.86f;   // Slightly smaller so diagonal corners clear the handheld TSU.
-    static constexpr float kHoloLift = 0.075f;   // Clint 2026-12-23: lower the map slightly so its bottom edge meets the projection fan.
+    static constexpr float kHoloLift = 0.115f;   // Clint 2026-12-23: lower the map slightly so its bottom edge meets the projection fan.
 };
 
 inline TsuHologramDrawBatches buildTsuHologramBatches(
@@ -383,7 +382,9 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     const std::vector<TsuHologramPin>& pins,
     bool hasMapTexture = false,
     bool hasBeamTexture = false,
-    float hologramScale01 = 1.0f) {
+    float hologramScale01 = 1.0f,
+    bool hasCompassTexture = false,
+    float elapsedSeconds = 0.0f) {
     using namespace detail::tsu_holo;
     TsuHologramDrawBatches out{};
     const float holoAnim = std::clamp(std::isfinite(hologramScale01) ? hologramScale01 : 1.0f, 0.0f, 1.0f);
@@ -478,19 +479,26 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
             px = ex + spread * fanHalfWpx * (0.06f + 0.94f * std::pow(t, 0.85f)) / aspect;
             py = ey + fanH * t * (0.80f + 0.20f * std::cos(ang));
         };
+        const float shimT = std::isfinite(elapsedSeconds) ? elapsedSeconds : 0.0f;
         auto fanAlpha = [&](float t, float s) {
             const float side = 1.0f - smooth(0.45f, 1.0f, std::fabs(s));
             const float rise = smooth(0.0f, 0.10f, t);
-            const float fade = 1.0f - smooth(0.62f, 1.0f, t);
-            const float core = 1.0f - 0.55f * std::fabs(s);
-            // Subtle radial light-ray striping.
-            const float ray = 0.78f + 0.22f * std::cos(s * 9.0f * kPi);
-            return (0.62f * side * rise * fade * core * ray + 0.12f * side * fade * (1.0f - t)) * easeHolo;
+            const float fade = 1.0f - smooth(0.65f, 1.0f, t);
+            const float core = 1.0f - 0.50f * std::fabs(s);
+            // Animated radial light-ray striping + upward-scrolling holographic shimmer waves.
+            const float ray = 0.68f + 0.32f * std::cos(s * 11.0f * kPi + std::sin(shimT * 3.8f + t * 2.6f) * 1.15f);
+            const float wave1 = 0.72f + 0.28f * std::sin(t * 16.0f - shimT * 8.5f + std::sin(s * 5.0f + shimT * 2.2f));
+            const float wave2 = 0.85f + 0.15f * std::sin(t * 32.0f - shimT * 14.5f + s * 6.5f);
+            return (0.68f * side * rise * fade * core * ray * wave1 * wave2 + 0.14f * side * fade * (1.0f - t)) * easeHolo;
         };
         auto fanColor = [&](float t, float s) {
             const float a = std::clamp(fanAlpha(t, s), 0.0f, 1.0f);
             const float warm = 1.0f - t;
-            return packRgba(0.70f + 0.28f * warm, 1.00f, 0.80f + 0.16f * warm, a);
+            const float irid = 0.5f + 0.5f * std::sin(t * 12.0f - shimT * 7.0f + s * 4.0f);
+            const float cr = std::min(1.0f, 0.72f + 0.24f * warm + 0.06f * irid);
+            const float cg = std::min(1.0f, 0.96f + 0.04f * irid);
+            const float cb = std::min(1.0f, 0.78f + 0.14f * warm + 0.08f * (1.0f - irid));
+            return packRgba(cr, cg, cb, a);
         };
         for (int r = 0; r < kRings; ++r) {
             const float t0 = static_cast<float>(r) / static_cast<float>(kRings);
@@ -523,6 +531,62 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
                 pushTri(ex, ey, cCore,
                         ex + std::cos(a0) * gr / aspect, ey + std::sin(a0) * gr, cEdge,
                         ex + std::cos(a1) * gr / aspect, ey + std::sin(a1) * gr, cEdge);
+            }
+        }
+    }
+
+    // 2. Dark semi-transparent circular compass ring wrapping horizontally around the 3D terrain map
+    //    (original models/equipment/tsu_compass.jpg: green N, white E/S/W, 22.5 deg radial ticks).
+    initBatch(out.compassBatch, DepthMode::ReadOnly, true, AlphaMode::AlphaBlend);
+    {
+        const float ringOuter = 0.78f;
+        const float ringY = -0.008f;
+        const std::uint32_t ringCol = packRgba(1.0f, 1.0f, 1.0f, easeHolo);
+        if (hasCompassTexture) {
+            auto mkCv = [&](float x, float z, float u, float v) {
+                SceneVertex sv{};
+                sv.position = Point{x, ringY, z};
+                sv.u = u;
+                sv.v = v;
+                sv.color = {static_cast<std::uint8_t>(ringCol & 0xFFu),
+                            static_cast<std::uint8_t>((ringCol >> 8u) & 0xFFu),
+                            static_cast<std::uint8_t>((ringCol >> 16u) & 0xFFu)};
+                sv.alpha = static_cast<std::uint8_t>((ringCol >> 24u) & 0xFFu);
+                return sv;
+            };
+            // tsu_compass.jpg: top (v=0) is green N (+Z), right (u=1) is E (+X), bottom (v=1) is S (-Z), left (u=0) is W (-X).
+            out.compassBatch.vertices = {
+                mkCv(-ringOuter, -ringOuter, 0.0f, 1.0f),
+                mkCv( ringOuter, -ringOuter, 1.0f, 1.0f),
+                mkCv( ringOuter,  ringOuter, 1.0f, 0.0f),
+                mkCv(-ringOuter,  ringOuter, 0.0f, 0.0f),
+            };
+            out.compassBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        } else {
+            constexpr int kRingSegs = 48;
+            const float ringInner = 0.42f;
+            const std::uint32_t darkCol = packRgba(0.08f, 0.09f, 0.08f, 0.76f * easeHolo);
+            for (int i = 0; i <= kRingSegs; ++i) {
+                const float ang = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kRingSegs);
+                const float ca = std::cos(ang), sa = std::sin(ang);
+                SceneVertex vi{};
+                vi.position = Point{ca * ringInner, ringY, sa * ringInner};
+                vi.u = 0.5f; vi.v = 0.5f;
+                vi.color = {static_cast<std::uint8_t>(darkCol & 0xFFu), static_cast<std::uint8_t>((darkCol >> 8u) & 0xFFu), static_cast<std::uint8_t>((darkCol >> 16u) & 0xFFu)};
+                vi.alpha = static_cast<std::uint8_t>((darkCol >> 24u) & 0xFFu);
+                SceneVertex vo = vi;
+                vo.position = Point{ca * ringOuter, ringY, sa * ringOuter};
+                out.compassBatch.vertices.push_back(vi);
+                out.compassBatch.vertices.push_back(vo);
+            }
+            for (int i = 0; i < kRingSegs; ++i) {
+                const std::uint32_t b = static_cast<std::uint32_t>(i * 2);
+                out.compassBatch.indices.push_back(b);
+                out.compassBatch.indices.push_back(b + 1u);
+                out.compassBatch.indices.push_back(b + 3u);
+                out.compassBatch.indices.push_back(b);
+                out.compassBatch.indices.push_back(b + 3u);
+                out.compassBatch.indices.push_back(b + 2u);
             }
         }
     }
@@ -681,7 +745,7 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     // 6. Placement: scale about the hologram center and lift it so that even at diagonal yaw
     //    angles the lowest rotated corner stays clearly above the handheld TSU emitter lens,
     //    leaving room for the projection fan.
-    for (DrawBatch* b : {&out.terrainBatch, &out.gridAndPinsBatch}) {
+    for (DrawBatch* b : {&out.compassBatch, &out.terrainBatch, &out.gridAndPinsBatch}) {
         for (SceneVertex& v : b->vertices) {
             v.position.x *= TsuHologramDrawBatches::kHoloScale;
             v.position.y = v.position.y * TsuHologramDrawBatches::kHoloScale + TsuHologramDrawBatches::kHoloLift;

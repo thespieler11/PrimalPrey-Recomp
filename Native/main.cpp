@@ -5329,15 +5329,16 @@ const float sx = maxP.x - minP.x;
                         if (const auto* initial = portal.actorInitialWorld(0)) {
                             Matrix world = *initial;
                             if (&portal == &claimPortal) {
-                                // SClaimPortal pitches -90 degrees and sits two units
-                                // above the animal (0x4253C8..425421).
+                                // SClaimPortal pitches -90 degrees around X (row-vector: +Z -> -Y, +Y -> +Z)
+                                // so the funnel opens wide upward and narrows down to the claimed animal (0x4253C8..425421).
+                                // Elevate by funnel height so the narrow tip sits on the ground and the wide mouth opens upward.
                                 for (auto& row : world) {
                                     const float y = row[1];
                                     row[0] *= claimScale;
-                                    row[1] = row[2] * claimScale;
-                                    row[2] = -y * claimScale;
+                                    row[1] = -row[2] * claimScale;
+                                    row[2] = y * claimScale;
                                 }
-                                position.y += 2.f;
+                                position.y += 2.4f + 2.6f * claimScale;
                             }
                             if (&portal == &timePortal) {
                                 // Ensure the spawn Time Portal hovers cleanly above the terrain (never clipping into ground).
@@ -5474,8 +5475,33 @@ const float sx = maxP.x - minP.x;
                                          fa.behavior == WildlifeBehaviorState::Flee ||
                                          (fa.behavior == WildlifeBehaviorState::Charge && !inAttackStrikeRange)) &&
                                         horizSpeed < 0.15;
+                                    // Authentic Quetzalcoatlus flap-then-glide cadence (3-4 rapid wing flaps
+                                    // alternating with smooth outstretched glide; dive-bomb glides beak-down, climb-out flaps).
+                                    bool flyerFlapping = false;
+                                    double flyerAnimRate = 1.0;
+                                    if (fa.isFlyer && !fa.incapacitated) {
+                                        if (fa.behavior == WildlifeBehaviorState::Charge) {
+                                            if (fa.pitchRadians < -0.15f) {
+                                                flyerFlapping = false; // outstretched dive-bomb
+                                                flyerAnimRate = 0.90;
+                                            } else {
+                                                flyerFlapping = true;  // powerful climb-out flaps
+                                                flyerAnimRate = 1.45;
+                                            }
+                                        } else if (fa.behavior == WildlifeBehaviorState::Flee) {
+                                            flyerFlapping = true;
+                                            flyerAnimRate = 1.35;
+                                        } else {
+                                            const double cycle = std::fmod(
+                                                (ctx.lastTick ? ctx.lastTick->sim.elapsedSeconds : 0.0) + static_cast<double>(ai) * 1.37, 5.0);
+                                            flyerFlapping = (cycle < 2.15);
+                                            flyerAnimRate = flyerFlapping ? 1.25 : 0.85;
+                                        }
+                                    }
                                     const std::uint16_t subMode =
-                                        inAttackStrikeRange ? 2u : (groundStopped ? 1u : 0u);
+                                        (fa.isFlyer && !fa.incapacitated)
+                                            ? (flyerFlapping ? 3u : 4u)
+                                            : (inAttackStrikeRange ? 2u : (groundStopped ? 1u : 0u));
                                     const std::uint16_t animKey = static_cast<std::uint16_t>(
                                         (static_cast<std::uint16_t>(fa.vitalStatus) << 8u) |
                                         (subMode << 4u) |
@@ -5493,18 +5519,14 @@ const float sx = maxP.x - minP.x;
                                             actorPlayback.setActorPlaybackSpeedScale(
                                                 ai, matched.has_value() ? 1.0 : 0.0);
                                         } else if (fa.isFlyer) {
-                                            switch (fa.behavior) {
-                                                case WildlifeBehaviorState::Charge:
-                                                case WildlifeBehaviorState::Flee:
-                                                    (void)actorPlayback.setActorClipFromCandidates(
-                                                        ai, {"fly_fast", "fly", "glide", "stand"}, true);
-                                                    break;
-                                                default:
-                                                    (void)actorPlayback.setActorClipFromCandidates(
-                                                        ai, {"glide", "fly", "stand"}, true);
-                                                    break;
+                                            if (flyerFlapping) {
+                                                (void)actorPlayback.setActorClipFromCandidates(
+                                                    ai, {"fly_fast", "fly", "glide", "stand"}, true);
+                                            } else {
+                                                (void)actorPlayback.setActorClipFromCandidates(
+                                                    ai, {"glide", "fly", "stand"}, true);
                                             }
-                                            actorPlayback.setActorPlaybackSpeedScale(ai, 1.0);
+                                            actorPlayback.setActorPlaybackSpeedScale(ai, flyerAnimRate);
                                         } else if (inAttackStrikeRange) {
                                             (void)actorPlayback.setActorClipFromCandidates(
                                                 ai, {"attack", "bite", "charge", "run", "stand"}, true);
@@ -6169,6 +6191,10 @@ const float sx = maxP.x - minP.x;
                     ID3D11ShaderResourceView* whiteSrv = pureWhiteSrv ? pureWhiteSrv.get() : fallbackTerrainSrv.get();
                     const bool hasMapTex = static_cast<bool>(tsuMapSrv);
                     const bool hasBeamTex = static_cast<bool>(tsuBeamSrv);
+                    const bool hasCompassTex = static_cast<bool>(tsuCompassSrv);
+                    const float holoElapsedSec = ctx.lastTick
+                        ? static_cast<float>(ctx.lastTick->sim.elapsedSeconds)
+                        : 0.0f;
                     TsuHologramDrawBatches holoSet = buildTsuHologramBatches(
                         tsuTerrainCache,
                         wf.flyPose.yaw,
@@ -6176,7 +6202,9 @@ const float sx = maxP.x - minP.x;
                         holoPins,
                         hasMapTex,
                         hasBeamTex,
-                        tsuAnimState.hologramScale01);
+                        tsuAnimState.hologramScale01,
+                        hasCompassTex,
+                        holoElapsedSec);
                     if (passTarget.depthTarget != nullptr) {
                         context->ClearDepthStencilView(
                             passTarget.depthTarget,
@@ -6207,6 +6235,13 @@ const float sx = maxP.x - minP.x;
                                     holoTarget,
                                     holoSet.glowBatch,
                                     whiteSrv,
+                                    d3d11::BlendMode::Standard);
+                            }
+                            if (!holoSet.compassBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    holoSet.compassBatch,
+                                    hasCompassTex ? tsuCompassSrv.get() : whiteSrv,
                                     d3d11::BlendMode::Standard);
                             }
                             if (!holoSet.terrainBatch.vertices.empty()) {
@@ -8581,6 +8616,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                          mapBgra, fbW, fbH)) {
                     (void)saveBgraBmp(smokeCapDir / "04a_hunt_mapping_device.bmp", mapBgra, fbW, fbH);
                     (void)saveBgraBmp(smokeCapDir / "tsu_open_3.bmp", mapBgra, fbW, fbH);
+                    (void)saveBgraBmp(smokeCapDir / "tsu_shimmer_1.bmp", mapBgra, fbW, fbH);
+                    for (int st = 0; st < 16; ++st) {
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                    }
+                    std::vector<std::uint8_t> mapShim2Bgra;
+                    if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), mapShim2Bgra, fbW, fbH)) {
+                        (void)saveBgraBmp(smokeCapDir / "tsu_shimmer_2.bmp", mapShim2Bgra, fbW, fbH);
+                    }
                 }
                 // v0.4.2 #1: Real tree trunk collision assertion on live zone + #4 lake fog capture.
                 {
@@ -9886,6 +9929,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         app.stepOneFrame(6.0 * app.config.fixedDtSeconds);
                     captureHunt("05b_claim.bmp");
                     captureHunt("claim_vortex.bmp");
+                    captureHunt("claim_vortex_fixed.bmp");
                     const auto claimDraws = app.claimPortalDraws;
                     require(app.dinoClaimPortal.active && claimDraws > 0u,
                             "v0.4.2 #6: Claiming dino did not spawn active collection vortex!");
@@ -10501,6 +10545,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                             std::vector<std::uint8_t> qBgra;
                                             if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), qBgra, fbW, fbH)) {
                                                 (void)saveBgraBmp(smokeCapDir / "flying_dino_dart.bmp", qBgra, fbW, fbH);
+                                            }
+                                            // Step so provoked Quetzalcoatlus dives beak-down toward the player and capture quetz_dive.bmp.
+                                            for (int qd = 0; qd < 35; ++qd) {
+                                                app.stepOneFrame(app.config.fixedDtSeconds);
+                                            }
+                                            const auto& qDiveActor = app.fieldRuntime.actors()[qIdx];
+                                            const float ddx = qDiveActor.position.x - ws.x;
+                                            const float ddy = (qDiveActor.position.y + 0.5f) - ws.eyeY;
+                                            const float ddz = qDiveActor.position.z - ws.z;
+                                            ws.yaw = std::atan2(ddx, ddz);
+                                            ws.pitch = std::clamp(std::atan2(ddy, (std::max)(std::hypot(ddx, ddz), 0.1f)), -1.2f, 1.2f);
+                                            app.stepOneFrame(app.config.fixedDtSeconds);
+                                            std::vector<std::uint8_t> qDiveBgra;
+                                            if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), qDiveBgra, fbW, fbH)) {
+                                                (void)saveBgraBmp(smokeCapDir / "quetz_dive.bmp", qDiveBgra, fbW, fbH);
                                             }
                                         }
                                     }
