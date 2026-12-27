@@ -1251,6 +1251,22 @@ public:
             ? std::clamp(intensity01, 0.0f, 1.0f)
             : 0.0f;
     }
+    void setMuzzleFlashScreenPos(float x, float y, float scaleMul = 1.0f) noexcept {
+        if (std::isfinite(x) && std::isfinite(y)) {
+            muzzleFlashScreenX_ = x;
+            muzzleFlashScreenY_ = y;
+            hasMuzzleFlashScreenPos_ = true;
+            muzzleFlashScaleMul_ = (std::isfinite(scaleMul) && scaleMul > 0.1f) ? scaleMul : 1.0f;
+        } else {
+            hasMuzzleFlashScreenPos_ = false;
+        }
+    }
+    void clearMuzzleFlashScreenPos() noexcept {
+        hasMuzzleFlashScreenPos_ = false;
+        muzzleFlashScaleMul_ = 1.0f;
+    }
+    void setTsuHudHidden(bool hidden) noexcept { tsuHudHidden_ = hidden; }
+    void setActiveWeaponFlashId(std::string id) { activeWeaponFlashId_ = std::move(id); }
     float muzzleFlashIntensity() const noexcept { return muzzleFlashIntensity_; }
     void setSuppressOverlay(bool suppress) noexcept {
         suppressOverlay_ = suppress;
@@ -1585,15 +1601,20 @@ public:
                 const float invW = (vw > 0.0f) ? (2.0f / vw) : 0.0f;
                 const float invH = (vh > 0.0f) ? (2.0f / vh) : 0.0f;
                 const float scale = std::min(vw / 1280.0f, vh / 720.0f);
-                // Muzzle center aligns with the barrel tip pointing toward the crosshair.
-                const float cx = viewmodelAiming_ ? (vw * 0.50f) : (vw * 0.67f);
-                const float cy = viewmodelAiming_ ? (vh * 0.54f) : (vh * 0.60f);
+                // Muzzle center projects from the active 3D weapon's exact barrel tip through
+                // buildViewmodelCameraSpaceMvp (fallback only when no 3D viewmodel is active).
+                const float cx = hasMuzzleFlashScreenPos_
+                    ? muzzleFlashScreenX_
+                    : (viewmodelAiming_ ? (vw * 0.50f) : (vw * 0.67f));
+                const float cy = hasMuzzleFlashScreenPos_
+                    ? muzzleFlashScreenY_
+                    : (viewmodelAiming_ ? (vh * 0.54f) : (vh * 0.60f));
                 const float intensity = std::clamp(muzzleFlashIntensity_, 0.0f, 1.0f);
-                const float pulse = 0.70f + 0.30f * intensity;
+                const float pulse = 0.76f + 0.24f * intensity;
                 const std::string flashStem = resolveMuzzleFlashStem();
                 if (!flashStem.empty()) {
                     // Use authentic uprez'd models\weapons\flash_*.jpg sprite with additive blend.
-                    const float size = 240.0f * scale * pulse;
+                    const float size = 188.0f * scale * muzzleFlashScaleMul_ * pulse;
                     pp::hud::HudOverlayQuad q{};
                     q.x = cx - size * 0.5f;
                     q.y = cy - size * 0.5f;
@@ -1714,14 +1735,20 @@ public:
                                        }),
                         quads.end());
                 }
-                // Clint 2026-12-23: hide the center weapon crosshair while the TSU hologram map is
-                // open so it does not draw lines over the hologram terrain.
-                if (mappingDeviceOpen_) {
+                // Original OBS recording (2026-12-26 12-47-42.mp4): hide the bottom HUD & crosshair
+                // while the handheld TSU device/hologram is raised so nothing overlaps the TSU map,
+                // keeping full-screen hurt/night-vision flashes intact.
+                if (mappingDeviceOpen_ || tsuHudHidden_) {
                     auto& quads = overlayToDraw.quads;
                     quads.erase(
                         std::remove_if(quads.begin(), quads.end(),
-                                       [](const pp::hud::HudOverlayQuad& q) {
-                                           return q.category == pp::hud::HudOverlayCategory::Reticle;
+                                       [&](const pp::hud::HudOverlayQuad& q) {
+                                           if (q.category == pp::hud::HudOverlayCategory::HurtFlash ||
+                                               q.category == pp::hud::HudOverlayCategory::NightVision) {
+                                               return false;
+                                           }
+                                           return tsuHudHidden_ ||
+                                                  q.category == pp::hud::HudOverlayCategory::Reticle;
                                        }),
                         quads.end());
                 }
@@ -1799,6 +1826,7 @@ private:
     std::filesystem::path embeddedUprezDir_;
     bool authenticHudLoaded_ = false;
     std::string activeWeaponLabel_;
+    std::string activeWeaponFlashId_;
     pp::hud::HudAmmoIcon activeAmmoIcon_ = pp::hud::HudAmmoIcon::Bullet;
     bool corpusLoaded_ = false;
     std::size_t loadedHudTextures_ = 0u;
@@ -1808,7 +1836,7 @@ private:
         if (loadedMuzzleFlashStems_.empty()) {
             return {};
         }
-        std::string lower = activeWeaponLabel_;
+        std::string lower = !activeWeaponFlashId_.empty() ? activeWeaponFlashId_ : activeWeaponLabel_;
         for (char& c : lower) {
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         }
@@ -1819,7 +1847,7 @@ private:
         else if (lower.find("shrink") != std::string::npos) wanted = "flash_shrink";
         else if (lower.find("sonic") != std::string::npos) wanted = "flash_sonic";
         else if (lower.find("stasis") != std::string::npos) wanted = "flash_stasis";
-        else if (lower.find("tranq") != std::string::npos) wanted = "flash_tranqulizer";
+        else if (lower.find("tranq") != std::string::npos || lower.find("trank") != std::string::npos) wanted = "flash_tranqulizer";
         for (const std::string& stem : loadedMuzzleFlashStems_) {
             if (stem == wanted) return stem;
         }
@@ -1833,6 +1861,11 @@ private:
     bool nightVisionActive_ = false;
     bool hasViewmodel_ = false;
     float muzzleFlashIntensity_ = 0.0f;
+    float muzzleFlashScreenX_ = 0.0f;
+    float muzzleFlashScreenY_ = 0.0f;
+    float muzzleFlashScaleMul_ = 1.0f;
+    bool hasMuzzleFlashScreenPos_ = false;
+    bool tsuHudHidden_ = false;
     float lastViewportWidth_ = 1280.0f;
     float lastViewportHeight_ = 720.0f;
     bool initialized_ = false;

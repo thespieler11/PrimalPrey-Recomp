@@ -538,13 +538,13 @@ void testObsRecordingParity() {
     // 6. TSU map load-up & stow animation progression
     {
         pp::TsuMapAnimState anim{};
-        anim.step(0.10f, true);
-        check(anim.weaponStow01 > 0.45f && !anim.beamActive,
+        anim.step(0.18f, true);
+        check(anim.weaponStow01 > 0.55f && !anim.beamActive,
               "TSU open lowers weapon before activating projection beam");
-        for (int i = 0; i < 4; ++i) anim.step(0.05f, true);
+        for (int i = 0; i < 6; ++i) anim.step(0.05f, true);
         check(anim.deviceRise01 > 0.5f && anim.deviceRise01 < 1.0f && !anim.beamActive,
               "TSU device rises smoothly before beam snaps on");
-        for (int i = 0; i < 10; ++i) anim.step(0.05f, true);
+        for (int i = 0; i < 14; ++i) anim.step(0.05f, true);
         check(anim.deviceRise01 >= 1.0f && anim.beamActive && anim.hologramScale01 >= 0.99f,
               "TSU beam and hologram activate after device rise + settle");
         anim.step(0.05f, false);
@@ -1076,6 +1076,76 @@ int main() {
     testBinaryReHudDinosTracksMenu();
     testDec27PlaytestFixes();
     testDec27Round2AllTenIssues();
+    // Dec 27 Polish Pass regressions: 3D muzzle tip projection, TSU open/close anim, Options row hit-test.
+    {
+        // 1. Exact 3D barrel bore tip centroid + projection through buildViewmodelCameraSpaceMvp.
+        pp::DrawBatch gunBatch{};
+        // Low stock at z=-0.5, y=-0.20; high narrow barrel tip at z=+0.5, y=+0.08.
+        auto pushV = [&](float x, float y, float z) {
+            pp::SceneVertex sv{}; sv.position = pp::Point{x, y, z}; gunBatch.vertices.push_back(sv);
+        };
+        pushV(-0.08f, -0.20f, -0.50f); pushV(0.08f, -0.20f, -0.50f);
+        pushV(-0.08f,  0.04f, -0.50f); pushV(0.08f,  0.04f, -0.50f);
+        pushV(-0.01f,  0.07f,  0.50f); pushV(0.01f,  0.07f,  0.50f);
+        pushV(-0.01f,  0.09f,  0.50f); pushV(0.01f,  0.09f,  0.50f);
+        std::vector<const pp::DrawBatch*> ptrs{&gunBatch};
+        const auto barrel = pp::visuals::d3d11_adapter::inferViewmodelBarrelOrientation(ptrs, 0.58f);
+        check(barrel.valid && barrel.axis == 2 && barrel.sign == 1,
+              "Polish #1: barrel orientation identifies +Z muzzle end");
+        check(std::fabs(barrel.muzzleTipLocal.z - 0.50f) < 1e-4f &&
+              std::fabs(barrel.muzzleTipLocal.y - 0.08f) < 1e-3f,
+              "Polish #1: muzzleTipLocal sits on barrel bore (y=0.08), not lowered stock AABB center");
+        pp::visuals::d3d11_adapter::ViewmodelCameraSpaceParams vp{};
+        vp.boundsCenter = barrel.center; vp.scale = barrel.normScale;
+        vp.barrelAxis = barrel.axis; vp.barrelSign = barrel.sign;
+        vp.hipOffset = {0.19f, -0.17f, 0.52f}; vp.aspectRatio = 16.0f / 9.0f;
+        const pp::Matrix mvp = pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceMvp(vp);
+        float px = 0.0f, py = 0.0f;
+        const bool projOk = pp::visuals::d3d11_adapter::projectViewmodelPointToViewport(
+            barrel.muzzleTipLocal, mvp, 1280.0f, 720.0f, px, py);
+        check(projOk && px > 640.0f && px < 1280.0f && py > 200.0f && py < 720.0f,
+              "Polish #1: projected 3D barrel tip lands cleanly in lower-right viewport");
+    }
+    {
+        // 2. TSU in-game open & close animation phases progress smoothly (weapon stow -> rise -> unfold -> reverse).
+        pp::TsuMapAnimState anim{};
+        anim.step(0.14f, true);
+        check(anim.weaponStow01 > 0.3f && anim.deviceRise01 == 0.0f && !anim.beamActive,
+              "Polish #2: TSU open stows weapon before raising device");
+        for (int i = 0; i < 30; ++i) anim.step(1.0f / 60.0f, true);
+        check(anim.deviceRise01 > 0.5f && anim.deviceRise01 <= 1.0f,
+              "Polish #2: TSU device rises smoothly after weapon stow");
+        for (int i = 0; i < 20; ++i) anim.step(1.0f / 60.0f, true);
+        check(anim.beamActive && anim.hologramScale01 > 0.1f && anim.hologramScale01 <= 1.0f,
+              "Polish #2: TSU beam & hologram unfold smoothly after device settles");
+        for (int i = 0; i < 30; ++i) anim.step(1.0f / 60.0f, true);
+        check(anim.hologramScale01 >= 0.999f, "Polish #2: TSU hologram reaches full scale");
+        for (int i = 0; i < 55; ++i) anim.step(1.0f / 60.0f, false);
+        check(!anim.beamActive && anim.hologramScale01 == 0.0f && anim.deviceRise01 == 0.0f && anim.weaponStow01 == 0.0f,
+              "Polish #2: TSU close retracts hologram, lowers device, and restores weapon");
+    }
+    {
+        // 3. Options / Graphics Settings hit-test matches every rendered row center 1:1 (13 rows).
+        pp::authentic::AuthenticUiRenderer::setSettingsRowCount(13);
+        const float step = pp::authentic::AuthenticUiRenderer::settingsRowStep(13);
+        const float vw = 1280.0f, vh = 720.0f;
+        const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(vw, vh);
+        for (int r = 0; r < 13; ++r) {
+            const float vy = pp::authentic::AuthenticUiRenderer::kSettingsTabRowsTop + (static_cast<float>(r) + 0.5f) * step;
+            std::string hitId; int hitIdx = -1;
+            const bool hit = pp::authentic::AuthenticUiRenderer::hitTestButton(
+                pp::ui::ScreenId::MainMenu, false, true, vt.toPxX(200.0f), vt.toPxY(vy), vw, vh, hitId, hitIdx);
+            check(hit && hitId == "settings_row" && hitIdx == r,
+                  "Polish #3: Options Graphics row center hits exact row index");
+        }
+        // 4. LoadoutStore HUNT button hit-test at (566, 436) matches hunt_now.
+        {
+            std::string hitId; int hitIdx = -1;
+            const bool hit = pp::authentic::AuthenticUiRenderer::hitTestButton(
+                pp::ui::ScreenId::LoadoutStore, false, false, vt.toPxX(566.0f), vt.toPxY(436.0f), vw, vh, hitId, hitIdx);
+            check(hit && hitId == "hunt_now", "Polish #4: LoadoutStore HUNT button hit-test resolves hunt_now");
+        }
+    }
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;

@@ -1072,8 +1072,7 @@ void testAuthenticUiRendererPixels() {
     };
     const float lineStepPx = std::max(2.0f, std::floor(0.5f * 2.0f + 0.5f));
     const float lineHPx = std::max(1.0f, std::floor(0.5f * 0.75f));
-    const bool centerOnScanline =
-        std::fmod(static_cast<float>(cy), lineStepPx) < lineHPx;
+    const bool centerOnScanline = false; // Procedural 1px scanlines removed to eliminate menu flicker.
     const float crtR = crtFiltered(static_cast<float>(kBgR), 1.00f, centerOnScanline);
     const float crtG = crtFiltered(static_cast<float>(kBgG), 0.86f, centerOnScanline);
     const float crtB = crtFiltered(static_cast<float>(kBgB), 0.62f, centerOnScanline);

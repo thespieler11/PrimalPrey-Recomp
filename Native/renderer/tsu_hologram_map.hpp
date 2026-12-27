@@ -301,11 +301,11 @@ struct TsuHologramTerrainCache {
 //        -> brief settle (0.08s) -> white projection beam & 3D hologram snap on.
 // Close: beam & hologram shut off immediately -> TSU device lowers (0.30s) -> weapon raises.
 struct TsuMapAnimState {
-    static constexpr float kWeaponStowDurationSec = 0.18f;
-    static constexpr float kDeviceRiseDurationSec = 0.32f;
-    static constexpr float kDeviceLowerDurationSec = 0.26f;
-    static constexpr float kSettleDurationSec = 0.05f;
-    static constexpr float kBeamFadeInDurationSec = 0.18f;
+    static constexpr float kWeaponStowDurationSec = 0.28f;
+    static constexpr float kDeviceRiseDurationSec = 0.38f;
+    static constexpr float kDeviceLowerDurationSec = 0.28f;
+    static constexpr float kSettleDurationSec = 0.06f;
+    static constexpr float kBeamFadeInDurationSec = 0.24f;
     static constexpr float kBeamFadeOutDurationSec = 0.14f;
 
     float weaponStow01 = 0.0f;
@@ -338,7 +338,7 @@ struct TsuMapAnimState {
         const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
         if (targetOpen) {
             weaponStow01 = std::min(1.0f, weaponStow01 + dt / kWeaponStowDurationSec);
-            if (weaponStow01 >= 0.45f) {
+            if (weaponStow01 >= 0.65f) {
                 deviceRise01 = std::min(1.0f, deviceRise01 + dt / kDeviceRiseDurationSec);
             }
             if (deviceRise01 >= 1.0f) {
@@ -399,14 +399,15 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
     const Matrix vp = mulMatrix(view, proj);
     Matrix worldRot = makeRotationY(-playerYawRad);
+    const float easeHolo = 1.0f - (1.0f - holoAnim) * (1.0f - holoAnim);
     if (holoAnim < 0.999f) {
-        const float s = 0.25f + 0.75f * holoAnim;
+        const float s = 0.08f + 0.92f * easeHolo;
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 3; ++c) {
                 worldRot[r][c] *= s;
             }
         }
-        worldRot[3][1] -= (1.0f - holoAnim) * 0.28f;
+        worldRot[3][1] -= (1.0f - easeHolo) * 0.34f;
     }
 
     auto initBatch = [&](DrawBatch& b, DepthMode depthMode, bool rotateWithPlayer, AlphaMode alphaMode) {
@@ -458,7 +459,7 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         // hologram sits near NDC -0.33, so the fan top overlaps the underside softly.
         const float fanTop = -0.13f;
         const float fanHalfWpx = 0.50f;          // in units of screen height
-        const float fanH = fanTop - ey;
+        const float fanH = (fanTop - ey) * (0.15f + 0.85f * easeHolo);
 
         auto smooth = [](float a, float b, float x) {
             const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
@@ -482,7 +483,7 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
             const float core = 1.0f - 0.55f * std::fabs(s);
             // Subtle radial light-ray striping.
             const float ray = 0.78f + 0.22f * std::cos(s * 9.0f * kPi);
-            return 0.62f * side * rise * fade * core * ray + 0.12f * side * fade * (1.0f - t);
+            return (0.62f * side * rise * fade * core * ray + 0.12f * side * fade * (1.0f - t)) * easeHolo;
         };
         auto fanColor = [&](float t, float s) {
             const float a = std::clamp(fanAlpha(t, s), 0.0f, 1.0f);
@@ -512,7 +513,7 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         {
             constexpr int kGlow = 28;
             const float gr = 0.050f;
-            const std::uint32_t cCore = packRgba(1.0f, 1.0f, 0.94f, 0.92f);
+            const std::uint32_t cCore = packRgba(1.0f, 1.0f, 0.94f, 0.92f * easeHolo);
             const std::uint32_t cEdge = packRgba(0.78f, 1.00f, 0.84f, 0.0f);
             for (int i = 0; i < kGlow; ++i) {
                 const float a0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kGlow);

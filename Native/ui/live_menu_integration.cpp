@@ -758,6 +758,20 @@ bool LiveMenuIntegration::openContractSelect() {
     pauseMenuOpen_ = false;
     settingsOpen_ = false;
     settingsReturnToPause_ = false;
+    // Ensure a default unlocked mission is selected when entering Mission Select so
+    // clicking NEXT -> Equipment -> HUNT always has a valid contract.
+    if (!menu_.flow().selectedContract().has_value()) {
+        for (const auto& c : catalog_.contracts) {
+            if (!c.isRandom && !c.isTrophyHunt && c.requiredBaseEpisode == selectedEpisodeTab_) {
+                if (menu_.selectContract(c.objectName).ok) break;
+            }
+        }
+        if (!menu_.flow().selectedContract().has_value()) {
+            for (const auto& c : catalog_.contracts) {
+                if (menu_.selectContract(c.objectName).ok) break;
+            }
+        }
+    }
     syncRouterToScreen(menu_.currentScreen());
     lastStatus_ = "Mission Select";
     syncNavigation();
@@ -829,6 +843,19 @@ bool LiveMenuIntegration::openHuntBriefing() {
 }
 
 bool LiveMenuIntegration::beginHuntLoad() {
+    // Ensure a contract is selected if the player clicked straight through Mission Select -> Loadout -> HUNT.
+    if (!menu_.flow().selectedContract().has_value()) {
+        for (const auto& c : catalog_.contracts) {
+            if (!c.isRandom && !c.isTrophyHunt && c.requiredBaseEpisode == selectedEpisodeTab_) {
+                if (menu_.selectContract(c.objectName).ok) break;
+            }
+        }
+        if (!menu_.flow().selectedContract().has_value()) {
+            for (const auto& c : catalog_.contracts) {
+                if (menu_.selectContract(c.objectName).ok) break;
+            }
+        }
+    }
     // Original Primal Prey: a hunt cannot start without a weapon equipped in Loadout.
     if (menu_.flow().activeProfile().has_value()) {
         const auto& prof = *menu_.flow().activeProfile();
