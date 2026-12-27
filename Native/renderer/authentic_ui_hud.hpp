@@ -1461,8 +1461,14 @@ public:
             if (!te || !te->srv) return;
             const float vw = (overrideW > 0.0f) ? overrideW : static_cast<float>(te->w);
             const float vh = (overrideH > 0.0f) ? overrideH : static_cast<float>(te->h);
+            // Snap 2D menu quads to integer pixels so baked 1px CRT scanlines in pp_screen_02.bmp
+            // and button sprites never shimmer or produce horizontal moire streaks across frames.
+            const float pxX0 = std::round(vt.toPxX(vx));
+            const float pxY0 = std::round(vt.toPxY(vy));
+            const float pxX1 = std::round(vt.toPxX(vx + vw));
+            const float pxY1 = std::round(vt.toPxY(vy + vh));
             drawQuadNdc(te->srv.get(),
-                        vt.toPxX(vx), vt.toPxY(vy), vt.toPxW(vw), vt.toPxH(vh),
+                        pxX0, pxY0, std::max(1.0f, pxX1 - pxX0), std::max(1.0f, pxY1 - pxY0),
                         0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, alpha);
         };
 
@@ -1590,12 +1596,8 @@ public:
             }
             }
             if (tsuVisibleNow) {
-                const float riseT = std::clamp(tsuDeviceRise01_, 0.0f, 1.0f);
-                const float smoothRise = riseT * riseT * (3.0f - 2.0f * riseT);
-                const float tsuY = 412.0f + (1.0f - smoothRise) * 78.0f;
-                if (riseT > 0.005f && hasKey("tsu")) {
-                    drawImg("tsu", 284.0f, tsuY, 72.0f, 68.0f);
-                }
+                // Single authentic handheld TSU sprite (tsuDeviceSrv) is rendered smoothly in main.cpp
+                // across the entire rise/beam/stow lifecycle so it never duplicates or jumps.
                 if (tsuBeamActive_) {
                 // Clint 2026-12-23: move Map Key right (and slightly up) so it clears the bottom-HUD ammo
                 // counter (bullet icon + reserve count, up to 3 digits) with a clear gap, while staying
@@ -1681,21 +1683,9 @@ public:
                 // the dark green background and made the menus look brighter/washed out.
                 // A neutral darkening brings the monitor background and green text back
                 // toward the original screenshots without changing the CRT scanlines.
+                // Clean, steady neutral CRT contrast tint with zero horizontal band quads.
                 drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
-                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.22f);
-                // Soft vignette: stacked translucent bands darkening toward the edges.
-                const int bands = 6;
-                const float bandW = viewportW * 0.035f;
-                const float bandH = viewportH * 0.045f;
-                for (int b = 0; b < bands; ++b) {
-                    const float a = 0.05f * static_cast<float>(bands - b) / static_cast<float>(bands);
-                    const float ox = bandW * static_cast<float>(b);
-                    const float oy = bandH * static_cast<float>(b);
-                    drawQuadNdc(whiteSrv_.get(), ox, oy, bandW, viewportH, 0, 0, 1, 1, 0, 0, 0, a);
-                    drawQuadNdc(whiteSrv_.get(), viewportW - ox - bandW, oy, bandW, viewportH, 0, 0, 1, 1, 0, 0, 0, a);
-                    drawQuadNdc(whiteSrv_.get(), ox, oy, viewportW, bandH, 0, 0, 1, 1, 0, 0, 0, a);
-                    drawQuadNdc(whiteSrv_.get(), ox, viewportH - oy - bandH, viewportW, bandH, 0, 0, 1, 1, 0, 0, 0, a);
-                }
+                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.20f);
             }
             if (drawSoftwareCursor_ && hasMousePos_ && cursorSrv_) {
                 // c_menu.bmp (11x19) arrow tip pixel sits at (0, 1); shift Y by -1*scale so

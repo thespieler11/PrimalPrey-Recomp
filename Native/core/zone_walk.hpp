@@ -1472,6 +1472,8 @@ public:
             return ground;
         };
 
+        const double preStepX = static_cast<double>(controller_.state().x);
+        const double preStepZ = static_cast<double>(controller_.state().z);
         pp::input::WalkStepOutput walkOut{};
         walkOut.step = stepGroundWalk(
             controller_.mutableState(),
@@ -1479,7 +1481,7 @@ public:
             dtSeconds,
             trackedSampler,
             controller_.config().ground);
-        resolveSolidObstacles(walkOut);
+        resolveSolidObstacles(walkOut, preStepX, preStepZ);
         walkOut.camera = controller_.cameraState();
         ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
         applyOutOfBoundsMessage(frame, dtSeconds);
@@ -1522,8 +1524,10 @@ private:
             }
             return ground;
         };
+        const double preStepX = static_cast<double>(controller_.state().x);
+        const double preStepZ = static_cast<double>(controller_.state().z);
         pp::input::WalkStepOutput walkOut = controller_.step(input, dtSeconds, trackedSampler);
-        resolveSolidObstacles(walkOut);
+        resolveSolidObstacles(walkOut, preStepX, preStepZ);
         ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
         applyOutOfBoundsMessage(frame, dtSeconds);
         return frame;
@@ -1582,7 +1586,9 @@ private:
         return frame;
     }
 
-    void resolveSolidObstacles(pp::input::WalkStepOutput& walkOut) noexcept {
+    void resolveSolidObstacles(pp::input::WalkStepOutput& walkOut,
+                               double fallbackX,
+                               double fallbackZ) noexcept {
         if (staticObstacles_.empty() && dynamicObstacles_.empty()) {
             return;
         }
@@ -1590,8 +1596,8 @@ private:
         if (!std::isfinite(st.x) || !std::isfinite(st.z)) {
             return;
         }
-        const double origX = static_cast<double>(st.x);
-        const double origZ = static_cast<double>(st.z);
+        const double origX = std::isfinite(fallbackX) ? fallbackX : static_cast<double>(st.x);
+        const double origZ = std::isfinite(fallbackZ) ? fallbackZ : static_cast<double>(st.z);
         double px = origX;
         double pz = origZ;
         bool pushed = false;
