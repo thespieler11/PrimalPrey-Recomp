@@ -1289,6 +1289,10 @@ public:
         if (!initialized_ || !audioHud_) return false;
         return audioHud_->playMenuHoverSfx(menuMusicVolume_);
     }
+    bool playMenuClickSfx() noexcept {
+        if (!audioHud_) return false;
+        return audioHud_->playMenuClickSfx(menuMusicVolume_);
+    }
     std::uint32_t menuHoverSfxCount() const noexcept {
         return (initialized_ && audioHud_) ? audioHud_->menuHoverSfxCount() : 0u;
     }
@@ -1429,6 +1433,9 @@ public:
                     for (const char* stem : kFlashStems) {
                         const std::string relStem = std::string("models/weapons/") + stem;
                         std::filesystem::path imgPath = embedded.findByRelStem(relStem);
+                        if (imgPath.empty() && std::string(stem) == "flash_tranqulizer") {
+                            imgPath = embedded.findByRelStem("models/weapons/flash_tranquilizer");
+                        }
                         if (imgPath.empty()) {
                             const std::filesystem::path cand = weaponsDir / (std::string(stem) + ".jpg");
                             std::error_code ec;
@@ -1843,7 +1850,7 @@ private:
         std::string wanted = "flash_rifle";
         if (lower.find("shot") != std::string::npos) wanted = "flash_shotgun";
         else if (lower.find("rail") != std::string::npos) wanted = "flash_railgun";
-        else if (lower.find("shock") != std::string::npos || lower.find("electro") != std::string::npos) wanted = "flash_shock";
+        else if (lower.find("shock") != std::string::npos || lower.find("electro") != std::string::npos || lower.find("foam") != std::string::npos || lower.find("stun") != std::string::npos) wanted = "flash_shock";
         else if (lower.find("shrink") != std::string::npos) wanted = "flash_shrink";
         else if (lower.find("sonic") != std::string::npos) wanted = "flash_sonic";
         else if (lower.find("stasis") != std::string::npos) wanted = "flash_stasis";

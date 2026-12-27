@@ -1151,5 +1151,26 @@ int main() {
         return 1;
     }
     std::cout << "hunt_fixes_tests PASSED\n";
+    // Parity Sweep #1: ProfileSelect exposes hunter_row hit-test rect for row 0.
+    {
+        const auto rects = pp::authentic::AuthenticUiRenderer::buttonRectsForScreen(
+            pp::ui::ScreenId::ProfileSelect, false, false, false, false);
+        bool sawHunterRow0 = false;
+        for (const auto& r : rects) {
+            if (r.itemId == "hunter_row" && r.itemIndex == 0) {
+                sawHunterRow0 = true;
+                break;
+            }
+        }
+        check(sawHunterRow0, "ProfileSelect exposes hunter_row hit-test rect for row 0");
+    }
+
+    // Parity Sweep #2: FoamProj (SDWFoam, 0x00463740) is a discrete 10-round non-lethal clip weapon.
+    {
+        const pp::OriginalWeaponSpec* foam = pp::findOriginalWeaponSpecByProjectile("FoamProj");
+        check(foam != nullptr && foam->fireMode174 == 1 && foam->magSize170 == 10,
+              "FoamProj spec matches PrimalPrey.exe SDWFoam discrete 10-round clip");
+    }
+
     return 0;
 }
