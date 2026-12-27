@@ -1172,5 +1172,95 @@ int main() {
               "FoamProj spec matches PrimalPrey.exe SDWFoam discrete 10-round clip");
     }
 
+    // v0.4.2 #2: Quetzalcoatlus soars continuously across >40m at flying altitude (never stalling in Idle)
+    // AND executes a DiveStrike that descends to player height, deals contact, and pulls back up.
+    {
+        pp::WildlifeSpeciesTuning qSpec{};
+        qSpec.speciesId = 10u;
+        qSpec.flightHeight = 50.0f;
+        qSpec.wanderSpeed = 15.0f;
+        qSpec.fleeSpeed = 20.0f;
+        qSpec.chargeSpeed = 20.0f;
+        qSpec.wanderTurnRate = 0.5236f;
+        qSpec.chargeTurnRate = 0.5236f;
+        qSpec.wanderRadius = 120.0f;
+        qSpec.waypointArrivalRadius = 8.0f;
+        qSpec.chargeContactRadius = 5.0f;
+        qSpec.chargeTriggerRange = 90.0f;
+        qSpec.chargeMaxDurationSeconds = 12.0f;
+        qSpec.chargeCooldownSeconds = 4.0f;
+        qSpec.prefersChargeOnAnger = true;
+        qSpec.sightRange = 110.0f;
+        qSpec.sightAwarenessRate = 2.0f;
+
+        pp::WildlifeMissionTuning mSpec{};
+        mSpec.worldBounds.enabled = true;
+        mSpec.worldBounds.minX = -400.0f; mSpec.worldBounds.maxX = 400.0f;
+        mSpec.worldBounds.minZ = -400.0f; mSpec.worldBounds.maxZ = 400.0f;
+
+        auto flatSampler = [](float, float) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 10.0f;
+            g.hasNormal = true;
+            return g;
+        };
+
+        pp::WildlifeAgent q{};
+        q.id = 77u;
+        q.position = pp::Point{0.0f, 60.0f, 0.0f};
+        q.homePosition = pp::Point{0.0f, 10.0f, 0.0f};
+        q.behavior = pp::WildlifeBehaviorState::Idle;
+        q.rngState = 0x12345678u;
+
+        pp::WildlifePlayerStimulus noPlayer{};
+        noPlayer.present = false;
+        double totalDist = 0.0;
+        for (int i = 0; i < 180; ++i) {
+            const auto r = pp::stepWildlifeAgent(q, noPlayer, 1.0f / 30.0f, qSpec, mSpec, flatSampler);
+            totalDist += static_cast<double>(r.horizontalDistance);
+        }
+        check(totalDist > 40.0, "v0.4.2 #2: Quetzalcoatlus soars continuously >40m without stalling in Idle");
+        check(q.position.y >= 55.0f && q.position.y <= 66.0f, "v0.4.2 #2: Quetzalcoatlus maintains airborne cruise altitude (~groundY + 50)");
+
+        // Trigger DiveStrike toward player 55m away.
+        q.position = pp::Point{0.0f, 60.0f, 55.0f};
+        q.yaw = 3.14159f;
+        q.awareness = 1.0f;
+        q.hasLastStimulus = true;
+        q.lastStimulusPosition = pp::Point{0.0f, 10.0f, 0.0f};
+        q.behavior = pp::WildlifeBehaviorState::Charge;
+        q.chargeOrigin = q.position;
+        q.stateElapsedSeconds = 0.0f;
+
+        pp::WildlifePlayerStimulus player{};
+        player.present = true;
+        player.position = pp::Point{0.0f, 10.0f, 0.0f};
+        bool struck = false;
+        float minDiveY = 999.0f;
+        for (int i = 0; i < 240; ++i) {
+            const auto r = pp::stepWildlifeAgent(q, player, 1.0f / 30.0f, qSpec, mSpec, flatSampler);
+            if (q.position.y < minDiveY) minDiveY = q.position.y;
+            if (r.chargeContact) { struck = true; break; }
+        }
+        check(struck && minDiveY < 18.0f, "v0.4.2 #2: Quetzalcoatlus executes DiveStrike down to player height and deals contact");
+        // Verify pull-up after strike
+        for (int i = 0; i < 90; ++i) {
+            (void)pp::stepWildlifeAgent(q, noPlayer, 1.0f / 30.0f, qSpec, mSpec, flatSampler);
+        }
+        check(q.position.y > minDiveY + 15.0f, "v0.4.2 #2: Quetzalcoatlus climbs back up after DiveStrike");
+    }
+
+    // v0.4.2 #4: Daytime lake fog pushed out so far waterfront is clearly visible.
+    {
+        const auto dayAtmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
+        check(dayAtmo.fogStartMeters >= 60.0f && dayAtmo.fogEndMeters >= 250.0f,
+              "v0.4.2 #4: Daytime Episode 1 lake fog pushed out (start>=60m, end>=250m)");
+    }
+
+    if (gFailures > 0) {
+        std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)" << std::endl;
+        return 1;
+    }
     return 0;
 }

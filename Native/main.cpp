@@ -763,6 +763,7 @@ struct LiveGameApp {
     float claimScale = 1.f;
     double claimStartSeconds = -1.0;
     TeleportMiniPortalState eggNestPortal{};
+    TeleportMiniPortalState dinoClaimPortal{};
     float timePortalGroundClearance = 1.45f;
     std::size_t timePortalDraws = 0, claimPortalDraws = 0;
     TsuMapAnimState tsuAnimState{};
@@ -1092,6 +1093,7 @@ struct LiveGameApp {
         claimPortal = ActorPlaybackScene{};
         claimStartSeconds = -1.0;
         eggNestPortal.reset();
+        dinoClaimPortal.reset();
         tsuAnimState.reset();
         missionOverDialogOpen = false;
         deathCameraDrop01 = 0.0f;
@@ -1211,9 +1213,13 @@ struct LiveGameApp {
                                lm.find("spruce") != std::string::npos ||
                                lm.find("log") != std::string::npos ||
                                lm.find("wood") != std::string::npos ||
+                               lm.find("conifer") != std::string::npos ||
+                               lm.find("araucaria") != std::string::npos ||
+                               lm.find("cycad") != std::string::npos ||
+                               lm.find("sabal") != std::string::npos ||
                                toLowerAscii(zp.kind) == "tree" ||
                                toLowerAscii(zp.kind) == "prop") {
-                        radius = std::clamp(0.45f * sc, 0.28f, 1.35f);
+                        radius = std::clamp(0.65f * sc, 0.45f, 1.95f);
                     }
                     if (radius > 0.01f && std::isfinite(zp.x) && std::isfinite(zp.z)) {
                         staticObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{zp.x, zp.z, radius});
@@ -1507,6 +1513,35 @@ struct LiveGameApp {
                         }
                         return true;
                     }), batches.end());
+                    // Re-center dartModel bases so (0, 0, 0) sits at the dart's needle tip (+Z end)
+                    // and the shaft trails along -Z, eliminating any floating gap on dino meshes.
+                    if (!dartModel.batches.empty() && dartBases.size() == dartModel.batches.size()) {
+                        float dMinX = (std::numeric_limits<float>::max)(), dMaxX = -(std::numeric_limits<float>::max)();
+                        float dMinY = (std::numeric_limits<float>::max)(), dMaxY = -(std::numeric_limits<float>::max)();
+                        float dMinZ = (std::numeric_limits<float>::max)(), dMaxZ = -(std::numeric_limits<float>::max)();
+                        bool hasDartVerts = false;
+                        for (std::size_t bi = 0u; bi < dartModel.batches.size(); ++bi) {
+                            const Matrix& dm = dartBases[bi];
+                            for (const auto& v : dartModel.batches[bi].batch.vertices) {
+                                const Point tp = transformPoint(v.position, dm);
+                                if (!std::isfinite(tp.x) || !std::isfinite(tp.y) || !std::isfinite(tp.z)) continue;
+                                dMinX = (std::min)(dMinX, tp.x); dMaxX = (std::max)(dMaxX, tp.x);
+                                dMinY = (std::min)(dMinY, tp.y); dMaxY = (std::max)(dMaxY, tp.y);
+                                dMinZ = (std::min)(dMinZ, tp.z); dMaxZ = (std::max)(dMaxZ, tp.z);
+                                hasDartVerts = true;
+                            }
+                        }
+                        if (hasDartVerts) {
+                            const float cx = 0.5f * (dMinX + dMaxX);
+                            const float cy = 0.5f * (dMinY + dMaxY);
+                            const float tipZ = dMaxZ;
+                            for (Matrix& dm : dartBases) {
+                                dm[3][0] -= cx;
+                                dm[3][1] -= cy;
+                                dm[3][2] -= tipZ;
+                            }
+                        }
+                    }
 
                     if (!pendingActors.empty() && !placedModelScene.batches.empty()) {
                         std::vector<AnimatedActorSpec> actorSpecs;
@@ -1527,6 +1562,96 @@ struct LiveGameApp {
                         // Pose frame 0 immediately so AnimatedActorBatch::hasWorldBounds/worldBounds
                         // are populated before building FieldLoadedActor hitboxes below.
                         actorPlayback.evaluateAtTime(0.0);
+                    }
+                    // Extract solid tree-trunk and rock collision cylinders directly from the assembled
+                    // world-space placedModelScene meshes (player-height trunk band [minY, minY+3.0m])
+                    // BEFORE merging into 96m spatial chunks, so every rendered tree trunk blocks cleanly.
+                    {
+                        struct TrunkAccum {
+                            float minY = (std::numeric_limits<float>::max)();
+                            float maxY = -(std::numeric_limits<float>::max)();
+                            bool isRock = false;
+                            std::vector<std::pair<float, float>> pts;
+                            std::vector<float> ys;
+                        };
+                        std::unordered_map<std::size_t, TrunkAccum> perPlacement;
+                        auto isSoftMeshFlora = [](const std::string& lm) -> bool {
+                            static constexpr const char* kSoft[] = {
+                                "fern", "grass", "reed", "bush", "shrub", "flower", "lily", "lilly",
+                                "weed", "moss", "vine", "leaf", "plant", "nest", "egg", "mushroom",
+                                "cattail", "hedge", "water", "clover", "todite", "equisite",
+                                "coral", "seaweed", "mollusk", "shell"
+                            };
+                            for (const char* t : kSoft) {
+                                if (lm.find(t) != std::string::npos) return true;
+                            }
+                            return false;
+                        };
+                        for (const PlacedModelBatch& pmb : placedModelScene.batches) {
+                            if (pmb.placementIndex >= rawZonePlacements.size()) continue;
+                            const ZonePlacement& zp = rawZonePlacements[pmb.placementIndex];
+                            const std::string lm = toLowerAscii(zp.model);
+                            const std::string lk = toLowerAscii(zp.kind);
+                            if (lm.empty() || isSoftMeshFlora(lm) || lk == "dinosaur" || lk == "equipment") continue;
+                            auto& acc = perPlacement[pmb.placementIndex];
+                            if (lm.find("rock") != std::string::npos || lm.find("boulder") != std::string::npos ||
+                                lm.find("stone") != std::string::npos || lm.find("cliff") != std::string::npos) {
+                                acc.isRock = true;
+                            }
+                            const Matrix& wm = pmb.batch.world;
+                            for (const auto& v : pmb.batch.vertices) {
+                                const Point wp = transformPoint(v.position, wm);
+                                if (!std::isfinite(wp.x) || !std::isfinite(wp.y) || !std::isfinite(wp.z)) continue;
+                                acc.minY = (std::min)(acc.minY, wp.y);
+                                acc.maxY = (std::max)(acc.maxY, wp.y);
+                                acc.pts.emplace_back(wp.x, wp.z);
+                                acc.ys.push_back(wp.y);
+                            }
+                        }
+                        if (!perPlacement.empty()) {
+                            std::vector<ZoneWalkSession::HorizontalCylinderObstacle> meshObstacles;
+                            meshObstacles.reserve(perPlacement.size() + walkRuntime.session().staticObstacles().size());
+                            std::unordered_set<std::size_t> covered;
+                            covered.reserve(perPlacement.size());
+                            for (const auto& kv : perPlacement) {
+                                const std::size_t pIdx = kv.first;
+                                const TrunkAccum& acc = kv.second;
+                                if (acc.pts.empty() || !std::isfinite(acc.minY)) continue;
+                                const float height = acc.maxY - acc.minY;
+                                if (!acc.isRock && height < 1.6f) continue; // skip flat ground-cover props
+                                const float bandTop = acc.minY + (acc.isRock ? 2.5f : 3.2f);
+                                double sumX = 0.0, sumZ = 0.0;
+                                std::size_t bandCount = 0u;
+                                for (std::size_t i = 0u; i < acc.pts.size(); ++i) {
+                                    if (acc.ys[i] <= bandTop) {
+                                        sumX += acc.pts[i].first;
+                                        sumZ += acc.pts[i].second;
+                                        ++bandCount;
+                                    }
+                                }
+                                if (bandCount == 0u) continue;
+                                const float cx = static_cast<float>(sumX / static_cast<double>(bandCount));
+                                const float cz = static_cast<float>(sumZ / static_cast<double>(bandCount));
+                                std::vector<float> dists;
+                                dists.reserve(bandCount);
+                                for (std::size_t i = 0u; i < acc.pts.size(); ++i) {
+                                    if (acc.ys[i] <= bandTop) {
+                                        dists.push_back(std::hypot(acc.pts[i].first - cx, acc.pts[i].second - cz));
+                                    }
+                                }
+                                std::sort(dists.begin(), dists.end());
+                                // Use 75th-percentile trunk-band radius so solid trunks block accurately without snagging low branches.
+                                const float pctR = dists[static_cast<std::size_t>(dists.size() * 3u / 4u)];
+                                const float trunkR = acc.isRock
+                                    ? std::clamp(pctR * 0.90f, 0.45f, 2.40f)
+                                    : std::clamp(pctR * 0.85f, 0.48f, 1.95f);
+                                meshObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{cx, cz, trunkR});
+                                covered.insert(pIdx);
+                            }
+                            if (!meshObstacles.empty()) {
+                                walkRuntime.mutableSession().setStaticObstacles(std::move(meshObstacles));
+                            }
+                        }
                     }
                     // Merge static props/trees into 96m spatial chunks for fast GPU submission & distance culling.
                     staticPropChunkBounds = mergeStaticPropsIntoSpatialChunks(placedModelScene, 96.0f);
@@ -5025,13 +5150,13 @@ const float sx = maxP.x - minP.x;
                         if (nestDist.intensity01 > vortexDist.intensity01) {
                             vortexDist = nestDist;
                         }
-                    } else if (claimStartSeconds >= 0.0 && !claimPortal.actors().empty() &&
-                               (simV.elapsedSeconds - claimStartSeconds) < claimPortal.actors()[0].clip.totalDuration) {
-                        const float dx = renderWf.cameraPose.eye.x - claimPosition.x;
-                        const float dy = renderWf.cameraPose.eye.y - claimPosition.y;
-                        const float dz = renderWf.cameraPose.eye.z - claimPosition.z;
+                    }
+                    if (dinoClaimPortal.active) {
+                        const float dx = renderWf.cameraPose.eye.x - dinoClaimPortal.position.x;
+                        const float dy = renderWf.cameraPose.eye.y - dinoClaimPortal.position.y;
+                        const float dz = renderWf.cameraPose.eye.z - dinoClaimPortal.position.z;
                         const auto claimDist = computeVortexProximityDistortion(
-                            std::sqrt(dx * dx + dy * dy + dz * dz), simV.elapsedSeconds, 9.0f);
+                            std::sqrt(dx * dx + dy * dy + dz * dz), simV.elapsedSeconds, 12.0f);
                         if (claimDist.intensity01 > vortexDist.intensity01) {
                             vortexDist = claimDist;
                         }
@@ -5238,15 +5363,27 @@ const float sx = maxP.x - minP.x;
                         for (const auto& actor : fieldRuntime.actors()) {
                             if (actor.actorId != sim.claimedAnimalId) continue;
                             claimStartSeconds = sim.elapsedSeconds;
-                            claimPosition = actor.position;
+                            const GroundSample gsClaim = walkRuntime.sampler().sample(actor.position.x, actor.position.z);
+                            claimPosition = Point{
+                                actor.position.x,
+                                gsClaim.valid ? gsClaim.groundY : actor.position.y,
+                                actor.position.z};
                             // Per-species effect scale at 0x425577..4256F1.
                             const auto name = toLowerAscii(actor.speciesName);
-                            claimScale = name == "troodon" ? .5f :
+                            claimScale = name == "troodon" ? .75f :
                                 name == "utahraptor" || name == "styracosaurus" ? 1.5f :
                                 name == "iguanodon" || name == "quetzalcoatlus" ? 2.f :
                                 name == "triceratops" || name == "lambeosaurus" ||
-                                name == "trex" || name == "t-rex" ? 3.f : 1.f;
+                                name == "trex" || name == "t-rex" ? 2.6f : 1.25f;
+                            dinoClaimPortal.spawn(claimPosition, claimScale, kTeleportMiniPortalDurationSec);
+                            audioHudHook.playTeleportPortalWhoosh(false, claimPosition, wf);
                             break;
+                        }
+                    }
+                    if (dinoClaimPortal.active) {
+                        const bool playClose = dinoClaimPortal.step(static_cast<double>(frameAnimDt));
+                        if (playClose) {
+                            audioHudHook.playTeleportPortalWhoosh(true, dinoClaimPortal.position, wf);
                         }
                     }
                     // Egg-nest / objective pickup teleport mini-portal (~5s ground swirl + warp/close whoosh).
@@ -5267,11 +5404,24 @@ const float sx = maxP.x - minP.x;
                             audioHudHook.playTeleportPortalWhoosh(true, eggNestPortal.position, wf);
                         }
                     }
-                    // SClaimPortal opens clip 0 once, then retires (0x425727).
-                    const double age = sim.elapsedSeconds - claimStartSeconds;
-                    claimPortalDraws = claimStartSeconds >= 0.0 && !claimPortal.actors().empty() &&
-                        age < claimPortal.actors()[0].clip.totalDuration
-                        ? drawPortal(claimPortal, claimPosition, age) : 0u;
+                    // SClaimPortal: swirling horizontal ground vortex over claimed dino for full duration.
+                    claimPortalDraws = 0u;
+                    if (dinoClaimPortal.active && !claimPortal.actors().empty()) {
+                        const float savedScale = claimScale;
+                        const float tNorm = static_cast<float>(std::clamp(
+                            dinoClaimPortal.elapsedSec / (std::max)(0.25, dinoClaimPortal.durationSec), 0.0, 1.0));
+                        const float env = (tNorm < 0.15f) ? (tNorm / 0.15f)
+                                        : (tNorm > 0.80f) ? ((1.0f - tNorm) / 0.20f)
+                                        : 1.0f;
+                        claimScale = dinoClaimPortal.scale * (0.25f + 0.75f * env);
+                        Point groundClaimPos = dinoClaimPortal.position;
+                        groundClaimPos.y -= 1.55f; // offset drawPortal's +2.0f so vortex hugs the claimed dino on ground
+                        const double loopDur = (claimPortal.actors()[0].clip.totalDuration > 0.05)
+                            ? claimPortal.actors()[0].clip.totalDuration : 1.0;
+                        const double clipT = std::fmod(dinoClaimPortal.elapsedSec, loopDur);
+                        claimPortalDraws = drawPortal(claimPortal, groundClaimPos, clipT);
+                        claimScale = savedScale;
+                    }
                     if (eggNestPortal.active && !claimPortal.actors().empty()) {
                         const float savedScale = claimScale;
                         claimScale = eggNestPortal.scale;
@@ -5499,8 +5649,19 @@ const float sx = maxP.x - minP.x;
 
                                 // Bind directly to the exact hit triangle on the posed dinosaur mesh so the dart
                                 // physically contacts the dino surface and moves/rotates/collapses 1:1 with it.
-                                if (actor.playbackActorIndex < actorPlayback.actors().size()) {
-                                    const AnimatedActorState& animActor = actorPlayback.actors()[actor.playbackActorIndex];
+                                std::size_t pbIdx = actor.playbackActorIndex;
+                                if (pbIdx >= actorPlayback.actors().size()) {
+                                    for (std::size_t ai = 0u; ai < actorPlayback.actors().size(); ++ai) {
+                                        const auto& sp = actorPlayback.actors()[ai].spec;
+                                        if ((actor.huntSpawnIndex != kInvalidFieldIndex && sp.huntSpawnIndex == actor.huntSpawnIndex) ||
+                                            (actor.placementIndex != kInvalidFieldIndex && sp.placementIndex == actor.placementIndex)) {
+                                            pbIdx = ai;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (pbIdx < actorPlayback.actors().size()) {
+                                    const AnimatedActorState& animActor = actorPlayback.actors()[pbIdx];
                                     const Point rayO = wf.cameraPose.eye;
                                     bool foundRayTri = false;
                                     float bestRayT = (std::numeric_limits<float>::max)();
@@ -5516,8 +5677,12 @@ const float sx = maxP.x - minP.x;
                                         const auto& verts = ab.pmb.batch.vertices;
                                         const auto& idx = ab.pmb.batch.indices;
                                         const Matrix& wMat = ab.pmb.batch.world;
-                                        for (std::size_t ti = 0u; ti + 2u < idx.size(); ti += 3u) {
-                                            const std::uint32_t i0 = idx[ti], i1 = idx[ti + 1u], i2 = idx[ti + 2u];
+                                        const bool hasIdx = !idx.empty();
+                                        const std::size_t triCount = hasIdx ? (idx.size() / 3u) : (verts.size() / 3u);
+                                        for (std::size_t tIdx = 0u; tIdx < triCount; ++tIdx) {
+                                            const std::uint32_t i0 = hasIdx ? idx[tIdx * 3u] : static_cast<std::uint32_t>(tIdx * 3u);
+                                            const std::uint32_t i1 = hasIdx ? idx[tIdx * 3u + 1u] : static_cast<std::uint32_t>(tIdx * 3u + 1u);
+                                            const std::uint32_t i2 = hasIdx ? idx[tIdx * 3u + 2u] : static_cast<std::uint32_t>(tIdx * 3u + 2u);
                                             if (i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) continue;
                                             const Point v0 = transformPoint(verts[i0].position, wMat);
                                             const Point v1 = transformPoint(verts[i1].position, wMat);
@@ -5550,11 +5715,17 @@ const float sx = maxP.x - minP.x;
                                                     }
                                                 }
                                             }
-                                            // Nearest triangle centroid fallback if shot grazed outer AABB
+                                            // Nearest point on triangle to the shot ray line (prevents floating darts
+                                            // when a shot grazes a flying Quetzalcoatlus's wide AABB).
                                             const float cx = (v0.x + v1.x + v2.x) * (1.0f / 3.0f);
                                             const float cy = (v0.y + v1.y + v2.y) * (1.0f / 3.0f);
                                             const float cz = (v0.z + v1.z + v2.z) * (1.0f / 3.0f);
-                                            const float dx = cx - hitWorld.x, dy = cy - hitWorld.y, dz = cz - hitWorld.z;
+                                            const float relX = cx - rayO.x, relY = cy - rayO.y, relZ = cz - rayO.z;
+                                            const float projT = (std::max)(0.05f, relX * rayDir.x + relY * rayDir.y + relZ * rayDir.z);
+                                            const float rx = rayO.x + rayDir.x * projT;
+                                            const float ry = rayO.y + rayDir.y * projT;
+                                            const float rz = rayO.z + rayDir.z * projT;
+                                            const float dx = cx - rx, dy = cy - ry, dz = cz - rz;
                                             const float dsq = dx * dx + dy * dy + dz * dz;
                                             if (dsq < bestNearDistSq) {
                                                 bestNearDistSq = dsq;
@@ -5568,7 +5739,7 @@ const float sx = maxP.x - minP.x;
                                     if (foundRayTri || foundNearTri) {
                                         const std::size_t chosenBatch = foundRayTri ? bestBatch : nearBatch;
                                         d.hasMeshTri = true;
-                                        d.playbackActorIndex = actor.playbackActorIndex;
+                                        d.playbackActorIndex = pbIdx;
                                         d.batchIndex = chosenBatch;
                                         d.i0 = foundRayTri ? bI0 : nI0;
                                         d.i1 = foundRayTri ? bI1 : nI1;
@@ -5650,7 +5821,7 @@ const float sx = maxP.x - minP.x;
                                             dx = 0.0f; dy = 0.0f; dz = 1.0f;
                                         }
                                         // Seat dart slightly inward along shot direction so needle embeds in skin.
-                                        constexpr float kDartEmbedMeters = 0.06f;
+                                        constexpr float kDartEmbedMeters = 0.11f;
                                         wx = wp.x + dx * kDartEmbedMeters;
                                         wy = wp.y + dy * kDartEmbedMeters;
                                         wz = wp.z + dz * kDartEmbedMeters;
@@ -5966,7 +6137,8 @@ const float sx = maxP.x - minP.x;
                     pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
                 }
                 // Authentic 3D Holographic TSU Map (replaces fake 2D top-left minimap when M is active).
-                if (tsuAnimState.beamActive && !missionOverDialogOpen && ctx.phase == GameLoopPhase::Playing && tsuTerrainCache.built) {
+                if ((tsuAnimState.beamActive || tsuAnimState.deviceRise01 > 0.005f) &&
+                    !missionOverDialogOpen && ctx.phase == GameLoopPhase::Playing && tsuTerrainCache.built) {
                     std::vector<TsuHologramPin> holoPins;
                     holoPins.push_back(TsuHologramPin{wf.cameraPose.eye.x, wf.cameraPose.eye.z, TsuPinKind::Player});
                     if (ctx.lastTick != nullptr && fieldRuntime.hasSession()) {
@@ -6022,39 +6194,38 @@ const float sx = maxP.x - minP.x;
                     mgHolo.shadowMapValid = false;
                     mgHolo.sceneLightTint = {1.0f, 1.0f, 1.0f};
                     if (whiteSrv != nullptr) {
-                        if (!holoSet.beamBatch.vertices.empty()) {
-                            (void)submitter.submitBatch(
-                                holoTarget,
-                                holoSet.beamBatch,
-                                whiteSrv,
-                                d3d11::BlendMode::Standard);
+                        if (tsuAnimState.beamActive) {
+                            if (!holoSet.beamBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    holoSet.beamBatch,
+                                    whiteSrv,
+                                    d3d11::BlendMode::Standard);
+                            }
+                            if (!holoSet.glowBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    holoSet.glowBatch,
+                                    whiteSrv,
+                                    d3d11::BlendMode::Standard);
+                            }
+                            if (!holoSet.terrainBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    holoSet.terrainBatch,
+                                    hasMapTex ? tsuMapSrv.get() : whiteSrv,
+                                    d3d11::BlendMode::Standard);
+                            }
+                            if (!holoSet.gridAndPinsBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    holoSet.gridAndPinsBatch,
+                                    whiteSrv,
+                                    d3d11::BlendMode::Standard);
+                            }
                         }
-                        // No compass ring around the hologram (Clint 2026-12-23).
-                        if (!holoSet.glowBatch.vertices.empty()) {
-                            (void)submitter.submitBatch(
-                                holoTarget,
-                                holoSet.glowBatch,
-                                whiteSrv,
-                                d3d11::BlendMode::Standard);
-                        }
-                        if (!holoSet.terrainBatch.vertices.empty()) {
-                            (void)submitter.submitBatch(
-                                holoTarget,
-                                holoSet.terrainBatch,
-                                hasMapTex ? tsuMapSrv.get() : whiteSrv,
-                                d3d11::BlendMode::Standard);
-                        }
-                        if (!holoSet.gridAndPinsBatch.vertices.empty()) {
-                            (void)submitter.submitBatch(
-                                holoTarget,
-                                holoSet.gridAndPinsBatch,
-                                whiteSrv,
-                                d3d11::BlendMode::Standard);
-                        }
-                        // Handheld TSU projector device held in the player's hand at bottom-center,
-                        // sitting cleanly above the bottom HUD health/ammo bar; the hologram beam
-                        // fans upward from its top emitter lens to the floating 3D terrain hologram.
-                        if (static_cast<bool>(tsuDeviceSrv)) {
+                        // Single authentic handheld TSU projector device rising smoothly from bottom-center.
+                        if (static_cast<bool>(tsuDeviceSrv) && tsuAnimState.deviceRise01 > 0.005f) {
                             DrawBatch devBatch{};
                             devBatch.source = BatchSourceKind::Custom;
                             devBatch.texture.bound = true;
@@ -6068,10 +6239,11 @@ const float sx = maxP.x - minP.x;
                             devBatch.state.addressU = AddressMode::Clamp;
                             devBatch.state.addressV = AddressMode::Clamp;
                             devBatch.state.filter = FilterMode::Linear;
-                            // Sprite aspect (crop ~120x256, full handheld TSU). Keep the device bottom just
-                            // above the HUD bar (HUD top ~ NDC -0.87) and its emitter lens near NDC -0.575.
-                            const float devBot = -0.845f;
-                            const float devTop = -0.505f;
+                            const float rT = std::clamp(tsuAnimState.deviceRise01, 0.0f, 1.0f);
+                            const float smoothRise = rT * rT * (3.0f - 2.0f * rT);
+                            const float slideOff = (1.0f - smoothRise) * 0.48f;
+                            const float devBot = -0.845f - slideOff;
+                            const float devTop = -0.505f - slideOff;
                             const float devAspect = 120.0f / 256.0f;
                             const float halfH = 0.5f * (devTop - devBot);
                             const float halfW = halfH * devAspect / (std::max)(0.5f, holoAspect);
@@ -6122,7 +6294,8 @@ const float sx = maxP.x - minP.x;
                     ++muzzleDiagLogCount;
                 }
                 renderLoadoutPreviewIfActive();
-                (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
+                const UINT effSync = headless ? 0u : ((stepper.phase() == GameLoopPhase::Menu) ? 1u : config.syncInterval);
+                (void)swapChain.present(effSync, 0u);
             },
             device.get(),
             context.get(),
@@ -7848,6 +8021,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             }
             if (!smokeCapDir.empty()) {
                 (void)saveBgraBmp(smokeCapDir / "01_main_menu.bmp", mainMenuBgra, fbW, fbH);
+                (void)saveBgraBmp(smokeCapDir / "main_menu_f1.bmp", mainMenuBgra, fbW, fbH);
+            }
+            // v0.4.2 #3: Capture consecutive Main Menu frames and prove zero horizontal streak flicker.
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            std::vector<std::uint8_t> mainMenuF2Bgra;
+            if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                      mainMenuF2Bgra, fbW, fbH)) {
+                require(countPixelDiff(mainMenuBgra, mainMenuF2Bgra) == 0u,
+                        "v0.4.2 #3: MainMenu consecutive frames differed (flickering streaks detected)");
+                if (!smokeCapDir.empty()) {
+                    (void)saveBgraBmp(smokeCapDir / "main_menu_f2.bmp", mainMenuF2Bgra, fbW, fbH);
+                }
             }
 
             // Verify authentic screens.scr uniform-scaled hit-testing (640x480 -> 1280x720: scale=1.5, offsetX=160).
@@ -8373,6 +8558,18 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
                                               mapOpenBgra, fbW, fbH)) {
                         (void)saveBgraBmp(smokeCapDir / "04a_hunt_mapping_opening.bmp", mapOpenBgra, fbW, fbH);
+                        (void)saveBgraBmp(smokeCapDir / "tsu_open_2.bmp", mapOpenBgra, fbW, fbH);
+                    }
+                    // Also capture TSU frame 1 (handheld rising before beam ignites).
+                    app.tsuAnimState.reset();
+                    for (int k = 0; k < 14; ++k) app.tsuAnimState.step(1.0f / 60.0f, true);
+                    app.menusSavesHook.setTsuAnimProgress(app.tsuAnimState.deviceRise01, app.tsuAnimState.beamActive);
+                    app.audioHudHook.setTsuHudHidden(app.tsuAnimState.deviceRise01 > 0.05f);
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    std::vector<std::uint8_t> tsuF1Bgra;
+                    if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                              tsuF1Bgra, fbW, fbH)) {
+                        (void)saveBgraBmp(smokeCapDir / "tsu_open_1.bmp", tsuF1Bgra, fbW, fbH);
                     }
                 }
                 app.tsuAnimState.snapTo(true);
@@ -8383,6 +8580,107 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
                                          mapBgra, fbW, fbH)) {
                     (void)saveBgraBmp(smokeCapDir / "04a_hunt_mapping_device.bmp", mapBgra, fbW, fbH);
+                    (void)saveBgraBmp(smokeCapDir / "tsu_open_3.bmp", mapBgra, fbW, fbH);
+                }
+                // v0.4.2 #1: Real tree trunk collision assertion on live zone + #4 lake fog capture.
+                {
+                    const auto& obsList = app.walkRuntime.session().staticObstacles();
+                    require(!obsList.empty(), "v0.4.2 #1: staticObstacles must be non-empty on live zone");
+                    auto& wsT = app.walkRuntime.mutableSession().mutableController().mutableState();
+                    const float savedX = wsT.x, savedZ = wsT.z, savedYaw = wsT.yaw, savedPitch = wsT.pitch;
+                    const auto& smpT = app.walkRuntime.sampler();
+                    bool testedTree = false;
+                    for (const auto& ob : obsList) {
+                        if (ob.radius < 0.45f) continue;
+                        const float startDist = ob.radius + pp::ZoneWalkSession::kDefaultPlayerCollisionRadius + 1.6f;
+                        const float sx = ob.x;
+                        const float sz = ob.z - startDist;
+                        bool inB = true;
+                        const GroundSample gsT = smpT.sample(sx, sz, inB);
+                        if (!gsT.valid || !inB || gsT.hasWater) continue;
+                        wsT.x = sx; wsT.z = sz;
+                        wsT.groundY = gsT.groundY;
+                        wsT.eyeY = gsT.groundY + wsT.eyeOffset;
+                        wsT.yaw = 0.0f; // +Z directly toward tree center (ob.x, ob.z)
+                        wsT.pitch = 0.0f;
+                        pp::input::WalkInput fwd{};
+                        fwd.forward = 1.0f;
+                        for (int s = 0; s < 45; ++s) {
+                            (void)app.walkRuntime.stepLive(fwd, static_cast<float>(app.config.fixedDtSeconds));
+                        }
+                        const float endDist = std::hypot(wsT.x - ob.x, wsT.z - ob.z);
+                        const float minAllowed = ob.radius + pp::ZoneWalkSession::kDefaultPlayerCollisionRadius - 0.06f;
+                        require(endDist >= minAllowed,
+                                "v0.4.2 #1: Player walked through solid tree trunk!");
+                        std::cerr << "[tree_collision_smoke] obstacles=" << obsList.size()
+                                  << " tree=(" << ob.x << "," << ob.z
+                                  << ") r=" << ob.radius << " endDist=" << endDist
+                                  << " minAllowed=" << minAllowed << " PASS" << std::endl;
+                        testedTree = true;
+                        break;
+                    }
+                    require(testedTree, "v0.4.2 #1: Could not find a grounded tree obstacle to test");
+                    if (!smokeCapDir.empty()) {
+                        app.mappingDeviceOpen = false;
+                        app.tsuAnimState.snapTo(false);
+                        app.menusSavesHook.setTsuAnimProgress(0.0f, false);
+                        app.audioHudHook.setTsuHudHidden(false);
+                        float bestLx = wsT.x, bestLz = wsT.z, bestLyaw = 0.0f, bestLgy = wsT.groundY;
+                        int bestLScore = -1;
+                        const float lMinX = 40.0f, lMaxX = 980.0f;
+                        const float lMinZ = 40.0f, lMaxZ = 980.0f;
+                        for (float lx = lMinX; lx <= lMaxX; lx += 24.0f) {
+                            for (float lz = lMinZ; lz <= lMaxZ; lz += 24.0f) {
+                                bool inB = true;
+                                const GroundSample g0 = smpT.sample(lx, lz, inB);
+                                if (!g0.valid || !inB || (g0.hasWater && g0.waterY > g0.groundY + 0.05f)) continue;
+                                for (int di = 0; di < 8; ++di) {
+                                    const float ang = static_cast<float>(di) * 0.785398f;
+                                    const float dx = std::sin(ang), dz = std::cos(ang);
+                                    int wCnt = 0;
+                                    bool farShore = false;
+                                    for (int st = 1; st <= 11; ++st) {
+                                        const float d = static_cast<float>(st) * 20.0f;
+                                        bool inS = true;
+                                        const GroundSample gs = smpT.sample(lx + dx * d, lz + dz * d, inS);
+                                        if (!gs.valid || !inS) break;
+                                        const bool wet = gs.hasWater && (gs.waterY > gs.groundY + 0.25f);
+                                        if (wet) ++wCnt;
+                                        else if (wCnt >= 4) { farShore = true; break; }
+                                        else if (st >= 2 && wCnt == 0) break;
+                                    }
+                                    const int sc = wCnt * 10 + (farShore ? 60 : 0);
+                                    if (wCnt >= 4 && sc > bestLScore) {
+                                        bestLScore = sc; bestLx = lx; bestLz = lz; bestLyaw = ang; bestLgy = g0.groundY;
+                                    }
+                                }
+                            }
+                        }
+                        if (bestLScore > 0) {
+                            wsT.x = bestLx; wsT.z = bestLz;
+                            wsT.groundY = bestLgy;
+                            wsT.eyeY = bestLgy + wsT.eyeOffset + 2.2f;
+                            wsT.yaw = bestLyaw;
+                            wsT.pitch = -0.06f;
+                            std::cerr << "[lake_fog_smoke] pos=(" << bestLx << "," << bestLz << ") yaw=" << bestLyaw << " score=" << bestLScore << std::endl;
+                        }
+                        app.stepOneFrame(app.config.fixedDtSeconds);
+                        std::vector<std::uint8_t> lakeBgra;
+                        if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                                  lakeBgra, fbW, fbH)) {
+                            (void)saveBgraBmp(smokeCapDir / "lake_fog.bmp", lakeBgra, fbW, fbH);
+                        }
+                        app.mappingDeviceOpen = true;
+                        app.tsuAnimState.snapTo(true);
+                        app.menusSavesHook.setTsuAnimProgress(1.0f, true);
+                        app.audioHudHook.setTsuHudHidden(true);
+                    }
+                    wsT.x = savedX; wsT.z = savedZ; wsT.yaw = savedYaw; wsT.pitch = savedPitch;
+                    const GroundSample gsRest = smpT.sample(savedX, savedZ);
+                    if (gsRest.valid) {
+                        wsT.groundY = gsRest.groundY;
+                        wsT.eyeY = gsRest.groundY + wsT.eyeOffset;
+                    }
                 }
                 std::cerr << "[mapping_device] smoke overlay open=" << app.mappingDeviceOpen
                           << " (always available)\n";
@@ -8867,6 +9165,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                     app.device.get(), app.context.get(), app.swapChain.colorTexture(),
                                     dinoShotBgra, fbW, fbH)) {
                                 (void)saveBgraBmp(smokeCapDir / "04c_hunt_dino_shot.bmp", dinoShotBgra, fbW, fbH);
+                                (void)saveBgraBmp(smokeCapDir / "flying_dino_dart.bmp", dinoShotBgra, fbW, fbH);
                             }
                         }
                         const FieldRuntimeStats statsAfter = app.fieldRuntime.stats();
@@ -9586,7 +9885,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     for (int frame = 0; frame < 10; ++frame)
                         app.stepOneFrame(6.0 * app.config.fixedDtSeconds);
                     captureHunt("05b_claim.bmp");
+                    captureHunt("claim_vortex.bmp");
                     const auto claimDraws = app.claimPortalDraws;
+                    require(app.dinoClaimPortal.active && claimDraws > 0u,
+                            "v0.4.2 #6: Claiming dino did not spawn active collection vortex!");
                     Point approach = portal;
                     approach.x += 12.f;
                     walkState.yaw = -1.57079633f;
@@ -10156,6 +10458,78 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             m12HpAfter = app.fieldRuntime.actors()[firstStyIdx].health;
                             m12HitsDelta = after.shotsHitActor - before.shotsHitActor;
                             m12BloodDelta = after.bloodDropsEmitted - before.bloodDropsEmitted;
+                            // v0.4.2 #2 & #5: Verify flying Quetzalcoatlus airborne flight + direct tranq dart body contact.
+                            {
+                                std::size_t qIdx = static_cast<std::size_t>(-1);
+                                for (std::size_t ai = 0u; ai < app.fieldRuntime.actors().size(); ++ai) {
+                                    const auto& a = app.fieldRuntime.actors()[ai];
+                                    if (a.speciesName.find("Quetz") != std::string::npos || a.speciesName.find("quetz") != std::string::npos) {
+                                        qIdx = ai; break;
+                                    }
+                                }
+                                if (qIdx != static_cast<std::size_t>(-1)) {
+                                    const Point qStart = app.fieldRuntime.actors()[qIdx].position;
+                                    for (int qt = 0; qt < 30; ++qt) {
+                                        app.stepOneFrame(app.config.fixedDtSeconds);
+                                    }
+                                    const auto& qActor = app.fieldRuntime.actors()[qIdx];
+                                    const Point qNow = qActor.position;
+                                    const float qMoved = std::hypot(qNow.x - qStart.x, qNow.z - qStart.z);
+                                    // Move player directly underneath & slightly back from the soaring Quetzalcoatlus and shoot it with tranq darts.
+                                    const auto gQ = app.walkRuntime.session().sampler().sample(qNow.x - 10.0f, qNow.z);
+                                    if (gQ.valid) {
+                                        const Point qBody{qNow.x, qNow.y + 0.65f, qNow.z};
+                                        ws.x = qBody.x - 10.0f; ws.z = qBody.z;
+                                        ws.groundY = gQ.groundY;
+                                        ws.eyeY = gQ.groundY + ws.eyeOffset;
+                                        const float qdx = qBody.x - ws.x;
+                                        const float qdy = qBody.y - ws.eyeY;
+                                        const float qdz = qBody.z - ws.z;
+                                        ws.yaw = std::atan2(qdx, qdz);
+                                        ws.pitch = std::clamp(std::atan2(qdy, (std::max)(std::hypot(qdx, qdz), 0.1f)), -1.2f, 1.2f);
+                                        // Switch to tranquilizer payload so dart sticks directly into the flying dino body
+                                        app.activeWeaponId = "trankproj";
+                                        auto wcfgQ = app.fieldRuntime.session().weaponConfig(); wcfgQ.payload.mode = pp::ShotEffectMode::Sleep; wcfgQ.payload.sleepDose = 40.0f; wcfgQ.projectileVelocity = 0.0f; (void)app.fieldRuntime.setWeapon(wcfgQ, makeFieldWeaponState(wcfgQ));
+                                        pp::app::RawFrameInput qFire{};
+                                        qFire.padConnected = true;
+                                        qFire.setPad(pp::app::AppPadBtn::RT, true);
+                                        app.appShellHook.setExternalControllerInput(qFire);
+                                        app.stepOneFrame(app.config.fixedDtSeconds);
+                                        app.appShellHook.clearExternalControllerInput();
+                                        app.stepOneFrame(app.config.fixedDtSeconds);
+                                        if (!smokeCapDir.empty()) {
+                                            std::vector<std::uint8_t> qBgra;
+                                            if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), qBgra, fbW, fbH)) {
+                                                (void)saveBgraBmp(smokeCapDir / "flying_dino_dart.bmp", qBgra, fbW, fbH);
+                                            }
+                                        }
+                                    }
+                                    std::cerr << "[flying_dino_smoke] species=" << qActor.speciesName
+                                              << " pos=(" << qNow.x << "," << qNow.y << "," << qNow.z << ")"
+                                              << " boundsMinY=" << qActor.worldBounds.min.y << " boundsMaxY=" << qActor.worldBounds.max.y
+                                              << " moved30=" << qMoved
+                                              << " stuckDarts=" << app.stuckTranqDarts.size();
+                                    if (!app.stuckTranqDarts.empty()) {
+                                        const auto& sd = app.stuckTranqDarts.back();
+                                        std::cerr << " sdActor=" << sd.actorId << " qActor=" << qActor.actorId
+                                                  << " qPbIdx=" << qActor.playbackActorIndex << "/" << app.actorPlayback.actors().size();
+                                        if (qActor.playbackActorIndex < app.actorPlayback.actors().size()) {
+                                            const auto& qa = app.actorPlayback.actors()[qActor.playbackActorIndex];
+                                            std::cerr << " qBatches=" << qa.batches.size();
+                                            if (!qa.batches.empty()) std::cerr << " v0=" << qa.batches[0].pmb.batch.vertices.size() << " i0c=" << qa.batches[0].pmb.batch.indices.size();
+                                        }
+                                        std::cerr << " hasMeshTri=" << (sd.hasMeshTri ? 1 : 0)
+                                                  << " batch=" << sd.batchIndex
+                                                  << " i0=" << sd.i0;
+                                        if (sd.hasMeshTri && sd.playbackActorIndex < app.actorPlayback.actors().size()) {
+                                            const auto& ab = app.actorPlayback.actors()[sd.playbackActorIndex].batches[sd.batchIndex];
+                                            const Point wp = transformPoint(ab.pmb.batch.vertices[sd.i0].position, ab.pmb.batch.world);
+                                            std::cerr << " triV0=(" << wp.x << "," << wp.y << "," << wp.z << ")";
+                                        }
+                                    }
+                                    std::cerr << std::endl;
+                                }
+                            }
                             bool anyActorHit = false;
                             std::size_t hitIdx = firstStyIdx;
                             for (std::size_t ai = 0u; ai < app.fieldRuntime.actors().size(); ++ai) {

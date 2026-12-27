@@ -1010,13 +1010,43 @@ template <typename Sampler>
 inline bool tryPickWanderWaypoint(WildlifeAgent& agent, const WildlifeSpeciesTuning& species,
                                   const WildlifeMissionTuning& mission, const Sampler& sampler,
                                   double cosMaxSlope, double tanMaxSlope, double maxWaterDepth) {
-    const double radius = sanitizeNonNegativeD(species.wanderRadius);
+    const bool isFlyer = (std::isfinite(species.flightHeight) && species.flightHeight > 0.1f);
+    const double baseRadius = sanitizeNonNegativeD(species.wanderRadius);
+    const double radius = isFlyer ? (baseRadius < 120.0 ? 120.0 : baseRadius) : baseRadius;
     const double arrival = sanitizeNonNegativeD(species.waypointArrivalRadius);
     if (radius <= arrival || sanitizeNonNegativeD(species.wanderSpeed) <= 0.0) return false;
 
-    const double minR = arrival < radius ? arrival : 0.0;
+    const double minR = isFlyer ? (radius * 0.45) : (arrival < radius ? arrival : 0.0);
     const double homeX = sanitizeFiniteD(agent.homePosition.x);
     const double homeZ = sanitizeFiniteD(agent.homePosition.z);
+
+    if (isFlyer) {
+        // Airborne flyers soar over terrain, lakes, and hills alike without ground-slope rejection,
+        // picking broad territory waypoints across the map that keep them gliding continuously.
+        for (int attempt = 0; attempt < kWanderSampleAttempts; ++attempt) {
+            const double angle = (nextRngUnitD(agent.rngState) * kTwoPi) - kPi;
+            const double r = minR + std::sqrt(nextRngUnitD(agent.rngState)) * (radius - minR);
+            const double cx = homeX + std::sin(angle) * r;
+            const double cz = homeZ + std::cos(angle) * r;
+            if (mission.worldBounds.enabled) {
+                const double margin = 12.0;
+                if (cx < static_cast<double>(mission.worldBounds.minX) + margin ||
+                    cx > static_cast<double>(mission.worldBounds.maxX) - margin ||
+                    cz < static_cast<double>(mission.worldBounds.minZ) + margin ||
+                    cz > static_cast<double>(mission.worldBounds.maxZ) - margin) {
+                    continue;
+                }
+            }
+            const GroundSample gs = sampler(safeNarrowF(cx), safeNarrowF(cz));
+            const float gy = (gs.valid && std::isfinite(gs.groundY)) ? gs.groundY : agent.homePosition.y;
+            const Point cand{safeNarrowF(cx), safeNarrowF(static_cast<double>(gy) + static_cast<double>(species.flightHeight)), safeNarrowF(cz)};
+            if (horizDistD(agent.position, cand) > (arrival > 18.0 ? arrival : 18.0)) {
+                agent.waypoint = cand;
+                return true;
+            }
+        }
+        return false;
+    }
 
     for (int attempt = 0; attempt < kWanderSampleAttempts; ++attempt) {
         const double angle = (nextRngUnitD(agent.rngState) * kTwoPi) - kPi;
@@ -2046,19 +2076,24 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         const double dz = (static_cast<double>(target.z) - static_cast<double>(agent.position.z)) * sign;
         const double hDist = std::hypot(dx, dz);
         const double desiredYaw = hDist > 1.0e-6 ? std::atan2(dx, dz) : static_cast<double>(agent.yaw);
+        double effTurnRate = dw::sanitizeNonNegativeD(turnRate);
+        if (isAliveFlyer) {
+            // Soaring flyers bank smoothly into turns (never stalling in mid-air).
+            const double minFlyTurn = (agent.behavior == WildlifeBehaviorState::Charge) ? 1.65 : 1.05;
+            if (effTurnRate < minFlyTurn) effTurnRate = minFlyTurn;
+        }
         const double nextYaw = dw::turnTowardsYawD(static_cast<double>(agent.yaw), desiredYaw,
-                                                   dw::sanitizeNonNegativeD(turnRate) * dt);
+                                                   effTurnRate * dt);
         agent.yaw = dw::narrowYawF(nextYaw);
 
         const double yawErr = std::abs(dw::wrapYawD(desiredYaw - nextYaw));
-        // Pivot tightly when target is far off-axis (>~45 deg) so large predators (TRex) turn
-        // directly onto the player instead of orbiting/spinning in wide circles.
-        const double minAlign = clampToTarget ? 0.0 : 0.04;
+        // Airborne flyers maintain forward airspeed while banking; ground predators pivot tightly.
+        const double minAlign = isAliveFlyer ? 0.65 : (clampToTarget ? 0.0 : 0.04);
         const double align = (yawErr >= dw::kHalfPi)
                                  ? minAlign
                                  : (yawErr > 1.0e-4 ? (std::cos(yawErr) > minAlign ? std::cos(yawErr) : minAlign) : 1.0);
         double dist = speed * dt * align;
-        if (clampToTarget && dist > hDist) dist = hDist;
+        if (!isAliveFlyer && clampToTarget && dist > hDist) dist = hDist;
         return dw::advanceOnGround(agent, nextYaw, dist, true, sampler, species, mission,
                                    cosMaxSlope, tanMaxSlope, maxWaterDepth);
     };
@@ -2068,8 +2103,21 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
             if (awarenessD >= thresh.threat && agent.hasLastStimulus) {
                 dw::tryEscalateThreat(agent, species, mission, true, false,
                                       result.heardImpulse ? stimulus.impulseGunKind : WildlifeGunKind::None);
-            } else if (awarenessD >= thresh.alert) {
+            } else if (awarenessD >= thresh.alert && !isAliveFlyer) {
                 dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+            } else if (isAliveFlyer) {
+                // Airborne flyers never hover motionless in Idle; immediately soar to a territory waypoint.
+                if (dw::tryPickWanderWaypoint(agent, species, mission, sampler,
+                                              cosMaxSlope, tanMaxSlope, maxWaterDepth)) {
+                    dw::enterState(agent, WildlifeBehaviorState::Wander, 18.0);
+                } else {
+                    const dw::MoveAttemptResult mv = dw::advanceOnGround(
+                        agent, static_cast<double>(agent.yaw) + 0.35 * dt,
+                        dw::sanitizeNonNegativeD(species.wanderSpeed) * speedScale * dt,
+                        false, sampler, species, mission, cosMaxSlope, tanMaxSlope, maxWaterDepth);
+                    result.moved = mv.moved;
+                    result.horizontalDistance = dw::safeNarrowF(mv.movedDist);
+                }
             } else {
                 if (agent.stateDurationSeconds <= 0.0f && dw::sanitizeNonNegativeD(species.idleMaxSeconds) > 0.0) {
                     agent.stateDurationSeconds = dw::safeNarrowF(
@@ -2115,7 +2163,23 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         }
 
         case WildlifeBehaviorState::Alert: {
-            if (agent.hasLastStimulus) {
+            if (isAliveFlyer) {
+                // Airborne flyers circle overhead while Alert instead of freezing in mid-air.
+                const Point orbitCenter = agent.hasLastStimulus ? agent.lastStimulusPosition : agent.homePosition;
+                const double toAng = std::atan2(
+                    static_cast<double>(agent.position.x) - static_cast<double>(orbitCenter.x),
+                    static_cast<double>(agent.position.z) - static_cast<double>(orbitCenter.z));
+                const double orbitAng = toAng + 0.55;
+                const Point orbitPt{
+                    dw::safeNarrowF(static_cast<double>(orbitCenter.x) + std::sin(orbitAng) * 34.0),
+                    agent.position.y,
+                    dw::safeNarrowF(static_cast<double>(orbitCenter.z) + std::cos(orbitAng) * 34.0)};
+                const dw::MoveAttemptResult mv = steerAndMove(
+                    orbitPt, dw::sanitizeNonNegativeD(species.wanderSpeed) * speedScale,
+                    species.wanderTurnRate, false, false);
+                result.moved = mv.moved;
+                result.horizontalDistance = dw::safeNarrowF(mv.movedDist);
+            } else if (agent.hasLastStimulus) {
                 const double dx = static_cast<double>(agent.lastStimulusPosition.x) -
                                   static_cast<double>(agent.position.x);
                 const double dz = static_cast<double>(agent.lastStimulusPosition.z) -
@@ -2202,19 +2266,36 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
             const double distPlayer = (stimulus.present && dw::isFinitePoint(stimulus.position))
                                           ? dw::horizDistD(agent.position, stimulus.position)
                                           : (std::numeric_limits<double>::infinity)();
+            const double dyPlayer = (stimulus.present && dw::isFinitePoint(stimulus.position))
+                                        ? std::abs(static_cast<double>(agent.position.y) - (static_cast<double>(stimulus.position.y) + 1.2))
+                                        : (std::numeric_limits<double>::infinity)();
             const double maxDur = dw::sanitizeNonNegativeD(species.chargeMaxDurationSeconds);
             const double leash = dw::sanitizeNonNegativeD(species.chargeLeashDistance);
-            const bool hitPlayer = stimulus.present && (distPlayer <= dw::sanitizeNonNegativeD(species.chargeContactRadius));
-            const bool timedOut = maxDur > 0.0 && static_cast<double>(agent.stateElapsedSeconds) >= maxDur;
-            const bool leashExceeded = leash > 0.0 && dw::horizDistD(agent.position, agent.chargeOrigin) >= leash;
+            const double contactR = dw::sanitizeNonNegativeD(species.chargeContactRadius);
+            const bool hitPlayer = stimulus.present &&
+                                   (distPlayer <= (isAliveFlyer ? (contactR > 5.0 ? contactR : 5.0) : contactR)) &&
+                                   (!isAliveFlyer || dyPlayer <= 5.5);
+            const bool timedOut = maxDur > 0.0 && static_cast<double>(agent.stateElapsedSeconds) >= (isAliveFlyer ? (maxDur < 10.0 ? 10.0 : maxDur) : maxDur);
+            const bool leashExceeded = !isAliveFlyer && leash > 0.0 && dw::horizDistD(agent.position, agent.chargeOrigin) >= leash;
             const bool reachedStale = !perceivedAny && dw::horizDistD(agent.position, targetPos) <= arrivalRadius;
 
             if (hitPlayer) result.chargeContact = true;
             if (hitPlayer || timedOut || leashExceeded || reachedStale) {
                 agent.chargeCooldownSeconds = dw::safeNarrowF(
                     dw::sanitizeNonNegativeD(species.chargeCooldownSeconds) * policy.cooldownScale);
-                if (awarenessD >= thresh.alert || hitPlayer) dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
-                else dw::enterIdle(agent, species);
+                if (isAliveFlyer) {
+                    // After a dive-strike pass, pull up and climb away before banking for another swoop.
+                    if (dw::tryPickWanderWaypoint(agent, species, mission, sampler,
+                                                  cosMaxSlope, tanMaxSlope, maxWaterDepth)) {
+                        dw::enterState(agent, WildlifeBehaviorState::Wander, 6.0);
+                    } else {
+                        dw::enterState(agent, WildlifeBehaviorState::Flee, 4.0);
+                    }
+                } else if (awarenessD >= thresh.alert || hitPlayer) {
+                    dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+                } else {
+                    dw::enterIdle(agent, species);
+                }
             }
             break;
         }
@@ -2318,19 +2399,22 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 agent.grounded = (nextY <= groundY + 0.05);
             } else {
                 const double cruiseHeight = static_cast<double>(species.flightHeight);
-                const double minAirY = groundY + 1.0;
+                const double thermalWave = std::sin(static_cast<double>(agent.stateElapsedSeconds) * 0.65 +
+                                                    static_cast<double>(agent.id) * 1.7) * 1.8;
+                const double minAirY = groundY + 1.4;
                 const double maxAirY = groundY + cruiseHeight + 5.0; // Verified [0x5C1674]=5.0f slack
-                double targetY = groundY + cruiseHeight;
+                double targetY = groundY + cruiseHeight + thermalWave;
                 if (agent.behavior == WildlifeBehaviorState::Charge && stimulus.present &&
                     dw::isFinitePoint(stimulus.position)) {
                     const double hd = dw::horizDistD(agent.position, stimulus.position);
-                    const double diveT = dw::clampD(1.0 - (hd / 55.0), 0.0, 1.0);
+                    const double diveT = dw::clampD(1.0 - (hd / 95.0), 0.0, 1.0);
+                    const double smoothDive = diveT * diveT * (3.0 - 2.0 * diveT);
                     const double strikeY = static_cast<double>(stimulus.position.y) + 1.4;
-                    targetY = targetY + (strikeY - targetY) * diveT;
+                    targetY = targetY + (strikeY - targetY) * smoothDive;
                 }
                 targetY = dw::clampD(targetY, minAirY, maxAirY);
                 const double curY = static_cast<double>(agent.position.y);
-                const double maxClimb = (agent.behavior == WildlifeBehaviorState::Charge ? 22.0 : 12.0) * dt;
+                const double maxClimb = (agent.behavior == WildlifeBehaviorState::Charge ? 34.0 : 14.0) * dt;
                 const double dy = targetY - curY;
                 const double nextY = (std::abs(dy) <= maxClimb)
                                          ? targetY

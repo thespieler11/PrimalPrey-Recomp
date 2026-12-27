@@ -27,7 +27,7 @@ struct EpisodeAtmosphere {
     float fogStartMeters = 28.0f;
     float fogEndMeters = 135.0f;
     float customFogStartMeters = 85.0f;
-    float customFogEndMeters = 330.0f;
+    float customFogEndMeters = 440.0f;
     float shadowStrength = 0.30f;
     bool isNight = false;
     bool loadedFromStx = false;
@@ -143,8 +143,10 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {128.0f / 255.0f, 192.0f / 255.0f, 224.0f / 255.0f};
         out.sceneLightTint = {0.98f, 1.00f, 1.00f};
         out.sunDirection = {0.32f, 0.88f, 0.34f};
-        out.fogStartMeters = 28.0f;
-        out.fogEndMeters = 135.0f;
+        out.fogStartMeters = 68.0f;
+        out.fogEndMeters = 265.0f;
+        out.customFogStartMeters = 140.0f;
+        out.customFogEndMeters = 440.0f;
         out.shadowStrength = 0.30f;
         out.isNight = false;
     } else if (stem == "dawn") {
@@ -154,8 +156,10 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {162.0f / 255.0f, 144.0f / 255.0f, 196.0f / 255.0f};
         out.sceneLightTint = {0.92f, 0.88f, 0.96f};
         out.sunDirection = {0.72f, 0.45f, 0.52f};
-        out.fogStartMeters = 18.0f;
-        out.fogEndMeters = 115.0f;
+        out.fogStartMeters = 52.0f;
+        out.fogEndMeters = 230.0f;
+        out.customFogStartMeters = 120.0f;
+        out.customFogEndMeters = 400.0f;
         out.shadowStrength = 0.25f;
         out.isNight = false;
     } else if (stem == "dusk") {
@@ -165,8 +169,10 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {248.0f / 255.0f, 198.0f / 255.0f, 58.0f / 255.0f};
         out.sceneLightTint = {1.00f, 0.88f, 0.68f};
         out.sunDirection = {-0.78f, 0.34f, 0.52f};
-        out.fogStartMeters = 28.0f;
-        out.fogEndMeters = 132.0f;
+        out.fogStartMeters = 62.0f;
+        out.fogEndMeters = 250.0f;
+        out.customFogStartMeters = 135.0f;
+        out.customFogEndMeters = 420.0f;
         out.shadowStrength = 0.28f;
         out.isNight = false;
     } else if (stem == "night") {
@@ -176,8 +182,8 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {2.0f / 255.0f, 2.0f / 255.0f, 5.0f / 255.0f};
         out.sceneLightTint = {0.28f, 0.30f, 0.36f};
         out.sunDirection = {0.20f, 0.92f, 0.34f};
-        out.fogStartMeters = 10.0f;
-        out.fogEndMeters = 76.0f;
+        out.fogStartMeters = 24.0f;
+        out.fogEndMeters = 120.0f;
         out.shadowStrength = 0.08f;
         out.isNight = true;
     } else if (stem == "dawn2") {
@@ -187,8 +193,10 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {226.0f / 255.0f, 234.0f / 255.0f, 94.0f / 255.0f};
         out.sceneLightTint = {0.84f, 0.86f, 0.66f};
         out.sunDirection = {0.72f, 0.48f, 0.50f};
-        out.fogStartMeters = 16.0f;
-        out.fogEndMeters = 105.0f;
+        out.fogStartMeters = 48.0f;
+        out.fogEndMeters = 220.0f;
+        out.customFogStartMeters = 115.0f;
+        out.customFogEndMeters = 390.0f;
         out.shadowStrength = 0.24f;
         out.isNight = false;
     } else if (stem == "day2") {
@@ -198,8 +206,10 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {218.0f / 255.0f, 182.0f / 255.0f, 78.0f / 255.0f};
         out.sceneLightTint = {0.98f, 0.92f, 0.78f};
         out.sunDirection = {0.35f, 0.86f, 0.36f};
-        out.fogStartMeters = 22.0f;
-        out.fogEndMeters = 122.0f;
+        out.fogStartMeters = 60.0f;
+        out.fogEndMeters = 250.0f;
+        out.customFogStartMeters = 130.0f;
+        out.customFogEndMeters = 420.0f;
         out.shadowStrength = 0.28f;
         out.isNight = false;
     } else if (stem == "dusk2") {
@@ -209,8 +219,10 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {216.0f / 255.0f, 74.0f / 255.0f, 22.0f / 255.0f};
         out.sceneLightTint = {0.84f, 0.54f, 0.42f};
         out.sunDirection = {-0.80f, 0.28f, 0.53f};
-        out.fogStartMeters = 15.0f;
-        out.fogEndMeters = 108.0f;
+        out.fogStartMeters = 48.0f;
+        out.fogEndMeters = 225.0f;
+        out.customFogStartMeters = 120.0f;
+        out.customFogEndMeters = 400.0f;
         out.shadowStrength = 0.24f;
         out.isNight = false;
     } else if (stem == "night2") {
