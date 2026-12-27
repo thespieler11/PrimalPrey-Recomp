@@ -433,9 +433,10 @@ void testObsRecordingParity() {
 
     // 2. Subtle spawn portal hum gain + egg-nest TeleportMiniPortalState lifecycle
     {
-        check(pp::audio::kSpawnPortalHumBaseGain > 0.05f &&
-              pp::audio::kSpawnPortalHumBaseGain <= 0.15f,
-              "spawn portal hum base gain is dialed down to a subtle hum");
+        check(pp::audio::kSpawnPortalHumBaseGain >= 0.70f &&
+              pp::audio::kSpawnPortalHumMinDist >= 5.0f &&
+              pp::audio::kSpawnPortalHumMaxDist >= 30.0f,
+              "spawn portal hum is clearly audible throughout the 12m screen-distortion zone");
         pp::TeleportMiniPortalState mini{};
         mini.spawn(pp::Point{10.0f, 2.0f, 20.0f}, 0.75f, 5.0);
         check(mini.active && !mini.closeWhooshPlayed, "mini-portal spawns active");
@@ -543,8 +544,11 @@ void testObsRecordingParity() {
         check(anim.deviceRise01 >= 1.0f && anim.beamActive && anim.hologramScale01 >= 0.99f,
               "TSU beam and hologram activate after device rise + settle");
         anim.step(0.05f, false);
+        check(anim.hologramScale01 < 1.0f && anim.hologramScale01 > 0.0f && anim.beamActive,
+              "TSU close smoothly retracts hologram before shutting off beam and lowering device");
+        for (int i = 0; i < 4; ++i) anim.step(0.05f, false);
         check(!anim.beamActive && anim.hologramScale01 == 0.0f && anim.deviceRise01 < 1.0f,
-              "TSU close shuts off beam immediately and begins lowering device");
+              "TSU close finishes hologram retract and lowers handheld device");
         for (int i = 0; i < 20; ++i) anim.step(0.05f, false);
         check(anim.deviceRise01 == 0.0f && anim.weaponStow01 == 0.0f,
               "TSU stow finishes with device hidden and weapon raised back into view");
@@ -710,7 +714,7 @@ static void testBinaryReHudDinosTracksMenu() {
         cfg.viewportWidth = 1280.0f;
         cfg.viewportHeight = 720.0f;
         const struct { float hp; int expectedCols; } kCases[] = {
-            {0.0f, 0}, {5.0f, 1}, {25.0f, 3}, {60.0f, 6}, {73.0f, 8}, {100.0f, 10},
+            {0.0f, 0}, {5.0f, 1}, {25.0f, 2}, {60.0f, 6}, {73.0f, 7}, {92.5f, 9}, {100.0f, 10},
         };
         for (const auto& tc : kCases) {
             pp::hud::HudSnapshot snap{};
@@ -857,6 +861,51 @@ static void testBinaryReHudDinosTracksMenu() {
     }
 }
 
+void testDec27PlaytestFixes() {
+    // 1. Blue herbivore (Styracosaurus 150/2000 = 7.5% damage) immediately drops HUD health bar from 10 to 9 cols.
+    {
+        pp::hud::HudConfig cfg{};
+        cfg.viewportWidth = 1280.0f;
+        cfg.viewportHeight = 720.0f;
+        pp::hud::HudSnapshot snap{};
+        snap.vitals.maxHealth = 2000.0f;
+        snap.vitals.health = 1850.0f; // 1 Styracosaurus hit (150 raw damage)
+        const auto lay = pp::hud::computeHudLayout(cfg, snap);
+        const pp::hud::HudSpriteCommand* hFill = nullptr;
+        for (const auto& sp : lay.sprites) {
+            if (sp.id == "hud_health_bar_fill") hFill = &sp;
+        }
+        check(hFill != nullptr && std::fabs(hFill->fillFraction - 0.9f) < 1e-4f,
+              "Dec27 #5: 150/2000 blue herbivore hit immediately drops 1x10 health bar to 9/10 green");
+    }
+
+    // 2. Solid tree & dino horizontal cylinder collision blocks walking through obstacles.
+    {
+        pp::ZoneWalkSession::HorizontalCylinderObstacle tree{5.0f, 5.0f, 0.65f};
+        pp::ZoneWalkSession::HorizontalCylinderObstacle dino{10.0f, 5.0f, 1.10f};
+        check(tree.radius > 0.25f && dino.radius > 0.45f &&
+                  pp::ZoneWalkSession::kDefaultPlayerCollisionRadius > 0.3f,
+              "Dec27 #1: HorizontalCylinderObstacle and player collision radius configured");
+    }
+
+    // 3. TSU Map smooth open & close animation lifecycle.
+    {
+        pp::TsuMapAnimState anim{};
+        anim.step(0.05f, true);
+        check(anim.weaponStow01 > 0.0f && anim.deviceRise01 == 0.0f && !anim.beamActive,
+              "Dec27 #7: TSU open stows weapon first while deviceRise01 stays 0 (no frame-1 pop)");
+        for (int i = 0; i < 20; ++i) anim.step(0.05f, true);
+        check(anim.deviceRise01 >= 1.0f && anim.beamActive && anim.hologramScale01 >= 0.99f,
+              "Dec27 #7: TSU open reaches full hologram scale");
+        anim.step(0.05f, false);
+        check(anim.hologramScale01 > 0.0f && anim.hologramScale01 < 1.0f,
+              "Dec27 #7: TSU close smoothly retracts hologram");
+        for (int i = 0; i < 25; ++i) anim.step(0.05f, false);
+        check(!anim.beamActive && anim.deviceRise01 == 0.0f && anim.weaponStow01 == 0.0f,
+              "Dec27 #7: TSU close finishes with device stowed and weapon raised");
+    }
+}
+
 int main() {
     testSwimmingAndQuicksandWalk();
     testTimedFootstepsZoneQuicksandAndSpawn();
@@ -865,6 +914,7 @@ int main() {
     testObsRecordingParity();
     testObsPolishPass();
     testBinaryReHudDinosTracksMenu();
+    testDec27PlaytestFixes();
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;

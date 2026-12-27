@@ -711,7 +711,7 @@ public:
         return TransitionResult::success();
     }
 
-    TransitionResult enterHuntBriefing() {
+    TransitionResult prepareHuntBriefing() {
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
@@ -749,6 +749,14 @@ public:
             }
         }
         briefing_ = std::move(b);
+        return TransitionResult::success();
+    }
+
+    TransitionResult enterHuntBriefing() {
+        const auto prep = prepareHuntBriefing();
+        if (!prep.ok) {
+            return prep;
+        }
         return transitionTo(ScreenId::HuntBriefing);
     }
 
@@ -906,6 +914,7 @@ private:
             case ScreenId::LoadoutStore:
                 return to == ScreenId::ContractSelect ||
                        to == ScreenId::HuntBriefing ||
+                       to == ScreenId::Loading ||
                        to == ScreenId::MainMenu;
             case ScreenId::HuntBriefing:
                 return to == ScreenId::ContractSelect ||

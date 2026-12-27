@@ -31,12 +31,12 @@ inline OriginalDinoRoarPitchVolume computeOriginalDinoRoarPitchVolume(float acto
     return OriginalDinoRoarPitchVolume{1.0f, 1.0f};
 }
 
-// OBS Dec 26 2026 spawn Time Portal proximity hum & arrival burst tuning:
-// Standing near the spawn portal is a subtle -31.6 dB hum after a brief ~184ms arrival burst.
-inline constexpr float kSpawnPortalHumBaseGain = 0.12f;
-inline constexpr float kSpawnPortalHumMinDist = 2.0f;
-inline constexpr float kSpawnPortalHumMaxDist = 22.0f;
-inline constexpr float kSpawnPortalArrivalBurstGain = 0.35f;
+// Spawn Time Portal proximity hum & arrival burst tuning (Clint 2026-12-27):
+// Must be unmistakably audible anywhere inside the 12m screen-distortion zone and fade smoothly beyond it.
+inline constexpr float kSpawnPortalHumBaseGain = 0.78f;
+inline constexpr float kSpawnPortalHumMinDist = 6.0f;
+inline constexpr float kSpawnPortalHumMaxDist = 34.0f;
+inline constexpr float kSpawnPortalArrivalBurstGain = 0.85f;
 
 struct LiveAudioHudConfig {
     bool useWasapiIfAvailable = true;

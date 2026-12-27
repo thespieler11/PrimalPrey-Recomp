@@ -485,9 +485,9 @@ void testHudReticleCompassAndLayout() {
     };
     for (const auto& sp : layout.sprites) {
         if (sp.id == "hud_health_bar_fill") {
-            // Exact PrimalPrey.exe bar_left_10..100: 0.75f > 0.7 -> 8 discrete columns (813.5/1024 divider UV).
-            sawHealth = near(sp.fillFraction, 0.8f);
-            check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, 813.5f / 1024.0f, 1e-3f),
+            // Discrete 1x10 columns: 0.75f -> 7 filled columns (711.5/1024 divider UV) so any hit immediately shows red.
+            sawHealth = near(sp.fillFraction, 0.7f);
+            check(near(sp.uvOffsetU, 0.0f) && near(sp.uvWidth, 713.0f / 1024.0f, 1e-3f),
                   "hud_health_bar_fill crops uvWidth cleanly at exact discrete 1x10 divider UV");
         }
         if (sp.id == "hud_stamina_bar_bg") {

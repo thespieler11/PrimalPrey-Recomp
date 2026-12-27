@@ -1430,6 +1430,35 @@ public:
     }
 
     // Direct GroundWalkInput step (honors controller().config().ground.mouseSensitivity).
+    struct HorizontalCylinderObstacle {
+        float x = 0.0f;
+        float z = 0.0f;
+        float radius = 0.0f;
+    };
+
+    static constexpr float kDefaultPlayerCollisionRadius = 0.45f;
+
+    void setStaticObstacles(std::vector<HorizontalCylinderObstacle> obstacles) {
+        staticObstacles_ = std::move(obstacles);
+    }
+
+    void setDynamicObstacles(std::vector<HorizontalCylinderObstacle> obstacles) {
+        dynamicObstacles_ = std::move(obstacles);
+    }
+
+    void clearObstacles() noexcept {
+        staticObstacles_.clear();
+        dynamicObstacles_.clear();
+    }
+
+    const std::vector<HorizontalCylinderObstacle>& staticObstacles() const noexcept {
+        return staticObstacles_;
+    }
+
+    const std::vector<HorizontalCylinderObstacle>& dynamicObstacles() const noexcept {
+        return dynamicObstacles_;
+    }
+
     ZoneWalkFrame stepGround(const GroundWalkInput& groundInput, float dtSeconds) {
         bool firstInvalidWasBoundary = false;
         bool sawInvalid = false;
@@ -1450,6 +1479,7 @@ public:
             dtSeconds,
             trackedSampler,
             controller_.config().ground);
+        resolveSolidObstacles(walkOut);
         walkOut.camera = controller_.cameraState();
         ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
         applyOutOfBoundsMessage(frame, dtSeconds);
@@ -1492,7 +1522,8 @@ private:
             }
             return ground;
         };
-        const pp::input::WalkStepOutput walkOut = controller_.step(input, dtSeconds, trackedSampler);
+        pp::input::WalkStepOutput walkOut = controller_.step(input, dtSeconds, trackedSampler);
+        resolveSolidObstacles(walkOut);
         ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
         applyOutOfBoundsMessage(frame, dtSeconds);
         return frame;
@@ -1551,8 +1582,80 @@ private:
         return frame;
     }
 
+    void resolveSolidObstacles(pp::input::WalkStepOutput& walkOut) noexcept {
+        if (staticObstacles_.empty() && dynamicObstacles_.empty()) {
+            return;
+        }
+        auto& st = controller_.mutableState();
+        if (!std::isfinite(st.x) || !std::isfinite(st.z)) {
+            return;
+        }
+        const double origX = static_cast<double>(st.x);
+        const double origZ = static_cast<double>(st.z);
+        double px = origX;
+        double pz = origZ;
+        bool pushed = false;
+        const double playerR = static_cast<double>(kDefaultPlayerCollisionRadius);
+
+        auto pushFromList = [&](const std::vector<HorizontalCylinderObstacle>& list) noexcept {
+            for (const auto& obs : list) {
+                if (!std::isfinite(obs.x) || !std::isfinite(obs.z) ||
+                    !std::isfinite(obs.radius) || obs.radius <= 0.01f) {
+                    continue;
+                }
+                const double minDist = playerR + static_cast<double>(obs.radius);
+                const double dx = px - static_cast<double>(obs.x);
+                const double dz = pz - static_cast<double>(obs.z);
+                const double distSq = dx * dx + dz * dz;
+                if (distSq >= minDist * minDist) {
+                    continue;
+                }
+                double nx = 1.0;
+                double nz = 0.0;
+                if (distSq > 1.0e-10) {
+                    const double dist = std::sqrt(distSq);
+                    nx = dx / dist;
+                    nz = dz / dist;
+                } else {
+                    const double yaw = static_cast<double>(st.yaw);
+                    nx = -std::sin(yaw);
+                    nz = -std::cos(yaw);
+                }
+                px = static_cast<double>(obs.x) + nx * (minDist + 1.0e-3);
+                pz = static_cast<double>(obs.z) + nz * (minDist + 1.0e-3);
+                pushed = true;
+            }
+        };
+
+        for (int iter = 0; iter < 3; ++iter) {
+            pushFromList(staticObstacles_);
+            pushFromList(dynamicObstacles_);
+        }
+
+        if (!pushed) {
+            return;
+        }
+        bool insideBoundary = true;
+        const GroundSample gs = sampler_.sample(static_cast<float>(px), static_cast<float>(pz), insideBoundary);
+        if (gs.valid && insideBoundary && std::isfinite(gs.groundY)) {
+            st.x = static_cast<float>(px);
+            st.z = static_cast<float>(pz);
+            if (!st.swimming) {
+                st.groundY = gs.groundY;
+                st.eyeY = gs.groundY + st.eyeOffset * st.quicksandHeightScale - st.quicksandSinkDepth;
+            }
+            walkOut.camera = controller_.cameraState();
+        } else {
+            // Keep original grounded position if push-out would leave valid terrain.
+            st.x = static_cast<float>(origX);
+            st.z = static_cast<float>(origZ);
+        }
+    }
+
     ZoneWalkSampler sampler_{};
     ZonePlayerStartInfo playerStart_{};
+    std::vector<HorizontalCylinderObstacle> staticObstacles_{};
+    std::vector<HorizontalCylinderObstacle> dynamicObstacles_{};
     pp::input::WalkController controller_{};
     GroundRejectReason initialPlacementReason_ = GroundRejectReason::None;
     float outOfBoundsMessageRemainingSeconds_ = 0.0f;
