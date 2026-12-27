@@ -1732,8 +1732,10 @@ struct LiveGameApp {
         } else if (idLower == "electroproj" || idLower == "electrongun" || idLower == "sdwelectro") {
             pushWithViewmodelPrefix("shock_rod");
         } else if (idLower == "foamproj" || idLower == "foamgun" || idLower == "sdwfoam") {
+            // Projectiles.sss FoamProj sets SSMName="ElectronGun" (v_shock_rod.SSM on disk).
             pushWithViewmodelPrefix("foam_gun");
             pushWithViewmodelPrefix("foamgun");
+            pushWithViewmodelPrefix("shock_rod");
         }
 
         // No silent fallback to the sniper viewmodel: an empty weapon id means unarmed.
@@ -2362,15 +2364,16 @@ const float sx = maxP.x - minP.x;
         if (lower.find("shotg") != std::string::npos) {
             return pp::hud::HudAmmoIcon::Shell;
         }
-        if (lower.find("tranq") != std::string::npos || lower.find("trank") != std::string::npos) {
+        // PrimalPrey.exe SDWFoam (0x00463740) is a discrete 10-round non-lethal clip weapon (ammoType=1), not battery.
+        if (lower.find("tranq") != std::string::npos || lower.find("trank") != std::string::npos ||
+            lower.find("foam") != std::string::npos || lower.find("stun") != std::string::npos) {
             return pp::hud::HudAmmoIcon::Tranq;
         }
         if (lower.find("rail") != std::string::npos ||
             lower.find("shrink") != std::string::npos ||
             lower.find("sonic") != std::string::npos ||
             lower.find("stasis") != std::string::npos ||
-            lower.find("electro") != std::string::npos ||
-            lower.find("foam") != std::string::npos) {
+            lower.find("electro") != std::string::npos) {
             return pp::hud::HudAmmoIcon::Battery;
         }
         return pp::hud::HudAmmoIcon::Bullet;
@@ -2411,10 +2414,10 @@ const float sx = maxP.x - minP.x;
             return "Stasis Gun";
         }
         if (lower == "electroproj" || lower == "electrongun" || lower == "sdwelectro") {
-            return "Shock Rod";
+            return "Electron Gun";
         }
         if (lower == "foamproj" || lower == "foamgun" || lower == "sdwfoam") {
-            return "Foam Gun";
+            return "Stun Gun";
         }
         return weaponId.empty() ? std::string("No Weapon") : std::string(weaponId);
     }
@@ -6640,6 +6643,7 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
         std::string hitId;
         int hitIdx = -1;
         if (app.menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx)) {
+            (void)app.audioHudHook.playMenuClickSfx();
             if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore &&
                 (hitId == "back" || hitId == "hunt_now")) {
                 std::cerr << "[menu] footer click screen=LoadoutStore hitId=" << hitId
@@ -6884,6 +6888,26 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                     }
                 }
 #endif
+            } else if (hitId == "hunter_row" && hitIdx >= 0) {
+                // Clicking a hunter row on ProfileSelect selects that hunter without prematurely confirming/leaving the screen.
+                const auto dl = menu->buildDrawList(vw, vh);
+                int visibleIdx = 0;
+                for (const auto& p : dl.primitives) {
+                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                        p.itemIndex >= 0 && !p.text.empty() &&
+                        !pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId) &&
+                        p.itemId != "create" && p.itemId != "delete_hunter" &&
+                        p.itemId != "confirm_delete" && p.itemId != "cancel_delete") {
+                        if (visibleIdx == hitIdx) {
+                            if (menu->selectProfile(p.text)) {
+                                res.handled = true;
+                                res.stateChanged = true;
+                            }
+                            break;
+                        }
+                        ++visibleIdx;
+                    }
+                }
             } else if (hitId == "delete_hunter") {
                 if (menu->flow().activeProfile().has_value()) {
                     app.menusSavesHook.setConfirmDeleteHunterOpen(true);

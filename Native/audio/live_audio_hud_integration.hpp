@@ -230,6 +230,7 @@ public:
     bool isLoadingSfxPlaying() const noexcept;
     // Authentic GUI rollover sound (sound/ms-mouseover.wav, cue ui:mouseover).
     bool playMenuHoverSfx(float volume01 = 1.0f);
+    bool playMenuClickSfx(float volume01 = 1.0f);
     // Authentic TSU Mapping Device open/close SFX (tsu-on.wav / tsu-off.wav, 0x00445C5E..0x00445DAE).
     bool playTsuToggleSfx(bool open, float volume01 = 1.0f);
     // Egg-nest / objective teleport mini-portal warp-in (~600ms) and close (~140ms) whoosh SFX.

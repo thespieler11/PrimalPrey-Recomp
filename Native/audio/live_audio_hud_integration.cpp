@@ -196,8 +196,17 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
         std::string wl = snap.weapon.name;
         std::transform(wl.begin(), wl.end(), wl.begin(),
                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        // Projectiles.sss DmgType: 1=Lethal (Shotgun/Sniper Rifle/2mm Rail Gun),
+        // 2..5=Non-lethal (Tranq Pistol/Tranq Rifle/Electron Gun/Stun Gun/Sonic/Stasis/Shrink).
         const bool nonLethal = wl.find("tranq") != std::string::npos ||
-                               wl.find("trank") != std::string::npos;
+                               wl.find("trank") != std::string::npos ||
+                               wl.find("electro") != std::string::npos ||
+                               wl.find("shock") != std::string::npos ||
+                               wl.find("foam") != std::string::npos ||
+                               wl.find("stun") != std::string::npos ||
+                               wl.find("sonic") != std::string::npos ||
+                               wl.find("stasis") != std::string::npos ||
+                               wl.find("shrink") != std::string::npos;
         if (!tick.sim.shotHitAnimal) {
             snap.reticleColor = nonLethal ? pp::hud::ReticleColor::Green : pp::hud::ReticleColor::Red;
         }
@@ -1507,6 +1516,30 @@ bool LiveAudioHudIntegration::playMenuHoverSfx(float volume01) {
     }
     ++menuHoverSfxCount_;
     return true;
+}
+
+bool LiveAudioHudIntegration::playMenuClickSfx(float volume01) {
+    if (!activeBackend_ || !session_) {
+        return false;
+    }
+    SoundRuntime& sr = session_->sound();
+    if (!sr.soundEnabled()) {
+        return false;
+    }
+    const float vol = std::isfinite(volume01) ? std::clamp(volume01, 0.0f, 1.0f) : 1.0f;
+    SpatialSoundParams p{};
+    p.positional = false;
+    p.loop = false;
+    p.baseGain = 0.80f * vol;
+    p.position = Vec3{0.0f, 0.0f, 0.0f};
+    p = sr.buses().applyBusGain(AudioBus::Ui, p);
+    ListenerState listener{};
+    if (const AudioClip* clip = sr.bank().findClip("ms-mouseclick")) {
+        return activeBackend_->play(*clip, p) != kInvalidVoice;
+    }
+    const CuePlayResult res = playCueAt(
+        *activeBackend_, sr.bank(), sr.cues(), kUiCueMouseOver, listener, p);
+    return res.handle != kInvalidVoice;
 }
 
 bool LiveAudioHudIntegration::playTeleportPortalWhoosh(
