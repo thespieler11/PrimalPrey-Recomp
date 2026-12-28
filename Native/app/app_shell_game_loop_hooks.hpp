@@ -489,6 +489,7 @@ public:
         clearCarriedInput();
         quitRequested_ = false;
         suppressFireUntilRelease_ = false;
+        prevPrimaryFire_ = false;
         hasFrameStart_ = false;
         controls_.releaseAll();
         return true;
@@ -549,6 +550,12 @@ public:
             !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftRelease();
         const std::uint64_t sameFrameKeyPressMask =
             !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyPressMask() : 0ULL;
+        const std::uint64_t sameFrameKeyReleaseMask =
+            !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyReleaseMask() : 0ULL;
+        const std::uint16_t sameFrameMousePressMask =
+            !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedMousePressMask() : 0U;
+        const std::uint16_t sameFrameMouseReleaseMask =
+            !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedMouseReleaseMask() : 0U;
         const bool wasMenuMouseLeftHeld = prevMenuMouseLeft_;
         updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress,
                                 sameFrameLeftRelease, sameFrameKeyPressMask);
@@ -596,6 +603,7 @@ public:
                 }
             }
             pendingResumeLatch_ = false;
+            prevPrimaryFire_ = false;
             suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
@@ -660,8 +668,32 @@ public:
                     latchRaw.setKey(pauseBind.secondaryKey, true);
                 }
             }
-            if (!sameFrameLeftPress &&
-                controls_.actionHeld(raw, AppAction::PrimaryFire)) {
+            const ActionBinding& fireBind = controls_.bindings().get(AppAction::PrimaryFire);
+            auto keyPressedThisFrame = [sameFrameKeyPressMask](AppKey k) noexcept -> bool {
+                return k != AppKey::None &&
+                       (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
+            };
+            auto mousePressedThisFrame = [sameFrameMousePressMask](AppMouseBtn b) noexcept -> bool {
+                return b != AppMouseBtn::None &&
+                       (sameFrameMousePressMask &
+                        static_cast<std::uint16_t>(1U << static_cast<std::uint16_t>(b))) != 0U;
+            };
+            const bool fireUsesLeftMouse = (fireBind.mouse == AppMouseBtn::Left);
+            const bool preHeldLeftMouse =
+                fireUsesLeftMouse && raw.hasMouse(AppMouseBtn::Left) && !sameFrameLeftPress;
+            const bool preHeldOtherMouse =
+                fireBind.mouse != AppMouseBtn::None && !fireUsesLeftMouse &&
+                raw.hasMouse(fireBind.mouse) && !mousePressedThisFrame(fireBind.mouse);
+            const bool preHeldPrimaryKey =
+                fireBind.primaryKey != AppKey::None && raw.hasKey(fireBind.primaryKey) &&
+                !keyPressedThisFrame(fireBind.primaryKey);
+            const bool preHeldSecondaryKey =
+                fireBind.secondaryKey != AppKey::None && raw.hasKey(fireBind.secondaryKey) &&
+                !keyPressedThisFrame(fireBind.secondaryKey);
+            const bool preHeldPad =
+                fireBind.pad != AppPadBtn::None && raw.hasPad(fireBind.pad);
+            if (preHeldLeftMouse || preHeldOtherMouse || preHeldPrimaryKey ||
+                preHeldSecondaryKey || preHeldPad) {
                 suppressFireUntilRelease_ = true;
             }
             // Drop any stale pending zoom delta queued while outside Playing.
@@ -709,20 +741,9 @@ public:
             (std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
                 ? std::min(ctx.rawDtSeconds, 0.10)
                 : 0.0;
-        FrameInputSnapshot snap = controls_.update(
-            raw, lookDtSeconds, allowGameplay, externalZoomScale);
-        if (allowGameplay && suppressFireUntilRelease_) {
-            if (!controls_.actionHeld(raw, AppAction::PrimaryFire) ||
-                sameFrameLeftRelease) {
-                suppressFireUntilRelease_ = false;
-            } else {
-                snap.primaryFire = false;
-            }
-        }
-        lastSnapshot_ = snap;
 
         // Pause binding (default Escape / Start) toggles pause on rising edge while
-        // focused, including fast same-frame key taps (WM_KEYDOWN + WM_KEYUP before
+        // focused, including fast same-frame key/mouse taps (press + release before
         // polling). Only check the active Pause bindings so rebinding Pause away
         // from Escape does not allow a fast Escape tap to bypass the rebind.
         const ActionBinding& pauseBinding = controls_.bindings().get(AppAction::Pause);
@@ -730,12 +751,159 @@ public:
             return k != AppKey::None &&
                    (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
         };
+        const bool sameFramePauseMouseTap =
+            (pauseBinding.mouse == AppMouseBtn::Left)
+                ? sameFrameLeftPress
+                : (pauseBinding.mouse != AppMouseBtn::None &&
+                   (sameFrameMousePressMask &
+                    static_cast<std::uint16_t>(1U << static_cast<std::uint16_t>(pauseBinding.mouse))) != 0U);
         const bool sameFramePauseTap =
             !externalPhaseSync &&
             (prevPhase == GameLoopPhase::Playing || prevPhase == GameLoopPhase::Paused) &&
-            (sameFrameKeyPressMask != 0ULL) &&
             (keyTapped(pauseBinding.primaryKey) ||
-             keyTapped(pauseBinding.secondaryKey));
+             keyTapped(pauseBinding.secondaryKey) ||
+             sameFramePauseMouseTap);
+
+        // Honor fast same-frame taps (press + release before polling) for
+        // non-pause gameplay one-shot/toggle actions (e.g., 'M' radar/map, 'R'
+        // reload, 'Q'/'E' equipment, 'F' mission info, weapon slots/cycling,
+        // toggle crouch/sprint when enabled, and quick PrimaryFire shots).
+        // Skip on transition frames (externalPhaseSync) and pause-tap frames so
+        // menu keys/clicks or pause-frame inputs never leak into gameplay.
+        RawFrameInput controlsRaw = raw;
+        bool synthesizedGameplayTap = false;
+        bool synthesizedFireTap = false;
+        auto mouseTapped = [sameFrameLeftPress, sameFrameMousePressMask](AppMouseBtn b) noexcept -> bool {
+            if (b == AppMouseBtn::Left) {
+                return sameFrameLeftPress;
+            }
+            if (b == AppMouseBtn::Right || b == AppMouseBtn::Middle) {
+                return (sameFrameMousePressMask &
+                        static_cast<std::uint16_t>(1U << static_cast<std::uint16_t>(b))) != 0U;
+            }
+            return false;
+        };
+        if (allowGameplay && !externalPhaseSync && !sameFramePauseTap) {
+            const bool anyTapEdge = (sameFrameKeyPressMask != 0ULL) ||
+                                    sameFrameLeftPress ||
+                                    (sameFrameMousePressMask != 0U);
+            if (anyTapEdge) {
+                constexpr AppAction kTapActions[] = {
+                    AppAction::Reload,
+                    AppAction::Slot1,
+                    AppAction::Slot2,
+                    AppAction::Slot3,
+                    AppAction::Slot4,
+                    AppAction::Slot5,
+                    AppAction::Slot6,
+                    AppAction::NextWeapon,
+                    AppAction::PrevWeapon,
+                    AppAction::ToggleEquipment,
+                    AppAction::ToggleRadar,
+                    AppAction::ToggleMissionInfo,
+                };
+                for (const AppAction act : kTapActions) {
+                    const ActionBinding& bind = controls_.bindings().get(act);
+                    if (!controls_.actionHeld(controlsRaw, act)) {
+                        if (keyTapped(bind.primaryKey)) {
+                            controlsRaw.setKey(bind.primaryKey, true);
+                            synthesizedGameplayTap = true;
+                        } else if (keyTapped(bind.secondaryKey)) {
+                            controlsRaw.setKey(bind.secondaryKey, true);
+                            synthesizedGameplayTap = true;
+                        } else if (mouseTapped(bind.mouse)) {
+                            controlsRaw.setMouse(bind.mouse, true);
+                            synthesizedGameplayTap = true;
+                        }
+                    }
+                }
+                if (controls_.settings().toggleCrouch &&
+                    !controls_.actionHeld(controlsRaw, AppAction::Crouch)) {
+                    const ActionBinding& bind = controls_.bindings().get(AppAction::Crouch);
+                    if (keyTapped(bind.primaryKey)) {
+                        controlsRaw.setKey(bind.primaryKey, true);
+                        synthesizedGameplayTap = true;
+                    } else if (keyTapped(bind.secondaryKey)) {
+                        controlsRaw.setKey(bind.secondaryKey, true);
+                        synthesizedGameplayTap = true;
+                    } else if (mouseTapped(bind.mouse)) {
+                        controlsRaw.setMouse(bind.mouse, true);
+                        synthesizedGameplayTap = true;
+                    }
+                }
+                if (controls_.settings().toggleSprint &&
+                    !controls_.actionHeld(controlsRaw, AppAction::Sprint)) {
+                    const ActionBinding& bind = controls_.bindings().get(AppAction::Sprint);
+                    if (keyTapped(bind.primaryKey)) {
+                        controlsRaw.setKey(bind.primaryKey, true);
+                        synthesizedGameplayTap = true;
+                    } else if (keyTapped(bind.secondaryKey)) {
+                        controlsRaw.setKey(bind.secondaryKey, true);
+                        synthesizedGameplayTap = true;
+                    } else if (mouseTapped(bind.mouse)) {
+                        controlsRaw.setMouse(bind.mouse, true);
+                        synthesizedGameplayTap = true;
+                    }
+                }
+            }
+            if (!suppressFireUntilRelease_ &&
+                !controls_.actionHeld(controlsRaw, AppAction::PrimaryFire)) {
+                const ActionBinding& fireBind = controls_.bindings().get(AppAction::PrimaryFire);
+                if (mouseTapped(fireBind.mouse)) {
+                    controlsRaw.setMouse(fireBind.mouse, true);
+                    synthesizedGameplayTap = true;
+                    synthesizedFireTap = true;
+                } else if (keyTapped(fireBind.primaryKey)) {
+                    controlsRaw.setKey(fireBind.primaryKey, true);
+                    synthesizedGameplayTap = true;
+                    synthesizedFireTap = true;
+                } else if (keyTapped(fireBind.secondaryKey)) {
+                    controlsRaw.setKey(fireBind.secondaryKey, true);
+                    synthesizedGameplayTap = true;
+                    synthesizedFireTap = true;
+                }
+            }
+        }
+
+        FrameInputSnapshot snap = controls_.update(
+            controlsRaw, lookDtSeconds, allowGameplay, externalZoomScale);
+        if (synthesizedGameplayTap) {
+            controls_.syncHeldFromRaw(raw);
+        }
+        if (allowGameplay && suppressFireUntilRelease_) {
+            const ActionBinding& fireBind = controls_.bindings().get(AppAction::PrimaryFire);
+            auto keyReleasedThisFrame = [sameFrameKeyReleaseMask](AppKey k) noexcept -> bool {
+                return k != AppKey::None &&
+                       (sameFrameKeyReleaseMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
+            };
+            const bool mouseFireHeld =
+                fireBind.mouse != AppMouseBtn::None && raw.hasMouse(fireBind.mouse);
+            const bool mouseFireReleasedThisFrame =
+                (fireBind.mouse == AppMouseBtn::Left)
+                    ? sameFrameLeftRelease
+                    : (fireBind.mouse != AppMouseBtn::None &&
+                       (sameFrameMouseReleaseMask &
+                        static_cast<std::uint16_t>(1U << static_cast<std::uint16_t>(fireBind.mouse))) != 0U);
+            const bool primaryKeyHeld =
+                fireBind.primaryKey != AppKey::None && raw.hasKey(fireBind.primaryKey);
+            const bool secondaryKeyHeld =
+                fireBind.secondaryKey != AppKey::None && raw.hasKey(fireBind.secondaryKey);
+            const bool padFireHeld =
+                fireBind.pad != AppPadBtn::None && raw.hasPad(fireBind.pad);
+            const bool allHeldBindingsRetapped =
+                !padFireHeld &&
+                (mouseFireHeld || primaryKeyHeld || secondaryKeyHeld) &&
+                (!mouseFireHeld || mouseFireReleasedThisFrame) &&
+                (!primaryKeyHeld || keyReleasedThisFrame(fireBind.primaryKey)) &&
+                (!secondaryKeyHeld || keyReleasedThisFrame(fireBind.secondaryKey));
+            if (!controls_.actionHeld(raw, AppAction::PrimaryFire) || allHeldBindingsRetapped) {
+                suppressFireUntilRelease_ = false;
+            } else {
+                snap.primaryFire = false;
+            }
+        }
+        lastSnapshot_ = snap;
+
         if (effectiveFocused && (snap.pausePressed || sameFramePauseTap) &&
             (ctx.phase == GameLoopPhase::Playing || ctx.phase == GameLoopPhase::Paused)) {
             paused_ = !paused_;
@@ -750,6 +918,7 @@ public:
             controls_.releaseAll();
             suppressFireUntilRelease_ =
                 !paused_ && controls_.actionHeld(raw, AppAction::PrimaryFire);
+            prevPrimaryFire_ = false;
             controls_.syncHeldFromRaw(raw);
             // Suppress menu navigation/cancel/confirm/mouse-click edges on the exact
             // pause-toggle frame so PauseMenu does not immediately consume the same
@@ -767,6 +936,7 @@ public:
         }
 
         if (!allowGameplay || snap.released || paused_ || ctx.paused) {
+            prevPrimaryFire_ = false;
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
@@ -795,6 +965,9 @@ public:
         carriedLookPitchRad_ = std::isfinite(nextCarryPitch) ? nextCarryPitch : 0.0f;
         carriedZoomDelta_ = std::isfinite(nextCarryZoom) ? nextCarryZoom : 0.0f;
         carriedReloadPressed_ = carriedReloadPressed_ || snap.reloadPressed;
+        const bool fireRising = snap.primaryFire && !prevPrimaryFire_;
+        prevPrimaryFire_ = snap.primaryFire;
+        carriedFireTap_ = carriedFireTap_ || (synthesizedFireTap && snap.primaryFire) || fireRising;
 
         // Populate FieldTickInput::walk from normalized ControlsState snapshot.
         input.walk.forward = std::isfinite(snap.moveForward) ? snap.moveForward : 0.0f;
@@ -816,6 +989,9 @@ public:
             input.weapon.aimHeld = false;
         }
         input.weapon.reloadHeld = carriedReloadPressed_;
+        if (carriedFireTap_) {
+            input.weapon.fireHeld = true;
+        }
         input.focused = true;
         lastSeenPhase_ = ctx.phase;
         updateCursorClip(true, true);
@@ -856,6 +1032,7 @@ public:
         effectiveFocused_ = false;
         modalLoopCursorReleased_ = false;
         pendingResumeLatch_ = false;
+        prevPrimaryFire_ = false;
         suppressFireUntilRelease_ = false;
         controls_.releaseAll();
         resetMenuInputState();
@@ -1183,6 +1360,7 @@ private:
         carriedLookPitchRad_ = 0.0f;
         carriedZoomDelta_ = 0.0f;
         carriedReloadPressed_ = false;
+        carriedFireTap_ = false;
     }
 
     AppShellGameLoopHooksConfig config_{};
@@ -1214,6 +1392,8 @@ private:
     bool carriedReloadPressed_ = false;
     bool allowSprint_ = true;
     bool allowScopeAim_ = true;
+    bool carriedFireTap_ = false;
+    bool prevPrimaryFire_ = false;
     std::int32_t dpi_ = kWin32DefaultDpi;
     bool minimized_ = false;
     bool maximized_ = false;

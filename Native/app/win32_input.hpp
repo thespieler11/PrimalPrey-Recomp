@@ -139,6 +139,9 @@ public:
         case win32_msg::kSysKeyUp: {
             const AppKey key = translateWin32VirtualKey(static_cast<std::uint32_t>(wParam));
             if (key != AppKey::None) {
+                if (state_.hasKey(key)) {
+                    pendingKeyReleaseMask_ |= (1ULL << static_cast<std::uint64_t>(key));
+                }
                 state_.setKey(key, false);
                 return true;
             }
@@ -161,18 +164,34 @@ public:
             return true;
         case win32_msg::kRButtonDown:
             updateCursorPosFromButtonLParam(lParam);
+            if (!state_.hasMouse(AppMouseBtn::Right)) {
+                pendingMousePressMask_ = static_cast<std::uint16_t>(
+                    pendingMousePressMask_ | (1U << static_cast<std::uint16_t>(AppMouseBtn::Right)));
+            }
             state_.setMouse(AppMouseBtn::Right, true);
             return true;
         case win32_msg::kRButtonUp:
             updateCursorPosFromButtonLParam(lParam);
+            if (state_.hasMouse(AppMouseBtn::Right)) {
+                pendingMouseReleaseMask_ = static_cast<std::uint16_t>(
+                    pendingMouseReleaseMask_ | (1U << static_cast<std::uint16_t>(AppMouseBtn::Right)));
+            }
             state_.setMouse(AppMouseBtn::Right, false);
             return true;
         case win32_msg::kMButtonDown:
             updateCursorPosFromButtonLParam(lParam);
+            if (!state_.hasMouse(AppMouseBtn::Middle)) {
+                pendingMousePressMask_ = static_cast<std::uint16_t>(
+                    pendingMousePressMask_ | (1U << static_cast<std::uint16_t>(AppMouseBtn::Middle)));
+            }
             state_.setMouse(AppMouseBtn::Middle, true);
             return true;
         case win32_msg::kMButtonUp:
             updateCursorPosFromButtonLParam(lParam);
+            if (state_.hasMouse(AppMouseBtn::Middle)) {
+                pendingMouseReleaseMask_ = static_cast<std::uint16_t>(
+                    pendingMouseReleaseMask_ | (1U << static_cast<std::uint16_t>(AppMouseBtn::Middle)));
+            }
             state_.setMouse(AppMouseBtn::Middle, false);
             return true;
 
@@ -321,6 +340,10 @@ public:
         pendingLeftPress_ = false;
         lastConsumedLeftPress_ = false;
         pendingLeftRelease_ = false;
+        pendingMousePressMask_ = 0;
+        lastConsumedMousePressMask_ = 0;
+        pendingMouseReleaseMask_ = 0;
+        lastConsumedMouseReleaseMask_ = 0;
         lastConsumedLeftRelease_ = false;
         hasLastCursor_ = false;
         hasCursorPos_ = false;
@@ -331,6 +354,8 @@ public:
         state_.keyMask = 0;
         pendingKeyPressMask_ = 0;
         lastConsumedKeyPressMask_ = 0;
+        pendingKeyReleaseMask_ = 0;
+        lastConsumedKeyReleaseMask_ = 0;
         clearPointerState();
     }
 
@@ -358,6 +383,18 @@ public:
     // arriving before polling).
     std::uint64_t lastConsumedKeyPressMask() const noexcept { return lastConsumedKeyPressMask_; }
 
+    // Bitmask of AppKey values that transitioned down->up during the most recently
+    // consumed frame, including rapid release+re-press sequences before polling.
+    std::uint64_t lastConsumedKeyReleaseMask() const noexcept { return lastConsumedKeyReleaseMask_; }
+
+    // Bitmask of non-left AppMouseBtn values (Right/Middle) that transitioned
+    // up->down during the most recently consumed frame.
+    std::uint16_t lastConsumedMousePressMask() const noexcept { return lastConsumedMousePressMask_; }
+
+    // Bitmask of non-left AppMouseBtn values (Right/Middle) that transitioned
+    // down->up during the most recently consumed frame.
+    std::uint16_t lastConsumedMouseReleaseMask() const noexcept { return lastConsumedMouseReleaseMask_; }
+
     // Returns the current frame's RawFrameInput snapshot and clears one-shot
     // per-frame mouse deltas and wheel pulses.
     RawFrameInput consumeFrameInput() noexcept {
@@ -369,6 +406,12 @@ public:
         pendingLeftRelease_ = false;
         lastConsumedKeyPressMask_ = pendingKeyPressMask_;
         pendingKeyPressMask_ = 0;
+        lastConsumedKeyReleaseMask_ = pendingKeyReleaseMask_;
+        pendingKeyReleaseMask_ = 0;
+        lastConsumedMousePressMask_ = pendingMousePressMask_;
+        pendingMousePressMask_ = 0;
+        lastConsumedMouseReleaseMask_ = pendingMouseReleaseMask_;
+        pendingMouseReleaseMask_ = 0;
         state_.mouseDeltaX = 0.0f;
         state_.mouseDeltaY = 0.0f;
         state_.wheelNotches = 0;
@@ -411,6 +454,12 @@ private:
     bool lastConsumedLeftRelease_ = false;
     std::uint64_t pendingKeyPressMask_ = 0;
     std::uint64_t lastConsumedKeyPressMask_ = 0;
+    std::uint64_t pendingKeyReleaseMask_ = 0;
+    std::uint64_t lastConsumedKeyReleaseMask_ = 0;
+    std::uint16_t pendingMousePressMask_ = 0;
+    std::uint16_t lastConsumedMousePressMask_ = 0;
+    std::uint16_t pendingMouseReleaseMask_ = 0;
+    std::uint16_t lastConsumedMouseReleaseMask_ = 0;
 };
 
 } // namespace pp::app
