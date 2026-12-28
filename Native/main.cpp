@@ -633,6 +633,17 @@ static bool isWaterTerrainBatch(const DrawBatch& batch) {
            pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "water");
 }
 
+static bool isQuicksandTerrainBatch(const DrawBatch& batch) {
+    return batch.source == BatchSourceKind::ZoneTerrain &&
+           !batch.texture.name.empty() &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "quicksand");
+}
+
+static bool isSecondaryQuicksandBatch(const DrawBatch& batch) {
+    return isQuicksandTerrainBatch(batch) &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "quicksand2");
+}
+
 SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
                                      const std::optional<std::vector<std::uint32_t>>& visibleFaces) {
     DrawState baseState{};
@@ -1177,8 +1188,35 @@ struct LiveGameApp {
                 allPlacements.reserve(rawZonePlacements.size());
                 std::vector<ZoneWalkSession::HorizontalCylinderObstacle> staticObstacles;
                 staticObstacles.reserve(rawZonePlacements.size());
+                auto computeGroundPropSlopeSink = [&](const ZonePlacement& zp) -> float {
+                    const std::string lm = toLowerAscii(zp.model);
+                    const bool isSmallGroundProp =
+                        lm.find("cone") != std::string::npos ||
+                        lm.find("shell") != std::string::npos ||
+                        lm.find("mollusk") != std::string::npos ||
+                        lm.find("todite") != std::string::npos ||
+                        lm.find("equisite") != std::string::npos ||
+                        lm.find("fern") != std::string::npos ||
+                        lm.find("sabal") != std::string::npos ||
+                        lm.find("cycad") != std::string::npos;
+                    if (!isSmallGroundProp || !std::isfinite(zp.x) || !std::isfinite(zp.z)) {
+                        return 0.0f;
+                    }
+                    const ZoneWalkSample gs = walkRuntime.session().sampler().sampleRaw(zp.x, zp.z);
+                    float tanSlope = 0.0f;
+                    if (gs.hasTerrain && gs.ground.hasNormal && std::isfinite(gs.ground.normal.y)) {
+                        const float ny = std::clamp(std::abs(gs.ground.normal.y), 0.25f, 1.0f);
+                        tanSlope = std::sqrt((std::max)(0.0f, 1.0f - ny * ny)) / ny;
+                    }
+                    const float baseSink = (lm.find("cone") != std::string::npos || lm.find("shell") != std::string::npos)
+                        ? 0.04f
+                        : 0.06f;
+                    return std::clamp(baseSink + 0.16f * tanSlope, 0.03f, 0.24f);
+                };
                 for (const ZonePlacement& zp : rawZonePlacements) {
-                    allPlacements.push_back(toPlacedModelSpec(zp));
+                    PlacedModelSpec pSpec = toPlacedModelSpec(zp);
+                    pSpec.y -= computeGroundPropSlopeSink(zp);
+                    allPlacements.push_back(std::move(pSpec));
                     if (!ZoneWalkSession::isSolidTreeOrRockObstacleModel(zp.model, zp.kind)) continue;
                     const float sc = (std::isfinite(zp.scale) && zp.scale > 0.05f) ? zp.scale : 1.0f;
                     const float radius = ZoneWalkSession::isSolidRockObstacleModel(zp.model)
@@ -5139,7 +5177,16 @@ const float sx = maxP.x - minP.x;
                     }
                     applyEpisodeFogColor(batch);
                     if (!isWaterTerrainBatch(batch)) {
-                        (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                        if (isQuicksandTerrainBatch(batch)) {
+                            pp::modern::liveModernGraphicsRef().surfaceKind =
+                                isSecondaryQuicksandBatch(batch)
+                                    ? pp::modern::kSurfaceQuicksandSecondary
+                                    : pp::modern::kSurfaceQuicksand;
+                            (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                            pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
+                        } else {
+                            (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                        }
                     }
                 }
 
