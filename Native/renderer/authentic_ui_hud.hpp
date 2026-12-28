@@ -2488,14 +2488,24 @@ public:
                             const float bw = 66.0f;
                             const float bh = 6.0f;
                             const float frac = std::clamp(static_cast<float>(b.val) / 100.0f, 0.05f, 1.0f);
-                            // Dark green track
-                            drawQuadNdc(whiteSrv_.get(),
-                                        vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw), vt.toPxH(bh),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 0.04f, 0.16f, 0.04f, 0.90f);
-                            // Bright green fill
-                            drawQuadNdc(whiteSrv_.get(),
-                                        vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw * frac), vt.toPxH(bh),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 0.18f, 0.88f, 0.22f, 1.0f);
+                            // Authentic choose_equipment:green_bar_bg / green_bar stat bars (UV-clipped).
+                            if (hasKey("choose_equipment:green_bar_bg")) {
+                                drawImg("choose_equipment:green_bar_bg", bx, by, bw, bh);
+                            } else {
+                                drawQuadNdc(whiteSrv_.get(),
+                                            vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw), vt.toPxH(bh),
+                                            0.0f, 0.0f, 1.0f, 1.0f, 0.04f, 0.16f, 0.04f, 0.90f);
+                            }
+                            if (const TexEntry* fillTe = findTex("choose_equipment:green_bar");
+                                fillTe && fillTe->srv) {
+                                drawQuadNdc(fillTe->srv.get(),
+                                            vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw * frac), vt.toPxH(bh),
+                                            0.0f, 0.0f, frac, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+                            } else {
+                                drawQuadNdc(whiteSrv_.get(),
+                                            vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw * frac), vt.toPxH(bh),
+                                            0.0f, 0.0f, 1.0f, 1.0f, 0.18f, 0.88f, 0.22f, 1.0f);
+                            }
                         }
                     }
 
