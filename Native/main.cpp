@@ -3345,17 +3345,26 @@ const float sx = maxP.x - minP.x;
                             const std::uint8_t lum = (std::max)(rgba[p], (std::max)(rgba[p + 1u], rgba[p + 2u]));
                             if (r > 0.965f || r < 0.60f) {
                                 rgba[p + 3u] = 0u;
-                            } else if (lum > 48u) {
-                                rgba[p + 3u] = 255u;
                             } else {
-                                // Crisp semi-transparent dark compass ring matching original Primal Prey tsu_compass.stx.
+                                // Semi-transparent dark compass ring (~48% opacity matching original Primal Prey tsu_compass.stx
+                                // and OBS recording tsu_0808.png where sky/terrain clearly show through the dark band),
+                                // smoothly ramping to opaque on the lit green N, white E/S/W, and radial ticks.
                                 float edge = 1.0f;
                                 if (r < 0.62f) edge = (r - 0.60f) / 0.02f;
                                 else if (r > 0.95f) edge = (0.965f - r) / 0.015f;
-                                rgba[p + 0u] = 18u;
-                                rgba[p + 1u] = 20u;
-                                rgba[p + 2u] = 18u;
-                                rgba[p + 3u] = static_cast<std::uint8_t>(std::clamp(edge * 192.0f, 0.0f, 255.0f));
+                                constexpr float kRingBaseAlpha = 122.0f;
+                                if (lum >= 64u) {
+                                    rgba[p + 3u] = static_cast<std::uint8_t>(std::clamp(edge * 255.0f, 0.0f, 255.0f));
+                                } else if (lum > 28u) {
+                                    const float t = static_cast<float>(lum - 28u) / 36.0f;
+                                    const float a = kRingBaseAlpha + t * (255.0f - kRingBaseAlpha);
+                                    rgba[p + 3u] = static_cast<std::uint8_t>(std::clamp(edge * a, 0.0f, 255.0f));
+                                } else {
+                                    rgba[p + 0u] = 18u;
+                                    rgba[p + 1u] = 20u;
+                                    rgba[p + 2u] = 18u;
+                                    rgba[p + 3u] = static_cast<std::uint8_t>(std::clamp(edge * kRingBaseAlpha, 0.0f, 255.0f));
+                                }
                             }
                         }
                     }

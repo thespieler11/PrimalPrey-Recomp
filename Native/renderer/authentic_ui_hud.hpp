@@ -1802,8 +1802,10 @@ public:
             // left-column labels. Mask the whole panel interior (both columns and the
             // baked headers) with the matching dark green-black fill, then draw the
             // GRAPHICS / AUDIO / CONTROLS / KEYS tab strip in the authentic CRT style.
+            // Mask down to y=425 so the bottom tips of the baked column-divider lines
+            // do not peek out between the panel interior and the BACK/APPLY footer row.
             drawQuadNdc(whiteSrv_.get(),
-                        vt.toPxX(38.0f), vt.toPxY(150.0f), vt.toPxW(562.0f), vt.toPxH(270.0f),
+                        vt.toPxX(38.0f), vt.toPxY(150.0f), vt.toPxW(562.0f), vt.toPxH(275.0f),
                         0.0f, 0.0f, 1.0f, 1.0f, 0.008f, 0.067f, 0.008f, 1.0f);
             {
                 static constexpr const char* kTabLabels[4] = {"GRAPHICS", "AUDIO", "CONTROLS", "KEYS"};
