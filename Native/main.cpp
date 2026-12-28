@@ -5911,15 +5911,15 @@ const float sx = maxP.x - minP.x;
                             Point bestHit{};
                             // 1) Check FieldSession world trace hit first (terrain/world geometry).
                             if (sim.weapon.shot.trace.hitKind == pp::ShotHitKind::World &&
-                                std::isfinite(sim.weapon.shot.trace.hitDistance) &&
-                                sim.weapon.shot.trace.hitDistance > 0.25f &&
-                                sim.weapon.shot.trace.hitDistance < bestT) {
-                                bestT = sim.weapon.shot.trace.hitDistance;
+                                std::isfinite(sim.weapon.shot.trace.distance) &&
+                                sim.weapon.shot.trace.distance > 0.25f &&
+                                sim.weapon.shot.trace.distance < bestT) {
+                                bestT = sim.weapon.shot.trace.distance;
                                 bestHit = sim.weapon.shot.trace.hitPoint;
                                 foundWorldHit = true;
                             }
                             // 2) Check solid tree trunks / rocks / static obstacles along the shot ray.
-                            const auto& solidObs = walkRuntime.session().obstacles();
+                            const auto& solidObs = walkRuntime.session().staticObstacles();
                             const float dirHorizSq = rayDir.x * rayDir.x + rayDir.z * rayDir.z;
                             if (dirHorizSq > 1.0e-6f) {
                                 for (const auto& obs : solidObs) {
@@ -6059,10 +6059,10 @@ const float sx = maxP.x - minP.x;
                                 worldYaw = pose.worldYaw;
                                 worldPitch = pose.worldPitch;
                             }
-                            const float cy = std::cos(worldYaw), sy = std::sin(worldYaw);
-                            const float cp = std::cos(worldPitch), sp = std::sin(worldPitch);
                             dartScale = 1.5f * std::clamp(target->shrinkScale, 0.25f, 1.0f);
                             }
+                            const float cy = std::cos(worldYaw), sy = std::sin(worldYaw);
+                            const float cp = std::cos(worldPitch), sp = std::sin(worldPitch);
                             for (std::size_t i = 0; i < dartModel.batches.size(); ++i) {
                                 auto& pmb = dartModel.batches[i];
                                 auto& batch = pmb.batch;
@@ -6484,7 +6484,7 @@ const float sx = maxP.x - minP.x;
                 // MSAA: resolve the multisampled scene into the back buffer before HUD/menu overlays.
                 resolveMsaaFrame();
             },
-            [&](const GameLoopFrameContext& /*ctx*/) {
+            [&](const GameLoopFrameContext& ctx) {
                 if (pendingMuzzleDiagLog) {
                     std::error_code mLogEc;
                     const fs::path mLogDir = std::filesystem::temp_directory_path(mLogEc);
@@ -6513,7 +6513,7 @@ const float sx = maxP.x - minP.x;
                     std::vector<std::uint8_t> cleanBgra;
                     std::uint32_t cw = 0u, ch = 0u;
                     if (readCurrentBackBufferBgra(cleanBgra, cw, ch)) {
-                        const fs::path dstPath = nextCleanScreenshotPath(homeRoot);
+                        const fs::path dstPath = nextCleanScreenshotPath(homePath);
                         fs::path actualPath;
                         if (saveBgraPng(dstPath, cleanBgra, cw, ch, &actualPath)) {
                             f8ToastText = "SCREENSHOT SAVED: " + actualPath.filename().string();
@@ -6548,7 +6548,7 @@ const float sx = maxP.x - minP.x;
                         context.get(), swapChain.rtv(), stepper.width(), stepper.height());
                 } else if (f8ToastRemainingSec > 0.0 && !f8ToastText.empty() &&
                            swapChain.rtv() != nullptr && !headless) {
-                    f8ToastRemainingSec = (std::max)(0.0, f8ToastRemainingSec - static_cast<double>(ctx.dtSeconds));
+                    f8ToastRemainingSec = (std::max)(0.0, f8ToastRemainingSec - static_cast<double>(ctx.rawDtSeconds));
                     const std::uint32_t vw = stepper.width();
                     const std::uint32_t vh = stepper.height();
                     if (vw > 0u && vh > 0u) {
@@ -7892,7 +7892,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                     static_cast<float>(app->issueReporter.height()), mx, my);
                 const int act = app->issueReporter.handleLeftClick(mx, my);
                 if (act == 3) {
-                    (void)app->issueReporter.saveReport(app->homeRoot);
+                    (void)app->issueReporter.saveReport(app->homePath);
                 } else if (act == 4) {
                     app->stepper.setPaused(app->issueReporterSavedPaused);
                     syncGameplayMouseCapture(*app, !app->issueReporterSavedPaused &&
@@ -8037,7 +8037,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         } else if (wParam == VK_BACK) {
                             app->issueReporter.backspace();
                         } else if (wParam == VK_RETURN || (ctrlDown && wParam == 'S')) {
-                            (void)app->issueReporter.saveReport(app->homeRoot);
+                            (void)app->issueReporter.saveReport(app->homePath);
                         } else if (ctrlDown && wParam == 'Z') {
                             (void)app->issueReporter.undo();
                         }
