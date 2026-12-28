@@ -1716,9 +1716,8 @@ public:
             drawText(fDlg, "Activating the Immediate", 320.0f, 240.0f - 38.0f, true);
             drawText(fDlg, "Emergency Exit System", 320.0f, 240.0f - 22.0f, true);
             if (const auto& sc = menu.flow().selectedContract(); sc.has_value()) {
-                const int rescueCost = (sc->rewardCredits == 0)
-                    ? (std::max(1, sc->requiredBaseEpisode) * 1000)
-                    : (sc->rewardCredits / 2);
+                const int rescueCost = pp::computeRescueCreditCost(
+                    sc->rewardCredits, std::max(1, sc->requiredBaseEpisode));
                 const std::string penaltyLine = "will cost " + std::to_string(rescueCost) + " Credits.";
                 drawText(fDlg, penaltyLine, 320.0f, 240.0f - 6.0f, true);
             }

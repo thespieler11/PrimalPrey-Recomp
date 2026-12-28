@@ -414,6 +414,8 @@ struct HuntBriefingData {
     std::string mapName;
     std::string timeOfDay;
     std::int32_t rewardCredits = 0;
+    std::int32_t specialKind = 0;
+    bool perTakePayFlag = false;
     std::int32_t winTimeSeconds = 0;
     std::string equippedWeaponId;
     std::vector<std::string> equippedWeaponIds;
@@ -733,6 +735,8 @@ public:
         b.mapName = std::string(trimAscii(selectedContract_->mapName));
         b.timeOfDay = std::string(trimAscii(selectedContract_->timeOfDay));
         b.rewardCredits = selectedContract_->rewardCredits;
+        b.specialKind = selectedContract_->specialKind;
+        b.perTakePayFlag = selectedContract_->perTakePayFlag;
         b.winTimeSeconds = selectedContract_->winTime;
         b.equippedWeaponId = std::string(trimAscii(activeProfile_->equippedWeaponId));
         b.equippedWeaponIds.reserve(activeProfile_->equippedWeaponIds.size() + 1u);

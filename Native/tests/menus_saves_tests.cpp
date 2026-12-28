@@ -294,6 +294,36 @@ void testCareerFlowSynthetic() {
         pp::require(m15 != nullptr && m15->specialKind == 1 && m15->perTakePayFlag, "Mission15 egg/open-ended metadata");
         pp::require(m22 != nullptr && m22->specialKind == 4 && !m22->perTakePayFlag, "Mission22 pay-by-ton metadata");
         pp::require(m33 != nullptr && m33->specialKind == 0 && m33->perTakePayFlag, "Mission33 open-ended metadata");
+
+        CareerFlow payFlow;
+        HunterProfileState payProf;
+        payProf.name = "PayTester";
+        payProf.credits = 500;
+        payProf.unlockedEpisode.baseEpisode = 4;
+        payProf.unlockedEpisode.subEpisode = 3;
+        pp::require(payFlow.transitionTo(ScreenId::ProfileSelect).ok, "payFlow to ProfileSelect");
+        pp::require(payFlow.selectProfile(payProf).ok, "payFlow selectProfile");
+        pp::require(payFlow.transitionTo(ScreenId::ContractSelect).ok, "payFlow to ContractSelect");
+        const ScreenViewModel selectVm = buildContractSelectView(payFlow, payCatalog, false);
+        bool sawM15Pay = false, sawM22Pay = false, sawM33Pay = false;
+        for (const auto& r : selectVm.rows) {
+            if (r.id == "Mission15") sawM15Pay = (r.value == "250 each Credits");
+            if (r.id == "Mission22") sawM22Pay = (r.value == "1000 / ton Credits");
+            if (r.id == "Mission33") sawM33Pay = (r.value == "400 each Credits");
+        }
+        pp::require(sawM15Pay && sawM22Pay && sawM33Pay, "ContractSelect view formats mission pay strings");
+
+        pp::require(payFlow.selectContract(payCatalog, "Mission22", false).ok, "payFlow select Mission22");
+        pp::require(payFlow.enterHuntBriefing().ok, "payFlow enterHuntBriefing");
+        const auto& payBrief = payFlow.currentBriefing();
+        pp::require(payBrief.has_value() && payBrief->specialKind == 4 && !payBrief->perTakePayFlag,
+                    "HuntBriefingData carries pay formatting flags");
+        const ScreenViewModel briefVm = buildHuntBriefingView(payFlow);
+        bool sawBriefPay = false;
+        for (const auto& line : briefVm.summaryLines) {
+            if (line == "Prize money: 1000 / ton") sawBriefPay = true;
+        }
+        pp::require(sawBriefPay, "HuntBriefing view formats mission pay string");
     }
 
     CareerFlow flow;
