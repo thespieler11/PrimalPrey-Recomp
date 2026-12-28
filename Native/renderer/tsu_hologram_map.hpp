@@ -566,7 +566,7 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         } else {
             constexpr int kRingSegs = 48;
             const float ringInner = 0.42f;
-            const std::uint32_t darkCol = packRgba(0.08f, 0.09f, 0.08f, 0.76f * easeHolo);
+            const std::uint32_t darkCol = packRgba(0.08f, 0.09f, 0.08f, 0.48f * easeHolo);
             for (int i = 0; i <= kRingSegs; ++i) {
                 const float ang = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kRingSegs);
                 const float ca = std::cos(ang), sa = std::sin(ang);
