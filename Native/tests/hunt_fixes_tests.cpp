@@ -1264,6 +1264,8 @@ int main() {
         const std::string psSrc(pp::d3d11::kSceneShaderSource);
         check(psSrc.find("animateSurfaceUv") != std::string::npos && psSrc.find("3.5f") != std::string::npos,
               "v1.0.3 #7: scene pixel shader includes GPU quicksand UV swirl/flow animation");
+        check(psSrc.find("kind > 1.5f && kind < 2.5f") != std::string::npos,
+              "v1.0.4: weapon reflection branch is bounded so quicksand (kind 3/4) does not receive metallic gun reflections");
     }
 
     if (gFailures > 0) {

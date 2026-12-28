@@ -426,7 +426,7 @@ float3 applyModernEffects(float3 rgb, float3 wp, float distanceFogFactor) {
         rgb = lerp(rgb, env, saturate(fres * 0.62f));
         float3 h = normalize(v + normalize(gModernSun.xyz + float3(0.0f, 0.001f, 0.0f)));
         rgb += pow(saturate(dot(n, h)), 90.0f) * 0.45f;
-    } else if (gModernParams.z > 0.5f && kind > 1.5f) {
+    } else if (gModernParams.z > 0.5f && kind > 1.5f && kind < 2.5f) {
         // First-person weapon: environment sheen on metal plus a specular highlight.
         float3 fn = cross(ddx(wp), ddy(wp));
         float len = length(fn);

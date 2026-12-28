@@ -41594,9 +41594,11 @@ void testMenuNavAllKeysBoundariesOptionsAnd24BitCursorLifecycle() {
     auto noop = [](const pp::GameLoopFrameContext&) {};
 
     CHECK(stepper.initialize(loopCfg));
+#ifdef _WIN32
     CHECK(appShell.loadAuthenticCursor(tempRoot));
     CHECK(appShell.hasAuthenticCursor());
     CHECK(std::fabs(appShell.authenticCursorScale() - 2.0f) < 0.01f);
+#endif
     CHECK(!appShell.isCursorHidden());
 #ifdef _WIN32
     CHECK(appShell.handleSetCursor()); // authentic c_menu.bmp active in Menu
@@ -41813,12 +41815,16 @@ void testMenuPostResizeDirectClickAnd32BitTopDownCursor() {
     auto noop = [](const pp::GameLoopFrameContext&) {};
 
     CHECK(stepper.initialize(loopCfg));
+#ifdef _WIN32
     CHECK(appShell.loadAuthenticCursor(tempRoot));
     CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+#endif
 
     // Resize 1280x720 -> 1280x960 (2.0x) clears cursor anchor.
     appShell.onResize(1280u, 960u);
+#ifdef _WIN32
     CHECK(std::fabs(appShell.authenticCursorScale() - 2.0f) < 0.01f);
+#endif
     CHECK(!appShell.hasCursorPos());
 
     // Direct WM_LBUTTONDOWN without prior WM_MOUSEMOVE hits MainMenu:hunt at 1280x960.
@@ -41834,7 +41840,9 @@ void testMenuPostResizeDirectClickAnd32BitTopDownCursor() {
 
     // Resize 1280x960 -> 1280x720 (1.5x, pillarbox offsetX=160) clears cursor anchor again.
     appShell.onResize(1280u, 720u);
+#ifdef _WIN32
     CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+#endif
     CHECK(!appShell.hasCursorPos());
 
     // Direct click inside left pillarbox (x=100 < offsetX=160) must miss all buttons.
@@ -42132,8 +42140,10 @@ static void testMidHuntModalDragMaximizeAltEnterAndFocusCursor() {
     loopCfg.startInPlaying = false;
     CHECK(stepper.initialize(loopCfg));
     appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+#ifdef _WIN32
     CHECK(appShell.loadAuthenticCursor(tempRoot));
     CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+#endif
     CHECK(!appShell.isCursorHidden());
 #ifdef _WIN32
     CHECK(appShell.handleSetCursor());
@@ -42201,7 +42211,9 @@ static void testMidHuntModalDragMaximizeAltEnterAndFocusCursor() {
     CHECK(appShell.display().mode == DisplayMode::Windowed);
     CHECK(appShell.display().width == 1280);
     CHECK(appShell.display().height == 720);
+#ifdef _WIN32
     CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+#endif
     CHECK(appShell.isCursorHidden());
 
     // Escape opens Pause (unhides/unclips cursor); focus loss restores OS cursor;
@@ -42313,8 +42325,10 @@ static void testMenuFlowEnterMenuLoopUnclippedCursorAndQuitRelease() {
     loopCfg.startInPlaying = false;
     CHECK(stepper.initialize(loopCfg));
     appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+#ifdef _WIN32
     CHECK(appShell.loadAuthenticCursor(tempRoot));
     CHECK(std::fabs(appShell.authenticCursorScale() - 2.0f) < 0.01f);
+#endif
     CHECK(!appShell.isCursorHidden());
 #ifdef _WIN32
     CHECK(appShell.handleSetCursor());
@@ -42349,7 +42363,9 @@ static void testMenuFlowEnterMenuLoopUnclippedCursorAndQuitRelease() {
     const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
     CHECK(vp720.isPillarboxed());
     CHECK(std::fabs(vp720.offsetX - 160.0f) < 0.5f);
+#ifdef _WIN32
     CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+#endif
 
     // Pillarbox left/right margins must reject hit-testing.
     CHECK(appShell.hitTestScreenPoint(AuthenticScreen::MainMenu, 159, 206) == nullptr);
@@ -42630,9 +42646,9 @@ static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
     loopCfg.startInPlaying = false;
     CHECK(stepper.initialize(loopCfg));
     appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+#ifdef _WIN32
     CHECK(appShell.loadAuthenticCursor(tempRoot));
     CHECK(std::fabs(appShell.authenticCursorScale() - 2.0f) < 0.01f);
-#ifdef _WIN32
     CHECK(appShell.handleSetCursor());
 #endif
 
@@ -42668,7 +42684,9 @@ static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
     // Resize to 1280x720 (1.5x, pillarbox offsetX = 160), verify flow and held LMB
     // across ChooseEquipment:hunt -> Playing suppresses frame-1 primaryFire.
     appShell.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packPos(1280, 720));
+#ifdef _WIN32
     CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+#endif
     const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
     CHECK(appShell.hitTestScreenPoint(AuthenticScreen::MainMenu, 159, 206) == nullptr);
     CHECK(appShell.hitTestScreenPoint(AuthenticScreen::MainMenu, 1120, 206) == nullptr);

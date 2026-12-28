@@ -1533,6 +1533,8 @@ public:
 
         const double preStepX = static_cast<double>(controller_.state().x);
         const double preStepZ = static_cast<double>(controller_.state().z);
+        const float preStepGroundY = controller_.state().groundY;
+        const float preStepEyeY = controller_.state().eyeY;
         pp::input::WalkStepOutput walkOut{};
         walkOut.step = stepGroundWalk(
             controller_.mutableState(),
@@ -1540,7 +1542,7 @@ public:
             dtSeconds,
             trackedSampler,
             controller_.config().ground);
-        resolveSolidObstacles(walkOut, preStepX, preStepZ);
+        resolveSolidObstacles(walkOut, preStepX, preStepZ, preStepGroundY, preStepEyeY);
         walkOut.camera = controller_.cameraState();
         ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
         applyOutOfBoundsMessage(frame, dtSeconds);
@@ -1585,8 +1587,10 @@ private:
         };
         const double preStepX = static_cast<double>(controller_.state().x);
         const double preStepZ = static_cast<double>(controller_.state().z);
+        const float preStepGroundY = controller_.state().groundY;
+        const float preStepEyeY = controller_.state().eyeY;
         pp::input::WalkStepOutput walkOut = controller_.step(input, dtSeconds, trackedSampler);
-        resolveSolidObstacles(walkOut, preStepX, preStepZ);
+        resolveSolidObstacles(walkOut, preStepX, preStepZ, preStepGroundY, preStepEyeY);
         ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
         applyOutOfBoundsMessage(frame, dtSeconds);
         return frame;
@@ -1595,7 +1599,7 @@ private:
     void applyOutOfBoundsMessage(ZoneWalkFrame& frame, float dtSeconds) noexcept {
         if (std::isfinite(dtSeconds) && dtSeconds > 0.0f && outOfBoundsMessageRemainingSeconds_ > 0.0f) {
             outOfBoundsMessageRemainingSeconds_ =
-                std::max(0.0f, outOfBoundsMessageRemainingSeconds_ - dtSeconds);
+                (std::max)(0.0f, outOfBoundsMessageRemainingSeconds_ - dtSeconds);
         }
         const bool alreadyShowing = outOfBoundsMessageRemainingSeconds_ > 0.0f;
         if (shouldShowOutOfBoundsMessage(frame.collisionFlags, frame.blockedByBoundary, alreadyShowing)) {
@@ -1647,7 +1651,9 @@ private:
 
     void resolveSolidObstacles(pp::input::WalkStepOutput& walkOut,
                                double fallbackX,
-                               double fallbackZ) noexcept {
+                               double fallbackZ,
+                               float fallbackGroundY,
+                               float fallbackEyeY) noexcept {
         if (staticObstacles_.empty() && dynamicObstacles_.empty()) {
             return;
         }
@@ -1702,6 +1708,10 @@ private:
         if (!pushed) {
             return;
         }
+        const float qsScale = std::clamp(
+            std::isfinite(st.quicksandHeightScale) ? st.quicksandHeightScale : 1.0f,
+            0.0f,
+            1.0f);
         bool insideBoundary = true;
         const GroundSample gs = sampler_.sample(static_cast<float>(px), static_cast<float>(pz), insideBoundary);
         if (gs.valid && insideBoundary && std::isfinite(gs.groundY)) {
@@ -1709,13 +1719,31 @@ private:
             st.z = static_cast<float>(pz);
             if (!st.swimming) {
                 st.groundY = gs.groundY;
-                st.eyeY = gs.groundY + st.eyeOffset * st.quicksandHeightScale - st.quicksandSinkDepth;
+                // Match PrimalPrey.exe SPlayer::GetCameraEyePosition:
+                // eyeY = groundY + eyeOffset * quicksandHeightScale (do not also subtract quicksandSinkDepth).
+                st.eyeY = gs.groundY + st.eyeOffset * qsScale;
             }
             walkOut.camera = controller_.cameraState();
         } else {
             // Keep original grounded position if push-out would leave valid terrain.
             st.x = static_cast<float>(origX);
             st.z = static_cast<float>(origZ);
+            if (!st.swimming) {
+                if (std::isfinite(fallbackGroundY)) {
+                    st.groundY = fallbackGroundY;
+                    st.eyeY = std::isfinite(fallbackEyeY)
+                                  ? fallbackEyeY
+                                  : (fallbackGroundY + st.eyeOffset * qsScale);
+                } else {
+                    const GroundSample origGs =
+                        sampler_.sample(static_cast<float>(origX), static_cast<float>(origZ));
+                    if (origGs.valid && std::isfinite(origGs.groundY)) {
+                        st.groundY = origGs.groundY;
+                        st.eyeY = origGs.groundY + st.eyeOffset * qsScale;
+                    }
+                }
+            }
+            walkOut.camera = controller_.cameraState();
         }
     }
 

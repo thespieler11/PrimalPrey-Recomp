@@ -1845,7 +1845,12 @@ private:
                 sim.identity.species == DinosaurSpecies::Quetzalcoatlus) {
                 continue;
             }
-            const float rawHalf = (std::isfinite(sim.worldBounds.min.x) && std::isfinite(sim.worldBounds.max.x) && sim.worldBounds.max.x > sim.worldBounds.min.x)
+            const bool validBounds =
+                std::isfinite(sim.worldBounds.min.x) && std::isfinite(sim.worldBounds.max.x) &&
+                std::isfinite(sim.worldBounds.min.z) && std::isfinite(sim.worldBounds.max.z) &&
+                sim.worldBounds.max.x > sim.worldBounds.min.x &&
+                sim.worldBounds.max.z > sim.worldBounds.min.z;
+            const float rawHalf = validBounds
                 ? 0.5f * std::min(sim.worldBounds.max.x - sim.worldBounds.min.x, sim.worldBounds.max.z - sim.worldBounds.min.z)
                 : 0.75f;
             const float bodyR = std::isfinite(rawHalf) ? std::clamp(rawHalf * 0.55f, 0.40f, 1.85f) : 0.75f;
@@ -1881,7 +1886,8 @@ private:
             }
             if (pushed) {
                 const ZoneWalkSample gs = walkSampler.sampleRaw(static_cast<float>(ax), static_cast<float>(az));
-                if (gs.hasTerrain && gs.ground.valid && std::isfinite(gs.ground.groundY)) {
+                if (gs.hasTerrain && gs.ground.valid && !gs.ground.waterOnly &&
+                    std::isfinite(gs.ground.groundY)) {
                     sim.agent.position.x = static_cast<float>(ax);
                     sim.agent.position.z = static_cast<float>(az);
                     sim.agent.position.y = gs.ground.groundY;

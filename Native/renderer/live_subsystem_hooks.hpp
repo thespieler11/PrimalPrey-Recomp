@@ -1023,13 +1023,17 @@ public:
     std::uint64_t menuDrawsRejected() const noexcept { return menuDrawsRejected_; }
     std::uint64_t lastAuthenticQuadsSubmitted() const noexcept { return lastAuthenticQuadsSubmitted_; }
     std::uint64_t lastAuthenticQuadsRejected() const noexcept { return lastAuthenticQuadsRejected_; }
+#if defined(_WIN32)
     HRESULT lastAuthenticSubmitHr() const noexcept {
-#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+#if defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         return lastAuthenticSubmitHr_;
 #else
         return S_OK;
 #endif
     }
+#else
+    std::int32_t lastAuthenticSubmitHr() const noexcept { return 0; }
+#endif
     std::size_t lastPrimitiveCount() const noexcept { return lastPrimitiveCount_; }
     std::size_t lastMenuQuadCount() const noexcept { return lastMenuQuadCount_; }
     const std::string& lastError() const noexcept { return lastError_; }
