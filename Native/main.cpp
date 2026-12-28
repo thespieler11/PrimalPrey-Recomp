@@ -24,6 +24,7 @@
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "renderer/episode_atmosphere.hpp"
+#include "renderer/issue_reporter.hpp"
 #include "renderer/tsu_hologram_map.hpp"
 #include "core/texture_upload.hpp"
 #include "core/vegetation.hpp"
@@ -786,6 +787,15 @@ struct LiveGameApp {
     TsuMapAnimState tsuAnimState{};
     bool missionOverDialogOpen = false;
     float deathCameraDrop01 = 0.0f;
+    IssueReporterState issueReporter{};
+    IssueReporterD3D11Blitter issueBlitter{};
+    bool issueReporterPendingOpen = false;
+    bool issueReporterSavedPaused = false;
+    bool f8ScreenshotPending = false;
+    std::string f8ToastText{};
+    double f8ToastRemainingSec = 0.0;
+    std::uint32_t f8ToastW = 0u;
+    std::uint32_t f8ToastH = 0u;
     std::vector<StaticPropChunkBounds> staticPropChunkBounds{};
     TsuHologramTerrainCache tsuTerrainCache{};
     TsuDeviceMeshCache tsuDeviceMeshCache{};
@@ -3828,6 +3838,100 @@ const float sx = maxP.x - minP.x;
         return staging;
     }
 
+    bool readCurrentBackBufferBgra(std::vector<std::uint8_t>& outBgra,
+                                   std::uint32_t& outW,
+                                   std::uint32_t& outH) const {
+        outBgra.clear();
+        outW = 0u;
+        outH = 0u;
+        d3d11::ComRef<ID3D11Texture2D> staging = captureBackBufferStaging();
+        if (!staging || !context) return false;
+        D3D11_TEXTURE2D_DESC desc{};
+        staging->GetDesc(&desc);
+        if (desc.Width == 0u || desc.Height == 0u) return false;
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(staging.get(), 0u, D3D11_MAP_READ, 0u, &mapped)) || !mapped.pData) {
+            return false;
+        }
+        outW = desc.Width;
+        outH = desc.Height;
+        outBgra.resize(static_cast<std::size_t>(outW) * outH * 4u);
+        const bool isRgba =
+            (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM || desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+        for (std::uint32_t y = 0u; y < outH; ++y) {
+            const auto* src = static_cast<const std::uint8_t*>(mapped.pData) +
+                              static_cast<std::size_t>(y) * mapped.RowPitch;
+            auto* dst = outBgra.data() + static_cast<std::size_t>(y) * outW * 4u;
+            if (isRgba) {
+                for (std::uint32_t x = 0u; x < outW; ++x) {
+                    dst[x * 4u + 0u] = src[x * 4u + 2u];
+                    dst[x * 4u + 1u] = src[x * 4u + 1u];
+                    dst[x * 4u + 2u] = src[x * 4u + 0u];
+                    dst[x * 4u + 3u] = 255u;
+                }
+            } else {
+                std::memcpy(dst, src, static_cast<std::size_t>(outW) * 4u);
+            }
+        }
+        context->Unmap(staging.get(), 0u);
+        return true;
+    }
+
+    IssueReportContext buildIssueReportContext() const {
+        IssueReportContext ctx{};
+        ctx.buildVersion = kIssueReporterBuildVersion;
+        switch (stepper.phase()) {
+            case GameLoopPhase::Menu:    ctx.screenMode = "menu"; break;
+            case GameLoopPhase::Loading: ctx.screenMode = "loading"; break;
+            case GameLoopPhase::Playing: ctx.screenMode = stepper.isPaused() ? "paused" : "playing"; break;
+            case GameLoopPhase::Paused:  ctx.screenMode = "paused"; break;
+            case GameLoopPhase::Summary: ctx.screenMode = "summary"; break;
+            default:                     ctx.screenMode = "unknown"; break;
+        }
+        if (auto* menu = menusSavesHook.menu()) {
+            if (auto sel = menu->flow().selectedContract()) {
+                ctx.episode = sel->requiredBaseEpisode;
+                ctx.missionId = sel->objectName;
+                ctx.missionName = sel->displayName.empty() ? sel->objectName : sel->displayName;
+            }
+        }
+        ctx.equippedWeapon = activeWeaponId;
+        ctx.fogStart = activeEpisodeAtmosphere.fogStartMeters;
+        ctx.fogEnd = activeEpisodeAtmosphere.fogEndMeters;
+        if (visualsHook.hasBinding()) {
+            ctx.fogStart = visualsHook.lastBinding().fog.start;
+            ctx.fogEnd = visualsHook.lastBinding().fog.end;
+        }
+        if (fieldRuntime.hasSession()) {
+            const auto& wf = walkRuntime.lastFrame();
+            ctx.playerX = wf.footPosition.x;
+            ctx.playerY = wf.footPosition.y;
+            ctx.playerZ = wf.footPosition.z;
+            ctx.playerYawDeg = wf.yawRadians * 57.2957795f;
+            ctx.playerPitchDeg = wf.pitchRadians * 57.2957795f;
+            for (const auto& a : fieldRuntime.actors()) {
+                if (a.portaledAway) continue;
+                const float dx = a.position.x - ctx.playerX;
+                const float dy = a.position.y - ctx.playerY;
+                const float dz = a.position.z - ctx.playerZ;
+                const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                const char* st = "awake";
+                if (a.vitalStatus == ActorVitalStatus::Asleep) st = "asleep";
+                else if (a.vitalStatus == ActorVitalStatus::Defeated) st = "defeated";
+                ctx.nearbyDinos.push_back(IssueNearbyDino{
+                    a.speciesName.empty() ? a.actorName : a.speciesName, st, dist});
+            }
+            std::sort(ctx.nearbyDinos.begin(), ctx.nearbyDinos.end(),
+                      [](const IssueNearbyDino& a, const IssueNearbyDino& b) {
+                          return a.distanceMeters < b.distanceMeters;
+                      });
+            if (ctx.nearbyDinos.size() > 12u) {
+                ctx.nearbyDinos.resize(12u);
+            }
+        }
+        return ctx;
+    }
+
     void compareBackBufferSnapshots(ID3D11Texture2D* beforeSnap,
                                     ID3D11Texture2D* afterSnap,
                                     ActorPixelProbe& probe) const {
@@ -6403,6 +6507,68 @@ const float sx = maxP.x - minP.x;
                     ++muzzleDiagLogCount;
                 }
                 renderLoadoutPreviewIfActive();
+                // F8 Clean Screenshot: capture the clean backbuffer BEFORE any toast is rendered.
+                if (f8ScreenshotPending && !headless) {
+                    f8ScreenshotPending = false;
+                    std::vector<std::uint8_t> cleanBgra;
+                    std::uint32_t cw = 0u, ch = 0u;
+                    if (readCurrentBackBufferBgra(cleanBgra, cw, ch)) {
+                        const fs::path dstPath = nextCleanScreenshotPath(homeRoot);
+                        fs::path actualPath;
+                        if (saveBgraPng(dstPath, cleanBgra, cw, ch, &actualPath)) {
+                            f8ToastText = "SCREENSHOT SAVED: " + actualPath.filename().string();
+                            f8ToastRemainingSec = 2.5;
+                            f8ToastW = 0u;
+                            f8ToastH = 0u;
+                        }
+                    }
+                } else if (issueReporterPendingOpen && !headless) {
+                    // F7 Issue Reporter: freeze clean backbuffer and open annotation overlay.
+                    issueReporterPendingOpen = false;
+                    std::vector<std::uint8_t> cleanBgra;
+                    std::uint32_t cw = 0u, ch = 0u;
+                    if (readCurrentBackBufferBgra(cleanBgra, cw, ch)) {
+                        issueReporterSavedPaused = stepper.isPaused();
+                        if (stepper.phase() == GameLoopPhase::Playing && !stepper.isPaused()) {
+                            stepper.setPaused(true);
+                        }
+                        issueReporter.openWithFrame(
+                            std::move(cleanBgra), cw, ch, buildIssueReportContext());
+                    }
+                } else if (issueReporter.isOpen() && swapChain.rtv() != nullptr) {
+                    if (issueReporter.dirty()) {
+                        std::vector<std::uint8_t> overlayBgra;
+                        issueReporter.composeOverlayBgra(overlayBgra);
+                        (void)issueBlitter.uploadBgra(
+                            device.get(), context.get(), overlayBgra,
+                            issueReporter.width(), issueReporter.height());
+                        issueReporter.clearDirty();
+                    }
+                    issueBlitter.drawToTarget(
+                        context.get(), swapChain.rtv(), stepper.width(), stepper.height());
+                } else if (f8ToastRemainingSec > 0.0 && !f8ToastText.empty() &&
+                           swapChain.rtv() != nullptr && !headless) {
+                    f8ToastRemainingSec = (std::max)(0.0, f8ToastRemainingSec - static_cast<double>(ctx.dtSeconds));
+                    const std::uint32_t vw = stepper.width();
+                    const std::uint32_t vh = stepper.height();
+                    if (vw > 0u && vh > 0u) {
+                        if (f8ToastW != vw || f8ToastH != vh) {
+                            std::vector<std::uint8_t> toastBuf(static_cast<std::size_t>(vw) * vh * 4u, 0u);
+                            const int bw = std::min<int>(static_cast<int>(vw) - 24,
+                                                         static_cast<int>(f8ToastText.size()) * 12 + 24);
+                            const int bh = 34;
+                            const int bx = 14;
+                            const int by = 14;
+                            pp::detail::issue_rep::fillRectBgra(toastBuf, vw, vh, bx, by, bw, bh, 14u, 22u, 18u, 220u);
+                            pp::detail::issue_rep::strokeRectBorderBgra(toastBuf, vw, vh, bx, by, bw, bh, 110u, 230u, 140u, 255u);
+                            pp::detail::issue_rep::drawTextBgra(toastBuf, vw, vh, bx + 12, by + 10, f8ToastText, 2, 235u, 255u, 240u);
+                            (void)issueBlitter.uploadBgra(device.get(), context.get(), toastBuf, vw, vh);
+                            f8ToastW = vw;
+                            f8ToastH = vh;
+                        }
+                        issueBlitter.drawToTarget(context.get(), swapChain.rtv(), vw, vh);
+                    }
+                }
                 const UINT effSync = headless ? 0u : ((stepper.phase() == GameLoopPhase::Menu) ? 1u : config.syncInterval);
                 (void)swapChain.present(effSync, 0u);
             },
@@ -6700,6 +6866,7 @@ const float sx = maxP.x - minP.x;
         loadedSkyboxFaces = 0u;
         terrainTextureSrvs.clear();
         fallbackTerrainSrv.reset();
+        issueBlitter.shutdown();
         submitter.reset();
         swapChain.reset();
         context.reset();
@@ -7608,12 +7775,18 @@ static void syncMenuMouseFromOsCursor(LiveGameApp& app) noexcept {
 LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* app = reinterpret_cast<LiveGameApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            ValidateRect(hwnd, nullptr);
+            return 0;
         case WM_SETCURSOR: {
             if (LOWORD(lParam) == HTCLIENT) {
                 const bool inGameplay = app && app->focused &&
                     app->stepper.phase() == GameLoopPhase::Playing &&
                     !app->stepper.isPaused() &&
-                    !app->missionOverDialogOpen;
+                    !app->missionOverDialogOpen &&
+                    !app->issueReporter.isOpen();
                 if (inGameplay) {
                     SetCursor(nullptr);
                 } else {
@@ -7669,6 +7842,15 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         case WM_MOUSEMOVE: {
+            if (app && app->issueReporter.isOpen()) {
+                float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                mapClientToViewport(hwnd, mx, my,
+                                    static_cast<float>(app->issueReporter.width()),
+                                    static_cast<float>(app->issueReporter.height()), mx, my);
+                app->issueReporter.extendStroke(mx, my);
+                return 0;
+            }
             if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused() || app->missionOverDialogOpen)) {
                 app->hasPlayMousePos = false;
                 const float vw = static_cast<float>(app->stepper.width());
@@ -7702,6 +7884,22 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_LBUTTONDOWN: {
+            if (app && app->issueReporter.isOpen()) {
+                float mx = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                mapClientToViewport(hwnd, mx, my,
+                                    static_cast<float>(app->issueReporter.width()),
+                                    static_cast<float>(app->issueReporter.height()), mx, my);
+                const int act = app->issueReporter.handleLeftClick(mx, my);
+                if (act == 3) {
+                    (void)app->issueReporter.saveReport(app->homeRoot);
+                } else if (act == 4) {
+                    app->stepper.setPaused(app->issueReporterSavedPaused);
+                    syncGameplayMouseCapture(*app, !app->issueReporterSavedPaused &&
+                                                   app->stepper.phase() == GameLoopPhase::Playing);
+                }
+                return 0;
+            }
             if (app && app->missionOverDialogOpen) {
                 const float vw = static_cast<float>(app->stepper.width());
                 const float vh = static_cast<float>(app->stepper.height());
@@ -7733,6 +7931,10 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_LBUTTONUP: {
+            if (app && app->issueReporter.isOpen()) {
+                app->issueReporter.endStroke();
+                return 0;
+            }
             if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
                 app->walkDevice.onRawMouseInput(
                     0, 0, pp::walk_device_detail::kRawMouseLeftButtonUp, 0u, false,
@@ -7794,10 +7996,54 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
+        case WM_CHAR: {
+            if (app && app->issueReporter.isOpen()) {
+                const wchar_t ch = static_cast<wchar_t>(wParam);
+                if (ch >= 32 && ch <= 126) {
+                    app->issueReporter.appendChar(static_cast<char>(ch));
+                }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
         case WM_KEYDOWN:
         case WM_KEYUP: {
             if (app) {
                 const bool isDown = (msg == WM_KEYDOWN);
+                if (isDown && wParam == VK_F8) {
+                    app->f8ScreenshotPending = true;
+                    return 0;
+                }
+                if (isDown && wParam == VK_F7) {
+                    if (app->issueReporter.isOpen()) {
+                        app->issueReporter.close();
+                        app->stepper.setPaused(app->issueReporterSavedPaused);
+                        syncGameplayMouseCapture(*app, !app->issueReporterSavedPaused &&
+                                                       app->stepper.phase() == GameLoopPhase::Playing);
+                    } else {
+                        app->issueReporterPendingOpen = true;
+                        syncGameplayMouseCapture(*app, false);
+                    }
+                    return 0;
+                }
+                if (app->issueReporter.isOpen()) {
+                    if (isDown) {
+                        const bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                        if (wParam == VK_ESCAPE) {
+                            app->issueReporter.close();
+                            app->stepper.setPaused(app->issueReporterSavedPaused);
+                            syncGameplayMouseCapture(*app, !app->issueReporterSavedPaused &&
+                                                           app->stepper.phase() == GameLoopPhase::Playing);
+                        } else if (wParam == VK_BACK) {
+                            app->issueReporter.backspace();
+                        } else if (wParam == VK_RETURN || (ctrlDown && wParam == 'S')) {
+                            (void)app->issueReporter.saveReport(app->homeRoot);
+                        } else if (ctrlDown && wParam == 'Z') {
+                            (void)app->issueReporter.undo();
+                        }
+                    }
+                    return 0;
+                }
                 if (isDown && app->missionOverDialogOpen) {
                     if (wParam == VK_RETURN || wParam == VK_SPACE || wParam == VK_ESCAPE) {
                         app->completeHuntToMenu(MissionStatus::Failed);
