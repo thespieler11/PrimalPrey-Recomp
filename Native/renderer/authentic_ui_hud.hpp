@@ -996,6 +996,8 @@ public:
 
         // options_screen:
         loadKey("options_screen:options_bg", iface / "options" / "Options_bg.bmp", false, factory);
+        loadKey("options_screen:keys_focused", iface / "options" / "Keys_focused.bmp", false, factory);
+        loadKey("options_screen:keys_select", iface / "options" / "Keys_select.bmp", false, factory);
 
         // dialogs:
         loadKey("dialogs:generic_dialog_bg", iface / "dialogs" / "generic_dialog_bg.bmp", false, factory);
@@ -1890,9 +1892,13 @@ public:
                 if (isHi) {
                     // Match buttonRectsForScreen [ry, ry + rowStep) exactly so cursor tip and
                     // highlighted row never diverge by a gap at the bottom edge of a row.
-                    drawQuadNdc(whiteSrv_.get(),
-                                vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(std::max(1.0f, rowStep - 1.0f)),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                    if (hasKey("options_screen:keys_focused")) {
+                        drawImg("options_screen:keys_focused", 48.0f, ry, 540.0f, std::max(1.0f, rowStep - 1.0f), 0.90f);
+                    } else {
+                        drawQuadNdc(whiteSrv_.get(),
+                                    vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(std::max(1.0f, rowStep - 1.0f)),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                    }
                 }
                 const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
                 for (const auto& sp : uiFallback.primitives) {
@@ -2937,9 +2943,13 @@ public:
                         const bool isHi = (p.focused || p.hovered || p.selected || focused == row || hovered == row ||
                                            (hoveredBtnId == "dino_row" && hoveredBtnIdx == row));
                         if (isHi) {
-                            drawQuadNdc(whiteSrv_.get(),
-                                        vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                            if (hasKey("options_screen:keys_focused")) {
+                                drawImg("options_screen:keys_focused", 48.0f, ry, 220.0f, 20.0f, 0.90f);
+                            } else {
+                                drawQuadNdc(whiteSrv_.get(),
+                                            vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
+                                            0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                            }
                         }
                         drawText(isHi ? fBody : fSmall,
                                  p.text.substr(0u, 26u),
