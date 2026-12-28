@@ -10239,9 +10239,12 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             "claim must portal the target and wait for the hunter to return");
                     require(menu->flow().activeProfile()->credits == creditsBeforeMission,
                             "premature hunt payout");
+                    // v1.0.4 Item 3: claimed dino remains visible during the Q-vortex suck-in
+                    // animation, then hides once the vortex closes.
                     for (const auto& actor : app.actorPlayback.actors())
                         if (actor.spec.huntSpawnIndex == down.huntSpawnIndex)
-                            require(actor.hidden, "claimed animal still rendered");
+                            require(actor.hidden == !app.dinoClaimPortal.active,
+                                    "claimed animal visibility mismatch during claim vortex");
                     std::cerr << "[claim_smoke] inspected=" << inspected.inspectedSpecies
                               << " lbs=" << inspected.inspectedWeightLbs << " claimed=1 distanceToPortal="
                               << claimed.distanceToSpawnPortalMeters << "\n";
