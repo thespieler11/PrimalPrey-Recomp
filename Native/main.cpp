@@ -764,6 +764,11 @@ struct LiveGameApp {
         Point localOffset{};
         float localYaw = 0.0f;
         float localPitch = 0.0f;
+        // World-anchored dart (embedded in terrain, tree trunk, rock, or solid prop).
+        bool worldAnchored = false;
+        Point worldPosition{};
+        float worldYaw = 0.0f;
+        float worldPitch = 0.0f;
     };
     PlacedModelScene dartModel{};
     std::vector<Matrix> dartBases{};
@@ -775,6 +780,7 @@ struct LiveGameApp {
     double claimStartSeconds = -1.0;
     TeleportMiniPortalState eggNestPortal{};
     TeleportMiniPortalState dinoClaimPortal{};
+    ActorId dinoClaimActorId = kInvalidActorId;
     float timePortalGroundClearance = 1.45f;
     std::size_t timePortalDraws = 0, claimPortalDraws = 0;
     TsuMapAnimState tsuAnimState{};
@@ -1106,6 +1112,7 @@ struct LiveGameApp {
         claimStartSeconds = -1.0;
         eggNestPortal.reset();
         dinoClaimPortal.reset();
+        dinoClaimActorId = kInvalidActorId;
         tsuAnimState.reset();
         missionOverDialogOpen = false;
         deathCameraDrop01 = 0.0f;
@@ -5326,6 +5333,7 @@ const float sx = maxP.x - minP.x;
                                 name == "iguanodon" || name == "quetzalcoatlus" ? 2.f :
                                 name == "triceratops" || name == "lambeosaurus" ||
                                 name == "trex" || name == "t-rex" ? 2.6f : 1.25f;
+                            dinoClaimActorId = actor.actorId;
                             dinoClaimPortal.spawn(claimPosition, claimScale, kTeleportMiniPortalDurationSec);
                             audioHudHook.playTeleportPortalWhoosh(false, claimPosition, wf);
                             break;
@@ -5335,6 +5343,9 @@ const float sx = maxP.x - minP.x;
                         const bool playClose = dinoClaimPortal.step(static_cast<double>(frameAnimDt));
                         if (playClose) {
                             audioHudHook.playTeleportPortalWhoosh(true, dinoClaimPortal.position, wf);
+                        }
+                        if (!dinoClaimPortal.active) {
+                            dinoClaimActorId = kInvalidActorId;
                         }
                     }
                     // Egg-nest / objective pickup teleport mini-portal (~5s ground swirl + warp/close whoosh).
@@ -5400,8 +5411,29 @@ const float sx = maxP.x - minP.x;
                             const std::size_t spawnIdx = pbActors[ai].spec.huntSpawnIndex;
                             for (const FieldActorSyncState& fa : liveActors) {
                                 if (fa.huntSpawnIndex == spawnIdx) {
-                                    actorPlayback.setActorHidden(ai, fa.portaledAway);
-                                    if (fa.portaledAway) break;
+                                    const bool claimingNow =
+                                        dinoClaimPortal.active &&
+                                        dinoClaimActorId != kInvalidActorId &&
+                                        fa.actorId == dinoClaimActorId;
+                                    const bool hideActor = fa.portaledAway && !claimingNow;
+                                    actorPlayback.setActorHidden(ai, hideActor);
+                                    if (hideActor) break;
+                                    if (claimingNow) {
+                                        const double dur = (std::max)(0.25, dinoClaimPortal.durationSec);
+                                        const float p = static_cast<float>(std::clamp(
+                                            dinoClaimPortal.elapsedSec / dur, 0.0, 1.0));
+                                        const float smoothP = p * p * (3.0f - 2.0f * p);
+                                        FieldActorSyncState claimFa = fa;
+                                        claimFa.shrinkScale = (std::max)(
+                                            0.04f, fa.shrinkScale * (1.0f - 0.94f * smoothP));
+                                        claimFa.position.y += 0.75f * std::sin(p * 3.14159265f * 0.70f);
+                                        claimFa.yawRadians += p * p * 3.8f;
+                                        const Matrix claimWorld =
+                                            computeFieldActorWorldMatrix(*initWorld, claimFa, 1.0f);
+                                        actorPlayback.applyActorBatchTransform(
+                                            ai, claimWorld, claimFa.position);
+                                        break;
+                                    }
                                     if (lastActorAnimState.size() < pbActors.size()) {
                                         lastActorAnimState.resize(pbActors.size(), 0xFFFFu);
                                     }
@@ -5746,24 +5778,135 @@ const float sx = maxP.x - minP.x;
                                     }
                                 }
 
-                                if (stuckTranqDarts.size() >= 64u) {
+                                if (stuckTranqDarts.size() >= 128u) {
                                     stuckTranqDarts.erase(stuckTranqDarts.begin());
                                 }
                                 stuckTranqDarts.push_back(d);
                                 break;
                             }
                         }
+                    } else if (sim.weapon.fired && !sim.shotHitAnimal &&
+                               sim.tickIndex != lastDartAttachTick) {
+                        const std::string lowerWep = toLowerAscii(activeWeaponId);
+                        const bool isTranqWep =
+                            (lowerWep.find("trank") != std::string::npos ||
+                             lowerWep.find("tranq") != std::string::npos);
+                        if (isTranqWep) {
+                            lastDartAttachTick = sim.tickIndex;
+                            Point rayDir = wf.cameraPose.lookDirection;
+                            const float rlen = std::sqrt(
+                                rayDir.x * rayDir.x + rayDir.y * rayDir.y + rayDir.z * rayDir.z);
+                            if (std::isfinite(rlen) && rlen > 1.0e-5f) {
+                                rayDir = Point{rayDir.x / rlen, rayDir.y / rlen, rayDir.z / rlen};
+                            } else {
+                                rayDir = Point{0.0f, 0.0f, 1.0f};
+                            }
+                            const Point rayO = wf.cameraPose.eye;
+                            bool foundWorldHit = false;
+                            float bestT = 180.0f;
+                            Point bestHit{};
+                            // 1) Check FieldSession world trace hit first (terrain/world geometry).
+                            if (sim.weapon.shot.trace.hitKind == pp::ShotHitKind::World &&
+                                std::isfinite(sim.weapon.shot.trace.hitDistance) &&
+                                sim.weapon.shot.trace.hitDistance > 0.25f &&
+                                sim.weapon.shot.trace.hitDistance < bestT) {
+                                bestT = sim.weapon.shot.trace.hitDistance;
+                                bestHit = sim.weapon.shot.trace.hitPoint;
+                                foundWorldHit = true;
+                            }
+                            // 2) Check solid tree trunks / rocks / static obstacles along the shot ray.
+                            const auto& solidObs = walkRuntime.session().obstacles();
+                            const float dirHorizSq = rayDir.x * rayDir.x + rayDir.z * rayDir.z;
+                            if (dirHorizSq > 1.0e-6f) {
+                                for (const auto& obs : solidObs) {
+                                    const float ox = rayO.x - obs.x;
+                                    const float oz = rayO.z - obs.z;
+                                    const float r = (std::max)(0.18f, obs.radius - 0.18f);
+                                    const float b = 2.0f * (ox * rayDir.x + oz * rayDir.z);
+                                    const float c = ox * ox + oz * oz - r * r;
+                                    const float disc = b * b - 4.0f * dirHorizSq * c;
+                                    if (disc < 0.0f) continue;
+                                    const float tHit = (-b - std::sqrt(disc)) / (2.0f * dirHorizSq);
+                                    if (tHit <= 0.25f || tHit >= bestT) continue;
+                                    const float hitY = rayO.y + rayDir.y * tHit;
+                                    const GroundSample gsObs = walkRuntime.sampler().sample(obs.x, obs.z);
+                                    const float baseY = gsObs.valid ? gsObs.groundY : (rayO.y - 2.0f);
+                                    if (hitY >= baseY - 0.5f && hitY <= baseY + 18.0f) {
+                                        bestT = tHit;
+                                        bestHit = Point{rayO.x + rayDir.x * tHit, hitY, rayO.z + rayDir.z * tHit};
+                                        foundWorldHit = true;
+                                    }
+                                }
+                            }
+                            // 3) Raymarch against terrain heightmap if no closer obstacle hit.
+                            const float maxMarchT = bestT;
+                            float prevT = 0.25f;
+                            float prevDiff = 1.0f;
+                            for (float tStep = 0.5f; tStep <= maxMarchT; tStep += 0.5f) {
+                                const float sx = rayO.x + rayDir.x * tStep;
+                                const float sy = rayO.y + rayDir.y * tStep;
+                                const float sz = rayO.z + rayDir.z * tStep;
+                                const GroundSample gs = walkRuntime.sampler().sample(sx, sz);
+                                if (!gs.valid) continue;
+                                const float diff = sy - gs.groundY;
+                                if (diff <= 0.0f) {
+                                    const float frac = (prevDiff > 0.0f)
+                                        ? std::clamp(prevDiff / (prevDiff - diff), 0.0f, 1.0f)
+                                        : 0.5f;
+                                    const float hitT = prevT + (tStep - prevT) * frac;
+                                    if (hitT < bestT) {
+                                        bestT = hitT;
+                                        bestHit = Point{
+                                            rayO.x + rayDir.x * hitT,
+                                            rayO.y + rayDir.y * hitT,
+                                            rayO.z + rayDir.z * hitT};
+                                        foundWorldHit = true;
+                                    }
+                                    break;
+                                }
+                                prevT = tStep;
+                                prevDiff = diff;
+                            }
+                            if (foundWorldHit) {
+                                StuckTranqDart d{};
+                                d.actorId = kInvalidActorId;
+                                d.worldAnchored = true;
+                                // Embed dart tip slightly into surface along flight vector.
+                                d.worldPosition = Point{
+                                    bestHit.x + rayDir.x * 0.03f,
+                                    bestHit.y + rayDir.y * 0.03f,
+                                    bestHit.z + rayDir.z * 0.03f};
+                                d.worldYaw = std::atan2(rayDir.x, rayDir.z);
+                                d.worldPitch = -std::asin(std::clamp(rayDir.y, -1.0f, 1.0f));
+                                if (stuckTranqDarts.size() >= 128u) {
+                                    stuckTranqDarts.erase(stuckTranqDarts.begin());
+                                }
+                                stuckTranqDarts.push_back(d);
+                            }
+                        }
                     }
                     if (!dartModel.batches.empty() && !stuckTranqDarts.empty()) {
                         const auto& actors = fieldRuntime.actors();
                         for (const StuckTranqDart& d : stuckTranqDarts) {
+                            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+                            float worldYaw = 0.0f, worldPitch = 0.0f;
+                            float dartScale = 1.5f;
+                            if (d.worldAnchored) {
+                                wx = d.worldPosition.x;
+                                wy = d.worldPosition.y;
+                                wz = d.worldPosition.z;
+                                worldYaw = d.worldYaw;
+                                worldPitch = d.worldPitch;
+                            } else {
                             const FieldActorSyncState* target = nullptr;
                             for (const auto& a : actors) {
                                 if (a.actorId == d.actorId) { target = &a; break; }
                             }
-                            if (!target || target->portaledAway) continue;
-                            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
-                            float worldYaw = 0.0f, worldPitch = 0.0f;
+                            const bool targetClaiming =
+                                target != nullptr && dinoClaimPortal.active &&
+                                dinoClaimActorId != kInvalidActorId &&
+                                target->actorId == dinoClaimActorId;
+                            if (!target || (target->portaledAway && !targetClaiming)) continue;
                             bool usedMeshTri = false;
                             if (d.hasMeshTri && d.playbackActorIndex < actorPlayback.actors().size()) {
                                 const auto& animActor = actorPlayback.actors()[d.playbackActorIndex];
@@ -5814,7 +5957,8 @@ const float sx = maxP.x - minP.x;
                             }
                             const float cy = std::cos(worldYaw), sy = std::sin(worldYaw);
                             const float cp = std::cos(worldPitch), sp = std::sin(worldPitch);
-                            const float dartScale = 1.5f * std::clamp(target->shrinkScale, 0.25f, 1.0f);
+                            dartScale = 1.5f * std::clamp(target->shrinkScale, 0.25f, 1.0f);
+                            }
                             for (std::size_t i = 0; i < dartModel.batches.size(); ++i) {
                                 auto& pmb = dartModel.batches[i];
                                 auto& batch = pmb.batch;

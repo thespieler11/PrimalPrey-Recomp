@@ -376,6 +376,33 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
         if (!ev.cueId.empty()) {
             res = playCueAt(backend_, bank_, cues_, ev.cueId, listener_, scaled);
         }
+        if (!res.ok() && ev.category == AudioCueCategory::WeaponFire) {
+            // If all mixer voices are busy (e.g. ambient + portal/vortex SFX), evict a
+            // lower-priority non-weapon voice so weapon/dart fire SFX is never dropped.
+            const auto active = backend_.activeVoices();
+            VoiceHandle victim = kInvalidVoice;
+            for (const auto& v : active) {
+                const bool isWeapon = v.stem.rfind("ws-", 0) == 0;
+                if (!isWeapon && !v.params.loop) {
+                    victim = v.handle;
+                    break;
+                }
+            }
+            if (victim == kInvalidVoice) {
+                for (const auto& v : active) {
+                    if (v.stem.rfind("ws-", 0) != 0) {
+                        victim = v.handle;
+                        break;
+                    }
+                }
+            }
+            if (victim != kInvalidVoice) {
+                backend_.stop(victim);
+                if (!ev.cueId.empty()) {
+                    res = playCueAt(backend_, bank_, cues_, ev.cueId, listener_, scaled);
+                }
+            }
+        }
         if (!res.ok() && ev.category != AudioCueCategory::Unknown) {
             res = playCategoryAt(backend_, bank_, ev.category, 0, listener_, scaled);
         }
