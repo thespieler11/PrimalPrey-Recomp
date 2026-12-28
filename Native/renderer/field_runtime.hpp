@@ -1820,6 +1820,7 @@ private:
         refreshMissionSnapshot();
     }
 
+  public:
     void setStaticObstacles(std::vector<ZoneWalkSession::HorizontalCylinderObstacle> obstacles) {
         staticObstacles_ = std::move(obstacles);
     }
@@ -1827,6 +1828,7 @@ private:
     const std::vector<ZoneWalkSession::HorizontalCylinderObstacle>& staticObstacles() const noexcept {
         return staticObstacles_;
     }
+  private:
 
     void resolveAnimalStaticObstacles(const ZoneWalkSampler& walkSampler) noexcept {
         if (!session_.has_value() || staticObstacles_.empty()) {
@@ -1839,9 +1841,10 @@ private:
                 sim.identity.species == DinosaurSpecies::Quetzalcoatlus) {
                 continue;
             }
-            const float bodyR = (std::isfinite(sim.species.horizontalRadius) && sim.species.horizontalRadius > 0.2f)
-                ? std::clamp(sim.species.horizontalRadius * 0.65f, 0.35f, 2.20f)
-                : 0.70f;
+            const float rawHalf = (std::isfinite(sim.worldBounds.min.x) && std::isfinite(sim.worldBounds.max.x) && sim.worldBounds.max.x > sim.worldBounds.min.x)
+                ? 0.5f * std::min(sim.worldBounds.max.x - sim.worldBounds.min.x, sim.worldBounds.max.z - sim.worldBounds.min.z)
+                : 0.75f;
+            const float bodyR = std::isfinite(rawHalf) ? std::clamp(rawHalf * 0.55f, 0.40f, 1.85f) : 0.75f;
             double ax = static_cast<double>(sim.agent.position.x);
             double az = static_cast<double>(sim.agent.position.z);
             bool pushed = false;

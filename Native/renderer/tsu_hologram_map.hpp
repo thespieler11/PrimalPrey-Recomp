@@ -442,11 +442,11 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         const float beamPulse = 0.92f + 0.08f * std::sin(shimT * 4.5f);
         // 3D cone anchored right at the top emitter bezel of the 3D TSU device and flaring up
         // to the underside of the floating compass ring.
-        const float apexY = -0.70f;
-        const float apexZ = -0.30f;
-        const float rimY = -0.05f * easeHolo + apexY * (1.0f - easeHolo);
+        const float apexY = -0.59f;
+        const float apexZ = -0.33f;
+        const float rimY = -0.03f * easeHolo + apexY * (1.0f - easeHolo);
         const float rimZ = -0.02f;
-        const float rimRadius = 0.58f * (0.20f + 0.80f * easeHolo);
+        const float rimRadius = 0.66f * (0.20f + 0.80f * easeHolo);
         constexpr int kSegs = 32;
         constexpr int kRings = 6;
         auto mkV3 = [](float x, float y, float z, float u, float v, std::uint32_t col) {
@@ -474,8 +474,8 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
             // Soft feathering: bright at emitter lens, smoothly fading out before the compass edge.
             const float fade = (1.0f - t * t) * (1.0f - 0.15f * t);
             const float alpha = hasBeamTexture
-                ? std::clamp(0.95f * fade * beamPulse * easeHolo, 0.0f, 1.0f)
-                : std::clamp(0.55f * fade * beamPulse * easeHolo, 0.0f, 1.0f);
+                ? std::clamp(0.80f * fade * beamPulse * easeHolo, 0.0f, 1.0f)
+                : std::clamp(0.48f * fade * beamPulse * easeHolo, 0.0f, 1.0f);
             oc = packRgba(0.96f, 1.00f, 0.98f, alpha);
         };
         for (int r = 0; r < kRings; ++r) {
@@ -748,12 +748,12 @@ inline bool buildTsuDeviceMeshCache(const std::filesystem::path& tsuSsmPath,
         }
         Reader r(tsuSsmPath);
         Model m(r);
-        if (m.frames.empty() || m.triangles.empty() || m.groups.empty()) {
+        if (m.frames.empty() || m.faces.empty() || m.groupNames.empty()) {
             return false;
         }
         int tsuGroupIdx = -1;
-        for (std::size_t gi = 0u; gi < m.groups.size(); ++gi) {
-            std::string gn = m.groups[gi].name;
+        for (std::size_t gi = 0u; gi < m.groupNames.size(); ++gi) {
+            std::string gn = m.groupNames[gi];
             for (char& ch : gn) {
                 if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
             }
@@ -765,12 +765,12 @@ inline bool buildTsuDeviceMeshCache(const std::filesystem::path& tsuSsmPath,
         if (tsuGroupIdx < 0) {
             return false;
         }
-        const auto& verts = m.frames[0].vertices;
+        const auto& verts = m.frames[0];
         float mnX = 1e9f, mxX = -1e9f, mnY = 1e9f, mxY = -1e9f, mnZ = 1e9f, mxZ = -1e9f;
-        for (const auto& tri : m.triangles) {
+        for (const auto& tri : m.faces) {
             if (static_cast<int>(tri.group) != tsuGroupIdx) continue;
             for (int c = 0; c < 3; ++c) {
-                const std::size_t vi = static_cast<std::size_t>(tri.indices[c]);
+                const std::size_t vi = static_cast<std::size_t>(tri.idx[c]);
                 if (vi >= verts.size()) continue;
                 const Point& p = verts[vi];
                 mnX = std::min(mnX, p.x); mxX = std::max(mxX, p.x);
@@ -787,16 +787,16 @@ inline bool buildTsuDeviceMeshCache(const std::filesystem::path& tsuSsmPath,
         const float invSpan = 1.0f / std::max(0.001f, mxY - mnY);
 
         const detail::tsu_holo::Vec3 lightDir = detail::tsu_holo::normalize(detail::tsu_holo::Vec3{-0.28f, 0.72f, -0.63f});
-        out.vertices.reserve(m.triangles.size() * 3u);
-        out.indices.reserve(m.triangles.size() * 3u);
-        for (const auto& tri : m.triangles) {
+        out.vertices.reserve(m.faces.size() * 3u);
+        out.indices.reserve(m.faces.size() * 3u);
+        for (const auto& tri : m.faces) {
             if (static_cast<int>(tri.group) != tsuGroupIdx) continue;
-            if (tri.indices[0] >= verts.size() || tri.indices[1] >= verts.size() || tri.indices[2] >= verts.size()) {
+            if (tri.idx[0] >= verts.size() || tri.idx[1] >= verts.size() || tri.idx[2] >= verts.size()) {
                 continue;
             }
             Point p[3];
             for (int c = 0; c < 3; ++c) {
-                const Point& raw = verts[tri.indices[c]];
+                const Point& raw = verts[tri.idx[c]];
                 p[c] = Point{(raw.x - cx) * invSpan, (raw.y - cy) * invSpan, (raw.z - cz) * invSpan};
             }
             const detail::tsu_holo::Vec3 e1{p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z};
@@ -809,8 +809,8 @@ inline bool buildTsuDeviceMeshCache(const std::filesystem::path& tsuSsmPath,
             for (int c = 0; c < 3; ++c) {
                 SceneVertex sv{};
                 sv.position = p[c];
-                sv.u = tri.u[c];
-                sv.v = tri.v[c];
+                sv.u = tri.uv[c * 2];
+                sv.v = tri.uv[c * 2 + 1];
                 sv.color = {sByte, sByte, sByte};
                 sv.alpha = 255u;
                 out.vertices.push_back(sv);
@@ -849,18 +849,20 @@ inline DrawBatch buildTsuDeviceBatch(const TsuDeviceMeshCache& cache,
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
 
-    const float tiltRad = -0.34f;
+    // Rotate 180 deg around Y so the front face (LCD screen, buttons, silver emitter) faces the player,
+    // then tilt slightly upward toward the camera to match the original PrimalPrey.exe TSU pose.
+    const float tiltRad = -0.22f;
     const float ct = std::cos(tiltRad);
     const float st = std::sin(tiltRad);
-    const float devScale = 0.56f;
+    const float devScale = 0.54f;
     Matrix world = identityMatrix();
-    world[0][0] = devScale;
+    world[0][0] = -devScale;
     world[1][1] = ct * devScale;
     world[1][2] = -st * devScale;
-    world[2][1] = st * devScale;
-    world[2][2] = ct * devScale;
+    world[2][1] = -st * devScale;
+    world[2][2] = -ct * devScale;
     world[3][0] = 0.0f;
-    world[3][1] = -0.71f - (1.0f - smoothRise) * 0.55f;
+    world[3][1] = -0.57f - (1.0f - smoothRise) * 0.55f;
     world[3][2] = -0.34f;
 
     dev.source = BatchSourceKind::Custom;

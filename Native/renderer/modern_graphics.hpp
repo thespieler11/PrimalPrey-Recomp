@@ -183,8 +183,6 @@ inline constexpr int kSurfaceWater = 1;
 inline constexpr int kSurfaceWeapon = 2;
 inline constexpr int kSurfaceQuicksand = 3;
 inline constexpr int kSurfaceQuicksandSecondary = 4;
-inline constexpr int kSurfaceQuicksand = 3;
-inline constexpr int kSurfaceQuicksandSecondary = 4;
 
 } // namespace modern
 } // namespace pp
