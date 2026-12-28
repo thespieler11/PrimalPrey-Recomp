@@ -996,6 +996,8 @@ public:
 
         // options_screen:
         loadKey("options_screen:options_bg", iface / "options" / "Options_bg.bmp", false, factory);
+        loadKey("options_screen:keys_focused", iface / "options" / "Keys_focused.bmp", false, factory);
+        loadKey("options_screen:keys_select", iface / "options" / "Keys_select.bmp", false, factory);
 
         // dialogs:
         loadKey("dialogs:generic_dialog_bg", iface / "dialogs" / "generic_dialog_bg.bmp", false, factory);
@@ -1060,6 +1062,21 @@ public:
             loadKey("preview:random", previewDir / "random.JPG", false, factory);
             loadKey("preview:trophy", previewDir / "trophy.JPG", false, factory);
         }
+
+        // Authentic TSU Map Key legend (prefer uprez PNG over models\equipment\tsu_key.jpg).
+        std::filesystem::path tsuKeyPath = homePath / "models" / "equipment" / "tsu_key.jpg";
+        const std::filesystem::path uprezDir = UprezEmbeddedIndex::autoDiscover(homePath);
+        if (!uprezDir.empty()) {
+            UprezEmbeddedIndex embedded{};
+            if (embedded.scan(uprezDir) > 0u) {
+                const std::filesystem::path uprezTsuKey =
+                    embedded.findByRelStem("models/equipment/tsu_key");
+                if (!uprezTsuKey.empty()) {
+                    tsuKeyPath = uprezTsuKey;
+                }
+            }
+        }
+        loadKey("tsu_key", tsuKeyPath, false, factory);
 
         ready_ = hasKey("main_menu:pp_background");
         return ready_;
@@ -1612,43 +1629,47 @@ public:
                     kx = std::max(8.0f, maxRight - kw);
                     ky = 334.0f;
                 }
-                if (whiteSrv_) {
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(18.0f),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.06f, 0.34f, 0.08f, 0.94f);
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx + kw - 2.0f), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
-                }
-                drawText(fDlg, "Map Key", kx + 8.0f, ky + 2.0f, false, 0.95f, 0.55f, 1.0f, 0.55f, 1.0f);
-                struct KeyRow { const char* label; float r, g, b; };
-                static constexpr KeyRow kRows[4] = {
-                    {"Your Position", 0.18f, 0.98f, 0.22f},
-                    {"Time Portal",   0.98f, 0.88f, 0.14f},
-                    {"Placed Item",   0.22f, 0.54f, 1.00f},
-                    {"Tagged Dino",   0.96f, 0.16f, 0.16f},
-                };
-                for (int i = 0; i < 4; ++i) {
-                    const float ry = ky + 24.0f + static_cast<float>(i) * 17.5f;
+                if (hasKey("tsu_key")) {
+                    drawImg("tsu_key", kx, ky, kw, kh);
+                } else {
                     if (whiteSrv_) {
-                        const float dx = kx + 45.0f;
-                        const float dy = ry + 3.5f;
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy),
-                                    vt.toPxW(5.0f), vt.toPxH(8.0f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r * 0.78f, kRows[i].g * 0.78f, kRows[i].b * 0.78f, 0.96f);
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx), vt.toPxY(dy + 1.5f),
-                                    vt.toPxW(8.0f), vt.toPxH(5.0f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy + 1.5f),
-                                    vt.toPxW(5.0f), vt.toPxH(5.0f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 2.0f), vt.toPxY(dy + 1.5f),
-                                    vt.toPxW(2.2f), vt.toPxH(2.2f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.75f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(18.0f),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.06f, 0.34f, 0.08f, 0.94f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx + kw - 2.0f), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
                     }
-                    drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
+                    drawText(fDlg, "Map Key", kx + 8.0f, ky + 2.0f, false, 0.95f, 0.55f, 1.0f, 0.55f, 1.0f);
+                    struct KeyRow { const char* label; float r, g, b; };
+                    static constexpr KeyRow kRows[4] = {
+                        {"Your Position", 0.18f, 0.98f, 0.22f},
+                        {"Time Portal",   0.98f, 0.88f, 0.14f},
+                        {"Placed Item",   0.22f, 0.54f, 1.00f},
+                        {"Tagged Dino",   0.96f, 0.16f, 0.16f},
+                    };
+                    for (int i = 0; i < 4; ++i) {
+                        const float ry = ky + 24.0f + static_cast<float>(i) * 17.5f;
+                        if (whiteSrv_) {
+                            const float dx = kx + 45.0f;
+                            const float dy = ry + 3.5f;
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy),
+                                        vt.toPxW(5.0f), vt.toPxH(8.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r * 0.78f, kRows[i].g * 0.78f, kRows[i].b * 0.78f, 0.96f);
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx), vt.toPxY(dy + 1.5f),
+                                        vt.toPxW(8.0f), vt.toPxH(5.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy + 1.5f),
+                                        vt.toPxW(5.0f), vt.toPxH(5.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 2.0f), vt.toPxY(dy + 1.5f),
+                                        vt.toPxW(2.2f), vt.toPxH(2.2f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.75f);
+                        }
+                        drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
+                    }
                 }
                 }
             }
@@ -1716,9 +1737,8 @@ public:
             drawText(fDlg, "Activating the Immediate", 320.0f, 240.0f - 38.0f, true);
             drawText(fDlg, "Emergency Exit System", 320.0f, 240.0f - 22.0f, true);
             if (const auto& sc = menu.flow().selectedContract(); sc.has_value()) {
-                const int rescueCost = (sc->rewardCredits == 0)
-                    ? (std::max(1, sc->requiredBaseEpisode) * 1000)
-                    : (sc->rewardCredits / 2);
+                const int rescueCost = pp::computeRescueCreditCost(
+                    sc->rewardCredits, std::max(1, sc->requiredBaseEpisode));
                 const std::string penaltyLine = "will cost " + std::to_string(rescueCost) + " Credits.";
                 drawText(fDlg, penaltyLine, 320.0f, 240.0f - 6.0f, true);
             }
@@ -1881,12 +1901,21 @@ public:
                 const bool isHi = mouseDrivenFocus_
                     ? (hoveredBtnId == "settings_row" && hoveredBtnIdx == row)
                     : (p.focused || focused == row);
-                if (isHi) {
+                const bool hoverSettingsRow = mouseDrivenFocus_ &&
+                    hoveredBtnId == "settings_row" && hoveredBtnIdx >= 0;
+                const bool isSelectedNotHovered =
+                    hoverSettingsRow && !isHi && (p.focused || focused == row);
+                if (isHi || isSelectedNotHovered) {
                     // Match buttonRectsForScreen [ry, ry + rowStep) exactly so cursor tip and
                     // highlighted row never diverge by a gap at the bottom edge of a row.
-                    drawQuadNdc(whiteSrv_.get(),
-                                vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(std::max(1.0f, rowStep - 1.0f)),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                    const char* rowTex = isHi ? "options_screen:keys_focused" : "options_screen:keys_select";
+                    if (hasKey(rowTex)) {
+                        drawImg(rowTex, 48.0f, ry, 540.0f, std::max(1.0f, rowStep - 1.0f), isHi ? 0.90f : 0.75f);
+                    } else if (isHi) {
+                        drawQuadNdc(whiteSrv_.get(),
+                                    vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(std::max(1.0f, rowStep - 1.0f)),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                    }
                 }
                 const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
                 for (const auto& sp : uiFallback.primitives) {
@@ -2189,7 +2218,12 @@ public:
                     // Header row: Mission title on left, PAYS: $<amount> on right.
                     const std::string titleStr = activeContract->displayName.substr(0u, 32u);
                     drawText(fBody, titleStr, 220.0f, 159.0f, false, 0.95f);
-                    const std::string paysStr = "PAYS: $" + std::to_string(activeContract->rewardCredits);
+                    // Matches original binary formatPayString() (0x004AC681..0x004AC752).
+                    const std::string paysStr = "PAYS: $" +
+                        pp::formatMissionPayString(
+                            activeContract->rewardCredits,
+                            activeContract->specialKind,
+                            activeContract->perTakePayFlag);
                     const float paysW = fBody.measureWidth(paysStr) * 0.95f;
                     drawText(fBody, paysStr, 592.0f - paysW, 159.0f, false, 0.95f);
 
@@ -2484,14 +2518,24 @@ public:
                             const float bw = 66.0f;
                             const float bh = 6.0f;
                             const float frac = std::clamp(static_cast<float>(b.val) / 100.0f, 0.05f, 1.0f);
-                            // Dark green track
-                            drawQuadNdc(whiteSrv_.get(),
-                                        vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw), vt.toPxH(bh),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 0.04f, 0.16f, 0.04f, 0.90f);
-                            // Bright green fill
-                            drawQuadNdc(whiteSrv_.get(),
-                                        vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw * frac), vt.toPxH(bh),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 0.18f, 0.88f, 0.22f, 1.0f);
+                            // Authentic choose_equipment:green_bar_bg / green_bar stat bars (UV-clipped).
+                            if (hasKey("choose_equipment:green_bar_bg")) {
+                                drawImg("choose_equipment:green_bar_bg", bx, by, bw, bh);
+                            } else {
+                                drawQuadNdc(whiteSrv_.get(),
+                                            vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw), vt.toPxH(bh),
+                                            0.0f, 0.0f, 1.0f, 1.0f, 0.04f, 0.16f, 0.04f, 0.90f);
+                            }
+                            if (const TexEntry* fillTe = findTex("choose_equipment:green_bar");
+                                fillTe && fillTe->srv) {
+                                drawQuadNdc(fillTe->srv.get(),
+                                            vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw * frac), vt.toPxH(bh),
+                                            0.0f, 0.0f, frac, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+                            } else {
+                                drawQuadNdc(whiteSrv_.get(),
+                                            vt.toPxX(bx), vt.toPxY(by), vt.toPxW(bw * frac), vt.toPxH(bh),
+                                            0.0f, 0.0f, 1.0f, 1.0f, 0.18f, 0.88f, 0.22f, 1.0f);
+                            }
                         }
                     }
 
@@ -2671,7 +2715,11 @@ public:
                         drawImg(previewKey, 376.0f, 178.0f, 224.0f, 128.0f);
                     }
                     drawText(fBody, activeContract->displayName.substr(0u, 34u), 48.0f, 178.0f, false);
-                    std::string payLine = "PAY: $" + std::to_string(activeContract->rewardCredits);
+                    std::string payLine = "PAY: $" +
+                        pp::formatMissionPayString(
+                            activeContract->rewardCredits,
+                            activeContract->specialKind,
+                            activeContract->perTakePayFlag);
                     if (activeContract->winWeight > 0) {
                         payLine += "  WT: " + std::to_string(activeContract->winWeight);
                     }
@@ -2898,6 +2946,11 @@ public:
                     return {};
                 };
 
+                const auto& inspectedSpeciesForRows = menu.inspectedSpecies();
+                const std::string inspectedLow = inspectedSpeciesForRows.has_value()
+                    ? detail::toLowerAscii(inspectedSpeciesForRows->speciesName)
+                    : std::string{};
+
                 int row = 0;
                 int lastItemIndex = -1;
                 for (const auto& p : uiFallback.primitives) {
@@ -2909,12 +2962,26 @@ public:
                         }
                         lastItemIndex = p.itemIndex;
                         const float ry = 178.0f + static_cast<float>(row) * 22.0f;
-                        const bool isHi = (p.focused || p.hovered || p.selected || focused == row || hovered == row ||
-                                           (hoveredBtnId == "dino_row" && hoveredBtnIdx == row));
-                        if (isHi) {
-                            drawQuadNdc(whiteSrv_.get(),
-                                        vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
-                                        0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                        const bool hoverDinoRow = (hoveredBtnId == "dino_row" && hoveredBtnIdx >= 0);
+                        const bool isHovered = hoverDinoRow && (hoveredBtnIdx == row);
+                        const bool isInspected = !inspectedLow.empty() &&
+                            (detail::toLowerAscii(p.itemId) == inspectedLow ||
+                             detail::toLowerAscii(p.text) == inspectedLow);
+                        const bool isSelectedOnly = hoverDinoRow && !isHovered &&
+                            (!inspectedLow.empty() ? isInspected : (p.selected || p.focused || focused == row));
+                        const bool isHi = !inspectedLow.empty()
+                            ? (isHovered || (!hoverDinoRow && isInspected))
+                            : (isHovered || (!hoverDinoRow &&
+                               (p.focused || p.hovered || p.selected || focused == row || hovered == row)));
+                        if (isHi || isSelectedOnly) {
+                            const char* rowTex = isHi ? "options_screen:keys_focused" : "options_screen:keys_select";
+                            if (hasKey(rowTex)) {
+                                drawImg(rowTex, 48.0f, ry, 220.0f, 20.0f, isHi ? 0.90f : 0.75f);
+                            } else if (isHi) {
+                                drawQuadNdc(whiteSrv_.get(),
+                                            vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
+                                            0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                            }
                         }
                         drawText(isHi ? fBody : fSmall,
                                  p.text.substr(0u, 26u),

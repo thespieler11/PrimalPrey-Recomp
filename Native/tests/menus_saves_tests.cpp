@@ -261,8 +261,70 @@ void testCareerFlowSynthetic() {
         pp::parseEquipmentScript(equipText));
 
     pp::require(catalog.contracts.size() == 1u, "synthetic contract count");
+    pp::require(catalog.contracts[0].specialKind == 0, "default trigger specialKind");
+    pp::require(!catalog.contracts[0].perTakePayFlag, "default trigger perTakePayFlag");
     pp::require(catalog.weapons.size() == 2u, "synthetic weapon count");
     pp::require(catalog.equipment.size() == 1u, "synthetic equipment count");
+
+    // Verify single-trigger specialKind & open-ended perTakePayFlag propagation for pay display.
+    {
+        const std::string payMissionsText =
+            "object Mission15\n{\n"
+            "  set Name \"Egg Hunt\"\n"
+            "  set Map \"cretaceous13\"\n"
+            "  set trigger1 \"Styracosaurus 250 dontCare 1 0 0 0 0 0 1 15 0\"\n"
+            "}\n"
+            "object Mission22\n{\n"
+            "  set Name \"Ton Bounty\"\n"
+            "  set Map \"cretaceous24\"\n"
+            "  set trigger1 \"Gastonia 1000 dontCare 0 1 0 0 0 0 4 22 0\"\n"
+            "}\n"
+            "object Mission33\n{\n"
+            "  set Name \"Open Take\"\n"
+            "  set Map \"cretaceous13\"\n"
+            "  set trigger1 \"Utahraptor 400 dontCare 0 0 0 0 0 0 0 33 0\"\n"
+            "}\n";
+        const auto payCatalog = CareerCatalog::build(
+            pp::parseMissionScript(payMissionsText),
+            pp::parseProjectileScript(projectilesText),
+            pp::parseEquipmentScript(equipText));
+        const auto* m15 = payCatalog.findContract("Mission15");
+        const auto* m22 = payCatalog.findContract("Mission22");
+        const auto* m33 = payCatalog.findContract("Mission33");
+        pp::require(m15 != nullptr && m15->specialKind == 1 && m15->perTakePayFlag, "Mission15 egg/open-ended metadata");
+        pp::require(m22 != nullptr && m22->specialKind == 4 && !m22->perTakePayFlag, "Mission22 pay-by-ton metadata");
+        pp::require(m33 != nullptr && m33->specialKind == 0 && m33->perTakePayFlag, "Mission33 open-ended metadata");
+
+        CareerFlow payFlow;
+        HunterProfileState payProf;
+        payProf.name = "PayTester";
+        payProf.credits = 500;
+        payProf.unlockedEpisode.baseEpisode = 4;
+        payProf.unlockedEpisode.subEpisode = 3;
+        pp::require(payFlow.transitionTo(ScreenId::ProfileSelect).ok, "payFlow to ProfileSelect");
+        pp::require(payFlow.selectProfile(payProf).ok, "payFlow selectProfile");
+        pp::require(payFlow.transitionTo(ScreenId::ContractSelect).ok, "payFlow to ContractSelect");
+        const ScreenViewModel selectVm = buildContractSelectView(payFlow, payCatalog, false);
+        bool sawM15Pay = false, sawM22Pay = false, sawM33Pay = false;
+        for (const auto& r : selectVm.rows) {
+            if (r.id == "Mission15") sawM15Pay = (r.value == "250 each Credits");
+            if (r.id == "Mission22") sawM22Pay = (r.value == "1000 / ton Credits");
+            if (r.id == "Mission33") sawM33Pay = (r.value == "400 each Credits");
+        }
+        pp::require(sawM15Pay && sawM22Pay && sawM33Pay, "ContractSelect view formats mission pay strings");
+
+        pp::require(payFlow.selectContract(payCatalog, "Mission22", false).ok, "payFlow select Mission22");
+        pp::require(payFlow.enterHuntBriefing().ok, "payFlow enterHuntBriefing");
+        const auto& payBrief = payFlow.currentBriefing();
+        pp::require(payBrief.has_value() && payBrief->specialKind == 4 && !payBrief->perTakePayFlag,
+                    "HuntBriefingData carries pay formatting flags");
+        const ScreenViewModel briefVm = buildHuntBriefingView(payFlow);
+        bool sawBriefPay = false;
+        for (const auto& line : briefVm.summaryLines) {
+            if (line == "Prize money: 1000 / ton") sawBriefPay = true;
+        }
+        pp::require(sawBriefPay, "HuntBriefing view formats mission pay string");
+    }
 
     CareerFlow flow;
     pp::require(flow.currentScreen() == ScreenId::MainMenu, "starts on MainMenu");

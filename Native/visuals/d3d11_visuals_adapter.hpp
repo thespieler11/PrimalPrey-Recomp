@@ -124,6 +124,7 @@ inline HRESULT submitSceneBatchWithVisualFrame(
 }
 
 // Applies frame fog, wind/rain UV scrolling, and depth fade before submitting a water DrawBatch.
+// When sceneDepthSrv is null, falls back to standard fogged, UV-scrolled alpha blending.
 inline HRESULT submitWaterBatchWithVisualFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -140,6 +141,10 @@ inline HRESULT submitWaterBatchWithVisualFrame(
     applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
 
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+    if (sceneDepthSrv == nullptr) {
+        return submitter.submitBatch(
+            clampedTarget, submitted, textureSrv, pp::d3d11::BlendMode::Standard);
+    }
     return submitter.submitWaterBatch(
         clampedTarget, submitted, textureSrv, sceneDepthSrv, binding.waterFadeDepth);
 }
@@ -1659,21 +1664,9 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     //    is provided; falls back to standard fogged, UV-scrolled alpha blending when
     //    a separate depth SRV copy is not bound on the live frame.
     if (input.waterBatch != nullptr && input.waterSrv != nullptr) {
-        if (input.sceneDepthSrv != nullptr) {
-            hr = submitWaterBatchWithVisualFrame(
-                submitter, target, binding, *input.waterBatch, input.waterSrv,
-                input.sceneDepthSrv);
-        } else {
-            pp::DrawBatch submitted = *input.waterBatch;
-            submitted.texture.bound = true;
-            applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
-            binding.applyFogToBatch(
-                submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
-            applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
-            const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
-            hr = submitter.submitBatch(
-                clampedTarget, submitted, input.waterSrv, pp::d3d11::BlendMode::Standard);
-        }
+        hr = submitWaterBatchWithVisualFrame(
+            submitter, target, binding, *input.waterBatch, input.waterSrv,
+            input.sceneDepthSrv);
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;

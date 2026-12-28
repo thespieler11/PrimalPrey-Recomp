@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/field_objectives.hpp"
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
 #include "ui/store_assets.hpp"
@@ -647,7 +648,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
                            : std::string(mapName);
         row.value = (c.isRandom && c.rewardCredits <= 0)
                         ? std::string{}
-                        : (std::to_string(c.rewardCredits) + " Credits");
+                        : (pp::formatMissionPayString(c.rewardCredits, c.specialKind, c.perTakePayFlag) + " Credits");
         row.selected = (!selectedObjectName.empty() &&
                         pp::detail::hunt::iequalsAscii(selectedObjectName, objectName));
         row.previewAssetKey = missionPreviewAssetKey(c);
@@ -864,7 +865,8 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
     if (!timeOfDay.empty()) {
         vm.summaryLines.push_back("Time: " + std::string(timeOfDay));
     }
-    vm.summaryLines.push_back("Prize money: " + std::to_string(b->rewardCredits));
+    vm.summaryLines.push_back("Prize money: " +
+                              pp::formatMissionPayString(b->rewardCredits, b->specialKind, b->perTakePayFlag));
     if (!description.empty()) {
         vm.summaryLines.push_back(std::string(description));
     }
