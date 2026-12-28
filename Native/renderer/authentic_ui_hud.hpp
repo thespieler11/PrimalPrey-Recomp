@@ -1063,8 +1063,20 @@ public:
             loadKey("preview:trophy", previewDir / "trophy.JPG", false, factory);
         }
 
-        // Authentic TSU Map Key legend (models\equipment\tsu_key.jpg).
-        loadKey("tsu_key", homePath / "models" / "equipment" / "tsu_key.jpg", false, factory);
+        // Authentic TSU Map Key legend (prefer uprez PNG over models\equipment\tsu_key.jpg).
+        std::filesystem::path tsuKeyPath = homePath / "models" / "equipment" / "tsu_key.jpg";
+        const std::filesystem::path uprezDir = UprezEmbeddedIndex::autoDiscover(homePath);
+        if (!uprezDir.empty()) {
+            UprezEmbeddedIndex embedded{};
+            if (embedded.scan(uprezDir) > 0u) {
+                const std::filesystem::path uprezTsuKey =
+                    embedded.findByRelStem("models/equipment/tsu_key");
+                if (!uprezTsuKey.empty()) {
+                    tsuKeyPath = uprezTsuKey;
+                }
+            }
+        }
+        loadKey("tsu_key", tsuKeyPath, false, factory);
 
         ready_ = hasKey("main_menu:pp_background");
         return ready_;
