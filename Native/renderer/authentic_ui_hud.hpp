@@ -1889,12 +1889,17 @@ public:
                 const bool isHi = mouseDrivenFocus_
                     ? (hoveredBtnId == "settings_row" && hoveredBtnIdx == row)
                     : (p.focused || focused == row);
-                if (isHi) {
+                const bool hoverSettingsRow = mouseDrivenFocus_ &&
+                    hoveredBtnId == "settings_row" && hoveredBtnIdx >= 0;
+                const bool isSelectedNotHovered =
+                    hoverSettingsRow && !isHi && (p.focused || focused == row);
+                if (isHi || isSelectedNotHovered) {
                     // Match buttonRectsForScreen [ry, ry + rowStep) exactly so cursor tip and
                     // highlighted row never diverge by a gap at the bottom edge of a row.
-                    if (hasKey("options_screen:keys_focused")) {
-                        drawImg("options_screen:keys_focused", 48.0f, ry, 540.0f, std::max(1.0f, rowStep - 1.0f), 0.90f);
-                    } else {
+                    const char* rowTex = isHi ? "options_screen:keys_focused" : "options_screen:keys_select";
+                    if (hasKey(rowTex)) {
+                        drawImg(rowTex, 48.0f, ry, 540.0f, std::max(1.0f, rowStep - 1.0f), isHi ? 0.90f : 0.75f);
+                    } else if (isHi) {
                         drawQuadNdc(whiteSrv_.get(),
                                     vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(std::max(1.0f, rowStep - 1.0f)),
                                     0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
@@ -2929,6 +2934,11 @@ public:
                     return {};
                 };
 
+                const auto& inspectedSpeciesForRows = menu.inspectedSpecies();
+                const std::string inspectedLow = inspectedSpeciesForRows.has_value()
+                    ? detail::toLowerAscii(inspectedSpeciesForRows->speciesName)
+                    : std::string{};
+
                 int row = 0;
                 int lastItemIndex = -1;
                 for (const auto& p : uiFallback.primitives) {
@@ -2940,12 +2950,22 @@ public:
                         }
                         lastItemIndex = p.itemIndex;
                         const float ry = 178.0f + static_cast<float>(row) * 22.0f;
-                        const bool isHi = (p.focused || p.hovered || p.selected || focused == row || hovered == row ||
-                                           (hoveredBtnId == "dino_row" && hoveredBtnIdx == row));
-                        if (isHi) {
-                            if (hasKey("options_screen:keys_focused")) {
-                                drawImg("options_screen:keys_focused", 48.0f, ry, 220.0f, 20.0f, 0.90f);
-                            } else {
+                        const bool hoverDinoRow = (hoveredBtnId == "dino_row" && hoveredBtnIdx >= 0);
+                        const bool isHovered = hoverDinoRow && (hoveredBtnIdx == row);
+                        const bool isInspected = !inspectedLow.empty() &&
+                            (detail::toLowerAscii(p.itemId) == inspectedLow ||
+                             detail::toLowerAscii(p.text) == inspectedLow);
+                        const bool isSelectedOnly = hoverDinoRow && !isHovered &&
+                            (!inspectedLow.empty() ? isInspected : (p.selected || p.focused || focused == row));
+                        const bool isHi = !inspectedLow.empty()
+                            ? (isHovered || (!hoverDinoRow && isInspected))
+                            : (isHovered || (!hoverDinoRow &&
+                               (p.focused || p.hovered || p.selected || focused == row || hovered == row)));
+                        if (isHi || isSelectedOnly) {
+                            const char* rowTex = isHi ? "options_screen:keys_focused" : "options_screen:keys_select";
+                            if (hasKey(rowTex)) {
+                                drawImg(rowTex, 48.0f, ry, 220.0f, 20.0f, isHi ? 0.90f : 0.75f);
+                            } else if (isHi) {
                                 drawQuadNdc(whiteSrv_.get(),
                                             vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
                                             0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
