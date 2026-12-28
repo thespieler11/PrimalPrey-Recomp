@@ -1144,6 +1144,7 @@ public:
         weaponState_.exeWeaponFlags = exeWeaponFlags;
     }
     const std::vector<FieldAnimalState>& animals() const noexcept { return animals_; }
+    std::vector<FieldAnimalState>& mutableAnimals() noexcept { return animals_; }
     const FieldMissionTracker& missionTracker() const noexcept { return tracker_; }
 
     HuntSummary summary() const { return tracker_.summary(); }

@@ -1697,6 +1697,7 @@ struct LiveGameApp {
                             &(*liveDinos),
                             liveFieldCfg,
                             loadedActors.empty() ? nullptr : &loadedActors);
+                        fieldRuntime.setStaticObstacles(walkRuntime.session().staticObstacles());
                     } catch (...) {
                         // Keep the free-roam FieldRuntime initialized above.
                     }
