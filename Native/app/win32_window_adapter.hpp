@@ -96,7 +96,6 @@ public:
         if (msg == WM_ERASEBKGND) {
             WindowPumpResult res{};
             res.handled = true;
-            res.lResult = 1;
             return res;
         }
         if (msg == WM_PAINT) {
@@ -105,7 +104,6 @@ public:
             }
             WindowPumpResult res{};
             res.handled = true;
-            res.lResult = 0;
             return res;
         }
 #endif

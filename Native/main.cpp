@@ -3903,12 +3903,12 @@ const float sx = maxP.x - minP.x;
             ctx.fogEnd = visualsHook.lastBinding().fog.end;
         }
         if (fieldRuntime.hasSession()) {
-            const auto& wf = walkRuntime.lastFrame();
+            const ZoneWalkFrame wf = walkRuntime.currentFrame();
             ctx.playerX = wf.footPosition.x;
             ctx.playerY = wf.footPosition.y;
             ctx.playerZ = wf.footPosition.z;
-            ctx.playerYawDeg = wf.yawRadians * 57.2957795f;
-            ctx.playerPitchDeg = wf.pitchRadians * 57.2957795f;
+            ctx.playerYawDeg = wf.flyPose.yaw * 57.2957795f;
+            ctx.playerPitchDeg = wf.flyPose.pitch * 57.2957795f;
             for (const auto& a : fieldRuntime.actors()) {
                 if (a.portaledAway) continue;
                 const float dx = a.position.x - ctx.playerX;

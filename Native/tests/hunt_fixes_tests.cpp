@@ -1387,16 +1387,16 @@ int main() {
         for (const char* stem : {"day", "sunrise", "sunset", "dusk", "cloudy", "afternoon", "default"}) {
             const auto atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem(stem);
             check(atmo.fogStartMeters >= 110.0f && atmo.fogEndMeters >= 310.0f,
-                  std::string("v1.0.4 #2: skybox '") + stem + "' fog pushed back (>=110m/310m)");
+                  "v1.0.4 #2: skybox fog preset check");
             check(atmo.customFogStartMeters > atmo.fogStartMeters &&
                   atmo.customFogEndMeters > atmo.fogEndMeters,
-                  std::string("v1.0.4 #2: skybox '") + stem + "' custom fog extends past original");
+                  "v1.0.4 #2: skybox fog preset check");
         }
     }
 
     // v1.0.4 Item 4: WeaponFire trigger is explicitly supported in HudAudioTriggers
     {
-        pp::HudAudioTriggers t{};
+        pp::audio::HudAudioTriggers t{};
         check(!t.weaponFired, "v1.0.4 #4: weaponFired defaults false");
         t.weaponFired = true;
         check(t.weaponFired, "v1.0.4 #4: weaponFired trigger settable");
@@ -1404,99 +1404,106 @@ int main() {
 
     // v1.0.4 Item 6: Trophy Hunt & Random Hunt unlocked from base episode sub-episode 1
     {
-        pp::CareerFlowController flow;
-        std::vector<pp::ContractEntry> contracts;
-        pp::ContractEntry m1{};
+        pp::ui::CareerFlow flow;
+        pp::ui::HunterProfileState prof{};
+        prof.name = "Hunter";
+        prof.unlockedEpisode = pp::ui::EpisodeRank{1, 1};
+        flow.selectProfile(prof);
+
+        pp::ui::CareerCatalog catalog{};
+        pp::ui::ContractEntry m1{};
         m1.objectName = "Mission1";
         m1.displayName = "Episode 1 Mission 1";
         m1.requiredBaseEpisode = 1;
         m1.requiredSubEpisode = 1;
-        contracts.push_back(m1);
+        catalog.contracts.push_back(m1);
 
-        pp::ContractEntry trophy{};
+        pp::ui::ContractEntry trophy{};
         trophy.objectName = "Mission18";
         trophy.displayName = "Trophy Hunt";
         trophy.requiredBaseEpisode = 1;
         trophy.requiredSubEpisode = 8;
         trophy.isTrophyHunt = true;
         trophy.isRandom = true;
-        contracts.push_back(trophy);
+        catalog.contracts.push_back(trophy);
 
-        flow.setContracts(contracts);
-        flow.setActiveBaseEpisode(1);
-        check(flow.isContractUnlocked(trophy),
+        const auto avail = flow.availableContracts(catalog, 1);
+        bool hasTrophy = false;
+        for (const auto* c : avail) {
+            if (c && c->isTrophyHunt && c->objectName == "Mission18") hasTrophy = true;
+        }
+        check(hasTrophy,
               "v1.0.4 #6: Trophy Hunt is unlocked on base episode 1 without needing sub-episode 8");
     }
 
     // v1.0.4 Item 7: Authentic PrimalPrey.exe tranq scale divisor + 76 pts/s absorption
     {
         // Gastonia: 400 pts, scale 1.10 -> 1 dart (225 raw) = 204.5 eff (stays awake); 2 darts = 409.1 eff (knocks out after ~5.3s)
-        pp::ShotTarget gastonia{};
-        gastonia.id = 1;
-        gastonia.hitPoints = 1000.0f;
-        gastonia.maxHitPoints = 1000.0f;
-        gastonia.sleepTolerance = 400.0f;
-        gastonia.maxSleepTolerance = 400.0f;
+        pp::ActorVitalState gastonia{};
+        gastonia.health = 1000.0f;
+        gastonia.maxHealth = 1000.0f;
+        gastonia.sleepThreshold = 400.0f;
+        gastonia.sleepDurationSeconds = 180.0f;
         gastonia.tranqScaleDivisor = 1.10f;
         gastonia.tranqAbsorptionRatePerSec = 76.0f;
-        gastonia.vitalStatus = pp::ActorVitalStatus::Awake;
+        gastonia.status = pp::ActorVitalStatus::Awake;
 
-        pp::ShotWeaponSpec tranqPistol{};
-        tranqPistol.id = "TrankGun";
-        tranqPistol.damageKind = pp::WeaponDamageKind::Tranquilizer;
-        tranqPistol.sleepPower = 225.0f;
-        tranqPistol.lethalDamage = 0.0f;
+        pp::ShotPayload tranqPistol{};
+        tranqPistol.mode = pp::ShotEffectMode::Sleep;
+        tranqPistol.sleepDose = 225.0f;
+        tranqPistol.damageScale = 1.0f;
 
-        pp::applyWeaponEffect(gastonia, tranqPistol, pp::ShotHitZone::Body);
-        check(gastonia.vitalStatus == pp::ActorVitalStatus::Awake,
+        (void)pp::applyShotPayload(gastonia, tranqPistol);
+        check(gastonia.status == pp::ActorVitalStatus::Awake,
               "v1.0.4 #7: Gastonia stays awake immediately after 1 tranq dart (delayed onset)");
         check(gastonia.sleepPendingDose > 200.0f && gastonia.sleepPendingDose < 210.0f,
               "v1.0.4 #7: Gastonia 1 dart queues ~204.5 scaled tranq dose");
 
-        // Advance 3 seconds -> absorbs all 204.5, still awake (~195.5 tolerance left)
+        // Advance 3 seconds -> absorbs all 204.5, still awake (~195.5 remaining before threshold)
         for (int i = 0; i < 90; ++i) {
-            pp::stepTargetTranqAbsorption(gastonia, 1.0f / 30.0f);
+            (void)pp::stepActorVitalState(gastonia, 1.0f / 30.0f);
         }
-        check(gastonia.vitalStatus == pp::ActorVitalStatus::Awake && gastonia.sleepTolerance > 180.0f,
+        check(gastonia.status == pp::ActorVitalStatus::Awake &&
+              (gastonia.sleepThreshold - gastonia.sleepMeter) > 180.0f,
               "v1.0.4 #7: Gastonia still awake after 1 dart fully absorbed");
 
         // Second dart -> total 409.1 eff > 400 -> goes asleep during absorption
-        pp::applyWeaponEffect(gastonia, tranqPistol, pp::ShotHitZone::Body);
-        check(gastonia.vitalStatus == pp::ActorVitalStatus::Awake,
+        (void)pp::applyShotPayload(gastonia, tranqPistol);
+        check(gastonia.status == pp::ActorVitalStatus::Awake,
               "v1.0.4 #7: Gastonia does not insta-drop on frame 0 of dart 2");
         for (int i = 0; i < 120; ++i) {
-            pp::stepTargetTranqAbsorption(gastonia, 1.0f / 30.0f);
+            (void)pp::stepActorVitalState(gastonia, 1.0f / 30.0f);
         }
-        check(gastonia.vitalStatus == pp::ActorVitalStatus::Asleep,
+        check(gastonia.status == pp::ActorVitalStatus::Asleep,
               "v1.0.4 #7: Gastonia knocked out after 2 darts absorb at 76 pts/s");
 
         // T-Rex: 900 pts, scale 1.70 -> 4 darts (4 * 225 / 1.70 = 529.4) must NOT knock out; 7 darts (926.5) MUST knock out
-        pp::ShotTarget trex{};
-        trex.id = 2;
-        trex.hitPoints = 2000.0f;
-        trex.maxHitPoints = 2000.0f;
-        trex.sleepTolerance = 900.0f;
-        trex.maxSleepTolerance = 900.0f;
+        pp::ActorVitalState trex{};
+        trex.health = 2000.0f;
+        trex.maxHealth = 2000.0f;
+        trex.sleepThreshold = 900.0f;
+        trex.sleepDurationSeconds = 180.0f;
         trex.tranqScaleDivisor = 1.70f;
         trex.tranqAbsorptionRatePerSec = 76.0f;
-        trex.vitalStatus = pp::ActorVitalStatus::Awake;
+        trex.status = pp::ActorVitalStatus::Awake;
 
         for (int d = 0; d < 4; ++d) {
-            pp::applyWeaponEffect(trex, tranqPistol, pp::ShotHitZone::Body);
+            (void)pp::applyShotPayload(trex, tranqPistol);
         }
         for (int i = 0; i < 300; ++i) {
-            pp::stepTargetTranqAbsorption(trex, 1.0f / 30.0f);
+            (void)pp::stepActorVitalState(trex, 1.0f / 30.0f);
         }
-        check(trex.vitalStatus == pp::ActorVitalStatus::Awake && trex.sleepTolerance > 350.0f,
+        check(trex.status == pp::ActorVitalStatus::Awake &&
+              (trex.sleepThreshold - trex.sleepMeter) > 350.0f,
               "v1.0.4 #7: T-Rex (scale 1.70) survives 4 tranq pistol darts");
 
         for (int d = 0; d < 3; ++d) {
-            pp::applyWeaponEffect(trex, tranqPistol, pp::ShotHitZone::Body);
+            (void)pp::applyShotPayload(trex, tranqPistol);
         }
         for (int i = 0; i < 300; ++i) {
-            pp::stepTargetTranqAbsorption(trex, 1.0f / 30.0f);
+            (void)pp::stepActorVitalState(trex, 1.0f / 30.0f);
         }
-        check(trex.vitalStatus == pp::ActorVitalStatus::Asleep,
+        check(trex.status == pp::ActorVitalStatus::Asleep,
               "v1.0.4 #7: T-Rex (scale 1.70) knocks out on 7 tranq pistol darts");
     }
 
@@ -1584,7 +1591,7 @@ int main() {
         rep.endStroke();
         for (char c : std::string("Pond fog testX")) rep.appendChar(c);
         rep.backspace();
-        check(rep.noteText() == "Pond fog test", "v1.0.4 #8: note typing and backspace work");
+        check(rep.note() == "Pond fog test", "v1.0.4 #8: note typing and backspace work");
 
         std::vector<std::uint8_t> overlayBgra;
         rep.composeOverlayBgra(overlayBgra);
