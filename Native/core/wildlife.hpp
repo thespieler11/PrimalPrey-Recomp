@@ -2078,8 +2078,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         const double desiredYaw = hDist > 1.0e-6 ? std::atan2(dx, dz) : static_cast<double>(agent.yaw);
         double effTurnRate = dw::sanitizeNonNegativeD(turnRate);
         if (isAliveFlyer) {
-            // Soaring flyers bank smoothly into turns (never stalling in mid-air).
-            const double minFlyTurn = (agent.behavior == WildlifeBehaviorState::Charge) ? 1.65 : 1.05;
+            // Soaring flyers bank smoothly into turns; diving Quetzalcoatlus turns crisply head-on toward target.
+            const double minFlyTurn = (agent.behavior == WildlifeBehaviorState::Charge) ? 3.80 : 1.15;
             if (effTurnRate < minFlyTurn) effTurnRate = minFlyTurn;
         }
         const double nextYaw = dw::turnTowardsYawD(static_cast<double>(agent.yaw), desiredYaw,
@@ -2435,10 +2435,17 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 constexpr double kRadToDeg = 57.29577951308232;
                 double targetPitchDeg = 0.0;
                 double targetRollDeg = 0.0;
-                if (agent.behavior == WildlifeBehaviorState::Charge && vy < -0.5) {
-                    // Steep beak-down dive-bomb angle toward player.
-                    targetPitchDeg = dw::clampD(
-                        -std::atan2(-vy, (std::max)(vh, 4.5)) * kRadToDeg * 1.35, -54.0, -16.0);
+                if (agent.behavior == WildlifeBehaviorState::Charge && stimulus.present &&
+                    dw::isFinitePoint(stimulus.position)) {
+                    // Aim beak cleanly downward along the 3D dive vector toward the player with level outstretched wings.
+                    const double hdDive = dw::horizDistD(agent.position, stimulus.position);
+                    const double dropY = static_cast<double>(agent.position.y) - (static_cast<double>(stimulus.position.y) + 1.2);
+                    if (dropY > 0.5 || vy < -0.2) {
+                        const double geomAngle = std::atan2((std::max)(dropY, -vy * 0.75), (std::max)(hdDive, 4.0)) * kRadToDeg;
+                        targetPitchDeg = dw::clampD(-geomAngle * 1.45, -56.0, -24.0);
+                    } else {
+                        targetPitchDeg = -14.0;
+                    }
                     targetRollDeg = 0.0;
                 } else if (vy > 0.5) {
                     // Smooth nose-up climb-out after strike or ascending to canopy clearance.
