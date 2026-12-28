@@ -900,6 +900,10 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     }
     t.maxHealth = dfr::safeNarrowF(maxHp);
     t.sleepThreshold = dfr::safeNarrowF(sleepThreshold);
+    // Authentic PrimalPrey.exe tranquilizer mechanics (0x0044BE8E, 0x0044ADD9):
+    // divide tranq dose by physical Size/100 scale and absorb at 76.0 pts/sec.
+    t.tranqAbsorptionRatePerSec = 76.0f;
+    t.tranqScaleDivisor = static_cast<float>(scale);
 
     // Derived from Dinosaurs.sss StunDelayTime (ms -> s) and AttackDamage (8-slot ranges).
     if (policy.scaleHealthFromDinosaurScript && spec != nullptr) {
