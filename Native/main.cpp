@@ -3343,19 +3343,19 @@ const float sx = maxP.x - minP.x;
                             const float r = std::sqrt(dx * dx + dy * dy);
                             const std::size_t p = (static_cast<std::size_t>(y) * w + x) * 4u;
                             const std::uint8_t lum = (std::max)(rgba[p], (std::max)(rgba[p + 1u], rgba[p + 2u]));
-                            if (r > 0.995f || r < 0.44f) {
+                            if (r > 0.965f || r < 0.60f) {
                                 rgba[p + 3u] = 0u;
                             } else if (lum > 48u) {
                                 rgba[p + 3u] = 255u;
                             } else {
-                                // Smooth dark translucent ring body with crisp feathered inner/outer edges.
+                                // Crisp semi-transparent dark compass ring matching original Primal Prey tsu_compass.stx.
                                 float edge = 1.0f;
-                                if (r < 0.48f) edge = (r - 0.44f) / 0.04f;
-                                else if (r > 0.96f) edge = (0.995f - r) / 0.035f;
-                                rgba[p + 0u] = 16u;
-                                rgba[p + 1u] = 18u;
-                                rgba[p + 2u] = 16u;
-                                rgba[p + 3u] = static_cast<std::uint8_t>(std::clamp(edge * 195.0f, 0.0f, 255.0f));
+                                if (r < 0.62f) edge = (r - 0.60f) / 0.02f;
+                                else if (r > 0.95f) edge = (0.965f - r) / 0.015f;
+                                rgba[p + 0u] = 18u;
+                                rgba[p + 1u] = 20u;
+                                rgba[p + 2u] = 18u;
+                                rgba[p + 3u] = static_cast<std::uint8_t>(std::clamp(edge * 192.0f, 0.0f, 255.0f));
                             }
                         }
                     }
@@ -5331,14 +5331,33 @@ const float sx = maxP.x - minP.x;
                             if (&portal == &claimPortal) {
                                 // SClaimPortal pitches -90 degrees around X (row-vector: +Z -> -Y, +Y -> +Z)
                                 // so the funnel opens wide upward and narrows down to the claimed animal (0x4253C8..425421).
-                                // Elevate by funnel height so the narrow tip sits on the ground and the wide mouth opens upward.
+                                // SClaimPortal (PrimalPrey.exe 0x4253C8..0x425421): pitch -90 deg around X, pos.y = dino.y + 2.0f.
+                                // The wide swirling mouth sits low right on the ground wrapping around the claimed dino/nest
+                                // while the narrow tail tapers downward into the terrain (matching original vortex_summon_strip).
+                                const float effScale = claimScale * 0.75f;
                                 for (auto& row : world) {
                                     const float y = row[1];
-                                    row[0] *= claimScale;
-                                    row[1] = -row[2] * claimScale;
-                                    row[2] = y * claimScale;
+                                    row[0] *= effScale;
+                                    row[1] = -row[2] * effScale;
+                                    row[2] = y * effScale;
                                 }
-                                position.y += 2.4f + 2.6f * claimScale;
+                                portal.evaluateAtTime(seconds);
+                                float maxVertY = 0.0f;
+                                bool hasVert = false;
+                                if (!portal.actors().empty()) {
+                                    for (const auto& ab : portal.actors()[0].batches) {
+                                        for (const SceneVertex& v : ab.pmb.batch.vertices) {
+                                            const Point tp = transformPoint(v.position, world);
+                                            if (std::isfinite(tp.y)) {
+                                                maxVertY = hasVert ? (std::max)(maxVertY, tp.y) : tp.y;
+                                                hasVert = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                // Place wide swirling vortex rim low at ~1.35..2.0m above ground (matching PrimalPrey.exe +2.0f).
+                                const float targetRimAboveGround = std::clamp(1.15f + 0.32f * claimScale, 1.30f, 2.00f);
+                                position.y += hasVert ? (targetRimAboveGround - maxVertY) : targetRimAboveGround;
                             }
                             if (&portal == &timePortal) {
                                 // Ensure the spawn Time Portal hovers cleanly above the terrain (never clipping into ground).
@@ -5415,8 +5434,7 @@ const float sx = maxP.x - minP.x;
                                         : (tNorm > 0.80f) ? ((1.0f - tNorm) / 0.20f)
                                         : 1.0f;
                         claimScale = dinoClaimPortal.scale * (0.25f + 0.75f * env);
-                        Point groundClaimPos = dinoClaimPortal.position;
-                        groundClaimPos.y -= 1.55f; // offset drawPortal's +2.0f so vortex hugs the claimed dino on ground
+                        const Point groundClaimPos = dinoClaimPortal.position;
                         const double loopDur = (claimPortal.actors()[0].clip.totalDuration > 0.05)
                             ? claimPortal.actors()[0].clip.totalDuration : 1.0;
                         const double clipT = std::fmod(dinoClaimPortal.elapsedSec, loopDur);
@@ -5426,8 +5444,7 @@ const float sx = maxP.x - minP.x;
                     if (eggNestPortal.active && !claimPortal.actors().empty()) {
                         const float savedScale = claimScale;
                         claimScale = eggNestPortal.scale;
-                        Point groundPortalPos = eggNestPortal.position;
-                        groundPortalPos.y -= 1.65f; // offset drawPortal's +2.0f so it hugs the ground nest
+                        const Point groundPortalPos = eggNestPortal.position;
                         (void)drawPortal(claimPortal, groundPortalPos, eggNestPortal.elapsedSec);
                         claimScale = savedScale;
                     }
@@ -6277,8 +6294,9 @@ const float sx = maxP.x - minP.x;
                             const float rT = std::clamp(tsuAnimState.deviceRise01, 0.0f, 1.0f);
                             const float smoothRise = rT * rT * (3.0f - 2.0f * rT);
                             const float slideOff = (1.0f - smoothRise) * 0.48f;
-                            const float devBot = -0.845f - slideOff;
-                            const float devTop = -0.505f - slideOff;
+                            // Handheld TSU device rises from the very bottom edge of the viewport (top emitter at -0.80).
+                            const float devBot = -1.16f - slideOff;
+                            const float devTop = -0.79f - slideOff;
                             const float devAspect = 120.0f / 256.0f;
                             const float halfH = 0.5f * (devTop - devBot);
                             const float halfW = halfH * devAspect / (std::max)(0.5f, holoAspect);
@@ -9930,6 +9948,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     captureHunt("05b_claim.bmp");
                     captureHunt("claim_vortex.bmp");
                     captureHunt("claim_vortex_fixed.bmp");
+                    captureHunt("claim_vortex_grounded.bmp");
                     const auto claimDraws = app.claimPortalDraws;
                     require(app.dinoClaimPortal.active && claimDraws > 0u,
                             "v0.4.2 #6: Claiming dino did not spawn active collection vortex!");
@@ -10546,9 +10565,28 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                             if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), qBgra, fbW, fbH)) {
                                                 (void)saveBgraBmp(smokeCapDir / "flying_dino_dart.bmp", qBgra, fbW, fbH);
                                             }
-                                            // Step so provoked Quetzalcoatlus dives beak-down toward the player and capture quetz_dive.bmp.
-                                            for (int qd = 0; qd < 35; ++qd) {
+                                            // Place player ~30m ahead of Quetzalcoatlus so it dives HEAD-ON beak-down in clear view.
+                                            {
+                                                const auto& qPre = app.fieldRuntime.actors()[qIdx];
+                                                const float fx = std::sin(qPre.yawRadians);
+                                                const float fz = std::cos(qPre.yawRadians);
+                                                const float px = qPre.position.x + fx * 30.0f;
+                                                const float pz = qPre.position.z + fz * 30.0f;
+                                                const auto gAhead = app.walkRuntime.session().sampler().sample(px, pz);
+                                                if (gAhead.valid) {
+                                                    ws.x = px; ws.z = pz;
+                                                    ws.groundY = gAhead.groundY;
+                                                    ws.eyeY = gAhead.groundY + ws.eyeOffset;
+                                                }
+                                            }
+                                            for (int qd = 0; qd < 90; ++qd) {
                                                 app.stepOneFrame(app.config.fixedDtSeconds);
+                                                const auto& qa = app.fieldRuntime.actors()[qIdx];
+                                                const float hdNow = std::hypot(qa.position.x - ws.x, qa.position.z - ws.z);
+                                                const float dyNow = qa.position.y - ws.eyeY;
+                                                if (qa.behavior == WildlifeBehaviorState::Charge && hdNow < 19.0f && hdNow > 9.0f && dyNow > 3.5f) {
+                                                    break;
+                                                }
                                             }
                                             const auto& qDiveActor = app.fieldRuntime.actors()[qIdx];
                                             const float ddx = qDiveActor.position.x - ws.x;
@@ -10557,9 +10595,16 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                                             ws.yaw = std::atan2(ddx, ddz);
                                             ws.pitch = std::clamp(std::atan2(ddy, (std::max)(std::hypot(ddx, ddz), 0.1f)), -1.2f, 1.2f);
                                             app.stepOneFrame(app.config.fixedDtSeconds);
+                                            std::cerr << "[quetz_dive_smoke] behavior=" << static_cast<int>(qDiveActor.behavior)
+                                                      << " hd=" << std::hypot(ddx, ddz)
+                                                      << " dy=" << ddy
+                                                      << " pitchRad=" << qDiveActor.pitchRadians
+                                                      << " rollRad=" << qDiveActor.rollRadians
+                                                      << " yawRad=" << qDiveActor.yawRadians << std::endl;
                                             std::vector<std::uint8_t> qDiveBgra;
                                             if (readbackOffscreenBgra(app.device.get(), app.context.get(), app.swapChain.colorTexture(), qDiveBgra, fbW, fbH)) {
                                                 (void)saveBgraBmp(smokeCapDir / "quetz_dive.bmp", qDiveBgra, fbW, fbH);
+                                                (void)saveBgraBmp(smokeCapDir / "quetz_dive_approach.bmp", qDiveBgra, fbW, fbH);
                                             }
                                         }
                                     }

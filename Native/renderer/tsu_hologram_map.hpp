@@ -371,8 +371,8 @@ struct TsuHologramDrawBatches {
     DrawBatch gridAndPinsBatch;   // Crisp thin bright-green grid lines + 3D sphere pin stalks (uses pure white texture)
     DrawBatch glowBatch;          // Intentionally empty: Clint 2026-12-23 - hologram edges must end cleanly
                                   // with no glowing border/frame around the terrain mesh.
-    static constexpr float kHoloScale = 0.86f;   // Slightly smaller so diagonal corners clear the handheld TSU.
-    static constexpr float kHoloLift = 0.115f;   // Clint 2026-12-23: lower the map slightly so its bottom edge meets the projection fan.
+    static constexpr float kHoloScale = 0.88f;   // Match original Primal Prey TSU hologram footprint & close emitter seating.
+    static constexpr float kHoloLift = -0.025f;  // Seat bottom edge of compass ring right above the handheld TSU emitter.
 };
 
 inline TsuHologramDrawBatches buildTsuHologramBatches(
@@ -394,8 +394,8 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
 
     // TSU hologram camera framing (~34 deg pitch): the floating square 3D terrain hologram hovers
     // above the bottom-center handheld TSU device held in the player's hand, with no compass ring.
-    const Vec3 eye{0.0f, 1.08f, -1.48f};
-    const Vec3 target{0.0f, -0.10f, 0.02f};
+    const Vec3 eye{0.0f, 1.24f, -1.56f};
+    const Vec3 target{0.0f, -0.06f, 0.00f};
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
     const Matrix vp = mulMatrix(view, proj);
@@ -455,13 +455,12 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
             out.beamBatch.indices.push_back(base + 2u);
         };
         const float aspect = std::max(0.5f, aspectRatio);
-        // Emitter lens of the handheld TSU sprite (screen NDC ~ (0, -0.575) at 16:9).
+        // Emitter lens of the handheld TSU sprite rising from bottom-center (screen NDC ~ (0, -0.80)).
         const float ex = 0.0f;
-        const float ey = -0.575f;
-        // Fan reaches up into the underside of the raised hologram; lowest diagonal corner of the
-        // hologram sits near NDC -0.33, so the fan top overlaps the underside softly.
-        const float fanTop = -0.13f;
-        const float fanHalfWpx = 0.50f;          // in units of screen height
+        const float ey = -0.800f;
+        // Wide luminous white-cyan starburst fan shooting directly from the TSU emitter into the underside of the compass ring.
+        const float fanTop = -0.40f;
+        const float fanHalfWpx = 0.44f;          // in units of screen height
         const float fanH = (fanTop - ey) * (0.15f + 0.85f * easeHolo);
 
         auto smooth = [](float a, float b, float x) {
@@ -486,18 +485,18 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
             const float fade = 1.0f - smooth(0.65f, 1.0f, t);
             const float core = 1.0f - 0.50f * std::fabs(s);
             // Animated radial light-ray striping + upward-scrolling holographic shimmer waves.
-            const float ray = 0.68f + 0.32f * std::cos(s * 11.0f * kPi + std::sin(shimT * 3.8f + t * 2.6f) * 1.15f);
-            const float wave1 = 0.72f + 0.28f * std::sin(t * 16.0f - shimT * 8.5f + std::sin(s * 5.0f + shimT * 2.2f));
-            const float wave2 = 0.85f + 0.15f * std::sin(t * 32.0f - shimT * 14.5f + s * 6.5f);
-            return (0.68f * side * rise * fade * core * ray * wave1 * wave2 + 0.14f * side * fade * (1.0f - t)) * easeHolo;
+            const float ray = 0.74f + 0.26f * std::cos(s * 15.0f * kPi + std::sin(shimT * 4.2f + t * 3.0f) * 1.10f);
+            const float wave1 = 0.78f + 0.22f * std::sin(t * 18.0f - shimT * 9.0f + std::sin(s * 6.0f + shimT * 2.4f));
+            const float wave2 = 0.88f + 0.12f * std::sin(t * 34.0f - shimT * 15.0f + s * 7.0f);
+            return (0.90f * side * rise * fade * core * ray * wave1 * wave2 + 0.34f * side * fade * (1.0f - 0.65f * t)) * easeHolo;
         };
         auto fanColor = [&](float t, float s) {
             const float a = std::clamp(fanAlpha(t, s), 0.0f, 1.0f);
             const float warm = 1.0f - t;
             const float irid = 0.5f + 0.5f * std::sin(t * 12.0f - shimT * 7.0f + s * 4.0f);
-            const float cr = std::min(1.0f, 0.72f + 0.24f * warm + 0.06f * irid);
-            const float cg = std::min(1.0f, 0.96f + 0.04f * irid);
-            const float cb = std::min(1.0f, 0.78f + 0.14f * warm + 0.08f * (1.0f - irid));
+            const float cr = std::min(1.0f, 0.82f + 0.16f * warm + 0.04f * irid);
+            const float cg = std::min(1.0f, 0.95f + 0.05f * irid);
+            const float cb = std::min(1.0f, 0.88f + 0.10f * warm + 0.06f * (1.0f - irid));
             return packRgba(cr, cg, cb, a);
         };
         for (int r = 0; r < kRings; ++r) {
@@ -539,8 +538,10 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     //    (original models/equipment/tsu_compass.jpg: green N, white E/S/W, 22.5 deg radial ticks).
     initBatch(out.compassBatch, DepthMode::ReadOnly, true, AlphaMode::AlphaBlend);
     {
-        const float ringOuter = 0.78f;
-        const float ringY = -0.008f;
+        // Original tsu_map.SSM ratio: compass outer radius (0.568) / terrain half-side (0.393) * 0.5 = 0.722,
+        // so terrain corners (0.707) touch/poke just past the dark compass band while N/E/S/W hug the 4 straight sides.
+        const float ringOuter = 0.715f;
+        const float ringY = -0.004f;
         const std::uint32_t ringCol = packRgba(1.0f, 1.0f, 1.0f, easeHolo);
         if (hasCompassTexture) {
             auto mkCv = [&](float x, float z, float u, float v) {
@@ -596,7 +597,7 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     {
         const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
         const std::uint32_t stride = res + 1u;
-        const float heightScale = 0.17f;
+        const float heightScale = 0.23f;
         const Vec3 lightDir = normalize(Vec3{-0.45f, 0.78f, -0.42f});
 
         out.terrainBatch.vertices.reserve(static_cast<std::size_t>(stride) * stride);
@@ -631,17 +632,17 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
                     const float r = std::min(1.0f, relief * (water ? 1.05f : 1.02f));
                     const float g = std::min(1.0f, relief * (water ? 1.06f : 1.03f));
                     const float b = std::min(1.0f, relief * (water ? 1.08f : 1.00f));
-                    col = packRgba(r, g, b, water ? 0.80f : 0.86f);
+                    col = packRgba(r, g, b, water ? 0.88f : 0.94f);
                 } else if (water) {
                     // Smooth light blue-grey translucent water plane matching original reference.
-                    col = packRgba(0.56f, 0.68f, 0.76f, 0.80f);
+                    col = packRgba(0.56f, 0.68f, 0.76f, 0.88f);
                 } else {
                     // Earthy brown-olive hills, sandy/tan lowlands, dark olive ridges.
                     const float slope = 1.0f - std::clamp(n.y, 0.0f, 1.0f);
                     float cr = 0.40f + 0.24f * (1.0f - h) + 0.14f * slope;
                     float cg = 0.39f + 0.18f * (1.0f - h) + 0.06f * slope;
                     float cb = 0.25f + 0.12f * (1.0f - h);
-                    col = packRgba(cr * relief, cg * relief, cb * relief, 0.86f);
+                    col = packRgba(cr * relief, cg * relief, cb * relief, 0.94f);
                 }
 
                 SceneVertex sv{};
