@@ -2189,7 +2189,12 @@ public:
                     // Header row: Mission title on left, PAYS: $<amount> on right.
                     const std::string titleStr = activeContract->displayName.substr(0u, 32u);
                     drawText(fBody, titleStr, 220.0f, 159.0f, false, 0.95f);
-                    const std::string paysStr = "PAYS: $" + std::to_string(activeContract->rewardCredits);
+                    // Matches original binary formatPayString() (0x004AC681..0x004AC752).
+                    const std::string paysStr = "PAYS: $" +
+                        pp::formatMissionPayString(
+                            activeContract->rewardCredits,
+                            activeContract->specialKind,
+                            activeContract->perTakePayFlag);
                     const float paysW = fBody.measureWidth(paysStr) * 0.95f;
                     drawText(fBody, paysStr, 592.0f - paysW, 159.0f, false, 0.95f);
 
@@ -2671,7 +2676,11 @@ public:
                         drawImg(previewKey, 376.0f, 178.0f, 224.0f, 128.0f);
                     }
                     drawText(fBody, activeContract->displayName.substr(0u, 34u), 48.0f, 178.0f, false);
-                    std::string payLine = "PAY: $" + std::to_string(activeContract->rewardCredits);
+                    std::string payLine = "PAY: $" +
+                        pp::formatMissionPayString(
+                            activeContract->rewardCredits,
+                            activeContract->specialKind,
+                            activeContract->perTakePayFlag);
                     if (activeContract->winWeight > 0) {
                         payLine += "  WT: " + std::to_string(activeContract->winWeight);
                     }

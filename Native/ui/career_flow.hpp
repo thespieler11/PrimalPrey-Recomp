@@ -189,6 +189,8 @@ struct ContractEntry {
     std::int32_t winWeight = 0;
     std::int32_t winTime = 0;
     std::int32_t rewardCredits = 0;
+    std::int32_t specialKind = 0;
+    bool perTakePayFlag = false;
     bool isRandom = false;
     bool isTrophyHunt = false;
     int triggerCount = 0;
@@ -275,6 +277,10 @@ struct CareerCatalog {
             std::int64_t paySum = 0;
             for (const auto& trig : m.triggers) {
                 paySum += static_cast<std::int64_t>(trig.pay);
+            }
+            if (m.triggers.size() == 1u) {
+                entry.specialKind = m.triggers[0].special;
+                entry.perTakePayFlag = (m.triggers[0].quantity == 0);
             }
             if (paySum > std::numeric_limits<std::int32_t>::max()) {
                 paySum = std::numeric_limits<std::int32_t>::max();
