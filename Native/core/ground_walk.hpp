@@ -396,7 +396,7 @@ struct GroundWalkConfig {
     bool allowAxisSlide = true;
     // Swimming & quicksand gameplay mechanics (opt-in so legacy unit tests remain unchanged).
     bool allowSwimming = false;
-    float swimSpeedMultiplier = 0.62f;
+    float swimSpeedMultiplier = 0.28f;
     float swimDepthThreshold = 1.10f;
     float swimSubmergeOffset = 1.35f;
     bool enableQuicksand = false;

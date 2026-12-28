@@ -1176,51 +1176,13 @@ struct LiveGameApp {
                 allPlacements.reserve(rawZonePlacements.size());
                 std::vector<ZoneWalkSession::HorizontalCylinderObstacle> staticObstacles;
                 staticObstacles.reserve(rawZonePlacements.size());
-                auto isSoftWalkableFlora = [](const std::string& lowerModel) -> bool {
-                    static constexpr const char* kSoftTokens[] = {
-                        "fern", "grass", "reed", "bush", "shrub", "flower", "lily",
-                        "weed", "moss", "vine", "leaf", "plant", "nest", "egg",
-                        "mushroom", "cattail", "hedge", "water", "lilypad", "clover"
-                    };
-                    for (const char* tok : kSoftTokens) {
-                        if (lowerModel.find(tok) != std::string::npos) return true;
-                    }
-                    return false;
-                };
                 for (const ZonePlacement& zp : rawZonePlacements) {
                     allPlacements.push_back(toPlacedModelSpec(zp));
-                    const std::string lm = toLowerAscii(zp.model);
-                    if (lm.empty() || isSoftWalkableFlora(lm)) continue;
+                    if (!ZoneWalkSession::isSolidTreeOrRockObstacleModel(zp.model, zp.kind)) continue;
                     const float sc = (std::isfinite(zp.scale) && zp.scale > 0.05f) ? zp.scale : 1.0f;
-                    float radius = 0.0f;
-                    if (lm.find("rock") != std::string::npos ||
-                        lm.find("boulder") != std::string::npos ||
-                        lm.find("stone") != std::string::npos ||
-                        lm.find("cliff") != std::string::npos) {
-                        radius = std::clamp(0.65f * sc, 0.35f, 1.85f);
-                    } else if (lm.find("tree") != std::string::npos ||
-                               lm.find("pine") != std::string::npos ||
-                               lm.find("redwood") != std::string::npos ||
-                               lm.find("sequoia") != std::string::npos ||
-                               lm.find("palm") != std::string::npos ||
-                               lm.find("cypress") != std::string::npos ||
-                               lm.find("trunk") != std::string::npos ||
-                               lm.find("stump") != std::string::npos ||
-                               lm.find("oak") != std::string::npos ||
-                               lm.find("willow") != std::string::npos ||
-                               lm.find("birch") != std::string::npos ||
-                               lm.find("fir") != std::string::npos ||
-                               lm.find("spruce") != std::string::npos ||
-                               lm.find("log") != std::string::npos ||
-                               lm.find("wood") != std::string::npos ||
-                               lm.find("conifer") != std::string::npos ||
-                               lm.find("araucaria") != std::string::npos ||
-                               lm.find("cycad") != std::string::npos ||
-                               lm.find("sabal") != std::string::npos ||
-                               toLowerAscii(zp.kind) == "tree" ||
-                               toLowerAscii(zp.kind) == "prop") {
-                        radius = std::clamp(0.65f * sc, 0.45f, 1.95f);
-                    }
+                    const float radius = ZoneWalkSession::isSolidRockObstacleModel(zp.model)
+                        ? std::clamp(0.65f * sc + ZoneWalkSession::kTreeTrunkCameraClearance, 0.55f, 3.20f)
+                        : std::clamp(0.75f * sc + ZoneWalkSession::kTreeTrunkCameraClearance, 0.60f, 4.20f);
                     if (radius > 0.01f && std::isfinite(zp.x) && std::isfinite(zp.z)) {
                         staticObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{zp.x, zp.z, radius});
                     }
@@ -1575,27 +1537,12 @@ struct LiveGameApp {
                             std::vector<float> ys;
                         };
                         std::unordered_map<std::size_t, TrunkAccum> perPlacement;
-                        auto isSoftMeshFlora = [](const std::string& lm) -> bool {
-                            static constexpr const char* kSoft[] = {
-                                "fern", "grass", "reed", "bush", "shrub", "flower", "lily", "lilly",
-                                "weed", "moss", "vine", "leaf", "plant", "nest", "egg", "mushroom",
-                                "cattail", "hedge", "water", "clover", "todite", "equisite",
-                                "coral", "seaweed", "mollusk", "shell"
-                            };
-                            for (const char* t : kSoft) {
-                                if (lm.find(t) != std::string::npos) return true;
-                            }
-                            return false;
-                        };
                         for (const PlacedModelBatch& pmb : placedModelScene.batches) {
                             if (pmb.placementIndex >= rawZonePlacements.size()) continue;
                             const ZonePlacement& zp = rawZonePlacements[pmb.placementIndex];
-                            const std::string lm = toLowerAscii(zp.model);
-                            const std::string lk = toLowerAscii(zp.kind);
-                            if (lm.empty() || isSoftMeshFlora(lm) || lk == "dinosaur" || lk == "equipment") continue;
+                            if (!ZoneWalkSession::isSolidTreeOrRockObstacleModel(zp.model, zp.kind)) continue;
                             auto& acc = perPlacement[pmb.placementIndex];
-                            if (lm.find("rock") != std::string::npos || lm.find("boulder") != std::string::npos ||
-                                lm.find("stone") != std::string::npos || lm.find("cliff") != std::string::npos) {
+                            if (ZoneWalkSession::isSolidRockObstacleModel(zp.model)) {
                                 acc.isRock = true;
                             }
                             const Matrix& wm = pmb.batch.world;
@@ -1640,11 +1587,15 @@ struct LiveGameApp {
                                     }
                                 }
                                 std::sort(dists.begin(), dists.end());
-                                // Use 75th-percentile trunk-band radius so solid trunks block accurately without snagging low branches.
-                                const float pctR = dists[static_cast<std::size_t>(dists.size() * 3u / 4u)];
+                                // Use 95th-percentile outer-bark radius in the player eye-height band plus
+                                // camera near-plane clearance so the camera can never clip inside a hollow trunk.
+                                const std::size_t pctIdx = (dists.size() > 1u)
+                                    ? (std::min)(dists.size() - 1u, static_cast<std::size_t>((dists.size() * 95u) / 100u))
+                                    : 0u;
+                                const float outerR = dists[pctIdx];
                                 const float trunkR = acc.isRock
-                                    ? std::clamp(pctR * 0.90f, 0.45f, 2.40f)
-                                    : std::clamp(pctR * 0.85f, 0.48f, 1.95f);
+                                    ? std::clamp(outerR + ZoneWalkSession::kTreeTrunkCameraClearance, 0.55f, 3.60f)
+                                    : std::clamp(outerR + ZoneWalkSession::kTreeTrunkCameraClearance, 0.60f, 4.50f);
                                 meshObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{cx, cz, trunkR});
                                 covered.insert(pIdx);
                             }
