@@ -1,7 +1,9 @@
 #pragma once
 
+#include "core/geometry.hpp"
 #include "core/scene.hpp"
 #include "core/zone_walk.hpp"
+#include <filesystem>
 #include "renderer/placed_models.hpp"
 #include "renderer/actor_playback.hpp"
 
@@ -429,107 +431,76 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
         b.state.filter = FilterMode::Linear;
     };
 
-    // 1. Soft volumetric projection light fan. Camera-facing (screen-space) and anchored to the
-    //    bright emitter lens at the top of the handheld TSU, fanning upward/outward into the
-    //    underside of the floating 3D hologram. It does NOT follow the rotating slab corners, so it
-    //    stays rock-solid, symmetric and luminous at every yaw angle while the terrain + pins spin.
+    // 1. Authentic 3D conical holographic projection beam matching original tsu_hologram.SSM
+    //    and models/equipment/tsu_beam.jpg (radial starburst centered at UV (0.5, 0.5) at the
+    //    emitter apex, flaring smoothly outward around the cone rim to the compass ring).
     initBatch(out.beamBatch, DepthMode::Disabled, false, AlphaMode::AlphaBlend);
-    out.beamBatch.viewProjection = identityMatrix();
     {
-        (void)hasBeamTexture;
-        auto mkV = [](float x, float y, float u, float v, std::uint32_t col) {
+        const float shimT = std::isfinite(elapsedSeconds) ? elapsedSeconds : 0.0f;
+        // Subtle slow rotation of the starburst texture around the cone axis (matching original).
+        const float uvSpin = shimT * 0.35f;
+        const float beamPulse = 0.92f + 0.08f * std::sin(shimT * 4.5f);
+        // 3D cone anchored right at the top emitter bezel of the 3D TSU device and flaring up
+        // to the underside of the floating compass ring.
+        const float apexY = -0.70f;
+        const float apexZ = -0.30f;
+        const float rimY = -0.05f * easeHolo + apexY * (1.0f - easeHolo);
+        const float rimZ = -0.02f;
+        const float rimRadius = 0.58f * (0.20f + 0.80f * easeHolo);
+        constexpr int kSegs = 32;
+        constexpr int kRings = 6;
+        auto mkV3 = [](float x, float y, float z, float u, float v, std::uint32_t col) {
             SceneVertex sv{};
-            sv.position = Point{x, y, 0.5f};
-            sv.u = u; sv.v = v;
-            sv.color = {static_cast<std::uint8_t>(col & 0xFFu), static_cast<std::uint8_t>((col >> 8u) & 0xFFu), static_cast<std::uint8_t>((col >> 16u) & 0xFFu)}; sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
+            sv.position = Point{x, y, z};
+            sv.u = u;
+            sv.v = v;
+            sv.color = {
+                static_cast<std::uint8_t>(col & 0xFFu),
+                static_cast<std::uint8_t>((col >> 8u) & 0xFFu),
+                static_cast<std::uint8_t>((col >> 16u) & 0xFFu),
+            };
+            sv.alpha = static_cast<std::uint8_t>((col >> 24u) & 0xFFu);
             return sv;
         };
-        auto pushTri = [&](float ax, float ay, std::uint32_t ca, float bx, float by, std::uint32_t cb,
-                           float cx, float cy, std::uint32_t cc) {
-            const std::uint32_t base = static_cast<std::uint32_t>(out.beamBatch.vertices.size());
-            out.beamBatch.vertices.push_back(mkV(ax, ay, 0.5f, 0.5f, ca));
-            out.beamBatch.vertices.push_back(mkV(bx, by, 0.5f, 0.5f, cb));
-            out.beamBatch.vertices.push_back(mkV(cx, cy, 0.5f, 0.5f, cc));
-            out.beamBatch.indices.push_back(base);
-            out.beamBatch.indices.push_back(base + 1u);
-            out.beamBatch.indices.push_back(base + 2u);
-        };
-        const float aspect = std::max(0.5f, aspectRatio);
-        // Emitter lens of the handheld TSU sprite rising from bottom-center (screen NDC ~ (0, -0.80)).
-        const float ex = 0.0f;
-        const float ey = -0.800f;
-        // Wide luminous white-cyan starburst fan shooting directly from the TSU emitter into the underside of the compass ring.
-        const float fanTop = -0.40f;
-        const float fanHalfWpx = 0.44f;          // in units of screen height
-        const float fanH = (fanTop - ey) * (0.15f + 0.85f * easeHolo);
-
-        auto smooth = [](float a, float b, float x) {
-            const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
-            return t * t * (3.0f - 2.0f * t);
-        };
-        // Soft fan body: radial rings x angular segments, feathered toward the sides and the top.
-        constexpr int kRings = 12;
-        constexpr int kSegs = 72;
-        const float halfAngle = 62.0f * (kPi / 180.0f);
-        auto fanPoint = [&](float t, float s, float& px, float& py) {
-            // t: 0 at emitter .. 1 at top; s: -1..1 across the fan.
-            const float ang = s * halfAngle;
-            const float spread = std::sin(ang) / std::sin(halfAngle);
-            px = ex + spread * fanHalfWpx * (0.06f + 0.94f * std::pow(t, 0.85f)) / aspect;
-            py = ey + fanH * t * (0.80f + 0.20f * std::cos(ang));
-        };
-        const float shimT = std::isfinite(elapsedSeconds) ? elapsedSeconds : 0.0f;
-        auto fanAlpha = [&](float t, float s) {
-            const float side = 1.0f - smooth(0.45f, 1.0f, std::fabs(s));
-            const float rise = smooth(0.0f, 0.10f, t);
-            const float fade = 1.0f - smooth(0.65f, 1.0f, t);
-            const float core = 1.0f - 0.50f * std::fabs(s);
-            // Animated radial light-ray striping + upward-scrolling holographic shimmer waves.
-            const float ray = 0.74f + 0.26f * std::cos(s * 15.0f * kPi + std::sin(shimT * 4.2f + t * 3.0f) * 1.10f);
-            const float wave1 = 0.78f + 0.22f * std::sin(t * 18.0f - shimT * 9.0f + std::sin(s * 6.0f + shimT * 2.4f));
-            const float wave2 = 0.88f + 0.12f * std::sin(t * 34.0f - shimT * 15.0f + s * 7.0f);
-            return (0.90f * side * rise * fade * core * ray * wave1 * wave2 + 0.34f * side * fade * (1.0f - 0.65f * t)) * easeHolo;
-        };
-        auto fanColor = [&](float t, float s) {
-            const float a = std::clamp(fanAlpha(t, s), 0.0f, 1.0f);
-            const float warm = 1.0f - t;
-            const float irid = 0.5f + 0.5f * std::sin(t * 12.0f - shimT * 7.0f + s * 4.0f);
-            const float cr = std::min(1.0f, 0.82f + 0.16f * warm + 0.04f * irid);
-            const float cg = std::min(1.0f, 0.95f + 0.05f * irid);
-            const float cb = std::min(1.0f, 0.88f + 0.10f * warm + 0.06f * (1.0f - irid));
-            return packRgba(cr, cg, cb, a);
+        auto conePt = [&](float t, float ang, float& ox, float& oy, float& oz, float& ou, float& ov, std::uint32_t& oc) {
+            const float r = rimRadius * t;
+            ox = std::cos(ang) * r;
+            oy = apexY + (rimY - apexY) * t;
+            oz = apexZ + (rimZ - apexZ) * t + std::sin(ang) * r * 0.72f;
+            // Radial UV matching tsu_hologram.SSM: apex=(0.5,0.5), rim=circle of radius 0.44 in tsu_beam.jpg.
+            const float uvR = 0.44f * t;
+            ou = 0.5f + std::cos(ang + uvSpin) * uvR;
+            ov = 0.5f + std::sin(ang + uvSpin) * uvR;
+            // Soft feathering: bright at emitter lens, smoothly fading out before the compass edge.
+            const float fade = (1.0f - t * t) * (1.0f - 0.15f * t);
+            const float alpha = hasBeamTexture
+                ? std::clamp(0.95f * fade * beamPulse * easeHolo, 0.0f, 1.0f)
+                : std::clamp(0.55f * fade * beamPulse * easeHolo, 0.0f, 1.0f);
+            oc = packRgba(0.96f, 1.00f, 0.98f, alpha);
         };
         for (int r = 0; r < kRings; ++r) {
             const float t0 = static_cast<float>(r) / static_cast<float>(kRings);
             const float t1 = static_cast<float>(r + 1) / static_cast<float>(kRings);
             for (int i = 0; i < kSegs; ++i) {
-                const float s0 = -1.0f + 2.0f * static_cast<float>(i) / static_cast<float>(kSegs);
-                const float s1 = -1.0f + 2.0f * static_cast<float>(i + 1) / static_cast<float>(kSegs);
-                float ax, ay, bx, by, cx, cy, dx, dy;
-                fanPoint(t0, s0, ax, ay);
-                fanPoint(t0, s1, bx, by);
-                fanPoint(t1, s1, cx, cy);
-                fanPoint(t1, s0, dx, dy);
-                const std::uint32_t ca = fanColor(t0, s0);
-                const std::uint32_t cb = fanColor(t0, s1);
-                const std::uint32_t cc = fanColor(t1, s1);
-                const std::uint32_t cd = fanColor(t1, s0);
-                pushTri(ax, ay, ca, bx, by, cb, cx, cy, cc);
-                pushTri(ax, ay, ca, cx, cy, cc, dx, dy, cd);
-            }
-        }
-        // Bright warm-white emitter core glow at the lens.
-        {
-            constexpr int kGlow = 28;
-            const float gr = 0.050f;
-            const std::uint32_t cCore = packRgba(1.0f, 1.0f, 0.94f, 0.92f * easeHolo);
-            const std::uint32_t cEdge = packRgba(0.78f, 1.00f, 0.84f, 0.0f);
-            for (int i = 0; i < kGlow; ++i) {
-                const float a0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kGlow);
-                const float a1 = 2.0f * kPi * static_cast<float>(i + 1) / static_cast<float>(kGlow);
-                pushTri(ex, ey, cCore,
-                        ex + std::cos(a0) * gr / aspect, ey + std::sin(a0) * gr, cEdge,
-                        ex + std::cos(a1) * gr / aspect, ey + std::sin(a1) * gr, cEdge);
+                const float a0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kSegs);
+                const float a1 = 2.0f * kPi * static_cast<float>(i + 1) / static_cast<float>(kSegs);
+                float x0, y0, z0, u0, v0, x1, y1, z1, u1, v1, x2, y2, z2, u2, v2, x3, y3, z3, u3, v3;
+                std::uint32_t c0, c1, c2, c3;
+                conePt(t0, a0, x0, y0, z0, u0, v0, c0);
+                conePt(t0, a1, x1, y1, z1, u1, v1, c1);
+                conePt(t1, a1, x2, y2, z2, u2, v2, c2);
+                conePt(t1, a0, x3, y3, z3, u3, v3, c3);
+                const std::uint32_t base = static_cast<std::uint32_t>(out.beamBatch.vertices.size());
+                out.beamBatch.vertices.push_back(mkV3(x0, y0, z0, u0, v0, c0));
+                out.beamBatch.vertices.push_back(mkV3(x1, y1, z1, u1, v1, c1));
+                out.beamBatch.vertices.push_back(mkV3(x2, y2, z2, u2, v2, c2));
+                out.beamBatch.vertices.push_back(mkV3(x3, y3, z3, u3, v3, c3));
+                out.beamBatch.indices.push_back(base);
+                out.beamBatch.indices.push_back(base + 1u);
+                out.beamBatch.indices.push_back(base + 2u);
+                out.beamBatch.indices.push_back(base);
+                out.beamBatch.indices.push_back(base + 2u);
+                out.beamBatch.indices.push_back(base + 3u);
             }
         }
     }
@@ -755,6 +726,159 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     }
 
     return out;
+}
+
+// Authentic 3D handheld TSU emitter model cache loaded directly from models/equipment/tsu.SSM
+// (group "tsu", 168 triangles, original UVs into full models/equipment/tsu.jpg).
+struct TsuDeviceMeshCache {
+    bool built = false;
+    std::vector<SceneVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    float minX = 0.0f, maxX = 0.0f;
+    float minY = 0.0f, maxY = 0.0f;
+    float minZ = 0.0f, maxZ = 0.0f;
+};
+
+inline bool buildTsuDeviceMeshCache(const std::filesystem::path& tsuSsmPath,
+                                    TsuDeviceMeshCache& out) {
+    out = TsuDeviceMeshCache{};
+    try {
+        if (!std::filesystem::is_regular_file(tsuSsmPath)) {
+            return false;
+        }
+        Reader r(tsuSsmPath);
+        Model m(r);
+        if (m.frames.empty() || m.triangles.empty() || m.groups.empty()) {
+            return false;
+        }
+        int tsuGroupIdx = -1;
+        for (std::size_t gi = 0u; gi < m.groups.size(); ++gi) {
+            std::string gn = m.groups[gi].name;
+            for (char& ch : gn) {
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            }
+            if (gn == "tsu") {
+                tsuGroupIdx = static_cast<int>(gi);
+                break;
+            }
+        }
+        if (tsuGroupIdx < 0) {
+            return false;
+        }
+        const auto& verts = m.frames[0].vertices;
+        float mnX = 1e9f, mxX = -1e9f, mnY = 1e9f, mxY = -1e9f, mnZ = 1e9f, mxZ = -1e9f;
+        for (const auto& tri : m.triangles) {
+            if (static_cast<int>(tri.group) != tsuGroupIdx) continue;
+            for (int c = 0; c < 3; ++c) {
+                const std::size_t vi = static_cast<std::size_t>(tri.indices[c]);
+                if (vi >= verts.size()) continue;
+                const Point& p = verts[vi];
+                mnX = std::min(mnX, p.x); mxX = std::max(mxX, p.x);
+                mnY = std::min(mnY, p.y); mxY = std::max(mxY, p.y);
+                mnZ = std::min(mnZ, p.z); mxZ = std::max(mxZ, p.z);
+            }
+        }
+        if (!(mxX > mnX && mxY > mnY)) {
+            return false;
+        }
+        const float cx = 0.5f * (mnX + mxX);
+        const float cy = mxY;
+        const float cz = 0.5f * (mnZ + mxZ);
+        const float invSpan = 1.0f / std::max(0.001f, mxY - mnY);
+
+        const detail::tsu_holo::Vec3 lightDir = detail::tsu_holo::normalize(detail::tsu_holo::Vec3{-0.28f, 0.72f, -0.63f});
+        out.vertices.reserve(m.triangles.size() * 3u);
+        out.indices.reserve(m.triangles.size() * 3u);
+        for (const auto& tri : m.triangles) {
+            if (static_cast<int>(tri.group) != tsuGroupIdx) continue;
+            if (tri.indices[0] >= verts.size() || tri.indices[1] >= verts.size() || tri.indices[2] >= verts.size()) {
+                continue;
+            }
+            Point p[3];
+            for (int c = 0; c < 3; ++c) {
+                const Point& raw = verts[tri.indices[c]];
+                p[c] = Point{(raw.x - cx) * invSpan, (raw.y - cy) * invSpan, (raw.z - cz) * invSpan};
+            }
+            const detail::tsu_holo::Vec3 e1{p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z};
+            const detail::tsu_holo::Vec3 e2{p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z};
+            const detail::tsu_holo::Vec3 n = detail::tsu_holo::normalize(detail::tsu_holo::cross(e1, e2));
+            const float ndl = std::fabs(detail::tsu_holo::dot(n, lightDir));
+            const float shade = std::clamp(0.72f + 0.28f * ndl, 0.0f, 1.0f);
+            const std::uint8_t sByte = static_cast<std::uint8_t>(shade * 255.0f);
+            const std::uint32_t base = static_cast<std::uint32_t>(out.vertices.size());
+            for (int c = 0; c < 3; ++c) {
+                SceneVertex sv{};
+                sv.position = p[c];
+                sv.u = tri.u[c];
+                sv.v = tri.v[c];
+                sv.color = {sByte, sByte, sByte};
+                sv.alpha = 255u;
+                out.vertices.push_back(sv);
+            }
+            out.indices.push_back(base);
+            out.indices.push_back(base + 1u);
+            out.indices.push_back(base + 2u);
+        }
+        out.minX = (mnX - cx) * invSpan; out.maxX = (mxX - cx) * invSpan;
+        out.minY = (mnY - cy) * invSpan; out.maxY = 0.0f;
+        out.minZ = (mnZ - cz) * invSpan; out.maxZ = (mxZ - cz) * invSpan;
+        out.built = !out.indices.empty();
+        return out.built;
+    } catch (...) {
+        out = TsuDeviceMeshCache{};
+        return false;
+    }
+}
+
+inline DrawBatch buildTsuDeviceBatch(const TsuDeviceMeshCache& cache,
+                                     float aspectRatio,
+                                     float deviceRise01) {
+    using namespace detail::tsu_holo;
+    DrawBatch dev{};
+    if (!cache.built || cache.vertices.empty() || cache.indices.empty()) {
+        return dev;
+    }
+    const float rT = std::clamp(std::isfinite(deviceRise01) ? deviceRise01 : 1.0f, 0.0f, 1.0f);
+    if (rT <= 0.005f) {
+        return dev;
+    }
+    const float smoothRise = rT * rT * (3.0f - 2.0f * rT);
+
+    const Vec3 eye{0.0f, 1.24f, -1.56f};
+    const Vec3 target{0.0f, -0.06f, 0.00f};
+    const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
+    const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
+
+    const float tiltRad = -0.34f;
+    const float ct = std::cos(tiltRad);
+    const float st = std::sin(tiltRad);
+    const float devScale = 0.56f;
+    Matrix world = identityMatrix();
+    world[0][0] = devScale;
+    world[1][1] = ct * devScale;
+    world[1][2] = -st * devScale;
+    world[2][1] = st * devScale;
+    world[2][2] = ct * devScale;
+    world[3][0] = 0.0f;
+    world[3][1] = -0.71f - (1.0f - smoothRise) * 0.55f;
+    world[3][2] = -0.34f;
+
+    dev.source = BatchSourceKind::Custom;
+    dev.texture.bound = true;
+    dev.texture.id = 0u;
+    dev.world = world;
+    dev.viewProjection = mulMatrix(view, proj);
+    dev.fog.enabled = false;
+    dev.state.alpha = AlphaMode::Opaque;
+    dev.state.depth = DepthMode::ReadWrite;
+    dev.state.cull = CullMode::None;
+    dev.state.vertexColor = VertexColorMode::ModulateRgba;
+    dev.state.addressU = AddressMode::Clamp;
+    dev.state.addressV = AddressMode::Clamp;
+    dev.state.filter = FilterMode::Linear;
+    dev.vertices = cache.vertices;
+    dev.indices = cache.indices;
+    return dev;
 }
 
 inline float computePortalGroundClearanceOffset(const ActorPlaybackScene& portal,

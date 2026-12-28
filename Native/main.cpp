@@ -771,6 +771,7 @@ struct LiveGameApp {
     float deathCameraDrop01 = 0.0f;
     std::vector<StaticPropChunkBounds> staticPropChunkBounds{};
     TsuHologramTerrainCache tsuTerrainCache{};
+    TsuDeviceMeshCache tsuDeviceMeshCache{};
     d3d11::ComRef<ID3D11ShaderResourceView> pureWhiteSrv;
     d3d11::ComRef<ID3D11ShaderResourceView> tsuCompassSrv;
     d3d11::ComRef<ID3D11ShaderResourceView> tsuMapSrv;
@@ -3331,115 +3332,27 @@ const float sx = maxP.x - minP.x;
                     tsuMapSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
                 }
             }
-            // 3. tsu_beam.jpg -> radiant projector light fan (alpha from brightness)
+            // 3. tsu_beam.jpg -> authentic radial projector starburst (soft luminance alpha, no clipping)
             {
                 std::uint32_t w = 0u, h = 0u;
                 std::vector<std::uint8_t> rgba;
                 if (decodeExternalRgbJpegWic(equipDir / "tsu_beam.jpg", w, h, rgba) && w > 0u && h > 0u) {
                     for (std::size_t p = 0u; p + 3u < rgba.size(); p += 4u) {
                         const std::uint8_t lum = (std::max)(rgba[p], (std::max)(rgba[p + 1u], rgba[p + 2u]));
-                        rgba[p + 3u] = static_cast<std::uint8_t>((std::min)(255, static_cast<int>(lum) * 2));
+                        const float normLum = static_cast<float>(lum) / 255.0f;
+                        const float softAlpha = std::clamp(std::pow(normLum, 0.85f) * 1.15f, 0.0f, 1.0f);
+                        rgba[p + 3u] = static_cast<std::uint8_t>(softAlpha * 255.0f);
                     }
                     tsuBeamSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
                 }
             }
-            // 4. tsu.jpg -> handheld TSU projector front face (right half of tsu.jpg, black border keyed out)
+            // 4. tsu.SSM + full tsu.jpg UV atlas -> authentic 3D handheld TSU projector model
             {
+                (void)buildTsuDeviceMeshCache(equipDir / "tsu.SSM", tsuDeviceMeshCache);
                 std::uint32_t w = 0u, h = 0u;
                 std::vector<std::uint8_t> rgba;
-                if (decodeExternalRgbJpegWic(equipDir / "tsu.jpg", w, h, rgba) && w >= 128u && h >= 128u) {
-                    // Crop the whole handheld TSU (left curved edge through the fingers on the right);
-                    // 0.609 cut off the device's left side and made it look squished narrow.
-                    const std::uint32_t x0 = static_cast<std::uint32_t>(w * 0.53125f);
-                    const std::uint32_t x1 = w;
-                    const std::uint32_t y0 = 0u;
-                    const std::uint32_t y1 = h;
-                    const std::uint32_t cw = x1 - x0;
-                    const std::uint32_t ch = y1 - y0;
-                    std::vector<std::uint8_t> crop(static_cast<std::size_t>(cw) * ch * 4u, 0u);
-                    for (std::uint32_t y = 0u; y < ch; ++y) {
-                        for (std::uint32_t x = 0u; x < cw; ++x) {
-                            const std::size_t sp = (static_cast<std::size_t>(y0 + y) * w + (x0 + x)) * 4u;
-                            const std::size_t dp = (static_cast<std::size_t>(y) * cw + x) * 4u;
-                            crop[dp + 0u] = rgba[sp + 0u];
-                            crop[dp + 1u] = rgba[sp + 1u];
-                            crop[dp + 2u] = rgba[sp + 2u];
-                            crop[dp + 3u] = 255u;
-                        }
-                    }
-                    // Flood-fill near-black background from left/right/top borders to transparent.
-                    std::vector<std::uint8_t> visited(static_cast<std::size_t>(cw) * ch, 0u);
-                    std::vector<std::uint32_t> stack;
-                    auto trySeed = [&](std::uint32_t sx, std::uint32_t sy) {
-                        const std::size_t idx = static_cast<std::size_t>(sy) * cw + sx;
-                        if (visited[idx]) return;
-                        const std::size_t dp = idx * 4u;
-                        if (crop[dp] < 24u && crop[dp + 1u] < 24u && crop[dp + 2u] < 24u) {
-                            visited[idx] = 1u;
-                            crop[dp + 3u] = 0u;
-                            stack.push_back(static_cast<std::uint32_t>(idx));
-                        }
-                    };
-                    for (std::uint32_t x = 0u; x < cw; ++x) { trySeed(x, 0u); }
-                    for (std::uint32_t y = 0u; y < ch; ++y) { trySeed(0u, y); trySeed(cw - 1u, y); }
-                    while (!stack.empty()) {
-                        const std::uint32_t cur = stack.back();
-                        stack.pop_back();
-                        const std::uint32_t cx = cur % cw;
-                        const std::uint32_t cy = cur / cw;
-                        if (cx > 0u) trySeed(cx - 1u, cy);
-                        if (cx + 1u < cw) trySeed(cx + 1u, cy);
-                        if (cy > 0u) trySeed(cx, cy - 1u);
-                        if (cy + 1u < ch) trySeed(cx, cy + 1u);
-                    }
-                    // Clint 2026-12-23: remove weird graphical lines - drop opaque pixels that are not
-                    // connected to the handheld TSU body (leftover light sliver at the top-left crop edge
-                    // and strap fragments along the left side).
-                    {
-                        const std::size_t n = static_cast<std::size_t>(cw) * ch;
-                        std::vector<std::int32_t> label(n, -1);
-                        std::vector<std::uint32_t> comp;
-                        std::vector<std::size_t> compSize;
-                        std::vector<std::uint32_t> st;
-                        for (std::size_t i = 0u; i < n; ++i) {
-                            if (label[i] >= 0 || crop[i * 4u + 3u] == 0u) continue;
-                            const std::int32_t id = static_cast<std::int32_t>(compSize.size());
-                            compSize.push_back(0u);
-                            label[i] = id;
-                            st.push_back(static_cast<std::uint32_t>(i));
-                            while (!st.empty()) {
-                                const std::uint32_t cur = st.back();
-                                st.pop_back();
-                                comp.push_back(cur);
-                                ++compSize[static_cast<std::size_t>(id)];
-                                const std::uint32_t px = cur % cw;
-                                const std::uint32_t py = cur / cw;
-                                for (int dy = -1; dy <= 1; ++dy) {
-                                    for (int dx = -1; dx <= 1; ++dx) {
-                                        const int nx = static_cast<int>(px) + dx;
-                                        const int ny = static_cast<int>(py) + dy;
-                                        if (nx < 0 || ny < 0 || nx >= static_cast<int>(cw) || ny >= static_cast<int>(ch)) continue;
-                                        const std::size_t ni = static_cast<std::size_t>(ny) * cw + static_cast<std::size_t>(nx);
-                                        if (label[ni] >= 0 || crop[ni * 4u + 3u] == 0u) continue;
-                                        label[ni] = id;
-                                        st.push_back(static_cast<std::uint32_t>(ni));
-                                    }
-                                }
-                            }
-                        }
-                        if (!compSize.empty()) {
-                            std::size_t best = 0u;
-                            for (std::size_t k = 1u; k < compSize.size(); ++k) {
-                                if (compSize[k] > compSize[best]) best = k;
-                            }
-                            for (std::size_t i = 0u; i < n; ++i) {
-                                if (label[i] >= 0 && static_cast<std::size_t>(label[i]) != best) {
-                                    crop[i * 4u + 3u] = 0u;
-                                }
-                            }
-                        }
-                    }
-                    tsuDeviceSrv = createRgbaTextureSrv(device.get(), cw, ch, crop);
+                if (decodeExternalRgbJpegWic(equipDir / "tsu.jpg", w, h, rgba) && w >= 64u && h >= 64u) {
+                    tsuDeviceSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
                 }
             }
         }
@@ -6209,8 +6122,8 @@ const float sx = maxP.x - minP.x;
                                 (void)submitter.submitBatch(
                                     holoTarget,
                                     holoSet.beamBatch,
-                                    whiteSrv,
-                                    d3d11::BlendMode::Standard);
+                                    hasBeamTex ? tsuBeamSrv.get() : whiteSrv,
+                                    hasBeamTex ? d3d11::BlendMode::Additive : d3d11::BlendMode::Standard);
                             }
                             if (!holoSet.glowBatch.vertices.empty()) {
                                 (void)submitter.submitBatch(
@@ -6241,45 +6154,26 @@ const float sx = maxP.x - minP.x;
                                     d3d11::BlendMode::Standard);
                             }
                         }
-                        // Single authentic handheld TSU projector device rising smoothly from bottom-center.
-                        if (static_cast<bool>(tsuDeviceSrv) && tsuAnimState.deviceRise01 > 0.005f) {
-                            DrawBatch devBatch{};
-                            devBatch.source = BatchSourceKind::Custom;
-                            devBatch.texture.bound = true;
-                            devBatch.world = identityMatrix();
-                            devBatch.viewProjection = identityMatrix();
-                            devBatch.fog.enabled = false;
-                            devBatch.state.alpha = AlphaMode::AlphaBlend;
-                            devBatch.state.depth = DepthMode::Disabled;
-                            devBatch.state.cull = CullMode::None;
-                            devBatch.state.vertexColor = VertexColorMode::ModulateRgba;
-                            devBatch.state.addressU = AddressMode::Clamp;
-                            devBatch.state.addressV = AddressMode::Clamp;
-                            devBatch.state.filter = FilterMode::Linear;
-                            const float rT = std::clamp(tsuAnimState.deviceRise01, 0.0f, 1.0f);
-                            const float smoothRise = rT * rT * (3.0f - 2.0f * rT);
-                            const float slideOff = (1.0f - smoothRise) * 0.48f;
-                            // Handheld TSU device rises from the very bottom edge of the viewport (top emitter at -0.80).
-                            const float devBot = -1.16f - slideOff;
-                            const float devTop = -0.79f - slideOff;
-                            const float devAspect = 120.0f / 256.0f;
-                            const float halfH = 0.5f * (devTop - devBot);
-                            const float halfW = halfH * devAspect / (std::max)(0.5f, holoAspect);
-                            auto mkDv = [](float x, float y, float u, float v) {
-                                SceneVertex sv{};
-                                sv.position = Point{x, y, 0.2f};
-                                sv.u = u; sv.v = v;
-                                sv.color = {255u, 255u, 255u}; sv.alpha = 255u;
-                                return sv;
-                            };
-                            devBatch.vertices = {
-                                mkDv(-halfW, devBot, 0.0f, 1.0f),
-                                mkDv( halfW, devBot, 1.0f, 1.0f),
-                                mkDv( halfW, devTop, 1.0f, 0.0f),
-                                mkDv(-halfW, devTop, 0.0f, 0.0f),
-                            };
-                            devBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
-                            (void)submitter.submitBatch(holoTarget, devBatch, tsuDeviceSrv.get(), d3d11::BlendMode::Standard);
+                        // Authentic 3D handheld TSU projector model (tsu.SSM + full tsu.jpg) rising from bottom-center.
+                        if (static_cast<bool>(tsuDeviceSrv) && tsuDeviceMeshCache.built && tsuAnimState.deviceRise01 > 0.005f) {
+                            if (passTarget.depthTarget != nullptr) {
+                                context->ClearDepthStencilView(
+                                    passTarget.depthTarget,
+                                    D3D11_CLEAR_DEPTH,
+                                    1.0f,
+                                    0u);
+                            }
+                            DrawBatch devBatch = buildTsuDeviceBatch(
+                                tsuDeviceMeshCache,
+                                holoAspect,
+                                tsuAnimState.deviceRise01);
+                            if (!devBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    devBatch,
+                                    tsuDeviceSrv.get(),
+                                    d3d11::BlendMode::Standard);
+                            }
                         }
                     }
                     mgHolo.surfaceKind = prevSurface;
