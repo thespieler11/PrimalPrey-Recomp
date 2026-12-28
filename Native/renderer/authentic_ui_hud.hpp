@@ -1061,6 +1061,9 @@ public:
             loadKey("preview:trophy", previewDir / "trophy.JPG", false, factory);
         }
 
+        // Authentic TSU Map Key legend (models\equipment\tsu_key.jpg).
+        loadKey("tsu_key", homePath / "models" / "equipment" / "tsu_key.jpg", false, factory);
+
         ready_ = hasKey("main_menu:pp_background");
         return ready_;
     }
@@ -1612,43 +1615,47 @@ public:
                     kx = std::max(8.0f, maxRight - kw);
                     ky = 334.0f;
                 }
-                if (whiteSrv_) {
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(18.0f),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.06f, 0.34f, 0.08f, 0.94f);
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
-                    drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx + kw - 2.0f), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
-                }
-                drawText(fDlg, "Map Key", kx + 8.0f, ky + 2.0f, false, 0.95f, 0.55f, 1.0f, 0.55f, 1.0f);
-                struct KeyRow { const char* label; float r, g, b; };
-                static constexpr KeyRow kRows[4] = {
-                    {"Your Position", 0.18f, 0.98f, 0.22f},
-                    {"Time Portal",   0.98f, 0.88f, 0.14f},
-                    {"Placed Item",   0.22f, 0.54f, 1.00f},
-                    {"Tagged Dino",   0.96f, 0.16f, 0.16f},
-                };
-                for (int i = 0; i < 4; ++i) {
-                    const float ry = ky + 24.0f + static_cast<float>(i) * 17.5f;
+                if (hasKey("tsu_key")) {
+                    drawImg("tsu_key", kx, ky, kw, kh);
+                } else {
                     if (whiteSrv_) {
-                        const float dx = kx + 45.0f;
-                        const float dy = ry + 3.5f;
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy),
-                                    vt.toPxW(5.0f), vt.toPxH(8.0f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r * 0.78f, kRows[i].g * 0.78f, kRows[i].b * 0.78f, 0.96f);
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx), vt.toPxY(dy + 1.5f),
-                                    vt.toPxW(8.0f), vt.toPxH(5.0f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy + 1.5f),
-                                    vt.toPxW(5.0f), vt.toPxH(5.0f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
-                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 2.0f), vt.toPxY(dy + 1.5f),
-                                    vt.toPxW(2.2f), vt.toPxH(2.2f),
-                                    0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.75f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(kh),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.03f, 0.14f, 0.04f, 0.86f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(kw), vt.toPxH(18.0f),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.06f, 0.34f, 0.08f, 0.94f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
+                        drawQuadNdc(whiteSrv_.get(), vt.toPxX(kx + kw - 2.0f), vt.toPxY(ky), vt.toPxW(2.0f), vt.toPxH(kh),
+                                    0.0f, 0.0f, 1.0f, 1.0f, 0.16f, 0.72f, 0.20f, 0.92f);
                     }
-                    drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
+                    drawText(fDlg, "Map Key", kx + 8.0f, ky + 2.0f, false, 0.95f, 0.55f, 1.0f, 0.55f, 1.0f);
+                    struct KeyRow { const char* label; float r, g, b; };
+                    static constexpr KeyRow kRows[4] = {
+                        {"Your Position", 0.18f, 0.98f, 0.22f},
+                        {"Time Portal",   0.98f, 0.88f, 0.14f},
+                        {"Placed Item",   0.22f, 0.54f, 1.00f},
+                        {"Tagged Dino",   0.96f, 0.16f, 0.16f},
+                    };
+                    for (int i = 0; i < 4; ++i) {
+                        const float ry = ky + 24.0f + static_cast<float>(i) * 17.5f;
+                        if (whiteSrv_) {
+                            const float dx = kx + 45.0f;
+                            const float dy = ry + 3.5f;
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy),
+                                        vt.toPxW(5.0f), vt.toPxH(8.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r * 0.78f, kRows[i].g * 0.78f, kRows[i].b * 0.78f, 0.96f);
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx), vt.toPxY(dy + 1.5f),
+                                        vt.toPxW(8.0f), vt.toPxH(5.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 1.5f), vt.toPxY(dy + 1.5f),
+                                        vt.toPxW(5.0f), vt.toPxH(5.0f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, kRows[i].r, kRows[i].g, kRows[i].b, 1.0f);
+                            drawQuadNdc(whiteSrv_.get(), vt.toPxX(dx + 2.0f), vt.toPxY(dy + 1.5f),
+                                        vt.toPxW(2.2f), vt.toPxH(2.2f),
+                                        0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.75f);
+                        }
+                        drawText(fSmall, kRows[i].label, kx + 58.0f, ry, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
+                    }
                 }
                 }
             }
