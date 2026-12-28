@@ -907,6 +907,78 @@ std::string lookupAlphaMaskFilename(std::string_view stem) {
     return {};
 }
 
+std::string canonicalizeHudUprezStem(std::string_view stem) {
+    // Map ISO JPEG filenames to canonical STX HUD stems when Topaz PNG drops
+    // preserve the original JPEG naming (e.g. compass.png -> hud_compass).
+    if (stem == "compass") return "hud_compass";
+    if (stem == "bars_full") return "hud_bar_full";
+    if (stem == "bars_empty") return "hud_bar_empty";
+    if (stem == "bars_unavailable") return "hud_bar_unavailable";
+    if (stem == "bars_solid_full") return "hud_bar_solid_full";
+    if (stem == "bar_solid_empty" || stem == "bars_solid_empty") return "hud_bar_solid_empty";
+    if (stem == "bars_solid_unavailable") return "hud_bar_solid_unavailable";
+    if (stem == "icon_back") return "hud_icon_back";
+    if (stem == "icon_battery") return "hud_icon_battery";
+    if (stem == "icon_bullet") return "hud_icon_bullet";
+    if (stem == "icon_health") return "hud_icon_health";
+    if (stem == "icon_shell") return "hud_icon_shell";
+    if (stem == "icon_tranq") return "hud_icon_tranq";
+    if (stem.size() == 6u && stem.substr(0u, 5u) == "icon_" &&
+        stem[5u] >= '0' && stem[5u] <= '9') {
+        return std::string("hud_") + std::string(stem);
+    }
+    return std::string(stem);
+}
+
+std::filesystem::path resolveCompanionAlphaMask(
+    std::string_view stem,
+    std::initializer_list<std::filesystem::path> candidateDirs) {
+    std::error_code ec;
+    const std::string mapped = lookupAlphaMaskFilename(stem);
+    auto tryName = [&](const std::string& name) -> std::filesystem::path {
+        if (name.empty()) {
+            return {};
+        }
+        for (const auto& candidateDir : candidateDirs) {
+            if (candidateDir.empty()) continue;
+            const std::filesystem::path candidate = candidateDir / name;
+            if (std::filesystem::is_regular_file(candidate, ec)) {
+                return candidate;
+            }
+        }
+        return {};
+    };
+    auto toPngName = [](const std::string& jpgName) -> std::string {
+        if (jpgName.size() > 4u && jpgName.substr(jpgName.size() - 4u) == ".jpg") {
+            return jpgName.substr(0u, jpgName.size() - 4u) + ".png";
+        }
+        return {};
+    };
+    const std::string stemJpg = stem.empty() ? std::string{} : (std::string(stem) + "_a.jpg");
+    // Prefer any uprez .png companion mask (mapped ISO name or canonical STX stem)
+    // before falling back to low-res .jpg masks.
+    if (std::filesystem::path found = tryName(toPngName(mapped)); !found.empty()) {
+        return found;
+    }
+    if (std::filesystem::path found = tryName(toPngName(stemJpg)); !found.empty()) {
+        return found;
+    }
+    if (std::filesystem::path found = tryName(mapped); !found.empty()) {
+        return found;
+    }
+    if (std::filesystem::path found = tryName(stemJpg); !found.empty()) {
+        return found;
+    }
+    return {};
+}
+
+std::filesystem::path resolveCompanionAlphaMask(std::string_view stem,
+                                                const std::filesystem::path& primaryDir,
+                                                const std::filesystem::path& fallbackDir = {},
+                                                const std::filesystem::path& tertiaryDir = {}) {
+    return resolveCompanionAlphaMask(stem, {primaryDir, fallbackDir, tertiaryDir});
+}
+
 // Original bars_a.jpg / bars_solid_a.jpg (256x128) carry a 1px JPEG edge artifact at x=0 and
 // x=width-1 with non-zero alpha (~55..111) across all rows, including the transparent top/bottom
 // bands and the compass cutout. Copy the clean interior neighbor columns onto the outer edge
@@ -1360,7 +1432,7 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
 
     // 3. Clint's Topaz uprez PNGs at FULL resolution (take precedence over .stx and .jpg).
     auto loadUprezSubdir = [&](const std::filesystem::path& uprezSubdir,
-                               const std::filesystem::path& maskDir) {
+                               std::initializer_list<std::filesystem::path> maskDirs) {
         if (uprezSubdir.empty() || !std::filesystem::is_directory(uprezSubdir, ec)) {
             return;
         }
@@ -1369,17 +1441,15 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
             if (ec) break;
             if (!entry.is_regular_file(ec) || ec) continue;
             if (toLowerAscii(entry.path().extension().string()) != ".png") continue;
-            const std::string stem = HudSpriteCatalog::normalizeStxStem(entry.path().filename().string());
-            if (stem.empty()) continue;
+            const std::string rawStem = HudSpriteCatalog::normalizeStxStem(entry.path().filename().string());
+            if (rawStem.empty()) continue;
+            // Companion alpha masks (*_a.png) are paired inside resolveCompanionAlphaMask
+            // and must not be registered as standalone HUD sprites.
+            if (rawStem.size() > 2u && rawStem.substr(rawStem.size() - 2u) == "_a") continue;
+            const std::string stem = canonicalizeHudUprezStem(rawStem);
 
-            std::filesystem::path maskPath;
-            const std::string maskName = lookupAlphaMaskFilename(stem);
-            if (!maskName.empty() && !maskDir.empty()) {
-                const std::filesystem::path candidate = maskDir / maskName;
-                if (std::filesystem::is_regular_file(candidate, ec)) {
-                    maskPath = candidate;
-                }
-            }
+            const std::filesystem::path maskPath =
+                resolveCompanionAlphaMask(stem, maskDirs);
 
             std::unique_ptr<pp::StexTexture> stexAlpha;
             if (maskPath.empty()) {
@@ -1400,12 +1470,22 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
         }
     };
 
+    const std::filesystem::path uprezCrosshairDir =
+        uprezEmbeddedDir.empty() ? std::filesystem::path{} : (uprezEmbeddedDir / "models" / "weapons" / "crosshair");
+    const std::filesystem::path uprezEquipmentDir =
+        uprezEmbeddedDir.empty() ? std::filesystem::path{} : (uprezEmbeddedDir / "models" / "equipment");
     if (!uprezEmbeddedDir.empty()) {
-        loadUprezSubdir(uprezEmbeddedDir / "models" / "weapons" / "crosshair", crosshairDir);
-        loadUprezSubdir(uprezEmbeddedDir / "models" / "equipment", equipmentDir);
-        // Also scan the root in case callers point directly at a flat Topaz PNG drop.
-        loadUprezSubdir(uprezEmbeddedDir, crosshairDir);
+        loadUprezSubdir(uprezCrosshairDir, {uprezCrosshairDir, uprezEmbeddedDir, crosshairDir});
+        loadUprezSubdir(uprezEquipmentDir, {uprezEquipmentDir, uprezEmbeddedDir, equipmentDir});
+        // Also scan the root in case callers point directly at a flat Topaz PNG drop,
+        // checking uprez subdirs for higher-res companion *_a.png masks before Home JPGs.
+        loadUprezSubdir(uprezEmbeddedDir, {uprezEmbeddedDir, uprezCrosshairDir, uprezEquipmentDir, crosshairDir, equipmentDir});
     }
+    // Also discover self-contained Topaz uprez PNGs stored directly inside Home
+    // (preserveHigherRes=true keeps any equal/higher-res PNG from uprezEmbeddedDir),
+    // still preferring companion *_a.png masks from uprezEmbeddedDir over Home.
+    loadUprezSubdir(crosshairDir, {uprezCrosshairDir, uprezEmbeddedDir, crosshairDir});
+    loadUprezSubdir(equipmentDir, {uprezEquipmentDir, uprezEmbeddedDir, equipmentDir});
 
     // 4. Load remaining authentic .stx HUD/equipment textures (without overwriting higher-res PNGs).
     for (const auto& kv : stxIndex) {
@@ -1433,6 +1513,9 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
     // placeholder stubs whose real art lives in the sibling .jpg, while
     // full-res .stx / Topaz .png assets are preserved.
     static constexpr const char* kEquipmentImages[] = {
+        "tsu.jpg",
+        "tsu_beam.jpg",
+        "tsu_map.jpg",
         "tsu_blip_player.jpg",
         "tsu_blip_dino.jpg",
         "tsu_blip_goal.jpg",
@@ -1455,8 +1538,76 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
             const std::string stem = HudSpriteCatalog::normalizeStxStem(name);
             const std::filesystem::path p = equipmentDir / name;
             if (std::filesystem::is_regular_file(p, ec)) {
+                const std::filesystem::path maskPath =
+                    resolveCompanionAlphaMask(stem, uprezEquipmentDir, uprezEmbeddedDir, equipmentDir);
                 std::unique_ptr<pp::StexTexture> stexAlpha;
-                const auto sit = stxIndex.find(stem);
+                if (maskPath.empty()) {
+                    const auto sit = stxIndex.find(stem);
+                    if (sit != stxIndex.end()) {
+                        try {
+                            pp::Reader reader(sit->second);
+                            stexAlpha = std::make_unique<pp::StexTexture>(reader);
+                        } catch (...) {
+                        }
+                    }
+                }
+                if (registerImageFile(stem, p, maskPath, stexAlpha.get(), true) == S_OK) {
+                    ++loaded;
+                }
+            }
+        }
+    }
+
+    // 5b. Authentic crosshair/HUD JPEGs from Home\models\weapons\crosshair\ for
+    // direct ISO /Setup/Home installs where .stx files or Topaz PNGs are absent
+    // or 4x4 placeholder stubs. preserveHigherRes=true guarantees Topaz PNGs and
+    // equal/higher-res .stx assets are never overwritten.
+    struct CrosshairImageMapping {
+        const char* stem;
+        const char* filename;
+    };
+    static constexpr CrosshairImageMapping kCrosshairImages[] = {
+        {"hud_compass", "compass.jpg"},
+        {"hud_bar_full", "bars_full.jpg"},
+        {"hud_bar_empty", "bars_empty.jpg"},
+        {"hud_bar_unavailable", "bars_unavailable.jpg"},
+        {"hud_bar_solid_full", "bars_solid_full.jpg"},
+        {"hud_bar_solid_empty", "bar_solid_empty.jpg"},
+        {"hud_bar_solid_empty", "bars_solid_empty.jpg"},
+        {"hud_bar_solid_unavailable", "bars_solid_unavailable.jpg"},
+        {"crosshair_green", "crosshair_green.jpg"},
+        {"crosshair_red", "crosshair_red.jpg"},
+        {"crosshair_black", "crosshair_black.jpg"},
+        {"crosshair_black_sub", "crosshair_black_sub.jpg"},
+        {"crosshair_cross", "crosshair_cross.jpg"},
+        {"hud_icon_back", "icon_back.jpg"},
+        {"hud_icon_health", "icon_red.jpg"},
+        {"hud_icon_bullet", "icon_yellow.jpg"},
+        {"hud_icon_shell", "icon_yellow.jpg"},
+        {"hud_icon_tranq", "icon_yellow.jpg"},
+        {"hud_icon_battery", "icon_yellow.jpg"},
+        {"hud_icon_0", "icon_yellow.jpg"},
+        {"hud_icon_1", "icon_yellow.jpg"},
+        {"hud_icon_2", "icon_yellow.jpg"},
+        {"hud_icon_3", "icon_yellow.jpg"},
+        {"hud_icon_4", "icon_yellow.jpg"},
+        {"hud_icon_5", "icon_yellow.jpg"},
+        {"hud_icon_6", "icon_yellow.jpg"},
+        {"hud_icon_7", "icon_yellow.jpg"},
+        {"hud_icon_8", "icon_yellow.jpg"},
+        {"hud_icon_9", "icon_yellow.jpg"},
+    };
+    if (!crosshairDir.empty() && std::filesystem::is_directory(crosshairDir, ec)) {
+        for (const auto& entry : kCrosshairImages) {
+            const std::filesystem::path imgPath = crosshairDir / entry.filename;
+            if (!std::filesystem::is_regular_file(imgPath, ec)) {
+                continue;
+            }
+            const std::filesystem::path maskPath =
+                resolveCompanionAlphaMask(entry.stem, uprezCrosshairDir, uprezEmbeddedDir, crosshairDir);
+            std::unique_ptr<pp::StexTexture> stexAlpha;
+            if (maskPath.empty()) {
+                const auto sit = stxIndex.find(entry.stem);
                 if (sit != stxIndex.end()) {
                     try {
                         pp::Reader reader(sit->second);
@@ -1464,18 +1615,42 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
                     } catch (...) {
                     }
                 }
-                if (registerImageFile(stem, p, {}, stexAlpha.get(), true) == S_OK) {
-                    ++loaded;
-                }
+            }
+            // Shared color swatches (icon_red.jpg / icon_yellow.jpg) require their
+            // companion *_a.jpg or STX alpha mask; never upload a solid swatch square.
+            const std::string_view fname(entry.filename);
+            if (maskPath.empty() && !stexAlpha &&
+                (fname == "icon_red.jpg" || fname == "icon_yellow.jpg")) {
+                continue;
+            }
+            if (registerImageFile(entry.stem, imgPath, maskPath, stexAlpha.get(), true) == S_OK) {
+                ++loaded;
             }
         }
     }
 
     // 6. Authentic in-game dialog background (screens.scr: img("in_game:dialog_bg", ...)).
+    // Prefer full-res Topaz uprez dialog_bg.png (in uprezEmbeddedDir or Home) over .tga/.bmp.
+    const std::filesystem::path relInGameDir =
+        std::filesystem::path("2d art") / "Interface" / "in_game";
+    if (!uprezEmbeddedDir.empty()) {
+        const std::filesystem::path uprezDialogPng = uprezEmbeddedDir / relInGameDir / "dialog_bg.png";
+        if (std::filesystem::is_regular_file(uprezDialogPng, ec)) {
+            if (registerImageFile("dialog_bg", uprezDialogPng, {}, nullptr, true) == S_OK) {
+                ++loaded;
+            }
+        }
+    }
     if (!homeDir.empty()) {
-        const std::filesystem::path inGameDir = homeDir / "2d art" / "Interface" / "in_game";
+        const std::filesystem::path inGameDir = homeDir / relInGameDir;
+        const std::filesystem::path dialogPng = inGameDir / "dialog_bg.png";
         const std::filesystem::path dialogTga = inGameDir / "dialog_bg.tga";
         const std::filesystem::path dialogBmp = inGameDir / "dialog_bg.bmp";
+        if (std::filesystem::is_regular_file(dialogPng, ec)) {
+            if (registerImageFile("dialog_bg", dialogPng, {}, nullptr, true) == S_OK) {
+                ++loaded;
+            }
+        }
         if (std::filesystem::is_regular_file(dialogTga, ec)) {
             if (registerImageFile("dialog_bg", dialogTga, {}, nullptr, true) == S_OK) {
                 ++loaded;
