@@ -1656,6 +1656,8 @@ void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
         const bool playing = (menuMusicVoice_ != kInvalidVoice &&
                               activeBackend_->isPlaying(menuMusicVoice_));
         if (!playing) {
+            menuMusicVoice_ = kInvalidVoice;
+            menuMusicGain_ = -1.0f;
             SpatialSoundParams p{};
             p.positional = false;
             p.baseGain = targetGain;
@@ -1719,6 +1721,9 @@ void LiveAudioHudIntegration::syncPhaseAudio(bool inMenu,
                     *activeBackend_, sr.bank(), sr.cues(), kWorldCueVortex, listener, p);
             }
             loadingSfxVoice_ = res.handle;
+        } else if (loadingSfxVoice_ != kInvalidVoice &&
+                   !activeBackend_->isPlaying(loadingSfxVoice_)) {
+            loadingSfxVoice_ = kInvalidVoice;
         }
         return;
     }

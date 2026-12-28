@@ -5043,13 +5043,18 @@ const float sx = maxP.x - minP.x;
         visualsHook.setBinocularsActive(binocularsActive);
         visualsHook.setNightVisionActive(nightVisionActive);
 
-        const bool has3dWeapon =
-            stepper.phase() == GameLoopPhase::Playing &&
-            !binocularsActive && !weaponViewmodelScene.batches.empty() &&
-            swapChain.dsv() != nullptr;
         const bool aimingNow =
             visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
-        if (has3dWeapon || binocularsActive) {
+        const bool scopeAllowedNow =
+            huntEquipmentEquipped({"scope"}) && weaponAcceptsScope(activeWeaponId);
+        const bool scopeActiveNow =
+            scopeCaptureActive || (aimingNow && scopeAllowedNow);
+        const bool has3dWeapon =
+            stepper.phase() == GameLoopPhase::Playing &&
+            !binocularsActive && !scopeActiveNow &&
+            !weaponViewmodelScene.batches.empty() &&
+            swapChain.dsv() != nullptr;
+        if (has3dWeapon || binocularsActive || scopeActiveNow) {
             audioHudHook.clearViewmodelState();
             audioHudHook.setAiming(aimingNow);
         } else if (visualsHook.hasBinding()) {
@@ -5060,8 +5065,7 @@ const float sx = maxP.x - minP.x;
             audioHudHook.setAiming(false);
         }
         audioHudHook.setScopeForced(scopeCaptureActive);
-        audioHudHook.setScopeAllowed(huntEquipmentEquipped({"scope"}) &&
-                                     weaponAcceptsScope(activeWeaponId));
+        audioHudHook.setScopeAllowed(scopeAllowedNow);
 
         bool pendingMuzzleDiagLog = false;
         bool muzzleDiagFired = false;
