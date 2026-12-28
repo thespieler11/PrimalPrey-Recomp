@@ -656,10 +656,13 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
 
         const bool completed = profile.has_value() &&
                                containsCaseInsensitive(profile->completedMissions, objectName);
+        // Trophy Hunt (Mission18/28/38/48) and Random Hunt (Mission17/27/37/47) are selectable
+        // as soon as their base episode is unlocked (sub-episode 1), matching PrimalPrey.exe.
+        const int effectiveSubEp = (c.isTrophyHunt || c.isRandom) ? 1 : c.requiredSubEpisode;
         const bool unlocked = !enforceEpisodeGate ||
                               (profile.has_value() &&
                                profile->unlockedEpisode.meets(c.requiredBaseEpisode,
-                                                              c.requiredSubEpisode));
+                                                              effectiveSubEp));
         if (completed) {
             row.badge = "Completed";
         } else if (c.isTrophyHunt) {

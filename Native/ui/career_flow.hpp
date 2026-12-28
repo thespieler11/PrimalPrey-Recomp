@@ -547,9 +547,11 @@ public:
         if (!entry) {
             return TransitionResult::fail("contract not found: " + std::string(trimmed));
         }
+        const int effectiveSubEp =
+            (entry->isTrophyHunt || entry->isRandom) ? 1 : entry->requiredSubEpisode;
         if (enforceEpisodeGate &&
             !activeProfile_->unlockedEpisode.meets(entry->requiredBaseEpisode,
-                                                   entry->requiredSubEpisode)) {
+                                                   effectiveSubEp)) {
             return TransitionResult::fail("episode requirement not met for contract " + entry->objectName);
         }
         selectedContract_ = *entry;

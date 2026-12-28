@@ -355,12 +355,12 @@ BoundaryViewFogConfig makeDefaultBoundaryFogConfig() {
         static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f,
         static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f,
     };
-    cfg.original.fogStart = 45.0f;
-    cfg.original.fogEnd = 125.0f;
-    cfg.original.farClip = 140.0f;
-    cfg.custom.fogStart = 120.0f;
-    cfg.custom.fogEnd = 360.0f;
-    cfg.custom.farClip = 400.0f;
+    cfg.original.fogStart = 145.0f;
+    cfg.original.fogEnd = 360.0f;
+    cfg.original.farClip = 400.0f;
+    cfg.custom.fogStart = 250.0f;
+    cfg.custom.fogEnd = 740.0f;
+    cfg.custom.farClip = 780.0f;
     cfg.blendWidth = 40.0f;
     cfg.farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd;
     return cfg;
@@ -4990,6 +4990,12 @@ const float sx = maxP.x - minP.x;
                     if (auto* menu = menusSavesHook.menu();
                         menu != nullptr &&
                         menu->currentScreen() != pp::ui::ScreenId::InHunt) {
+                        // Explicitly clear the FLIP_DISCARD backbuffer to solid black before the
+                        // menu overlay pass so discarded GPU buffer memory never flickers through.
+                        if (swapChain.rtv() != nullptr) {
+                            const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(swapChain.rtv(), clearBlack);
+                        }
                         return;
                     }
                 }

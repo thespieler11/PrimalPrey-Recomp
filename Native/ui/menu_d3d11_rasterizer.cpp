@@ -804,10 +804,14 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
         }
         const float invW = 2.0f / viewportWidth;
         const float invH = 2.0f / viewportHeight;
-        const float x0 = x * invW - 1.0f;
-        const float x1 = (x + w) * invW - 1.0f;
-        const float y0 = 1.0f - y * invH;
-        const float y1 = 1.0f - (y + h) * invH;
+        const float sx0 = isGlyph ? x : std::floor(x + 0.5f);
+        const float sy0 = isGlyph ? y : std::floor(y + 0.5f);
+        const float sx1 = isGlyph ? (x + w) : std::floor(x + w + 0.5f);
+        const float sy1 = isGlyph ? (y + h) : std::floor(y + h + 0.5f);
+        const float x0 = sx0 * invW - 1.0f;
+        const float x1 = sx1 * invW - 1.0f;
+        const float y0 = 1.0f - sy0 * invH;
+        const float y1 = 1.0f - sy1 * invH;
         const float r = static_cast<float>(color.r) * (1.0f / 255.0f);
         const float g = static_cast<float>(color.g) * (1.0f / 255.0f);
         const float b = static_cast<float>(color.b) * (1.0f / 255.0f);
@@ -1247,6 +1251,10 @@ HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
 
     context->OMSetRenderTargets(1u, &rtv, nullptr);
     context->RSSetViewports(1u, &vp);
+    context->RSSetScissorRects(0u, nullptr);
+    context->GSSetShader(nullptr, nullptr, 0u);
+    context->HSSetShader(nullptr, nullptr, 0u);
+    context->DSSetShader(nullptr, nullptr, 0u);
     context->RSSetState(rasterState_);
     context->OMSetBlendState(blendState_, blendFactor, 0xFFFFFFFFu);
     context->OMSetDepthStencilState(depthState_, 0u);

@@ -90,6 +90,25 @@ public:
     WindowPumpResult routeMessage(std::uint32_t msg,
                                   std::uintptr_t wParam,
                                   std::intptr_t lParam) noexcept {
+#ifdef _WIN32
+        // Prevent Win32 GDI from erasing or painting over the D3D11 FLIP_DISCARD swapchain
+        // (eliminates horizontal background-erase flicker on the Main Menu and during resizes).
+        if (msg == WM_ERASEBKGND) {
+            WindowPumpResult res{};
+            res.handled = true;
+            res.lResult = 1;
+            return res;
+        }
+        if (msg == WM_PAINT) {
+            if (hwnd_ != nullptr) {
+                ValidateRect(hwnd_, nullptr);
+            }
+            WindowPumpResult res{};
+            res.handled = true;
+            res.lResult = 0;
+            return res;
+        }
+#endif
         // Intercept Alt+Enter (both key-down and key-up) so it toggles
         // Windowed <-> BorderlessFullscreen instead of leaking as AppKey::Enter
         // or menu Confirm.
@@ -329,7 +348,7 @@ public:
 
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
-        wc.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
+        wc.style = CS_OWNDC;
         wc.lpfnWndProc = &Win32WindowAdapter::windowProcThunk;
         wc.hInstance = hInstance_;
         wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
