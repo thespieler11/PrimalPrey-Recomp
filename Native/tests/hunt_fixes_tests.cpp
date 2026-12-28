@@ -19,6 +19,8 @@
 #include "core/field_session.hpp"
 #include "renderer/authentic_ui_hud.hpp"
 #include "renderer/tsu_hologram_map.hpp"
+#include "renderer/modern_graphics.hpp"
+#include "renderer/scene_shaders.hpp"
 #include "visuals/d3d11_visuals_adapter.hpp"
 #include "audio/live_audio_hud_integration.hpp"
 #include "hud/hud_d3d11_overlay.hpp"
@@ -1146,6 +1148,121 @@ int main() {
             check(hit && hitId == "hunt_now", "Polish #4: LoadoutStore HUNT button hit-test resolves hunt_now");
         }
     }
+    // v1.0.3 #1 & #2: Tree-only obstacle filtering (no collision on bushes/plants/ground props)
+    // and immediate post-step trunk push-out so camera never clips inside hollow trunks.
+    {
+        check(pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("conifer.SSM"),
+              "v1.0.3 #2: conifer.SSM is a solid tree obstacle");
+        check(pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("araucaria.SSM"),
+              "v1.0.3 #2: araucaria.SSM is a solid tree obstacle");
+        check(pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("metasequoia.SSM"),
+              "v1.0.3 #2: metasequoia.SSM is a solid tree obstacle");
+        check(pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Haystack_rock.SSM"),
+              "v1.0.3 #2: Haystack_rock.SSM is a solid rock obstacle");
+        check(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("cycad.SSM"),
+              "v1.0.3 #2: cycad bush has no player collision");
+        check(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("sabal.SSM"),
+              "v1.0.3 #2: sabal palm bush has no player collision");
+        check(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Conifer_Cone.ssm"),
+              "v1.0.3 #2: Conifer_Cone ground prop has no player collision");
+        check(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("todite.SSM"),
+              "v1.0.3 #2: todite fern has no player collision");
+        check(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("equisite.SSM"),
+              "v1.0.3 #2: equisite plant has no player collision");
+        check(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Lilly_pad.SSM"),
+              "v1.0.3 #2: Lilly_pad has no player collision");
+
+        // Camera near-plane clearance & dino static obstacle wiring check.
+        check(pp::ZoneWalkSession::kTreeTrunkCameraClearance >= 0.20f &&
+              pp::ZoneWalkSession::kDefaultPlayerCollisionRadius >= 0.45f,
+              "v1.0.3 #1: trunk camera clearance + player radius exceed capped near-plane diagonal");
+        pp::FieldRuntime fr{};
+        std::vector<pp::ZoneWalkSession::HorizontalCylinderObstacle> obs;
+        obs.push_back(pp::ZoneWalkSession::HorizontalCylinderObstacle{10.0f, 10.0f, 1.25f});
+        fr.setStaticObstacles(obs);
+        check(fr.staticObstacles().size() == 1u && fr.staticObstacles()[0].radius == 1.25f,
+              "v1.0.3 #3: FieldRuntime stores solid tree trunk obstacles for dino avoidance");
+    }
+
+    // v1.0.3 #3: Dino terrain-slope pitch and roll alignment signs.
+    {
+        // Uphill slope when facing +Z (yaw=0): terrain normal tilts toward -Z (0, 0.866, -0.5).
+        const float pitchUp = pp::computeHuntTerrainSlopePitchRadians(
+            std::array<float, 3>{0.0f, 0.8660254f, -0.5f}, 0.0f);
+        const float pitchDown = pp::computeHuntTerrainSlopePitchRadians(
+            std::array<float, 3>{0.0f, 0.8660254f, 0.5f}, 0.0f);
+        check(std::fabs(pitchUp + pitchDown) < 1e-3f && std::fabs(pitchUp) > 0.35f,
+              "v1.0.3 #3: terrain slope pitch is symmetric and non-zero on 30-deg slope");
+        // Side-slope rising to +X (right side when facing +Z): normal tilts toward -X (-0.5, 0.866, 0).
+        const float rollRightUp = pp::detail::field_runtime::computeHuntTerrainSlopeRollRadians(
+            std::array<float, 3>{-0.5f, 0.8660254f, 0.0f}, 0.0f);
+        const float rollLeftUp = pp::detail::field_runtime::computeHuntTerrainSlopeRollRadians(
+            std::array<float, 3>{0.5f, 0.8660254f, 0.0f}, 0.0f);
+        check(rollRightUp > 0.35f && rollLeftUp < -0.35f,
+              "v1.0.3 #3: terrain slope roll lifts uphill side and drops downhill side");
+    }
+
+    // v1.0.3 #4: Authentic 3D tsu.SSM device mesh + conical tsu_beam.jpg radial UV batch.
+    {
+        const char* homeEnv = std::getenv("PREY_VERIFY_HOME");
+        if (homeEnv && homeEnv[0] != 0) {
+            const std::filesystem::path tsuPath = std::filesystem::path(homeEnv) / "models" / "equipment" / "tsu.SSM";
+            pp::TsuDeviceMeshCache devCache{};
+            check(pp::buildTsuDeviceMeshCache(tsuPath, devCache),
+                  "v1.0.3 #4: buildTsuDeviceMeshCache loads authentic models/equipment/tsu.SSM");
+            check(devCache.built && devCache.indices.size() >= 300u,
+                  "v1.0.3 #4: tsu.SSM mesh cache contains >=100 triangles");
+            const pp::DrawBatch devBatch = pp::buildTsuDeviceBatch(devCache, 16.0f / 9.0f, 1.0f);
+            check(!devBatch.vertices.empty() && !devBatch.indices.empty() && devBatch.world[0][0] < 0.0f,
+                  "v1.0.3 #4: buildTsuDeviceBatch emits front-facing 3D TSU device batch");
+        }
+        pp::TsuHologramTerrainCache tCache{};
+        const std::size_t gridCount = static_cast<std::size_t>(pp::TsuHologramTerrainCache::kGridRes + 1u) *
+                                      static_cast<std::size_t>(pp::TsuHologramTerrainCache::kGridRes + 1u);
+        tCache.normHeights.assign(gridCount, 0.25f);
+        tCache.isWaterCell.assign(gridCount, false);
+        tCache.minX = 0.0f; tCache.maxX = 100.0f; tCache.minZ = 0.0f; tCache.maxZ = 100.0f;
+        tCache.minY = 0.0f; tCache.maxY = 10.0f; tCache.built = true;
+        const auto holo = pp::buildTsuHologramBatches(
+            tCache, 0.0f, 16.0f / 9.0f, {}, true, true, 1.0f, true, 0.5f);
+        check(!holo.beamBatch.vertices.empty() && !holo.beamBatch.indices.empty(),
+              "v1.0.3 #4: TSU hologram beamBatch emits 3D conical projection geometry");
+        bool hasCenterApexUv = false, hasOuterRimUv = false;
+        for (const auto& v : holo.beamBatch.vertices) {
+            const float r = std::hypot(v.u - 0.5f, v.v - 0.5f);
+            if (r < 0.05f) hasCenterApexUv = true;
+            if (r > 0.35f) hasOuterRimUv = true;
+        }
+        check(hasCenterApexUv && hasOuterRimUv,
+              "v1.0.3 #4: TSU beamBatch uses radial UVs matching tsu_beam.jpg starburst");
+    }
+
+    // v1.0.3 #5: Dinosaur scale factor matches PrimalPrey.exe Size/100 formula.
+    {
+        check(std::fabs(pp::dinosaurScaleFromSize(110.0f).value_or(0.0f) - 1.10f) < 1e-4f,
+              "v1.0.3 #5: Gastonia midpoint Size 110 -> scale 1.10");
+        check(std::fabs(pp::dinosaurScaleFromSize(170.0f).value_or(0.0f) - 1.70f) < 1e-4f,
+              "v1.0.3 #5: TRex midpoint Size 170 -> scale 1.70");
+        check(std::fabs(pp::dinosaurScaleFromSize(100.0f).value_or(0.0f) - 1.00f) < 1e-4f,
+              "v1.0.3 #5: Troodon/Utahraptor min Size 100 -> scale 1.00");
+    }
+
+    // v1.0.3 #6: Authentic very slow water swimming speed.
+    {
+        const pp::GroundWalkConfig cfg{};
+        check(cfg.swimSpeedMultiplier > 0.15f && cfg.swimSpeedMultiplier <= 0.35f,
+              "v1.0.3 #6: swimSpeedMultiplier matches original very slow water swimming (0.28)");
+    }
+
+    // v1.0.3 #7: Quicksand surface kind constants and GPU UV animation shader code.
+    {
+        check(pp::modern::kSurfaceQuicksand == 3 && pp::modern::kSurfaceQuicksandSecondary == 4,
+              "v1.0.3 #7: quicksand surface kind constants defined");
+        const std::string psSrc(pp::d3d11::kSceneShaderSource);
+        check(psSrc.find("animateSurfaceUv") != std::string::npos && psSrc.find("3.5f") != std::string::npos,
+              "v1.0.3 #7: scene pixel shader includes GPU quicksand UV swirl/flow animation");
+    }
+
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;

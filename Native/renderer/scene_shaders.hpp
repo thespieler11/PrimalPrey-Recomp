@@ -446,15 +446,32 @@ float3 applyModernEffects(float3 rgb, float3 wp, float distanceFogFactor) {
             rgb += pow(saturate(dot(n, h)), 40.0f) * 0.30f * metal;
         }
     }
-    if (kind < 1.5f && (gModernMisc.y > 0.001f || gModernMisc.z > 0.001f || gModernMisc.w > 0.001f)) {
+    if ((kind < 1.5f || kind > 2.5f) && (gModernMisc.y > 0.001f || gModernMisc.z > 0.001f || gModernMisc.w > 0.001f)) {
         rgb *= gModernMisc.yzw;
     }
     rgb *= modernShadowFactor(wp, distanceFogFactor);
     return rgb;
 }
 
+float2 animateSurfaceUv(float2 uv) {
+    float kind = gModernSun.w;
+    if (kind > 2.5f) {
+        float t = gModernParams.w;
+        if (kind < 3.5f) {
+            // Primary quicksand layer: slow viscous flow + gentle swirling churn.
+            uv.x += t * 0.035f + 0.025f * sin(t * 0.85f + uv.y * 6.283185f);
+            uv.y += -t * 0.028f + 0.025f * cos(t * 0.72f + uv.x * 6.283185f);
+        } else {
+            // Secondary quicksand2 layer: counter-churning drift for authentic boiling mud look.
+            uv.x += -t * 0.024f + 0.020f * cos(t * 0.65f + uv.y * 6.283185f);
+            uv.y += t * 0.032f + 0.020f * sin(t * 0.78f + uv.x * 6.283185f);
+        }
+    }
+    return uv;
+}
+
 float4 PSMain(PSInput input) : SV_TARGET {
-    float4 texel = gTexture.Sample(gSampler, input.uv);
+    float4 texel = gTexture.Sample(gSampler, animateSurfaceUv(input.uv));
     float4 outColor = shadeSceneColor(texel, input.color);
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     outColor.rgb = applyModernEffects(outColor.rgb, input.modernWorld, distanceFogFactor);
@@ -559,7 +576,7 @@ float3 applyBoundaryTerrainFog(float3 rgb,
 }
 
 float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
-    float4 texel = gTexture.Sample(gSampler, input.uv);
+    float4 texel = gTexture.Sample(gSampler, animateSurfaceUv(input.uv));
     bool boundaryEnabled = (gBoundaryFlags.x != 0u);
     if (boundaryEnabled) {
         clip(gBoundaryParams.x - input.fogDepth);

@@ -633,6 +633,17 @@ static bool isWaterTerrainBatch(const DrawBatch& batch) {
            pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "water");
 }
 
+static bool isQuicksandTerrainBatch(const DrawBatch& batch) {
+    return batch.source == BatchSourceKind::ZoneTerrain &&
+           !batch.texture.name.empty() &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "quicksand");
+}
+
+static bool isSecondaryQuicksandBatch(const DrawBatch& batch) {
+    return isQuicksandTerrainBatch(batch) &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "quicksand2");
+}
+
 SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
                                      const std::optional<std::vector<std::uint32_t>>& visibleFaces) {
     DrawState baseState{};
@@ -771,6 +782,7 @@ struct LiveGameApp {
     float deathCameraDrop01 = 0.0f;
     std::vector<StaticPropChunkBounds> staticPropChunkBounds{};
     TsuHologramTerrainCache tsuTerrainCache{};
+    TsuDeviceMeshCache tsuDeviceMeshCache{};
     d3d11::ComRef<ID3D11ShaderResourceView> pureWhiteSrv;
     d3d11::ComRef<ID3D11ShaderResourceView> tsuCompassSrv;
     d3d11::ComRef<ID3D11ShaderResourceView> tsuMapSrv;
@@ -1176,51 +1188,40 @@ struct LiveGameApp {
                 allPlacements.reserve(rawZonePlacements.size());
                 std::vector<ZoneWalkSession::HorizontalCylinderObstacle> staticObstacles;
                 staticObstacles.reserve(rawZonePlacements.size());
-                auto isSoftWalkableFlora = [](const std::string& lowerModel) -> bool {
-                    static constexpr const char* kSoftTokens[] = {
-                        "fern", "grass", "reed", "bush", "shrub", "flower", "lily",
-                        "weed", "moss", "vine", "leaf", "plant", "nest", "egg",
-                        "mushroom", "cattail", "hedge", "water", "lilypad", "clover"
-                    };
-                    for (const char* tok : kSoftTokens) {
-                        if (lowerModel.find(tok) != std::string::npos) return true;
+                auto computeGroundPropSlopeSink = [&](const ZonePlacement& zp) -> float {
+                    const std::string lm = toLowerAscii(zp.model);
+                    const bool isSmallGroundProp =
+                        lm.find("cone") != std::string::npos ||
+                        lm.find("shell") != std::string::npos ||
+                        lm.find("mollusk") != std::string::npos ||
+                        lm.find("todite") != std::string::npos ||
+                        lm.find("equisite") != std::string::npos ||
+                        lm.find("fern") != std::string::npos ||
+                        lm.find("sabal") != std::string::npos ||
+                        lm.find("cycad") != std::string::npos;
+                    if (!isSmallGroundProp || !std::isfinite(zp.x) || !std::isfinite(zp.z)) {
+                        return 0.0f;
                     }
-                    return false;
+                    const ZoneWalkSample gs = walkRuntime.session().sampler().sampleRaw(zp.x, zp.z);
+                    float tanSlope = 0.0f;
+                    if (gs.hasTerrain && gs.ground.hasNormal && std::isfinite(gs.ground.normal.y)) {
+                        const float ny = std::clamp(std::abs(gs.ground.normal.y), 0.25f, 1.0f);
+                        tanSlope = std::sqrt((std::max)(0.0f, 1.0f - ny * ny)) / ny;
+                    }
+                    const float baseSink = (lm.find("cone") != std::string::npos || lm.find("shell") != std::string::npos)
+                        ? 0.04f
+                        : 0.06f;
+                    return std::clamp(baseSink + 0.16f * tanSlope, 0.03f, 0.24f);
                 };
                 for (const ZonePlacement& zp : rawZonePlacements) {
-                    allPlacements.push_back(toPlacedModelSpec(zp));
-                    const std::string lm = toLowerAscii(zp.model);
-                    if (lm.empty() || isSoftWalkableFlora(lm)) continue;
+                    PlacedModelSpec pSpec = toPlacedModelSpec(zp);
+                    pSpec.y -= computeGroundPropSlopeSink(zp);
+                    allPlacements.push_back(std::move(pSpec));
+                    if (!ZoneWalkSession::isSolidTreeOrRockObstacleModel(zp.model, zp.kind)) continue;
                     const float sc = (std::isfinite(zp.scale) && zp.scale > 0.05f) ? zp.scale : 1.0f;
-                    float radius = 0.0f;
-                    if (lm.find("rock") != std::string::npos ||
-                        lm.find("boulder") != std::string::npos ||
-                        lm.find("stone") != std::string::npos ||
-                        lm.find("cliff") != std::string::npos) {
-                        radius = std::clamp(0.65f * sc, 0.35f, 1.85f);
-                    } else if (lm.find("tree") != std::string::npos ||
-                               lm.find("pine") != std::string::npos ||
-                               lm.find("redwood") != std::string::npos ||
-                               lm.find("sequoia") != std::string::npos ||
-                               lm.find("palm") != std::string::npos ||
-                               lm.find("cypress") != std::string::npos ||
-                               lm.find("trunk") != std::string::npos ||
-                               lm.find("stump") != std::string::npos ||
-                               lm.find("oak") != std::string::npos ||
-                               lm.find("willow") != std::string::npos ||
-                               lm.find("birch") != std::string::npos ||
-                               lm.find("fir") != std::string::npos ||
-                               lm.find("spruce") != std::string::npos ||
-                               lm.find("log") != std::string::npos ||
-                               lm.find("wood") != std::string::npos ||
-                               lm.find("conifer") != std::string::npos ||
-                               lm.find("araucaria") != std::string::npos ||
-                               lm.find("cycad") != std::string::npos ||
-                               lm.find("sabal") != std::string::npos ||
-                               toLowerAscii(zp.kind) == "tree" ||
-                               toLowerAscii(zp.kind) == "prop") {
-                        radius = std::clamp(0.65f * sc, 0.45f, 1.95f);
-                    }
+                    const float radius = ZoneWalkSession::isSolidRockObstacleModel(zp.model)
+                        ? std::clamp(0.65f * sc + ZoneWalkSession::kTreeTrunkCameraClearance, 0.55f, 3.20f)
+                        : std::clamp(0.75f * sc + ZoneWalkSession::kTreeTrunkCameraClearance, 0.60f, 4.20f);
                     if (radius > 0.01f && std::isfinite(zp.x) && std::isfinite(zp.z)) {
                         staticObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{zp.x, zp.z, radius});
                     }
@@ -1575,27 +1576,12 @@ struct LiveGameApp {
                             std::vector<float> ys;
                         };
                         std::unordered_map<std::size_t, TrunkAccum> perPlacement;
-                        auto isSoftMeshFlora = [](const std::string& lm) -> bool {
-                            static constexpr const char* kSoft[] = {
-                                "fern", "grass", "reed", "bush", "shrub", "flower", "lily", "lilly",
-                                "weed", "moss", "vine", "leaf", "plant", "nest", "egg", "mushroom",
-                                "cattail", "hedge", "water", "clover", "todite", "equisite",
-                                "coral", "seaweed", "mollusk", "shell"
-                            };
-                            for (const char* t : kSoft) {
-                                if (lm.find(t) != std::string::npos) return true;
-                            }
-                            return false;
-                        };
                         for (const PlacedModelBatch& pmb : placedModelScene.batches) {
                             if (pmb.placementIndex >= rawZonePlacements.size()) continue;
                             const ZonePlacement& zp = rawZonePlacements[pmb.placementIndex];
-                            const std::string lm = toLowerAscii(zp.model);
-                            const std::string lk = toLowerAscii(zp.kind);
-                            if (lm.empty() || isSoftMeshFlora(lm) || lk == "dinosaur" || lk == "equipment") continue;
+                            if (!ZoneWalkSession::isSolidTreeOrRockObstacleModel(zp.model, zp.kind)) continue;
                             auto& acc = perPlacement[pmb.placementIndex];
-                            if (lm.find("rock") != std::string::npos || lm.find("boulder") != std::string::npos ||
-                                lm.find("stone") != std::string::npos || lm.find("cliff") != std::string::npos) {
+                            if (ZoneWalkSession::isSolidRockObstacleModel(zp.model)) {
                                 acc.isRock = true;
                             }
                             const Matrix& wm = pmb.batch.world;
@@ -1640,11 +1626,15 @@ struct LiveGameApp {
                                     }
                                 }
                                 std::sort(dists.begin(), dists.end());
-                                // Use 75th-percentile trunk-band radius so solid trunks block accurately without snagging low branches.
-                                const float pctR = dists[static_cast<std::size_t>(dists.size() * 3u / 4u)];
+                                // Use 95th-percentile outer-bark radius in the player eye-height band plus
+                                // camera near-plane clearance so the camera can never clip inside a hollow trunk.
+                                const std::size_t pctIdx = (dists.size() > 1u)
+                                    ? (std::min)(dists.size() - 1u, static_cast<std::size_t>((dists.size() * 95u) / 100u))
+                                    : 0u;
+                                const float outerR = dists[pctIdx];
                                 const float trunkR = acc.isRock
-                                    ? std::clamp(pctR * 0.90f, 0.45f, 2.40f)
-                                    : std::clamp(pctR * 0.85f, 0.48f, 1.95f);
+                                    ? std::clamp(outerR + ZoneWalkSession::kTreeTrunkCameraClearance, 0.55f, 3.60f)
+                                    : std::clamp(outerR + ZoneWalkSession::kTreeTrunkCameraClearance, 0.60f, 4.50f);
                                 meshObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{cx, cz, trunkR});
                                 covered.insert(pIdx);
                             }
@@ -1746,6 +1736,7 @@ struct LiveGameApp {
                             &(*liveDinos),
                             liveFieldCfg,
                             loadedActors.empty() ? nullptr : &loadedActors);
+                        fieldRuntime.setStaticObstacles(walkRuntime.session().staticObstacles());
                     } catch (...) {
                         // Keep the free-roam FieldRuntime initialized above.
                     }
@@ -3379,115 +3370,27 @@ const float sx = maxP.x - minP.x;
                     tsuMapSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
                 }
             }
-            // 3. tsu_beam.jpg -> radiant projector light fan (alpha from brightness)
+            // 3. tsu_beam.jpg -> authentic radial projector starburst (soft luminance alpha, no clipping)
             {
                 std::uint32_t w = 0u, h = 0u;
                 std::vector<std::uint8_t> rgba;
                 if (decodeExternalRgbJpegWic(equipDir / "tsu_beam.jpg", w, h, rgba) && w > 0u && h > 0u) {
                     for (std::size_t p = 0u; p + 3u < rgba.size(); p += 4u) {
                         const std::uint8_t lum = (std::max)(rgba[p], (std::max)(rgba[p + 1u], rgba[p + 2u]));
-                        rgba[p + 3u] = static_cast<std::uint8_t>((std::min)(255, static_cast<int>(lum) * 2));
+                        const float normLum = static_cast<float>(lum) / 255.0f;
+                        const float softAlpha = std::clamp(std::pow(normLum, 0.85f) * 1.15f, 0.0f, 1.0f);
+                        rgba[p + 3u] = static_cast<std::uint8_t>(softAlpha * 255.0f);
                     }
                     tsuBeamSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
                 }
             }
-            // 4. tsu.jpg -> handheld TSU projector front face (right half of tsu.jpg, black border keyed out)
+            // 4. tsu.SSM + full tsu.jpg UV atlas -> authentic 3D handheld TSU projector model
             {
+                (void)buildTsuDeviceMeshCache(equipDir / "tsu.SSM", tsuDeviceMeshCache);
                 std::uint32_t w = 0u, h = 0u;
                 std::vector<std::uint8_t> rgba;
-                if (decodeExternalRgbJpegWic(equipDir / "tsu.jpg", w, h, rgba) && w >= 128u && h >= 128u) {
-                    // Crop the whole handheld TSU (left curved edge through the fingers on the right);
-                    // 0.609 cut off the device's left side and made it look squished narrow.
-                    const std::uint32_t x0 = static_cast<std::uint32_t>(w * 0.53125f);
-                    const std::uint32_t x1 = w;
-                    const std::uint32_t y0 = 0u;
-                    const std::uint32_t y1 = h;
-                    const std::uint32_t cw = x1 - x0;
-                    const std::uint32_t ch = y1 - y0;
-                    std::vector<std::uint8_t> crop(static_cast<std::size_t>(cw) * ch * 4u, 0u);
-                    for (std::uint32_t y = 0u; y < ch; ++y) {
-                        for (std::uint32_t x = 0u; x < cw; ++x) {
-                            const std::size_t sp = (static_cast<std::size_t>(y0 + y) * w + (x0 + x)) * 4u;
-                            const std::size_t dp = (static_cast<std::size_t>(y) * cw + x) * 4u;
-                            crop[dp + 0u] = rgba[sp + 0u];
-                            crop[dp + 1u] = rgba[sp + 1u];
-                            crop[dp + 2u] = rgba[sp + 2u];
-                            crop[dp + 3u] = 255u;
-                        }
-                    }
-                    // Flood-fill near-black background from left/right/top borders to transparent.
-                    std::vector<std::uint8_t> visited(static_cast<std::size_t>(cw) * ch, 0u);
-                    std::vector<std::uint32_t> stack;
-                    auto trySeed = [&](std::uint32_t sx, std::uint32_t sy) {
-                        const std::size_t idx = static_cast<std::size_t>(sy) * cw + sx;
-                        if (visited[idx]) return;
-                        const std::size_t dp = idx * 4u;
-                        if (crop[dp] < 24u && crop[dp + 1u] < 24u && crop[dp + 2u] < 24u) {
-                            visited[idx] = 1u;
-                            crop[dp + 3u] = 0u;
-                            stack.push_back(static_cast<std::uint32_t>(idx));
-                        }
-                    };
-                    for (std::uint32_t x = 0u; x < cw; ++x) { trySeed(x, 0u); }
-                    for (std::uint32_t y = 0u; y < ch; ++y) { trySeed(0u, y); trySeed(cw - 1u, y); }
-                    while (!stack.empty()) {
-                        const std::uint32_t cur = stack.back();
-                        stack.pop_back();
-                        const std::uint32_t cx = cur % cw;
-                        const std::uint32_t cy = cur / cw;
-                        if (cx > 0u) trySeed(cx - 1u, cy);
-                        if (cx + 1u < cw) trySeed(cx + 1u, cy);
-                        if (cy > 0u) trySeed(cx, cy - 1u);
-                        if (cy + 1u < ch) trySeed(cx, cy + 1u);
-                    }
-                    // Clint 2026-12-23: remove weird graphical lines - drop opaque pixels that are not
-                    // connected to the handheld TSU body (leftover light sliver at the top-left crop edge
-                    // and strap fragments along the left side).
-                    {
-                        const std::size_t n = static_cast<std::size_t>(cw) * ch;
-                        std::vector<std::int32_t> label(n, -1);
-                        std::vector<std::uint32_t> comp;
-                        std::vector<std::size_t> compSize;
-                        std::vector<std::uint32_t> st;
-                        for (std::size_t i = 0u; i < n; ++i) {
-                            if (label[i] >= 0 || crop[i * 4u + 3u] == 0u) continue;
-                            const std::int32_t id = static_cast<std::int32_t>(compSize.size());
-                            compSize.push_back(0u);
-                            label[i] = id;
-                            st.push_back(static_cast<std::uint32_t>(i));
-                            while (!st.empty()) {
-                                const std::uint32_t cur = st.back();
-                                st.pop_back();
-                                comp.push_back(cur);
-                                ++compSize[static_cast<std::size_t>(id)];
-                                const std::uint32_t px = cur % cw;
-                                const std::uint32_t py = cur / cw;
-                                for (int dy = -1; dy <= 1; ++dy) {
-                                    for (int dx = -1; dx <= 1; ++dx) {
-                                        const int nx = static_cast<int>(px) + dx;
-                                        const int ny = static_cast<int>(py) + dy;
-                                        if (nx < 0 || ny < 0 || nx >= static_cast<int>(cw) || ny >= static_cast<int>(ch)) continue;
-                                        const std::size_t ni = static_cast<std::size_t>(ny) * cw + static_cast<std::size_t>(nx);
-                                        if (label[ni] >= 0 || crop[ni * 4u + 3u] == 0u) continue;
-                                        label[ni] = id;
-                                        st.push_back(static_cast<std::uint32_t>(ni));
-                                    }
-                                }
-                            }
-                        }
-                        if (!compSize.empty()) {
-                            std::size_t best = 0u;
-                            for (std::size_t k = 1u; k < compSize.size(); ++k) {
-                                if (compSize[k] > compSize[best]) best = k;
-                            }
-                            for (std::size_t i = 0u; i < n; ++i) {
-                                if (label[i] >= 0 && static_cast<std::size_t>(label[i]) != best) {
-                                    crop[i * 4u + 3u] = 0u;
-                                }
-                            }
-                        }
-                    }
-                    tsuDeviceSrv = createRgbaTextureSrv(device.get(), cw, ch, crop);
+                if (decodeExternalRgbJpegWic(equipDir / "tsu.jpg", w, h, rgba) && w >= 64u && h >= 64u) {
+                    tsuDeviceSrv = createRgbaTextureSrv(device.get(), w, h, rgba);
                 }
             }
         }
@@ -5274,7 +5177,16 @@ const float sx = maxP.x - minP.x;
                     }
                     applyEpisodeFogColor(batch);
                     if (!isWaterTerrainBatch(batch)) {
-                        (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                        if (isQuicksandTerrainBatch(batch)) {
+                            pp::modern::liveModernGraphicsRef().surfaceKind =
+                                isSecondaryQuicksandBatch(batch)
+                                    ? pp::modern::kSurfaceQuicksandSecondary
+                                    : pp::modern::kSurfaceQuicksand;
+                            (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                            pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
+                        } else {
+                            (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                        }
                     }
                 }
 
@@ -6257,8 +6169,8 @@ const float sx = maxP.x - minP.x;
                                 (void)submitter.submitBatch(
                                     holoTarget,
                                     holoSet.beamBatch,
-                                    whiteSrv,
-                                    d3d11::BlendMode::Standard);
+                                    hasBeamTex ? tsuBeamSrv.get() : whiteSrv,
+                                    hasBeamTex ? d3d11::BlendMode::Additive : d3d11::BlendMode::Standard);
                             }
                             if (!holoSet.glowBatch.vertices.empty()) {
                                 (void)submitter.submitBatch(
@@ -6289,45 +6201,26 @@ const float sx = maxP.x - minP.x;
                                     d3d11::BlendMode::Standard);
                             }
                         }
-                        // Single authentic handheld TSU projector device rising smoothly from bottom-center.
-                        if (static_cast<bool>(tsuDeviceSrv) && tsuAnimState.deviceRise01 > 0.005f) {
-                            DrawBatch devBatch{};
-                            devBatch.source = BatchSourceKind::Custom;
-                            devBatch.texture.bound = true;
-                            devBatch.world = identityMatrix();
-                            devBatch.viewProjection = identityMatrix();
-                            devBatch.fog.enabled = false;
-                            devBatch.state.alpha = AlphaMode::AlphaBlend;
-                            devBatch.state.depth = DepthMode::Disabled;
-                            devBatch.state.cull = CullMode::None;
-                            devBatch.state.vertexColor = VertexColorMode::ModulateRgba;
-                            devBatch.state.addressU = AddressMode::Clamp;
-                            devBatch.state.addressV = AddressMode::Clamp;
-                            devBatch.state.filter = FilterMode::Linear;
-                            const float rT = std::clamp(tsuAnimState.deviceRise01, 0.0f, 1.0f);
-                            const float smoothRise = rT * rT * (3.0f - 2.0f * rT);
-                            const float slideOff = (1.0f - smoothRise) * 0.48f;
-                            // Handheld TSU device rises from the very bottom edge of the viewport (top emitter at -0.80).
-                            const float devBot = -1.16f - slideOff;
-                            const float devTop = -0.79f - slideOff;
-                            const float devAspect = 120.0f / 256.0f;
-                            const float halfH = 0.5f * (devTop - devBot);
-                            const float halfW = halfH * devAspect / (std::max)(0.5f, holoAspect);
-                            auto mkDv = [](float x, float y, float u, float v) {
-                                SceneVertex sv{};
-                                sv.position = Point{x, y, 0.2f};
-                                sv.u = u; sv.v = v;
-                                sv.color = {255u, 255u, 255u}; sv.alpha = 255u;
-                                return sv;
-                            };
-                            devBatch.vertices = {
-                                mkDv(-halfW, devBot, 0.0f, 1.0f),
-                                mkDv( halfW, devBot, 1.0f, 1.0f),
-                                mkDv( halfW, devTop, 1.0f, 0.0f),
-                                mkDv(-halfW, devTop, 0.0f, 0.0f),
-                            };
-                            devBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
-                            (void)submitter.submitBatch(holoTarget, devBatch, tsuDeviceSrv.get(), d3d11::BlendMode::Standard);
+                        // Authentic 3D handheld TSU projector model (tsu.SSM + full tsu.jpg) rising from bottom-center.
+                        if (static_cast<bool>(tsuDeviceSrv) && tsuDeviceMeshCache.built && tsuAnimState.deviceRise01 > 0.005f) {
+                            if (passTarget.depthTarget != nullptr) {
+                                context->ClearDepthStencilView(
+                                    passTarget.depthTarget,
+                                    D3D11_CLEAR_DEPTH,
+                                    1.0f,
+                                    0u);
+                            }
+                            DrawBatch devBatch = buildTsuDeviceBatch(
+                                tsuDeviceMeshCache,
+                                holoAspect,
+                                tsuAnimState.deviceRise01);
+                            if (!devBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    devBatch,
+                                    tsuDeviceSrv.get(),
+                                    d3d11::BlendMode::Standard);
+                            }
                         }
                     }
                     mgHolo.surfaceKind = prevSurface;

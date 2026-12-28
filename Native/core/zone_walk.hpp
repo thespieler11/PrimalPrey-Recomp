@@ -1437,6 +1437,65 @@ public:
     };
 
     static constexpr float kDefaultPlayerCollisionRadius = 0.45f;
+    static constexpr float kTreeTrunkCameraClearance = 0.24f;
+
+    // Returns true ONLY for real solid tree trunks and solid rock/log obstacles.
+    // Bushes, ferns, cycads, sabal palms, horsetails, pinecones, lilies, coral, shells,
+    // and all small plants/undergrowth are non-solid (matching original PrimalPrey.exe).
+    static bool isSolidTreeOrRockObstacleModel(std::string_view modelName,
+                                               std::string_view kind = {}) noexcept {
+        if (modelName.empty()) {
+            return false;
+        }
+        std::string lm;
+        lm.reserve(modelName.size());
+        for (char c : modelName) {
+            lm.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c);
+        }
+        std::string lk;
+        lk.reserve(kind.size());
+        for (char c : kind) {
+            lk.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c);
+        }
+        if (lk == "dinosaur" || lk == "equipment") {
+            return false;
+        }
+        static constexpr const char* kNonSolidFlora[] = {
+            "fern", "grass", "reed", "bush", "shrub", "flower", "lily", "lilly",
+            "weed", "moss", "vine", "leaf", "plant", "nest", "egg", "mushroom",
+            "cattail", "hedge", "water", "clover", "todite", "equisite",
+            "cycad", "sabal", "coral", "seaweed", "mollusk", "shell", "cone"
+        };
+        for (const char* tok : kNonSolidFlora) {
+            if (lm.find(tok) != std::string::npos) {
+                return false;
+            }
+        }
+        static constexpr const char* kSolidRockOrTree[] = {
+            "araucaria", "conifer", "metasequoia",
+            "tree", "pine", "redwood", "sequoia", "cypress", "trunk", "stump",
+            "oak", "willow", "birch", "fir", "spruce", "fallen_log", "log",
+            "rock", "boulder", "stone", "cliff"
+        };
+        for (const char* tok : kSolidRockOrTree) {
+            if (lm.find(tok) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool isSolidRockObstacleModel(std::string_view modelName) noexcept {
+        std::string lm;
+        lm.reserve(modelName.size());
+        for (char c : modelName) {
+            lm.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c);
+        }
+        return lm.find("rock") != std::string::npos ||
+               lm.find("boulder") != std::string::npos ||
+               lm.find("stone") != std::string::npos ||
+               lm.find("cliff") != std::string::npos;
+    }
 
     void setStaticObstacles(std::vector<HorizontalCylinderObstacle> obstacles) {
         staticObstacles_ = std::move(obstacles);
@@ -1598,8 +1657,10 @@ private:
         }
         const double origX = std::isfinite(fallbackX) ? fallbackX : static_cast<double>(st.x);
         const double origZ = std::isfinite(fallbackZ) ? fallbackZ : static_cast<double>(st.z);
-        double px = origX;
-        double pz = origZ;
+        // Resolve against the POST-STEP position (st.x, st.z); origX/origZ is only the fallback
+        // if pushing out of an obstacle would leave valid terrain.
+        double px = static_cast<double>(st.x);
+        double pz = static_cast<double>(st.z);
         bool pushed = false;
         const double playerR = static_cast<double>(kDefaultPlayerCollisionRadius);
 

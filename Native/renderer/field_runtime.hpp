@@ -450,6 +450,40 @@ inline Mat3d transposeMat3d(const Mat3d& m) noexcept {
 // Row-vector Euler rotation matching zone_capture.cpp::makeStockEulerDelta3x3:
 //   RotZ(-roll) * RotX(+pitch) * RotY(-yaw * yawSign)
 // Maps +Z forward to (sin(yaw * yawSign), 0, cos(yaw * yawSign)) at pitch=roll=0.
+// Signed side-slope roll in radians matching makeActorEuler3x3's RotZ(-roll) convention:
+//   right = (cos(yaw), 0, -sin(yaw)); +roll lifts the +X (right) side when terrain rises to the right.
+inline float computeHuntTerrainSlopeRollRadians(const std::array<float, 3>& surfaceNormal,
+                                                float yawRadians) noexcept {
+    if (!std::isfinite(surfaceNormal[0]) || !std::isfinite(surfaceNormal[1]) ||
+        !std::isfinite(surfaceNormal[2]) || !std::isfinite(yawRadians)) {
+        return 0.0f;
+    }
+    const double nx = static_cast<double>(surfaceNormal[0]);
+    const double ny = static_cast<double>(surfaceNormal[1]);
+    const double nz = static_cast<double>(surfaceNormal[2]);
+    const double lenSq = nx * nx + ny * ny + nz * nz;
+    if (!std::isfinite(lenSq) || lenSq <= 1e-12) {
+        return 0.0f;
+    }
+    const double invLen = 1.0 / std::sqrt(lenSq);
+    const double unx = nx * invLen;
+    const double uny = std::abs(ny * invLen);
+    const double unz = nz * invLen;
+    if (uny <= 1e-6) {
+        return 0.0f;
+    }
+    const double rx = std::cos(static_cast<double>(yawRadians));
+    const double rz = -std::sin(static_cast<double>(yawRadians));
+    // Terrain rising toward +right tilts the upward normal toward -right (dot < 0),
+    // so -(N . right) > 0 => positive roll lifting the right side onto the uphill slope.
+    const double sideSlope = -(unx * rx + unz * rz);
+    const double roll = std::atan2(sideSlope, uny);
+    if (!std::isfinite(roll)) {
+        return 0.0f;
+    }
+    return static_cast<float>(std::clamp(roll, -0.55, 0.55));
+}
+
 inline Mat3d makeActorEuler3x3(double pitchRad, double yawRad, double rollRad, double yawSign) noexcept {
     const double p = sanitizeFiniteD(pitchRad);
     const double y = sanitizeFiniteD(yawRad) * (std::isfinite(yawSign) && yawSign != 0.0 ? yawSign : 1.0);
@@ -1545,7 +1579,8 @@ public:
             config_.terrainSightMaxSteps};
 
         FieldSessionStepResult simStep = session_->step(sessionIn, dtSeconds, walkSampler, occ, los);
-        syncActorsFromSession(&walkSampler, &simStep);
+        resolveAnimalStaticObstacles(walkSampler);
+        syncActorsFromSession(&walkSampler, &simStep, dtSeconds);
         recordBloodDrops(simStep);
         recordFootprints(simStep, &walkSampler);
         recordStepStats(simStep);
@@ -1763,8 +1798,11 @@ private:
                               (src.spawn.flightHeight > kHuntFlightHeightThreshold);
                 out.initialPosition = Point{src.spawn.x, src.spawn.y, src.spawn.z};
                 out.initialYawRadians = src.spawn.yawRadians;
-                out.initialPitchRadians = src.spawn.pitchRadians;
-                out.initialRollRadians = src.spawn.rollRadians;
+                // PlacedModelSpec bakes initial actor meshes with yaw only (0 pitch, 0 roll).
+                // Keeping initialPitch/Roll at 0 prevents makeActorRotationDelta3x3 from
+                // subtracting a spawn slope pitch that was never baked into the mesh.
+                out.initialPitchRadians = 0.0f;
+                out.initialRollRadians = 0.0f;
                 out.scale = src.spawn.scale;
             } else {
                 out.actorName = sim.identity.actorKey;
@@ -1782,8 +1820,75 @@ private:
         refreshMissionSnapshot();
     }
 
+  public:
+    void setStaticObstacles(std::vector<ZoneWalkSession::HorizontalCylinderObstacle> obstacles) {
+        staticObstacles_ = std::move(obstacles);
+    }
+
+    const std::vector<ZoneWalkSession::HorizontalCylinderObstacle>& staticObstacles() const noexcept {
+        return staticObstacles_;
+    }
+  private:
+
+    void resolveAnimalStaticObstacles(const ZoneWalkSampler& walkSampler) noexcept {
+        if (!session_.has_value() || staticObstacles_.empty()) {
+            return;
+        }
+        auto& animals = session_->mutableAnimals();
+        for (FieldAnimalState& sim : animals) {
+            if (!sim.agent.grounded ||
+                sim.agent.vitals.status != ActorVitalStatus::Awake ||
+                sim.identity.species == DinosaurSpecies::Quetzalcoatlus) {
+                continue;
+            }
+            const float rawHalf = (std::isfinite(sim.worldBounds.min.x) && std::isfinite(sim.worldBounds.max.x) && sim.worldBounds.max.x > sim.worldBounds.min.x)
+                ? 0.5f * std::min(sim.worldBounds.max.x - sim.worldBounds.min.x, sim.worldBounds.max.z - sim.worldBounds.min.z)
+                : 0.75f;
+            const float bodyR = std::isfinite(rawHalf) ? std::clamp(rawHalf * 0.55f, 0.40f, 1.85f) : 0.75f;
+            double ax = static_cast<double>(sim.agent.position.x);
+            double az = static_cast<double>(sim.agent.position.z);
+            bool pushed = false;
+            for (int iter = 0; iter < 2; ++iter) {
+                for (const auto& obs : staticObstacles_) {
+                    if (!std::isfinite(obs.x) || !std::isfinite(obs.z) ||
+                        !std::isfinite(obs.radius) || obs.radius <= 0.05f) {
+                        continue;
+                    }
+                    const double minDist = static_cast<double>(bodyR) + static_cast<double>(obs.radius);
+                    const double dx = ax - static_cast<double>(obs.x);
+                    const double dz = az - static_cast<double>(obs.z);
+                    const double distSq = dx * dx + dz * dz;
+                    if (distSq >= minDist * minDist) {
+                        continue;
+                    }
+                    double nx = 1.0, nz = 0.0;
+                    if (distSq > 1.0e-8) {
+                        const double dist = std::sqrt(distSq);
+                        nx = dx / dist;
+                        nz = dz / dist;
+                    } else {
+                        nx = -std::sin(static_cast<double>(sim.agent.yaw));
+                        nz = -std::cos(static_cast<double>(sim.agent.yaw));
+                    }
+                    ax = static_cast<double>(obs.x) + nx * (minDist + 0.02);
+                    az = static_cast<double>(obs.z) + nz * (minDist + 0.02);
+                    pushed = true;
+                }
+            }
+            if (pushed) {
+                const ZoneWalkSample gs = walkSampler.sampleRaw(static_cast<float>(ax), static_cast<float>(az));
+                if (gs.hasTerrain && gs.ground.valid && std::isfinite(gs.ground.groundY)) {
+                    sim.agent.position.x = static_cast<float>(ax);
+                    sim.agent.position.z = static_cast<float>(az);
+                    sim.agent.position.y = gs.ground.groundY;
+                }
+            }
+        }
+    }
+
     void syncActorsFromSession(const ZoneWalkSampler* walkSampler,
-                               const FieldSessionStepResult* stepResult) noexcept {
+                               const FieldSessionStepResult* stepResult,
+                               float dtSeconds = 0.0f) noexcept {
         namespace dfr = detail::field_runtime;
         if (!session_.has_value()) return;
         const auto& simAnimals = session_->animals();
@@ -1842,24 +1947,37 @@ private:
                 out.pitchRadians = std::isfinite(sim.agent.pitchDeg) ? (sim.agent.pitchDeg * kDegToRad) : 0.0f;
                 out.rollRadians = std::isfinite(sim.agent.rollDeg) ? (sim.agent.rollDeg * kDegToRad) : 0.0f;
             } else {
+                float targetPitch = 0.0f;
+                float targetRoll = 0.0f;
                 if (config_.alignActorPitchToTerrainSlope &&
                     walkSampler != nullptr &&
-                    out.grounded &&
-                    !out.incapacitated) {
+                    out.grounded) {
                     const ZoneWalkSample s = walkSampler->sampleRaw(out.position.x, out.position.z);
                     if (s.hasTerrain && s.ground.hasNormal) {
                         const std::array<float, 3> n{s.ground.normal.x, s.ground.normal.y, s.ground.normal.z};
-                        out.pitchRadians = computeHuntTerrainSlopePitchRadians(n, out.yawRadians);
-                    } else {
-                        out.pitchRadians = 0.0f;
+                        targetPitch = std::clamp(
+                            computeHuntTerrainSlopePitchRadians(n, out.yawRadians),
+                            -0.60f,
+                            0.60f);
+                        targetRoll = std::clamp(
+                            dfr::computeHuntTerrainSlopeRollRadians(n, out.yawRadians),
+                            -0.50f,
+                            0.50f);
                     }
-                } else {
-                    out.pitchRadians = 0.0f;
                 }
-
-                out.rollRadians = (out.incapacitated && std::isfinite(config_.incapacitatedRollRadians))
-                                      ? config_.incapacitatedRollRadians
-                                      : 0.0f;
+                const float finalTargetRoll =
+                    (out.incapacitated && std::isfinite(config_.incapacitatedRollRadians))
+                        ? (config_.incapacitatedRollRadians + targetRoll)
+                        : targetRoll;
+                if (stepResult != nullptr && std::isfinite(dtSeconds) && dtSeconds > 0.0f) {
+                    const float blend = static_cast<float>(
+                        std::clamp(static_cast<double>(dtSeconds) * 8.0, 0.0, 1.0));
+                    out.pitchRadians = out.pitchRadians + (targetPitch - out.pitchRadians) * blend;
+                    out.rollRadians = out.rollRadians + (finalTargetRoll - out.rollRadians) * blend;
+                } else {
+                    out.pitchRadians = targetPitch;
+                    out.rollRadians = finalTargetRoll;
+                }
             }
 
             dfr::Mat3d rotDelta = dfr::makeActorRotationDelta3x3(
@@ -2031,6 +2149,7 @@ private:
     std::vector<FieldFootprintEvent> footprintDecals_;
     FieldMissionSnapshot missionSnapshot_{};
     FieldRuntimeStats stats_{};
+    std::vector<ZoneWalkSession::HorizontalCylinderObstacle> staticObstacles_;
     bool hasLastPlayerFoot_ = false;
     Point lastPlayerFoot_{0.0f, 0.0f, 0.0f};
 };

@@ -298,8 +298,10 @@ inline WalkFrameView buildWalkFrameView(const ZoneWalkFrame& frame,
     const double nearPlane = detail::walk_runtime::maxVal(
         farPlane * 1e-4,
         detail::walk_runtime::minVal(
-            farPlane * 0.01,
-            detail::walk_runtime::minVal(0.20 * eyeClearance, 0.005 * inradiusBase)));
+            0.12,
+            detail::walk_runtime::minVal(
+                farPlane * 0.01,
+                detail::walk_runtime::minVal(0.20 * eyeClearance, 0.005 * inradiusBase))));
     const double aspect = detail::walk_runtime::clampD(
         static_cast<double>(width) / static_cast<double>(height), 1e-4, 1e4);
     const double fovY = verticalFovDeg * detail::walk_runtime::kDegToRad;
