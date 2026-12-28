@@ -564,8 +564,9 @@ public:
         for (const auto& c : catalog.contracts) {
             if (!enforceEpisodeGate ||
                 (activeProfile_.has_value() &&
-                 activeProfile_->unlockedEpisode.meets(c.requiredBaseEpisode,
-                                                       c.requiredSubEpisode))) {
+                 activeProfile_->unlockedEpisode.meets(
+                     c.requiredBaseEpisode,
+                     (c.isTrophyHunt || c.isRandom) ? 1 : c.requiredSubEpisode))) {
                 out.push_back(&c);
             }
         }

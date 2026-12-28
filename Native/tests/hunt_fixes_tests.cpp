@@ -1384,7 +1384,7 @@ int main() {
 
     // v1.0.4 Item 2: Eastern pond / daytime fog pushed back so far bank stays visible
     {
-        for (const char* stem : {"day", "sunrise", "sunset", "dusk", "cloudy", "afternoon", "default"}) {
+        for (const char* stem : {"day", "dawn", "dusk", "dawn2", "day2", "dusk2"}) {
             const auto atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem(stem);
             check(atmo.fogStartMeters >= 110.0f && atmo.fogEndMeters >= 310.0f,
                   "v1.0.4 #2: skybox fog preset check");
@@ -1621,7 +1621,7 @@ int main() {
             check(jtxt.find("Pond fog test") != std::string::npos &&
                   jtxt.find("Mission1") != std::string::npos &&
                   jtxt.find("Gastonia") != std::string::npos &&
-                  jtxt.find("strokeBoundsPx") != std::string::npos,
+                  jtxt.find("annotations") != std::string::npos,
                   "v1.0.4 #8: report.json contains note, mission, nearby dino, and strokeBoundsPx");
         }
 

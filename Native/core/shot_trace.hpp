@@ -1452,6 +1452,11 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
                 static_cast<double>(state.sleepPendingDose) + scaledSleepIn);
             out.sleepApplied = detail::shot_trace::safeNarrowF(scaledSleepIn);
             out.affected = true;
+            const double remainingToKo = threshold - static_cast<double>(state.sleepMeter);
+            if (remainingToKo > 0.0 && static_cast<double>(state.sleepPendingDose) >= remainingToKo) {
+                state.sleepPendingSeconds = detail::shot_trace::safeNarrowF(
+                    remainingToKo / static_cast<double>(state.tranqAbsorptionRatePerSec));
+            }
         } else {
             const double prevSleep = static_cast<double>(state.sleepMeter);
             const double nextSleep = prevSleep + scaledSleepIn;
@@ -1514,6 +1519,12 @@ inline bool stepActorVitalState(ActorVitalState& state, float dtSeconds) noexcep
                 static_cast<double>(state.sleepPendingDose) - stepAmt);
             const double nextMeter = static_cast<double>(state.sleepMeter) + stepAmt;
             const double threshold = static_cast<double>(state.sleepThreshold);
+            const double remAfter = threshold - nextMeter;
+            if (remAfter > 0.0 && static_cast<double>(state.sleepPendingDose) >= remAfter) {
+                state.sleepPendingSeconds = detail::shot_trace::safeNarrowF(remAfter / rate);
+            } else if (remAfter <= 0.0) {
+                state.sleepPendingSeconds = 0.0f;
+            }
             if (nextMeter >= threshold) {
                 state.sleepMeter = state.sleepThreshold;
                 state.status = ActorVitalStatus::Asleep;
