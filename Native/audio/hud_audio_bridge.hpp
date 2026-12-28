@@ -115,6 +115,7 @@ std::size_t bindCorpusResidualSoundCues(AudioCueTable& cues, const AudioBank& ba
 // Explicit edge/action triggers that are not derivable purely by diffing
 // two HudSnapshot values (e.g. a dry-fire click or a footstep contact).
 struct HudAudioTriggers {
+    bool weaponFired = false;
     bool dryFireAttempt = false;
     bool footstep = false;
     bool footstepInWater = false; // legacy shorthand: overrides footstepSurface to Water

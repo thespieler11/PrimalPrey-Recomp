@@ -547,9 +547,11 @@ public:
         if (!entry) {
             return TransitionResult::fail("contract not found: " + std::string(trimmed));
         }
+        const int effectiveSubEp =
+            (entry->isTrophyHunt || entry->isRandom) ? 1 : entry->requiredSubEpisode;
         if (enforceEpisodeGate &&
             !activeProfile_->unlockedEpisode.meets(entry->requiredBaseEpisode,
-                                                   entry->requiredSubEpisode)) {
+                                                   effectiveSubEp)) {
             return TransitionResult::fail("episode requirement not met for contract " + entry->objectName);
         }
         selectedContract_ = *entry;
@@ -562,8 +564,9 @@ public:
         for (const auto& c : catalog.contracts) {
             if (!enforceEpisodeGate ||
                 (activeProfile_.has_value() &&
-                 activeProfile_->unlockedEpisode.meets(c.requiredBaseEpisode,
-                                                       c.requiredSubEpisode))) {
+                 activeProfile_->unlockedEpisode.meets(
+                     c.requiredBaseEpisode,
+                     (c.isTrophyHunt || c.isRandom) ? 1 : c.requiredSubEpisode))) {
                 out.push_back(&c);
             }
         }

@@ -24,6 +24,9 @@
 #include "visuals/d3d11_visuals_adapter.hpp"
 #include "audio/live_audio_hud_integration.hpp"
 #include "hud/hud_d3d11_overlay.hpp"
+#include "renderer/issue_reporter.hpp"
+#include "ui/career_flow.hpp"
+#include <fstream>
 
 namespace {
 
@@ -1373,6 +1376,258 @@ int main() {
         const auto dayAtmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
         check(dayAtmo.fogStartMeters >= 60.0f && dayAtmo.fogEndMeters >= 250.0f,
               "v0.4.2 #4: Daytime Episode 1 lake fog pushed out (start>=60m, end>=250m)");
+    }
+
+    // =========================================================================
+    // v1.0.4 Playtest Fixes Verification Suite
+    // =========================================================================
+
+    // v1.0.4 Item 2: Eastern pond / daytime fog pushed back so far bank stays visible
+    {
+        for (const char* stem : {"day", "dawn", "dusk", "dawn2", "day2", "dusk2"}) {
+            const auto atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem(stem);
+            check(atmo.fogStartMeters >= 110.0f && atmo.fogEndMeters >= 310.0f,
+                  "v1.0.4 #2: skybox fog preset check");
+            check(atmo.customFogStartMeters > atmo.fogStartMeters &&
+                  atmo.customFogEndMeters > atmo.fogEndMeters,
+                  "v1.0.4 #2: skybox fog preset check");
+        }
+    }
+
+    // v1.0.4 Item 4: WeaponFire trigger is explicitly supported in HudAudioTriggers
+    {
+        pp::audio::HudAudioTriggers t{};
+        check(!t.weaponFired, "v1.0.4 #4: weaponFired defaults false");
+        t.weaponFired = true;
+        check(t.weaponFired, "v1.0.4 #4: weaponFired trigger settable");
+    }
+
+    // v1.0.4 Item 6: Trophy Hunt & Random Hunt unlocked from base episode sub-episode 1
+    {
+        pp::ui::CareerFlow flow;
+        pp::ui::HunterProfileState prof{};
+        prof.name = "Hunter";
+        prof.unlockedEpisode = pp::ui::EpisodeRank{1, 1};
+        flow.selectProfile(prof);
+
+        pp::ui::CareerCatalog catalog{};
+        pp::ui::ContractEntry m1{};
+        m1.objectName = "Mission1";
+        m1.displayName = "Episode 1 Mission 1";
+        m1.requiredBaseEpisode = 1;
+        m1.requiredSubEpisode = 1;
+        catalog.contracts.push_back(m1);
+
+        pp::ui::ContractEntry trophy{};
+        trophy.objectName = "Mission18";
+        trophy.displayName = "Trophy Hunt";
+        trophy.requiredBaseEpisode = 1;
+        trophy.requiredSubEpisode = 8;
+        trophy.isTrophyHunt = true;
+        trophy.isRandom = true;
+        catalog.contracts.push_back(trophy);
+
+        const auto avail = flow.availableContracts(catalog, 1);
+        bool hasTrophy = false;
+        for (const auto* c : avail) {
+            if (c && c->isTrophyHunt && c->objectName == "Mission18") hasTrophy = true;
+        }
+        check(hasTrophy,
+              "v1.0.4 #6: Trophy Hunt is unlocked on base episode 1 without needing sub-episode 8");
+    }
+
+    // v1.0.4 Item 7: Authentic PrimalPrey.exe tranq scale divisor + 76 pts/s absorption
+    {
+        // Gastonia: 400 pts, scale 1.10 -> 1 dart (225 raw) = 204.5 eff (stays awake); 2 darts = 409.1 eff (knocks out after ~5.3s)
+        pp::ActorVitalState gastonia{};
+        gastonia.health = 1000.0f;
+        gastonia.maxHealth = 1000.0f;
+        gastonia.sleepThreshold = 400.0f;
+        gastonia.sleepDurationSeconds = 180.0f;
+        gastonia.tranqScaleDivisor = 1.10f;
+        gastonia.tranqAbsorptionRatePerSec = 76.0f;
+        gastonia.status = pp::ActorVitalStatus::Awake;
+
+        pp::ShotPayload tranqPistol{};
+        tranqPistol.mode = pp::ShotEffectMode::Sleep;
+        tranqPistol.sleepDose = 225.0f;
+        tranqPistol.damageScale = 1.0f;
+
+        (void)pp::applyShotPayload(gastonia, tranqPistol);
+        check(gastonia.status == pp::ActorVitalStatus::Awake,
+              "v1.0.4 #7: Gastonia stays awake immediately after 1 tranq dart (delayed onset)");
+        check(gastonia.sleepPendingDose > 200.0f && gastonia.sleepPendingDose < 210.0f,
+              "v1.0.4 #7: Gastonia 1 dart queues ~204.5 scaled tranq dose");
+
+        // Advance 3 seconds -> absorbs all 204.5, still awake (~195.5 remaining before threshold)
+        for (int i = 0; i < 90; ++i) {
+            (void)pp::stepActorVitalState(gastonia, 1.0f / 30.0f);
+        }
+        check(gastonia.status == pp::ActorVitalStatus::Awake &&
+              (gastonia.sleepThreshold - gastonia.sleepMeter) > 180.0f,
+              "v1.0.4 #7: Gastonia still awake after 1 dart fully absorbed");
+
+        // Second dart -> total 409.1 eff > 400 -> goes asleep during absorption
+        (void)pp::applyShotPayload(gastonia, tranqPistol);
+        check(gastonia.status == pp::ActorVitalStatus::Awake,
+              "v1.0.4 #7: Gastonia does not insta-drop on frame 0 of dart 2");
+        for (int i = 0; i < 120; ++i) {
+            (void)pp::stepActorVitalState(gastonia, 1.0f / 30.0f);
+        }
+        check(gastonia.status == pp::ActorVitalStatus::Asleep,
+              "v1.0.4 #7: Gastonia knocked out after 2 darts absorb at 76 pts/s");
+
+        // T-Rex: 900 pts, scale 1.70 -> 4 darts (4 * 225 / 1.70 = 529.4) must NOT knock out; 7 darts (926.5) MUST knock out
+        pp::ActorVitalState trex{};
+        trex.health = 2000.0f;
+        trex.maxHealth = 2000.0f;
+        trex.sleepThreshold = 900.0f;
+        trex.sleepDurationSeconds = 180.0f;
+        trex.tranqScaleDivisor = 1.70f;
+        trex.tranqAbsorptionRatePerSec = 76.0f;
+        trex.status = pp::ActorVitalStatus::Awake;
+
+        for (int d = 0; d < 4; ++d) {
+            (void)pp::applyShotPayload(trex, tranqPistol);
+        }
+        for (int i = 0; i < 300; ++i) {
+            (void)pp::stepActorVitalState(trex, 1.0f / 30.0f);
+        }
+        check(trex.status == pp::ActorVitalStatus::Awake &&
+              (trex.sleepThreshold - trex.sleepMeter) > 350.0f,
+              "v1.0.4 #7: T-Rex (scale 1.70) survives 4 tranq pistol darts");
+
+        for (int d = 0; d < 3; ++d) {
+            (void)pp::applyShotPayload(trex, tranqPistol);
+        }
+        for (int i = 0; i < 300; ++i) {
+            (void)pp::stepActorVitalState(trex, 1.0f / 30.0f);
+        }
+        check(trex.status == pp::ActorVitalStatus::Asleep,
+              "v1.0.4 #7: T-Rex (scale 1.70) knocks out on 7 tranq pistol darts");
+    }
+
+    // v1.0.4 Items 8 & 9: F7 Issue Reporter & F8 Clean Screenshot PNG writer
+    {
+        const auto tmpRoot = std::filesystem::temp_directory_path() / "pp_v104_issue_reporter_test";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpRoot, ec);
+        std::filesystem::create_directories(tmpRoot, ec);
+
+        // Build synthetic 320x240 BGRA frame
+        const std::uint32_t w = 320u, h = 240u;
+        std::vector<std::uint8_t> frame(static_cast<std::size_t>(w) * h * 4u, 0u);
+        for (std::uint32_t y = 0u; y < h; ++y) {
+            for (std::uint32_t x = 0u; x < w; ++x) {
+                const std::size_t idx = (static_cast<std::size_t>(y) * w + x) * 4u;
+                frame[idx + 0u] = 40u;
+                frame[idx + 1u] = 60u;
+                frame[idx + 2u] = 30u;
+                frame[idx + 3u] = 255u;
+            }
+        }
+
+        // Item 9: F8 clean screenshot path + collision suffix + PNG write
+        std::tm fixedTm{};
+        fixedTm.tm_year = 2026 - 1900;
+        fixedTm.tm_mon = 11; // Dec
+        fixedTm.tm_mday = 28;
+        fixedTm.tm_hour = 14;
+        fixedTm.tm_min = 30;
+        fixedTm.tm_sec = 0;
+
+        const auto p0 = pp::nextCleanScreenshotPath(tmpRoot, &fixedTm);
+        check(p0.filename().string() == "primal_prey_20261228_143000.png",
+              "v1.0.4 #9: F8 screenshot filename matches primal_prey_YYYYMMDD_HHMMSS.png");
+        std::filesystem::path saved0;
+        check(pp::saveBgraPng(p0, frame, w, h, &saved0) && std::filesystem::exists(saved0),
+              "v1.0.4 #9: saveBgraPng writes clean screenshot file");
+        {
+            std::ifstream in(saved0, std::ios::binary);
+            unsigned char hdr[4] = {};
+            in.read(reinterpret_cast<char*>(hdr), 4);
+            check(hdr[0] == 0x89 && hdr[1] == 'P' && hdr[2] == 'N' && hdr[3] == 'G',
+                  "v1.0.4 #9: saved F8 screenshot has valid PNG signature");
+        }
+        const auto p1 = pp::nextCleanScreenshotPath(tmpRoot, &fixedTm);
+        check(p1.filename().string() == "primal_prey_20261228_143000_01.png",
+              "v1.0.4 #9: rapid F8 press gets _01 collision suffix");
+        (void)pp::saveBgraPng(p1, frame, w, h);
+        const auto p2 = pp::nextCleanScreenshotPath(tmpRoot, &fixedTm);
+        check(p2.filename().string() == "primal_prey_20261228_143000_02.png",
+              "v1.0.4 #9: third F8 press in same second gets _02 collision suffix");
+
+        // Item 8: F7 Issue Reporter state, strokes, undo/clear, note, saveReport
+        pp::IssueReporterState rep;
+        pp::IssueReportContext ctx{};
+        ctx.screenMode = "playing";
+        ctx.episode = 1;
+        ctx.missionId = "Mission1";
+        ctx.missionName = "Episode 1 Mission 1";
+        ctx.playerX = 12.5f;
+        ctx.playerY = 4.2f;
+        ctx.playerZ = -33.0f;
+        ctx.equippedWeapon = "TrankGun";
+        ctx.fogStart = 155.0f;
+        ctx.fogEnd = 380.0f;
+        ctx.nearbyDinos.push_back(pp::IssueNearbyDino{"Gastonia", "awake", 24.5f});
+
+        rep.openWithFrame(frame, w, h, ctx);
+        check(rep.isOpen(), "v1.0.4 #8: F7 opens IssueReporterState");
+        rep.beginStroke(60.0f, 80.0f);
+        rep.extendStroke(120.0f, 80.0f);
+        rep.extendStroke(120.0f, 140.0f);
+        rep.endStroke();
+        rep.beginStroke(200.0f, 100.0f);
+        rep.extendStroke(240.0f, 140.0f);
+        rep.endStroke();
+        check(rep.strokes().size() == 2u, "v1.0.4 #8: two strokes recorded");
+        check(rep.undo() && rep.strokes().size() == 1u, "v1.0.4 #8: undo removes last stroke");
+        rep.clearStrokes();
+        check(rep.strokes().empty(), "v1.0.4 #8: clearStrokes empties strokes");
+
+        rep.beginStroke(70.0f, 90.0f);
+        rep.extendStroke(150.0f, 130.0f);
+        rep.endStroke();
+        for (char c : std::string("Pond fog testX")) rep.appendChar(c);
+        rep.backspace();
+        check(rep.note() == "Pond fog test", "v1.0.4 #8: note typing and backspace work");
+
+        std::vector<std::uint8_t> overlayBgra;
+        rep.composeOverlayBgra(overlayBgra);
+        check(overlayBgra.size() == frame.size(), "v1.0.4 #8: composeOverlayBgra produces full frame");
+
+        const auto saveRes = rep.saveReport(tmpRoot);
+        check(saveRes.ok &&
+              std::filesystem::exists(saveRes.cleanImagePath) &&
+              std::filesystem::exists(saveRes.annotatedImagePath) &&
+              std::filesystem::exists(saveRes.jsonPath) &&
+              std::filesystem::exists(saveRes.txtPath),
+              "v1.0.4 #8: saveReport writes clean.png, annotated.png, report.json, and report.txt");
+
+        // Verify annotated.png differs from clean.png (red strokes rasterized!)
+        {
+            std::ifstream fClean(saveRes.cleanImagePath, std::ios::binary);
+            std::ifstream fAnnot(saveRes.annotatedImagePath, std::ios::binary);
+            std::string sClean((std::istreambuf_iterator<char>(fClean)), {});
+            std::string sAnnot((std::istreambuf_iterator<char>(fAnnot)), {});
+            check(!sClean.empty() && !sAnnot.empty() && sClean != sAnnot,
+                  "v1.0.4 #8: annotated.png differs from clean.png");
+        }
+        // Verify report.json contains key fields
+        {
+            std::ifstream fj(saveRes.jsonPath);
+            std::string jtxt((std::istreambuf_iterator<char>(fj)), {});
+            check(jtxt.find("Pond fog test") != std::string::npos &&
+                  jtxt.find("Mission1") != std::string::npos &&
+                  jtxt.find("Gastonia") != std::string::npos &&
+                  jtxt.find("annotations") != std::string::npos,
+                  "v1.0.4 #8: report.json contains note, mission, nearby dino, and strokeBoundsPx");
+        }
+
+        rep.close();
+        check(!rep.isOpen(), "v1.0.4 #8: close() closes IssueReporterState");
+        std::filesystem::remove_all(tmpRoot, ec);
     }
 
     if (gFailures > 0) {

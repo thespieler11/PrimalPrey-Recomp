@@ -328,7 +328,9 @@ struct WildlifeSpeciesTuning {
     float sleepThreshold = 100.0f;
     float sleepDecayPerSecond = 2.0f;
     float sleepDurationSeconds = 12.0f;
-    float sleepDelaySeconds = 0.0f;        // Dinosaurs.sss StunDelayTime (ms / 1000); 0 = instant knockout
+    float sleepDelaySeconds = 0.0f;        // Dinosaurs.sss StunDelayTime (ms / 1000)
+    float tranqAbsorptionRatePerSec = 0.0f; // 76.0f for PrimalPrey.exe dinosaurs (0x005C1F74)
+    float tranqScaleDivisor = 1.0f;         // Physical Size/100 scale ([this+0xe4] via 0x00425A70)
     float foamThreshold = 0.0f;            // Dinosaurs.sss FoamPoints (0 = disabled until populated)
     float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct (shrink speed modifier %)
     float attackDamage = 0.0f;             // Dinosaurs.sss AttackDamage; 0 = use player config fallback
@@ -1516,6 +1518,13 @@ inline WildlifeAgent makeWildlifeAgent(ActorId id, Point position, float yawRadi
     agent.vitals.sleepDurationSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDurationSeconds));
     agent.vitals.sleepDelaySeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDelaySeconds));
     agent.vitals.sleepPendingSeconds = 0.0f;
+    agent.vitals.sleepPendingDose = 0.0f;
+    agent.vitals.tranqAbsorptionRatePerSec =
+        dw::safeNarrowF(dw::sanitizeNonNegativeD(species.tranqAbsorptionRatePerSec));
+    agent.vitals.tranqScaleDivisor =
+        (std::isfinite(species.tranqScaleDivisor) && species.tranqScaleDivisor > 0.0f)
+            ? species.tranqScaleDivisor
+            : 1.0f;
     // SDinosaur::vtable[27] DmgType 3 (0x0044BD74..0x0044BDE0) arms [+0x3ac] with StunDelayTime ([+0x3a8], default 1000ms at 0x00448CEA).
     const double specStunDelay = dw::sanitizeNonNegativeD(species.sleepDelaySeconds);
     agent.vitals.stunDurationSeconds =

@@ -2683,10 +2683,16 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     for (std::size_t i = 0; i < vm.rows.size(); ++i) {
         const ContractEntry* ce = cat.findContract(vm.rows[i].id);
         if (!ce) continue;
-        if (ce->isRandom) {
-            if (!randomRowIdx.has_value()) randomRowIdx = i;
-        } else if (ce->isTrophyHunt) {
-            if (!trophyRowIdx.has_value()) trophyRowIdx = i;
+        // Mission18/28/38/48 inherit RandomMission in Missions.sss (both isRandom and isTrophyHunt are true).
+        // Check isTrophyHunt BEFORE isRandom, and prefer the active episode's Trophy/Random mission.
+        if (ce->isTrophyHunt) {
+            if (ce->requiredBaseEpisode == activeEp || !trophyRowIdx.has_value()) {
+                trophyRowIdx = i;
+            }
+        } else if (ce->isRandom) {
+            if (ce->requiredBaseEpisode == activeEp || !randomRowIdx.has_value()) {
+                randomRowIdx = i;
+            }
         } else if (ce->requiredBaseEpisode == activeEp) {
             if (epRowIndices.size() < 6u) epRowIndices.push_back(i);
         }

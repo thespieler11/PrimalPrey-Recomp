@@ -650,6 +650,7 @@ private:
     WeaponLoopController weaponLoop_;
     ScheduledSoundQueue scheduler_;
     std::vector<AmbientEmitter> emitters_;
+    std::vector<VoiceHandle> recentNonWeaponVoices_;
     VoiceHandle callBoxLoopVoice_ = kInvalidVoice;
     float callBoxLoopEffectiveGain_ = 0.0f;
     ListenerState listener_{};

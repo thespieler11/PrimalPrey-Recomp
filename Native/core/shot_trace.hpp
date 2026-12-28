@@ -344,8 +344,16 @@ struct ActorVitalState {
     float sleepDecayPerSecond = 0.0f;      // Passive buildup decay while Awake (>= 0)
     float sleepDurationSeconds = 10.0f;    // Auto-wake timer (> 0) or 0 for indefinite sleep
     float sleepRemainingSeconds = 0.0f;    // Remaining auto-wake time while Asleep
-    float sleepDelaySeconds = 0.0f;        // Delay (s) before entering Asleep (Dinosaurs.sss StunDelayTime ms / 1000)
+    float sleepDelaySeconds = 0.0f;        // Delay (s) before entering Asleep (legacy countdown when tranqAbsorptionRatePerSec == 0)
     float sleepPendingSeconds = 0.0f;      // Remaining delay countdown once sleepMeter >= sleepThreshold while Awake
+    // PrimalPrey.exe SDinosaur tranq mechanics (0x0044BE7B..0x0044BF5C, 0x0044AD8C..0x0044AEEA):
+    //   - Incoming tranq dose is divided by physical Size/100 scale ([this+0xe4] via 0x00425A70)
+    //     and queued into tranqAccum ([this+0x398] -> sleepPendingDose).
+    //   - Every tick while Awake, tranqAccum absorbs into sleepMeter at 76.0 pts/sec (0x005C1F74).
+    //   - Default tranqAbsorptionRatePerSec == 0.0f preserves instant buildup for synthetic unit tests.
+    float sleepPendingDose = 0.0f;         // Queued sedative bloodstream pool ([this+0x398])
+    float tranqAbsorptionRatePerSec = 0.0f; // 76.0f for authentic PrimalPrey.exe dinosaurs (0x005C1F74)
+    float tranqScaleDivisor = 1.0f;        // Physical Size/100 scale ([this+0xe4] via 0x00425A70)
     float stunMeter = 0.0f;                // Accumulated stasis/stun buildup
     float stunThreshold = 0.0f;            // Threshold to trigger temporary stun (0 = instant on any dose; PLACEHOLDER pending exe)
     float stunDurationSeconds = static_cast<float>(kDinosaurDefaultStunDelayMs) / 1000.0f; // 0x00448CEA (1000ms), 0x00449CD8 (StunDelayTime -> [+0x3a8]), 0x0044BDD4 (Stasis)
@@ -1196,6 +1204,13 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
     state.sleepRemainingSeconds = 0.0f;
     state.sleepPendingSeconds = detail::shot_trace::safeNarrowF(
         detail::shot_trace::sanitizeNonNegativeD(state.sleepPendingSeconds));
+    state.sleepPendingDose = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.sleepPendingDose));
+    state.tranqAbsorptionRatePerSec = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.tranqAbsorptionRatePerSec));
+    if (!std::isfinite(state.tranqScaleDivisor) || state.tranqScaleDivisor <= 0.0f) {
+        state.tranqScaleDivisor = 1.0f;
+    }
 }
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell damage/sleep vital-state transition and wake-on-damage rules.
@@ -1415,20 +1430,39 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
     if (sleepIn > 0.0) {
         const double threshold = static_cast<double>(state.sleepThreshold);
         const double duration = static_cast<double>(state.sleepDurationSeconds);
+        // PrimalPrey.exe 0x0044BE8E..0x0044BE99: dose = rawDose / dinoScale ([this+0xe4]).
+        const double effDivisor =
+            static_cast<double>(state.tranqScaleDivisor) *
+            ((std::isfinite(state.shrinkScale) && state.shrinkScale > 0.05f)
+                 ? static_cast<double>(state.shrinkScale)
+                 : 1.0);
+        const double scaledSleepIn = (effDivisor > 0.0) ? (sleepIn / effDivisor) : sleepIn;
 
         if (state.status == ActorVitalStatus::Asleep) {
             const double prevRemaining = static_cast<double>(state.sleepRemainingSeconds);
             const double refreshed = (duration > prevRemaining) ? duration : prevRemaining;
             state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(refreshed);
             state.sleepMeter = state.sleepThreshold;
-            out.sleepApplied = detail::shot_trace::safeNarrowF(sleepIn);
+            out.sleepApplied = detail::shot_trace::safeNarrowF(scaledSleepIn);
             out.affected = true;
+        } else if (state.tranqAbsorptionRatePerSec > 0.0f) {
+            // Authentic PrimalPrey.exe 0x0044BEAB..0x0044BEB7: queue sedative into
+            // tranqAccum ([this+0x398]); stepActorVitals absorbs at 76.0 pts/sec (0x0044ADD9).
+            state.sleepPendingDose = detail::shot_trace::safeNarrowF(
+                static_cast<double>(state.sleepPendingDose) + scaledSleepIn);
+            out.sleepApplied = detail::shot_trace::safeNarrowF(scaledSleepIn);
+            out.affected = true;
+            const double remainingToKo = threshold - static_cast<double>(state.sleepMeter);
+            if (remainingToKo > 0.0 && static_cast<double>(state.sleepPendingDose) >= remainingToKo) {
+                state.sleepPendingSeconds = detail::shot_trace::safeNarrowF(
+                    remainingToKo / static_cast<double>(state.tranqAbsorptionRatePerSec));
+            }
         } else {
             const double prevSleep = static_cast<double>(state.sleepMeter);
-            const double nextSleep = prevSleep + sleepIn;
+            const double nextSleep = prevSleep + scaledSleepIn;
             const double clampedSleep = (nextSleep < threshold) ? nextSleep : threshold;
             state.sleepMeter = detail::shot_trace::safeNarrowF(clampedSleep);
-            out.sleepApplied = detail::shot_trace::safeNarrowF(sleepIn);
+            out.sleepApplied = detail::shot_trace::safeNarrowF(scaledSleepIn);
             out.affected = true;
 
             if (nextSleep >= threshold) {
@@ -1474,6 +1508,45 @@ inline bool stepActorVitalState(ActorVitalState& state, float dtSeconds) noexcep
     }
 
     if (state.status == ActorVitalStatus::Awake) {
+        if (state.tranqAbsorptionRatePerSec > 0.0f && state.sleepPendingDose > 0.0f) {
+            // Exact PrimalPrey.exe SDinosaur tranq absorption loop (0x0044AD8C..0x0044AEEA):
+            // absorbs dt * 76.0 pts/sec from tranqAccum ([+0x398]) into curTranq ([+0x388]).
+            const double rate = static_cast<double>(state.tranqAbsorptionRatePerSec);
+            const double stepAmt = (rate * dt < static_cast<double>(state.sleepPendingDose))
+                                       ? (rate * dt)
+                                       : static_cast<double>(state.sleepPendingDose);
+            state.sleepPendingDose = detail::shot_trace::safeNarrowF(
+                static_cast<double>(state.sleepPendingDose) - stepAmt);
+            const double nextMeter = static_cast<double>(state.sleepMeter) + stepAmt;
+            const double threshold = static_cast<double>(state.sleepThreshold);
+            const double remAfter = threshold - nextMeter;
+            if (remAfter > 0.0 && static_cast<double>(state.sleepPendingDose) >= remAfter) {
+                state.sleepPendingSeconds = detail::shot_trace::safeNarrowF(remAfter / rate);
+            } else if (remAfter <= 0.0) {
+                state.sleepPendingSeconds = 0.0f;
+            }
+            if (nextMeter >= threshold) {
+                state.sleepMeter = state.sleepThreshold;
+                state.status = ActorVitalStatus::Asleep;
+                state.sleepPendingSeconds = 0.0f;
+                state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(
+                    detail::shot_trace::sanitizeNonNegativeD(state.sleepDurationSeconds));
+                // Leftover sedative overdose drains HP (0x0044AE96..0x0044AEEA).
+                const double overflow = nextMeter - threshold;
+                if (overflow > 0.0 && !state.immuneToDamage) {
+                    const double remHp = static_cast<double>(state.health) - overflow;
+                    state.health = detail::shot_trace::safeNarrowF(remHp > 0.0 ? remHp : 0.0);
+                    if (state.health <= 0.0f) {
+                        state.status = ActorVitalStatus::Defeated;
+                        state.sleepMeter = 0.0f;
+                        state.sleepRemainingSeconds = 0.0f;
+                    }
+                }
+            } else {
+                state.sleepMeter = detail::shot_trace::safeNarrowF(nextMeter);
+            }
+            return false;
+        }
         if (state.sleepPendingSeconds > 0.0f) {
             const double nextPending = static_cast<double>(state.sleepPendingSeconds) - dt;
             if (nextPending <= 0.0) {

@@ -376,11 +376,47 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
         if (!ev.cueId.empty()) {
             res = playCueAt(backend_, bank_, cues_, ev.cueId, listener_, scaled);
         }
+        if (!res.ok() && ev.category == AudioCueCategory::WeaponFire) {
+            // If all mixer voices are busy (e.g. ambient + portal/vortex SFX), evict a
+            // lower-priority non-weapon voice via IAudioBackend so dart/weapon fire SFX
+            // is never silently dropped.
+            VoiceHandle victim = kInvalidVoice;
+            for (auto it = recentNonWeaponVoices_.begin(); it != recentNonWeaponVoices_.end(); ) {
+                if (!backend_.isPlaying(*it)) {
+                    it = recentNonWeaponVoices_.erase(it);
+                    continue;
+                }
+                victim = *it;
+                recentNonWeaponVoices_.erase(it);
+                break;
+            }
+            if (victim == kInvalidVoice) {
+                for (auto& em : emitters_) {
+                    if (em.activeVoice != kInvalidVoice && backend_.isPlaying(em.activeVoice)) {
+                        victim = em.activeVoice;
+                        em.activeVoice = kInvalidVoice;
+                        break;
+                    }
+                }
+            }
+            if (victim != kInvalidVoice) {
+                backend_.stop(victim);
+                if (!ev.cueId.empty()) {
+                    res = playCueAt(backend_, bank_, cues_, ev.cueId, listener_, scaled);
+                }
+            }
+        }
         if (!res.ok() && ev.category != AudioCueCategory::Unknown) {
             res = playCategoryAt(backend_, bank_, ev.category, 0, listener_, scaled);
         }
         if (res.ok()) {
             ++stats_.dispatchedHudEvents;
+            if (ev.category != AudioCueCategory::WeaponFire && res.handle != kInvalidVoice) {
+                recentNonWeaponVoices_.push_back(res.handle);
+                if (recentNonWeaponVoices_.size() > 32u) {
+                    recentNonWeaponVoices_.erase(recentNonWeaponVoices_.begin());
+                }
+            }
         }
         results.push_back(std::move(res));
     }

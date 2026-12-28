@@ -1067,9 +1067,9 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         prevMissionStatus_ = tick.mission.status;
     }
 
-    if (tick.sim.animalClaimedThisTick) {
-        triggers.vortexClaim = true;
-    }
+    triggers.weaponFired = tick.sim.weapon.fired;
+    // Note: spatial claimvortex SFX is dispatched once via playTeleportPortalWhoosh() in main.cpp
+    // on animalClaimedThisTick; avoid double-stacking a second non-positional claimvortex here.
     if (tick.sim.animalClaimedThisTick || tick.sim.inspectingDownedAnimal || tick.sim.extractionReady) {
         // The live overlay uses the original trophy and mission dialogs.
         combatBannerText_.clear();
@@ -1551,7 +1551,7 @@ bool LiveAudioHudIntegration::playTeleportPortalWhoosh(
     SpatialSoundParams p{};
     p.positional = true;
     p.loop = false;
-    p.baseGain = isClose ? 0.55f : 0.85f;
+    p.baseGain = isClose ? 0.50f : 0.65f;
     p.playbackRate = isClose ? 1.35f : 1.0f;
     p.minDistance = 4.0f;
     p.maxDistance = 40.0f;
