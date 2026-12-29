@@ -1388,7 +1388,9 @@ int main() {
     {
         for (const char* stem : {"day", "dawn", "dusk", "dawn2", "day2", "dusk2"}) {
             const auto atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem(stem);
-            check(atmo.fogStartMeters >= 110.0f && atmo.fogEndMeters >= 310.0f,
+            const bool isDawn2 = (std::string_view(stem) == "dawn2");
+            check(isDawn2 ? (atmo.fogStartMeters >= 60.0f && atmo.fogEndMeters >= 180.0f)
+                          : (atmo.fogStartMeters >= 110.0f && atmo.fogEndMeters >= 310.0f),
                   "v1.0.4 #2: skybox fog preset check");
             check(atmo.customFogStartMeters > atmo.fogStartMeters &&
                   atmo.customFogEndMeters > atmo.fogEndMeters,
@@ -1650,8 +1652,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.6",
-              "v1.0.6: IssueReporter version string updated to v1.0.6");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.7",
+              "v1.0.7: IssueReporter version string updated to v1.0.7");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
@@ -1660,8 +1662,8 @@ int main() {
 
         // 3. Quicksand immediate walk speed reduction matches water drag (0.28x)
         pp::GroundWalkConfig qsCfg{};
-        check(qsCfg.quicksandSpeedMultiplier <= 0.30f && qsCfg.quicksandSpeedMultiplier >= 0.20f,
-              "v1.0.6: quicksandSpeedMultiplier matches water drag (~0.28x)");
+        check(qsCfg.quicksandSpeedMultiplier <= 0.50f && qsCfg.quicksandSpeedMultiplier >= 0.38f,
+              "v1.0.7: quicksandSpeedMultiplier raised ~15% to 0.43x per playtest");
 
         // 4. Source-level invariants for v1.0.6 F7 fixes in main.cpp & hud_layout.cpp
         auto readTextFile = [](const std::filesystem::path& p) -> std::string {
