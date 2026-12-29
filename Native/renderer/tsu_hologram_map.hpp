@@ -396,9 +396,9 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
 
     // TSU hologram camera framing (~34 deg pitch): the floating square 3D terrain hologram hovers
     // above the bottom-center handheld TSU device held in the player's hand, with no compass ring.
-    // Authentic higher-pitched TSU hologram framing (~47 deg downward view) so the
-    // 3D terrain map is angled cleanly toward the player rather than flat/low.
-    const Vec3 eye{0.0f, 1.56f, -1.42f};
+    // Authentic tabletop TSU hologram framing (~29 deg pitch, tilted away from the
+    // player camera) so the 3D terrain map projects forward from the handheld emitter.
+    const Vec3 eye{0.0f, 1.04f, -1.82f};
     const Vec3 target{0.0f, -0.04f, 0.00f};
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
@@ -647,7 +647,7 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
     {
         const std::uint32_t res = TsuHologramTerrainCache::kGridRes;
         const std::uint32_t stride = res + 1u;
-        const float heightScale = 0.17f;
+        const float heightScale = 0.23f;
         const float yLift = 0.004f;
         // If tsu_map.jpg is bound, it already has the authentic green grid baked in;
         // add a crisp subtle bright-green grid edge frame + thin procedural grid only when untextured.
@@ -846,9 +846,9 @@ inline DrawBatch buildTsuDeviceBatch(const TsuDeviceMeshCache& cache,
     }
     const float smoothRise = rT * rT * (3.0f - 2.0f * rT);
 
-    // Authentic higher-pitched TSU hologram framing (~47 deg downward view) so the
-    // 3D terrain map is angled cleanly toward the player rather than flat/low.
-    const Vec3 eye{0.0f, 1.56f, -1.42f};
+    // Authentic tabletop TSU hologram framing (~29 deg pitch, tilted away from the
+    // player camera) so the 3D terrain map projects forward from the handheld emitter.
+    const Vec3 eye{0.0f, 1.04f, -1.82f};
     const Vec3 target{0.0f, -0.04f, 0.00f};
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);

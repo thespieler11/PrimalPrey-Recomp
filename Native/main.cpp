@@ -717,7 +717,7 @@ SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
             batch.state.alpha = AlphaMode::AlphaBlend;
             batch.state.depth = DepthMode::ReadOnly;
             batch.state.vertexColor = VertexColorMode::ModulateRgba;
-            batch.state.cull = CullMode::Back;
+            batch.state.cull = CullMode::None;
             batch.state.frontCounterClockwise = true;
             for (SceneVertex& v : batch.vertices) {
                 if (v.alpha > 180u) {
@@ -1135,6 +1135,7 @@ struct LiveGameApp {
         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
         // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
         fieldCfg.speciesTuning.maxWaterDepth = 0.65f;
+        fieldCfg.incapacitatedRollRadians = 0.0f;
         fieldCfg.session.emitWildlifeFootstepAudioCues = true;
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
@@ -1783,6 +1784,7 @@ struct LiveGameApp {
                         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
                         // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
                         liveFieldCfg.speciesTuning.maxWaterDepth = 4.0f;
+                        liveFieldCfg.incapacitatedRollRadians = 0.0f;
                         liveFieldCfg.session.emitWildlifeFootstepAudioCues = true;
                         fieldRuntime = FieldRuntime::create(
                             walkRuntime,
@@ -3936,7 +3938,26 @@ const float sx = maxP.x - minP.x;
         ctx.equippedWeapon = activeWeaponId;
         ctx.fogStart = activeEpisodeAtmosphere.fogStartMeters;
         ctx.fogEnd = activeEpisodeAtmosphere.fogEndMeters;
-        if (visualsHook.hasBinding()) {
+        if (boundaryFog.has_value()) {
+            const int liveFogMode = pp::visuals::liveFogOptionMode();
+            const float ddScale = pp::modern::drawDistanceScale(pp::modern::liveModernGraphics().drawDistance);
+            BoundaryViewFogConfig ddCfg = boundaryFog->viewConfig();
+            if (liveFogMode == 0) {
+                ddCfg.custom = ddCfg.original;
+            } else if (ddScale > 1.0001f) {
+                ddCfg.original.fogStart *= ddScale;
+                ddCfg.original.fogEnd *= ddScale;
+                ddCfg.original.farClip *= ddScale;
+                ddCfg.custom.fogStart *= ddScale;
+                ddCfg.custom.fogEnd *= ddScale;
+                ddCfg.custom.farClip *= ddScale;
+            }
+            const ZoneWalkFrame wfFog = walkRuntime.currentFrame();
+            BoundaryFogPolicy effPolicy(boundaryFog->polygon(), ddCfg, boundaryFog->wallFadeWidth());
+            const auto bfEval = effPolicy.evaluate(BoundaryPoint2D{wfFog.cameraPose.eye.x, wfFog.cameraPose.eye.z});
+            ctx.fogStart = bfEval.fogStart;
+            ctx.fogEnd = bfEval.fogEnd;
+        } else if (visualsHook.hasBinding()) {
             ctx.fogStart = visualsHook.lastBinding().fog.start;
             ctx.fogEnd = visualsHook.lastBinding().fog.end;
         }
@@ -5132,24 +5153,21 @@ const float sx = maxP.x - minP.x;
             tickInput,
             focused,
             [&](const GameLoopFrameContext& ctx) {
-                if (FAILED(swapChain.beginFrame(config.clearColor))) {
+                const bool isFrontEndMenu =
+                    (ctx.phase == GameLoopPhase::Menu) &&
+                    (menusSavesHook.menu() != nullptr) &&
+                    (menusSavesHook.menu()->currentScreen() != pp::ui::ScreenId::InHunt);
+                const std::array<float, 4> frameClearColor = isFrontEndMenu
+                    ? std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}
+                    : config.clearColor;
+                if (FAILED(swapChain.beginFrame(frameClearColor))) {
                     return;
                 }
                 // Front-end menus fully cover the 3D world with the stone/monitor chrome.
                 // Skipping the hidden world + shadow pass keeps menu frames and the
                 // software cursor responsive.
-                if (ctx.phase == GameLoopPhase::Menu) {
-                    if (auto* menu = menusSavesHook.menu();
-                        menu != nullptr &&
-                        menu->currentScreen() != pp::ui::ScreenId::InHunt) {
-                        // Explicitly clear the FLIP_DISCARD backbuffer to solid black before the
-                        // menu overlay pass so discarded GPU buffer memory never flickers through.
-                        if (swapChain.rtv() != nullptr) {
-                            const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-                            context->ClearRenderTargetView(swapChain.rtv(), clearBlack);
-                        }
-                        return;
-                    }
+                if (isFrontEndMenu) {
+                    return;
                 }
                 syncModernGraphicsFromSettings();
                 ensureMsaaTargets();
@@ -5680,8 +5698,18 @@ const float sx = maxP.x - minP.x;
                             }
                         }
                     }
-                    const FogParams* actorFrameFog =
-                        visualsHook.hasBinding() ? &visualsHook.lastBinding().fog : nullptr;
+                    FogParams resolvedActorFog{};
+                    const FogParams* actorFrameFog = nullptr;
+                    if (frameBoundaryFog != nullptr) {
+                        const auto bfEval = frameBoundaryFog->evaluate(camXZ);
+                        resolvedActorFog.enabled = true;
+                        resolvedActorFog.start = bfEval.fogStart;
+                        resolvedActorFog.end = bfEval.fogEnd;
+                        resolvedActorFog.color = frameBoundaryFog->viewConfig().color;
+                        actorFrameFog = &resolvedActorFog;
+                    } else if (visualsHook.hasBinding()) {
+                        actorFrameFog = &visualsHook.lastBinding().fog;
+                    }
                     actorPlayback.updateFrame(
                         view.matrices.viewProjection,
                         wf.cameraPose.eye,
@@ -6474,7 +6502,9 @@ const float sx = maxP.x - minP.x;
                         ? (static_cast<float>(swapChain.width()) / static_cast<float>(swapChain.height()))
                         : (4.0f / 3.0f);
                     ID3D11ShaderResourceView* whiteSrv = pureWhiteSrv ? pureWhiteSrv.get() : fallbackTerrainSrv.get();
-                    const bool hasMapTex = static_cast<bool>(tsuMapSrv);
+                    const std::string lowerZoneForMap = toLowerAscii(activeZoneName);
+                    const bool isEp1Zone = lowerZoneForMap.find("cretaceous13") != std::string::npos;
+                    const bool hasMapTex = isEp1Zone && static_cast<bool>(tsuMapSrv);
                     const bool hasBeamTex = static_cast<bool>(tsuBeamSrv);
                     const bool hasCompassTex = static_cast<bool>(tsuCompassSrv);
                     const float holoElapsedSec = ctx.lastTick
