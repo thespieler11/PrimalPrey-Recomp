@@ -1507,6 +1507,19 @@ int main() {
         }
         check(trex.status == pp::ActorVitalStatus::Asleep,
               "v1.0.4 #7: T-Rex (scale 1.70) knocks out on 7 tranq pistol darts");
+
+        // Excess tranq darts fired into the already-sleeping Gastonia must continue absorbing
+        // at 76 pts/s and overdose HitPoints to Defeated (PrimalPrey.exe 0x0044AE96..0x0044AEEA).
+        for (int d = 0; d < 6; ++d) {
+            (void)pp::applyShotPayload(gastonia, tranqPistol);
+        }
+        for (int i = 0; i < 600; ++i) {
+            (void)pp::stepActorVitalState(gastonia, 1.0f / 30.0f);
+            if (gastonia.status == pp::ActorVitalStatus::Defeated) break;
+        }
+        check(gastonia.status == pp::ActorVitalStatus::Defeated &&
+              gastonia.health == 0.0f && gastonia.sleepPendingDose == 0.0f,
+              "v1.0.4 #7: excess tranq darts into sleeping Gastonia overdose HP to Defeated");
     }
 
     // v1.0.4 Items 8 & 9: F7 Issue Reporter & F8 Clean Screenshot PNG writer

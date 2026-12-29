@@ -1947,7 +1947,8 @@ private:
                 const FieldAnimalStepInfo& info = stepResult->animalSteps[i];
                 out.hitThisTick = info.hitByShot;
                 out.provokedThisTick = info.provokedByShot;
-                out.incapacitatedThisTick = info.incapacitatedByShot || info.wildlife.fellAsleep;
+                out.incapacitatedThisTick =
+                    info.incapacitatedByShot || info.wildlife.fellAsleep || info.wildlife.becameDefeated;
                 out.wokeThisTick = info.wildlife.wokeFromSleep;
                 out.behaviorChangedThisTick = info.behaviorChanged;
             }
@@ -2091,7 +2092,12 @@ private:
             }
         }
         for (const FieldAnimalStepInfo& info : step.animalSteps) {
-            if (info.wildlife.fellAsleep) {
+            if (info.wildlife.becameDefeated) {
+                if (info.previousBehavior != WildlifeBehaviorState::Asleep) {
+                    ++stats_.actorsIncapacitated;
+                }
+                ++stats_.actorsDefeated;
+            } else if (info.wildlife.fellAsleep) {
                 ++stats_.actorsIncapacitated;
                 ++stats_.actorsSedated;
             }

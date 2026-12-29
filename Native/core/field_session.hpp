@@ -2016,7 +2016,23 @@ public:
             }
 
             if (animal.agent.vitals.status == ActorVitalStatus::Awake) animal.awaitingClaim = false;
-            if (wStep.fellAsleep) {
+            if (wStep.becameDefeated) {
+                if (config_.requireClaimAndExtract) {
+                    if (!animal.claimed) {
+                        animal.awaitingClaim = true;
+                        animal.pendingOutcome = TargetOutcome::Defeated;
+                    }
+                } else {
+                    FieldTargetEvent ev{};
+                    ev.target = animal.identity;
+                    ev.outcome = TargetOutcome::Defeated;
+                    const TargetEventResult evRes = tracker_.recordTargetEvent(ev);
+                    if (!result.objectiveEventSubmitted) {
+                        result.objectiveEvent = evRes;
+                        result.objectiveEventSubmitted = true;
+                    }
+                }
+            } else if (wStep.fellAsleep) {
                 if (config_.requireClaimAndExtract) {
                     if (!animal.claimed) {
                         animal.awaitingClaim = true;
