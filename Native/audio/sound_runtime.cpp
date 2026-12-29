@@ -3568,6 +3568,33 @@ CuePlayResult SoundRuntime::playDinoCueAt(std::string_view dinoName,
     }
     CuePlayResult res = playDinoCue(
         backend_, bank_, cues_, dinoName, kind, listener_, scaled, fallbackVariantIndex);
+    if (!res.ok() && (kind == DinoCueKind::Pain || kind == DinoCueKind::Death)) {
+        // Evict a lower-priority voice if mixer is saturated so shot-hit dino pain/death reactions are never dropped.
+        VoiceHandle victim = kInvalidVoice;
+        for (auto it = recentNonWeaponVoices_.begin(); it != recentNonWeaponVoices_.end(); ) {
+            if (!backend_.isPlaying(*it)) {
+                it = recentNonWeaponVoices_.erase(it);
+                continue;
+            }
+            victim = *it;
+            recentNonWeaponVoices_.erase(it);
+            break;
+        }
+        if (victim == kInvalidVoice) {
+            for (auto& em : emitters_) {
+                if (em.activeVoice != kInvalidVoice && backend_.isPlaying(em.activeVoice)) {
+                    victim = em.activeVoice;
+                    em.activeVoice = kInvalidVoice;
+                    break;
+                }
+            }
+        }
+        if (victim != kInvalidVoice) {
+            backend_.stop(victim);
+            res = playDinoCue(
+                backend_, bank_, cues_, dinoName, kind, listener_, scaled, fallbackVariantIndex);
+        }
+    }
     if (res.ok()) {
         ++stats_.playedDinoCues;
     }

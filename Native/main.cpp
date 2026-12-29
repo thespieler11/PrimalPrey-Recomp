@@ -1077,7 +1077,26 @@ struct LiveGameApp {
         // player stops before reaching the fog wall and can never walk into it.
         const float playBoundaryMargin = static_cast<float>((std::min)(22.0, zoneInradius * 0.08));
         const float fogWallFadeWidth = (std::max)(4.0f, playBoundaryMargin - 2.0f);
-        boundaryFog.emplace(BoundaryZonePolygon(poly), makeDefaultBoundaryFogConfig(), fogWallFadeWidth);
+        // Expand the fog boundary polygon outward by 25m past the physical walk boundary
+        // so the fog wall sits behind the invisible wall and boundary trees by ~25m.
+        std::vector<BoundaryPoint2D> fogPoly = poly;
+        if (fogPoly.size() >= 3u) {
+            double cx = 0.0, cy = 0.0;
+            for (const auto& pt : fogPoly) { cx += pt.x; cy += pt.y; }
+            cx /= static_cast<double>(fogPoly.size());
+            cy /= static_cast<double>(fogPoly.size());
+            constexpr double kFogWallBehindBoundaryMeters = 25.0;
+            for (auto& pt : fogPoly) {
+                const double dx = static_cast<double>(pt.x) - cx;
+                const double dy = static_cast<double>(pt.y) - cy;
+                const double len = std::hypot(dx, dy);
+                if (len > 1e-4) {
+                    pt.x = static_cast<float>(static_cast<double>(pt.x) + (dx / len) * kFogWallBehindBoundaryMeters);
+                    pt.y = static_cast<float>(static_cast<double>(pt.y) + (dy / len) * kFogWallBehindBoundaryMeters);
+                }
+            }
+        }
+        boundaryFog.emplace(BoundaryZonePolygon(fogPoly), makeDefaultBoundaryFogConfig(), fogWallFadeWidth);
 
         WalkRuntimeConfig walkCfg{};
         walkCfg.session.sampler.explicitBoundaryPolygon = poly;
@@ -1115,7 +1134,7 @@ struct LiveGameApp {
         }
         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
         // (e.g. cretaceous13.zon Iguanodon herd at ~1.06..3.48 units below y=85.355) instead of staying ungrounded.
-        fieldCfg.speciesTuning.maxWaterDepth = 4.0f;
+        fieldCfg.speciesTuning.maxWaterDepth = 0.65f;
         fieldCfg.session.emitWildlifeFootstepAudioCues = true;
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
@@ -5145,15 +5164,22 @@ const float sx = maxP.x - minP.x;
                 // Extended Draw Distance: scale fog start/end and far clip together.
                 std::optional<BoundaryFogPolicy> scaledBoundaryFog;
                 const BoundaryFogPolicy* frameBoundaryFog = boundaryFog ? &*boundaryFog : nullptr;
+                const int liveFogMode = pp::visuals::liveFogOptionMode();
                 const float ddScale = pp::modern::drawDistanceScale(pp::modern::liveModernGraphics().drawDistance);
-                if (frameBoundaryFog && ddScale > 1.0001f) {
+                if (frameBoundaryFog && (liveFogMode == 0 || ddScale > 1.0001f)) {
                     BoundaryViewFogConfig ddCfg = frameBoundaryFog->viewConfig();
-                    ddCfg.original.fogStart *= ddScale;
-                    ddCfg.original.fogEnd *= ddScale;
-                    ddCfg.original.farClip *= ddScale;
-                    ddCfg.custom.fogStart *= ddScale;
-                    ddCfg.custom.fogEnd *= ddScale;
-                    ddCfg.custom.farClip *= ddScale;
+                    if (liveFogMode == 0) {
+                        // Graphics option "Fog: Original" uses authentic original per-episode fog
+                        // distances rather than the extended custom/draw-distance fog range.
+                        ddCfg.custom = ddCfg.original;
+                    } else if (ddScale > 1.0001f) {
+                        ddCfg.original.fogStart *= ddScale;
+                        ddCfg.original.fogEnd *= ddScale;
+                        ddCfg.original.farClip *= ddScale;
+                        ddCfg.custom.fogStart *= ddScale;
+                        ddCfg.custom.fogEnd *= ddScale;
+                        ddCfg.custom.farClip *= ddScale;
+                    }
                     scaledBoundaryFog.emplace(frameBoundaryFog->polygon(), ddCfg, frameBoundaryFog->wallFadeWidth());
                     frameBoundaryFog = &*scaledBoundaryFog;
                 }
@@ -5395,61 +5421,6 @@ const float sx = maxP.x - minP.x;
 
                 if (ctx.lastTick && fieldRuntime.hasSession()) {
                     const auto& sim = ctx.lastTick->sim;
-                    auto drawPortal = [&](ActorPlaybackScene& portal, Point position, double seconds) {
-                        d3d11::PlacedModelSubmitStats stats{};
-                        if (const auto* initial = portal.actorInitialWorld(0)) {
-                            Matrix world = *initial;
-                            if (&portal == &claimPortal) {
-                                // SClaimPortal pitches -90 degrees around X (row-vector: +Z -> -Y, +Y -> +Z)
-                                // so the funnel opens wide upward and narrows down to the claimed animal (0x4253C8..425421).
-                                // SClaimPortal (PrimalPrey.exe 0x4253C8..0x425421): pitch -90 deg around X, pos.y = dino.y + 2.0f.
-                                // The wide swirling mouth sits low right on the ground wrapping around the claimed dino/nest
-                                // while the narrow tail tapers downward into the terrain (matching original vortex_summon_strip).
-                                const float effScale = claimScale * 0.75f;
-                                for (auto& row : world) {
-                                    const float y = row[1];
-                                    row[0] *= effScale;
-                                    row[1] = -row[2] * effScale;
-                                    row[2] = y * effScale;
-                                }
-                                portal.evaluateAtTime(seconds);
-                                float maxVertY = 0.0f;
-                                bool hasVert = false;
-                                if (!portal.actors().empty()) {
-                                    for (const auto& ab : portal.actors()[0].batches) {
-                                        for (const SceneVertex& v : ab.pmb.batch.vertices) {
-                                            const Point tp = transformPoint(v.position, world);
-                                            if (std::isfinite(tp.y)) {
-                                                maxVertY = hasVert ? (std::max)(maxVertY, tp.y) : tp.y;
-                                                hasVert = true;
-                                            }
-                                        }
-                                    }
-                                }
-                                // Place wide swirling vortex rim low at ~1.35..2.0m above ground (matching PrimalPrey.exe +2.0f).
-                                const float targetRimAboveGround = std::clamp(1.15f + 0.32f * claimScale, 1.30f, 2.00f);
-                                position.y += hasVert ? (targetRimAboveGround - maxVertY) : targetRimAboveGround;
-                            }
-                            if (&portal == &timePortal) {
-                                // Ensure the spawn Time Portal hovers cleanly above the terrain (never clipping into ground).
-                                const GroundSample groundSample = walkRuntime.sampler().sample(position.x, position.z);
-                                const float groundY = groundSample.valid ? groundSample.groundY : position.y;
-                                position.y = (std::max)(position.y, groundY) + timePortalGroundClearance;
-                            }
-                            world[3][0] += position.x;
-                            world[3][1] += position.y;
-                            world[3][2] += position.z;
-                            portal.evaluateAtTime(seconds);
-                            portal.applyActorBatchTransform(0, world, position);
-                            portal.updateFrame(view.matrices.viewProjection, wf.cameraPose.eye,
-                                visualsHook.hasBinding() ? &visualsHook.lastBinding().fog : nullptr);
-                            (void)d3d11::submitAnimatedActorPass(submitter, passTarget, portal,
-                                placedModelGpuCache, ModelPassFilter::All, &stats, true, false);
-                        }
-                        return stats.batchesSubmitted;
-                    };
-                    timePortalDraws = sim.distanceToSpawnPortalMeters >= 1.5f
-                        ? drawPortal(timePortal, sim.spawnPortalPosition, sim.elapsedSeconds) : 0u;
                     if (sim.animalClaimedThisTick) {
                         for (const auto& actor : fieldRuntime.actors()) {
                             if (actor.actorId != sim.claimedAnimalId) continue;
@@ -5499,30 +5470,7 @@ const float sx = maxP.x - minP.x;
                             audioHudHook.playTeleportPortalWhoosh(true, eggNestPortal.position, wf);
                         }
                     }
-                    // SClaimPortal: swirling horizontal ground vortex over claimed dino for full duration.
-                    claimPortalDraws = 0u;
-                    if (dinoClaimPortal.active && !claimPortal.actors().empty()) {
-                        const float savedScale = claimScale;
-                        const float tNorm = static_cast<float>(std::clamp(
-                            dinoClaimPortal.elapsedSec / (std::max)(0.25, dinoClaimPortal.durationSec), 0.0, 1.0));
-                        const float env = (tNorm < 0.15f) ? (tNorm / 0.15f)
-                                        : (tNorm > 0.80f) ? ((1.0f - tNorm) / 0.20f)
-                                        : 1.0f;
-                        claimScale = dinoClaimPortal.scale * (0.25f + 0.75f * env);
-                        const Point groundClaimPos = dinoClaimPortal.position;
-                        const double loopDur = (claimPortal.actors()[0].clip.totalDuration > 0.05)
-                            ? claimPortal.actors()[0].clip.totalDuration : 1.0;
-                        const double clipT = std::fmod(dinoClaimPortal.elapsedSec, loopDur);
-                        claimPortalDraws = drawPortal(claimPortal, groundClaimPos, clipT);
-                        claimScale = savedScale;
-                    }
-                    if (eggNestPortal.active && !claimPortal.actors().empty()) {
-                        const float savedScale = claimScale;
-                        claimScale = eggNestPortal.scale;
-                        const Point groundPortalPos = eggNestPortal.position;
-                        (void)drawPortal(claimPortal, groundPortalPos, eggNestPortal.elapsedSec);
-                        claimScale = savedScale;
-                    }
+                    // Translucent Time Portal and Claim Vortex are submitted after the deferred water pass below.
                 }
 
                 // World decals (blood drops + per-species & hunter footprints) under actors.
@@ -5555,16 +5503,16 @@ const float sx = maxP.x - minP.x;
                                         const double dur = (std::max)(0.25, dinoClaimPortal.durationSec);
                                         const float p = static_cast<float>(std::clamp(
                                             dinoClaimPortal.elapsedSec / dur, 0.0, 1.0));
-                                        const float smoothP = p * p * (3.0f - 2.0f * p);
-                                        FieldActorSyncState claimFa = fa;
-                                        claimFa.shrinkScale = (std::max)(
-                                            0.04f, fa.shrinkScale * (1.0f - 0.94f * smoothP));
-                                        claimFa.position.y += 0.75f * std::sin(p * 3.14159265f * 0.70f);
-                                        claimFa.yawRadians += p * p * 3.8f;
+                                        // Match original Primal Prey: do not shrink or spin the dino inside
+                                        // the collection vortex; vanish cleanly once the vortex peaks.
+                                        if (p >= 0.55f) {
+                                            actorPlayback.setActorHidden(ai, true);
+                                            break;
+                                        }
                                         const Matrix claimWorld =
-                                            computeFieldActorWorldMatrix(*initWorld, claimFa, 1.0f);
+                                            computeFieldActorWorldMatrix(*initWorld, fa, 1.0f);
                                         actorPlayback.applyActorBatchTransform(
-                                            ai, claimWorld, claimFa.position);
+                                            ai, claimWorld, fa.position);
                                         break;
                                     }
                                     if (lastActorAnimState.size() < pbActors.size()) {
@@ -5628,7 +5576,7 @@ const float sx = maxP.x - minP.x;
                                                 ai, matched.has_value() ? 1.0 : 0.0);
                                         } else if (fa.asleep) {
                                             const auto matched = actorPlayback.setActorClipFromCandidates(
-                                                ai, {"sleep", "die", "fall", "stand"}, false);
+                                                ai, {"sleep", "death", "die", "dead", "fall", "stand"}, false);
                                             actorPlayback.setActorPlaybackSpeedScale(
                                                 ai, matched.has_value() ? 1.0 : 0.0);
                                         } else if (fa.isFlyer) {
@@ -6272,6 +6220,83 @@ const float sx = maxP.x - minP.x;
                 }
                 pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
 
+                // Deferred translucent Time Portal & Claim Vortex pass (AFTER water so portals
+                // composite cleanly over distant lake water with no bright clipped seam).
+                if (ctx.lastTick && fieldRuntime.hasSession()) {
+                    const auto& sim = ctx.lastTick->sim;
+                    auto drawPortal = [&](ActorPlaybackScene& portal, Point position, double seconds) {
+                        d3d11::PlacedModelSubmitStats stats{};
+                        if (const auto* initial = portal.actorInitialWorld(0)) {
+                            Matrix world = *initial;
+                            if (&portal == &claimPortal) {
+                                const float effScale = claimScale * 0.75f;
+                                for (auto& row : world) {
+                                    const float y = row[1];
+                                    row[0] *= effScale;
+                                    row[1] = -row[2] * effScale;
+                                    row[2] = y * effScale;
+                                }
+                                portal.evaluateAtTime(seconds);
+                                float maxVertY = 0.0f;
+                                bool hasVert = false;
+                                if (!portal.actors().empty()) {
+                                    for (const auto& ab : portal.actors()[0].batches) {
+                                        for (const SceneVertex& v : ab.pmb.batch.vertices) {
+                                            const Point tp = transformPoint(v.position, world);
+                                            if (std::isfinite(tp.y)) {
+                                                maxVertY = hasVert ? (std::max)(maxVertY, tp.y) : tp.y;
+                                                hasVert = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                const float targetRimAboveGround = std::clamp(1.15f + 0.32f * claimScale, 1.30f, 2.00f);
+                                position.y += hasVert ? (targetRimAboveGround - maxVertY) : targetRimAboveGround;
+                            }
+                            if (&portal == &timePortal) {
+                                const GroundSample groundSample = walkRuntime.sampler().sample(position.x, position.z);
+                                const float groundY = groundSample.valid ? groundSample.groundY : position.y;
+                                position.y = (std::max)(position.y, groundY) + timePortalGroundClearance;
+                            }
+                            world[3][0] += position.x;
+                            world[3][1] += position.y;
+                            world[3][2] += position.z;
+                            portal.evaluateAtTime(seconds);
+                            portal.applyActorBatchTransform(0, world, position);
+                            portal.updateFrame(view.matrices.viewProjection, wf.cameraPose.eye,
+                                visualsHook.hasBinding() ? &visualsHook.lastBinding().fog : nullptr);
+                            (void)d3d11::submitAnimatedActorPass(submitter, passTarget, portal,
+                                placedModelGpuCache, ModelPassFilter::All, &stats, true, false);
+                        }
+                        return stats.batchesSubmitted;
+                    };
+                    timePortalDraws = sim.distanceToSpawnPortalMeters >= 1.5f
+                        ? drawPortal(timePortal, sim.spawnPortalPosition, sim.elapsedSeconds) : 0u;
+                    claimPortalDraws = 0u;
+                    if (dinoClaimPortal.active && !claimPortal.actors().empty()) {
+                        const float savedScale = claimScale;
+                        const float tNorm = static_cast<float>(std::clamp(
+                            dinoClaimPortal.elapsedSec / (std::max)(0.25, dinoClaimPortal.durationSec), 0.0, 1.0));
+                        const float env = (tNorm < 0.15f) ? (tNorm / 0.15f)
+                                        : (tNorm > 0.80f) ? ((1.0f - tNorm) / 0.20f)
+                                        : 1.0f;
+                        claimScale = dinoClaimPortal.scale * (0.25f + 0.75f * env);
+                        const Point groundClaimPos = dinoClaimPortal.position;
+                        const double loopDur = (claimPortal.actors()[0].clip.totalDuration > 0.05)
+                            ? claimPortal.actors()[0].clip.totalDuration : 1.0;
+                        const double clipT = std::fmod(dinoClaimPortal.elapsedSec, loopDur);
+                        claimPortalDraws = drawPortal(claimPortal, groundClaimPos, clipT);
+                        claimScale = savedScale;
+                    }
+                    if (eggNestPortal.active && !claimPortal.actors().empty()) {
+                        const float savedScale = claimScale;
+                        claimScale = eggNestPortal.scale;
+                        const Point groundPortalPos = eggNestPortal.position;
+                        (void)drawPortal(claimPortal, groundPortalPos, eggNestPortal.elapsedSec);
+                        claimScale = savedScale;
+                    }
+                }
+
                 // Arm muzzle flash BEFORE onRenderOverlay and Present() so the flash draws
                 // on the exact frame the shot fired, not one frame late.
                 const bool shotFiredThisFrame =
@@ -6484,6 +6509,28 @@ const float sx = maxP.x - minP.x;
                     mgHolo.shadowMapValid = false;
                     mgHolo.sceneLightTint = {1.0f, 1.0f, 1.0f};
                     if (whiteSrv != nullptr) {
+                        // Draw the 3D handheld TSU projector FIRST so the additive projection beam
+                        // shines cleanly out of the emitter bezel without being covered by the device.
+                        if (static_cast<bool>(tsuDeviceSrv) && tsuDeviceMeshCache.built && tsuAnimState.deviceRise01 > 0.005f) {
+                            if (passTarget.depthTarget != nullptr) {
+                                context->ClearDepthStencilView(
+                                    passTarget.depthTarget,
+                                    D3D11_CLEAR_DEPTH,
+                                    1.0f,
+                                    0u);
+                            }
+                            DrawBatch devBatch = buildTsuDeviceBatch(
+                                tsuDeviceMeshCache,
+                                holoAspect,
+                                tsuAnimState.deviceRise01);
+                            if (!devBatch.vertices.empty()) {
+                                (void)submitter.submitBatch(
+                                    holoTarget,
+                                    devBatch,
+                                    tsuDeviceSrv.get(),
+                                    d3d11::BlendMode::Standard);
+                            }
+                        }
                         if (tsuAnimState.beamActive) {
                             if (!holoSet.beamBatch.vertices.empty()) {
                                 (void)submitter.submitBatch(
@@ -6518,27 +6565,6 @@ const float sx = maxP.x - minP.x;
                                     holoTarget,
                                     holoSet.gridAndPinsBatch,
                                     whiteSrv,
-                                    d3d11::BlendMode::Standard);
-                            }
-                        }
-                        // Authentic 3D handheld TSU projector model (tsu.SSM + full tsu.jpg) rising from bottom-center.
-                        if (static_cast<bool>(tsuDeviceSrv) && tsuDeviceMeshCache.built && tsuAnimState.deviceRise01 > 0.005f) {
-                            if (passTarget.depthTarget != nullptr) {
-                                context->ClearDepthStencilView(
-                                    passTarget.depthTarget,
-                                    D3D11_CLEAR_DEPTH,
-                                    1.0f,
-                                    0u);
-                            }
-                            DrawBatch devBatch = buildTsuDeviceBatch(
-                                tsuDeviceMeshCache,
-                                holoAspect,
-                                tsuAnimState.deviceRise01);
-                            if (!devBatch.vertices.empty()) {
-                                (void)submitter.submitBatch(
-                                    holoTarget,
-                                    devBatch,
-                                    tsuDeviceSrv.get(),
                                     d3d11::BlendMode::Standard);
                             }
                         }
@@ -7247,7 +7273,8 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 res = menu->handleInput(confirm, vw, vh);
             } else if (hitId == "resume") {
                 (void)menu->resumeHunt();
-                res.launchedHunt = true;
+                res.handled = true;
+                res.stateChanged = true;
                 res.activatedId = "resume";
             } else if (hitId == "exit_hunt") {
                 (void)menu->returnToMainMenu();

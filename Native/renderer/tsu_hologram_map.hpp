@@ -396,8 +396,10 @@ inline TsuHologramDrawBatches buildTsuHologramBatches(
 
     // TSU hologram camera framing (~34 deg pitch): the floating square 3D terrain hologram hovers
     // above the bottom-center handheld TSU device held in the player's hand, with no compass ring.
-    const Vec3 eye{0.0f, 1.24f, -1.56f};
-    const Vec3 target{0.0f, -0.06f, 0.00f};
+    // Authentic higher-pitched TSU hologram framing (~47 deg downward view) so the
+    // 3D terrain map is angled cleanly toward the player rather than flat/low.
+    const Vec3 eye{0.0f, 1.56f, -1.42f};
+    const Vec3 target{0.0f, -0.04f, 0.00f};
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
     const Matrix vp = mulMatrix(view, proj);
@@ -844,8 +846,10 @@ inline DrawBatch buildTsuDeviceBatch(const TsuDeviceMeshCache& cache,
     }
     const float smoothRise = rT * rT * (3.0f - 2.0f * rT);
 
-    const Vec3 eye{0.0f, 1.24f, -1.56f};
-    const Vec3 target{0.0f, -0.06f, 0.00f};
+    // Authentic higher-pitched TSU hologram framing (~47 deg downward view) so the
+    // 3D terrain map is angled cleanly toward the player rather than flat/low.
+    const Vec3 eye{0.0f, 1.56f, -1.42f};
+    const Vec3 target{0.0f, -0.04f, 0.00f};
     const Matrix view = makeLookAtLH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
     const Matrix proj = makePerspectiveLH(44.0f * (kPi / 180.0f), std::max(0.5f, aspectRatio), 0.05f, 20.0f);
 

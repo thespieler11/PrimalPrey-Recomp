@@ -33,9 +33,9 @@ inline OriginalDinoRoarPitchVolume computeOriginalDinoRoarPitchVolume(float acto
 
 // Spawn Time Portal proximity hum & arrival burst tuning (Clint 2026-12-27):
 // Must be unmistakably audible anywhere inside the 12m screen-distortion zone and fade smoothly beyond it.
-inline constexpr float kSpawnPortalHumBaseGain = 0.78f;
-inline constexpr float kSpawnPortalHumMinDist = 6.0f;
-inline constexpr float kSpawnPortalHumMaxDist = 34.0f;
+inline constexpr float kSpawnPortalHumBaseGain = 1.00f;
+inline constexpr float kSpawnPortalHumMinDist = 10.0f;
+inline constexpr float kSpawnPortalHumMaxDist = 45.0f;
 inline constexpr float kSpawnPortalArrivalBurstGain = 0.85f;
 
 struct LiveAudioHudConfig {

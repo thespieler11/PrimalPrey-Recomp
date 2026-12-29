@@ -1645,6 +1645,52 @@ int main() {
         std::filesystem::remove_all(tmpRoot, ec);
     }
 
+    // =========================================================================
+    // v1.0.6 F7 Playtest Fixes Regression Suite
+    // =========================================================================
+    {
+        // 1. Issue Reporter version tag updated to v1.0.6
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.6",
+              "v1.0.6: IssueReporter version string updated to v1.0.6");
+
+        // 2. Episode 1 daytime custom fog pushed back for lake island visibility
+        const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
+        check(ep1Atmo.customFogStartMeters >= 380.0f && ep1Atmo.customFogEndMeters >= 1080.0f,
+              "v1.0.6: Ep1 daytime custom fog pushed back so small lake island stays visible");
+
+        // 3. Quicksand immediate walk speed reduction matches water drag (0.28x)
+        pp::GroundWalkConfig qsCfg{};
+        check(qsCfg.quicksandSpeedMultiplier <= 0.30f && qsCfg.quicksandSpeedMultiplier >= 0.20f,
+              "v1.0.6: quicksandSpeedMultiplier matches water drag (~0.28x)");
+
+        // 4. Source-level invariants for v1.0.6 F7 fixes in main.cpp & hud_layout.cpp
+        auto readTextFile = [](const std::filesystem::path& p) -> std::string {
+            std::ifstream in(p);
+            return std::string((std::istreambuf_iterator<char>(in)), {});
+        };
+        const std::filesystem::path nativeDir = std::filesystem::path(__FILE__).parent_path().parent_path();
+        const std::string mainSrc = readTextFile(nativeDir / "main.cpp");
+        const std::string hudSrc = readTextFile(nativeDir / "hud" / "hud_layout.cpp");
+        check(!mainSrc.empty() && !hudSrc.empty(), "v1.0.6: loaded main.cpp and hud_layout.cpp");
+        check(hudSrc.find("kBinocMaxDetectionRangeMeters = 200.0f") != std::string::npos &&
+              hudSrc.find("Out of Range") != std::string::npos,
+              "v1.0.6: Binoculars cap detection info at 200m and show Out of Range beyond");
+        check(mainSrc.find("maxWaterDepth = 0.65f") != std::string::npos,
+              "v1.0.6: Wildlife maxWaterDepth capped at 0.65m so dinos do not submerge underwater");
+        check(mainSrc.find("{\"sleep\", \"death\", \"die\", \"dead\", \"fall\", \"stand\"}") != std::string::npos,
+              "v1.0.6: Asleep dino clip candidates include death/dead for Styracosaurus deathP falldown");
+        check(mainSrc.find("kFogWallBehindBoundaryMeters = 25.0") != std::string::npos,
+              "v1.0.6: Boundary fog polygon expanded +25m behind physical walk boundary and trees");
+        const auto posDev = mainSrc.find("Draw the 3D handheld TSU projector FIRST");
+        const auto posBeam = mainSrc.find("holoSet.beamBatch", posDev != std::string::npos ? posDev : 0u);
+        check(posDev != std::string::npos && posBeam != std::string::npos && posDev < posBeam,
+              "v1.0.6: TSU handheld device is drawn before hologram beam so emitter tip is not covered");
+        const auto posWater = mainSrc.find("Deferred translucent water pass");
+        const auto posPortal = mainSrc.find("Deferred translucent Time Portal & Claim Vortex pass");
+        check(posWater != std::string::npos && posPortal != std::string::npos && posWater < posPortal,
+              "v1.0.6: Translucent Time Portal & Claim Vortex submit after deferred water pass");
+    }
+
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)" << std::endl;
         return 1;
