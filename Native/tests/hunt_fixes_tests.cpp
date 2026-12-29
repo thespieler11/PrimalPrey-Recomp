@@ -117,19 +117,19 @@ void testSwimmingAndQuicksandWalk() {
             pp::GroundWalkInput in{};
             in.forward = 1.0f;
             const auto slowRes = pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
-            const float expectedSlowDist = cfg.walkSpeed * 0.1f * 0.1f;
+            const float expectedSlowDist = cfg.walkSpeed * cfg.quicksandMinSpeedMultiplier * 0.1f;
             check(std::abs(slowRes.horizontalDistance - expectedSlowDist) < 0.05f,
-                  "fully sunk quicksand clamps walk speed to 0.1x (0x004A54A3)");
+                  "fully sunk quicksand clamps walk speed to quicksandMinSpeedMultiplier");
         }
 
-        // Verify recovery at 0.2/s upon exiting quicksand.
+        // Verify snappy spring-back recovery (1.80/s) upon exiting quicksand (v1.0.7).
         qsSampler.isQuicksand = false;
-        for (int i = 0; i < 25; ++i) {
+        for (int i = 0; i < 6; ++i) {
             pp::GroundWalkInput in{};
             (void)pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
         }
-        check(!st.inQuicksand && std::abs(st.quicksandHeightScale - 0.5f) < 0.05f,
-              "quicksand heightScale recovers at 0.2/s outside quicksand (0x004A54F1)");
+        check(!st.inQuicksand && st.quicksandHeightScale >= 0.99f,
+              "quicksand heightScale springs back quickly to 1.0 outside quicksand (v1.0.7)");
 
         // FieldSession quicksand SFX & damage
         pp::FieldSessionConfig fcfg{};
