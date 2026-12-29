@@ -3288,7 +3288,7 @@ HRESULT SwapChainTarget::initialize(ID3D11Device* device,
         desc1.SampleDesc.Count = 1u;
         desc1.SampleDesc.Quality = 0u;
         desc1.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        desc1.BufferCount = 2u;
+        desc1.BufferCount = 3u;
         desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         desc1.Scaling = DXGI_SCALING_STRETCH;
         desc1.AlphaMode = DXGI_ALPHA_MODE_IGNORE;

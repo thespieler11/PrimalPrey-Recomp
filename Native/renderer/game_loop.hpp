@@ -485,6 +485,10 @@ public:
         ActorId claimed = kInvalidActorId;
         bool anyFiredThisFrame = false;
         bool anyReloadCompletedThisFrame = false;
+        bool anyShotHitAnimal = false;
+        ActorId hitAnimalIdThisFrame = kInvalidActorId;
+        std::size_t hitAnimalIndexThisFrame = 0u;
+        WildlifeShotImpact hitImpactThisFrame{};
         if (phase_ == GameLoopPhase::Playing && !ctx.paused) {
             accumulator_ += clampedDt;
             while (accumulator_ + 1.0e-12 >= config_.fixedDtSeconds &&
@@ -506,6 +510,12 @@ public:
                     }
                     if (lastTick_.sim.weapon.reloadCompleted) {
                         anyReloadCompletedThisFrame = true;
+                    }
+                    if (lastTick_.sim.shotHitAnimal && !anyShotHitAnimal) {
+                        anyShotHitAnimal = true;
+                        hitAnimalIdThisFrame = lastTick_.sim.hitAnimalId;
+                        hitAnimalIndexThisFrame = lastTick_.sim.hitAnimalIndex;
+                        hitImpactThisFrame = lastTick_.sim.wildlifeShotImpact;
                     }
                     lastMission_ = field_->missionSnapshot();
                     stats_.actorsTracked = field_->actors().size();
@@ -537,6 +547,12 @@ public:
                 }
                 if (anyReloadCompletedThisFrame) {
                     lastTick_.sim.weapon.reloadCompleted = true;
+                }
+                if (anyShotHitAnimal && !lastTick_.sim.shotHitAnimal) {
+                    lastTick_.sim.shotHitAnimal = true;
+                    lastTick_.sim.hitAnimalId = hitAnimalIdThisFrame;
+                    lastTick_.sim.hitAnimalIndex = hitAnimalIndexThisFrame;
+                    lastTick_.sim.wildlifeShotImpact = hitImpactThisFrame;
                 }
             }
         }

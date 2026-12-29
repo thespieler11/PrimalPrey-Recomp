@@ -193,10 +193,10 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.skyZenithRgb = {226.0f / 255.0f, 234.0f / 255.0f, 94.0f / 255.0f};
         out.sceneLightTint = {0.84f, 0.86f, 0.66f};
         out.sunDirection = {0.72f, 0.48f, 0.50f};
-        out.fogStartMeters = 125.0f;
-        out.fogEndMeters = 330.0f;
-        out.customFogStartMeters = 220.0f;
-        out.customFogEndMeters = 700.0f;
+        out.fogStartMeters = 75.0f;
+        out.fogEndMeters = 210.0f;
+        out.customFogStartMeters = 180.0f;
+        out.customFogEndMeters = 520.0f;
         out.shadowStrength = 0.24f;
         out.isNight = false;
     } else if (stem == "day2") {

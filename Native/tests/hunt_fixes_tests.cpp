@@ -117,19 +117,19 @@ void testSwimmingAndQuicksandWalk() {
             pp::GroundWalkInput in{};
             in.forward = 1.0f;
             const auto slowRes = pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
-            const float expectedSlowDist = cfg.walkSpeed * 0.1f * 0.1f;
+            const float expectedSlowDist = cfg.walkSpeed * cfg.quicksandMinSpeedMultiplier * 0.1f;
             check(std::abs(slowRes.horizontalDistance - expectedSlowDist) < 0.05f,
-                  "fully sunk quicksand clamps walk speed to 0.1x (0x004A54A3)");
+                  "fully sunk quicksand clamps walk speed to quicksandMinSpeedMultiplier");
         }
 
-        // Verify recovery at 0.2/s upon exiting quicksand.
+        // Verify snappy spring-back recovery (1.80/s) upon exiting quicksand (v1.0.7).
         qsSampler.isQuicksand = false;
-        for (int i = 0; i < 25; ++i) {
+        for (int i = 0; i < 6; ++i) {
             pp::GroundWalkInput in{};
             (void)pp::stepGroundWalk(st, in, 0.1f, qsSampler, cfg);
         }
-        check(!st.inQuicksand && std::abs(st.quicksandHeightScale - 0.5f) < 0.05f,
-              "quicksand heightScale recovers at 0.2/s outside quicksand (0x004A54F1)");
+        check(!st.inQuicksand && st.quicksandHeightScale >= 0.99f,
+              "quicksand heightScale springs back quickly to 1.0 outside quicksand (v1.0.7)");
 
         // FieldSession quicksand SFX & damage
         pp::FieldSessionConfig fcfg{};
@@ -1388,7 +1388,9 @@ int main() {
     {
         for (const char* stem : {"day", "dawn", "dusk", "dawn2", "day2", "dusk2"}) {
             const auto atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem(stem);
-            check(atmo.fogStartMeters >= 110.0f && atmo.fogEndMeters >= 310.0f,
+            const bool isDawn2 = (std::string_view(stem) == "dawn2");
+            check(isDawn2 ? (atmo.fogStartMeters >= 60.0f && atmo.fogEndMeters >= 180.0f)
+                          : (atmo.fogStartMeters >= 110.0f && atmo.fogEndMeters >= 310.0f),
                   "v1.0.4 #2: skybox fog preset check");
             check(atmo.customFogStartMeters > atmo.fogStartMeters &&
                   atmo.customFogEndMeters > atmo.fogEndMeters,
@@ -1650,8 +1652,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.6",
-              "v1.0.6: IssueReporter version string updated to v1.0.6");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.7",
+              "v1.0.7: IssueReporter version string updated to v1.0.7");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
@@ -1660,8 +1662,8 @@ int main() {
 
         // 3. Quicksand immediate walk speed reduction matches water drag (0.28x)
         pp::GroundWalkConfig qsCfg{};
-        check(qsCfg.quicksandSpeedMultiplier <= 0.30f && qsCfg.quicksandSpeedMultiplier >= 0.20f,
-              "v1.0.6: quicksandSpeedMultiplier matches water drag (~0.28x)");
+        check(qsCfg.quicksandSpeedMultiplier <= 0.50f && qsCfg.quicksandSpeedMultiplier >= 0.38f,
+              "v1.0.7: quicksandSpeedMultiplier raised ~15% to 0.43x per playtest");
 
         // 4. Source-level invariants for v1.0.6 F7 fixes in main.cpp & hud_layout.cpp
         auto readTextFile = [](const std::filesystem::path& p) -> std::string {

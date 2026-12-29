@@ -904,6 +904,8 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     // divide tranq dose by physical Size/100 scale and absorb at 76.0 pts/sec.
     t.tranqAbsorptionRatePerSec = 76.0f;
     t.tranqScaleDivisor = static_cast<float>(scale);
+    // Keep tranquilized dinosaurs down long enough to track on the TSU map and claim (~2 min).
+    t.sleepDurationSeconds = 120.0f;
 
     // Derived from Dinosaurs.sss StunDelayTime (ms -> s) and AttackDamage (8-slot ranges).
     if (policy.scaleHealthFromDinosaurScript && spec != nullptr) {
@@ -1916,6 +1918,7 @@ private:
             out.grounded = sim.agent.grounded;
             out.worldBounds = sim.worldBounds;
 
+            const bool wasIncapacitated = out.incapacitated;
             out.behavior = sim.agent.behavior;
             out.vitalStatus = sim.agent.vitals.status;
             out.portaledAway = sim.portaledAway;
@@ -1948,7 +1951,8 @@ private:
                 out.hitThisTick = info.hitByShot;
                 out.provokedThisTick = info.provokedByShot;
                 out.incapacitatedThisTick =
-                    info.incapacitatedByShot || info.wildlife.fellAsleep || info.wildlife.becameDefeated;
+                    !wasIncapacitated &&
+                    (info.incapacitatedByShot || info.wildlife.fellAsleep || info.wildlife.becameDefeated);
                 out.wokeThisTick = info.wildlife.wokeFromSleep;
                 out.behaviorChangedThisTick = info.behaviorChanged;
             }
