@@ -1607,9 +1607,19 @@ public:
                 drawText(fDlg, "when you have completed", 25.0f, 318.0f, false);
                 drawText(fDlg, "your mission.", 25.0f, 334.0f, false);
             } else if (sim.extractionReady) {
-                drawImg("in_game:dialog_bg", 15.0f, 280.0f);
-                drawText(fDlg, "Mission ended", 25.0f, 282.0f, false);
-                drawText(fDlg, "Enter the portal to return home.", 25.0f, 302.0f, false);
+                if (!extractionBannerLatched_ || sim.elapsedSeconds < extractionBannerStartSec_) {
+                    extractionBannerLatched_ = true;
+                    extractionBannerStartSec_ = sim.elapsedSeconds;
+                }
+                constexpr double kExtractionBannerDurationSec = 6.0;
+                if ((sim.elapsedSeconds - extractionBannerStartSec_) <= kExtractionBannerDurationSec) {
+                    drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                    drawText(fDlg, "Mission ended", 25.0f, 282.0f, false);
+                    drawText(fDlg, "Enter the portal to return home.", 25.0f, 302.0f, false);
+                }
+            } else {
+                extractionBannerLatched_ = false;
+                extractionBannerStartSec_ = 0.0;
             }
             }
             if (tsuVisibleNow) {
@@ -3169,6 +3179,8 @@ private:
     bool mappingDeviceOpen_ = false;
     float tsuDeviceRise01_ = 0.0f;
     bool tsuBeamActive_ = false;
+    bool extractionBannerLatched_ = false;
+    double extractionBannerStartSec_ = 0.0;
     bool missionOverDialogOpen_ = false;
     bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;

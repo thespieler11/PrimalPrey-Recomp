@@ -1290,17 +1290,22 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             layout.texts.push_back(std::move(t));
             ty += step;
         };
-        char nbuf[64];
-        pushLine("hud_binoc_species", "Species: " + snapshot.binocTarget.targetName);
-        std::snprintf(nbuf, sizeof(nbuf), "Weight: %.0f lbs",
-                      static_cast<double>(std::max(0.0f, snapshot.binocTarget.weightLbs)));
-        pushLine("hud_binoc_weight", nbuf);
-        pushLine("hud_binoc_gender", "Gender: " + (snapshot.binocTarget.gender.empty()
-                                                      ? std::string("Unknown")
-                                                      : snapshot.binocTarget.gender));
-        std::snprintf(nbuf, sizeof(nbuf), "Distance: %.0f m",
-                      static_cast<double>(std::max(0.0f, snapshot.binocTarget.distanceMeters)));
-        pushLine("hud_binoc_distance", nbuf);
+        constexpr float kBinocMaxDetectionRangeMeters = 200.0f;
+        if (snapshot.binocTarget.distanceMeters > kBinocMaxDetectionRangeMeters) {
+            pushLine("hud_binoc_out_of_range", "Out of Range");
+        } else {
+            char nbuf[64];
+            pushLine("hud_binoc_species", "Species: " + snapshot.binocTarget.targetName);
+            std::snprintf(nbuf, sizeof(nbuf), "Weight: %.0f lbs",
+                          static_cast<double>(std::max(0.0f, snapshot.binocTarget.weightLbs)));
+            pushLine("hud_binoc_weight", nbuf);
+            pushLine("hud_binoc_gender", "Gender: " + (snapshot.binocTarget.gender.empty()
+                                                          ? std::string("Unknown")
+                                                          : snapshot.binocTarget.gender));
+            std::snprintf(nbuf, sizeof(nbuf), "Distance: %.0f m",
+                          static_cast<double>(std::max(0.0f, snapshot.binocTarget.distanceMeters)));
+            pushLine("hud_binoc_distance", nbuf);
+        }
     }
 
     // Area Limitations readout matching PrimalPrey.exe VA 0x005F331C.
