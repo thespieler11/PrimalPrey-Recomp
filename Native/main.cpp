@@ -66,6 +66,25 @@ using Clock = chrono::steady_clock;
 
 namespace {
 
+// Debug diagnostics appended to %TEMP%\pp_native_uprez_bindings.log are off by default.
+// Set the environment variable PREY_NATIVE_DEBUG_LOG=1 to re-enable them.
+bool nativeDebugLogEnabled() noexcept {
+    static const bool enabled = []() noexcept {
+#if defined(_WIN32)
+        wchar_t buf[16] = {};
+        const DWORD n = GetEnvironmentVariableW(L"PREY_NATIVE_DEBUG_LOG", buf, 16);
+        if (n == 0u || n >= 16u) {
+            return false;
+        }
+        return buf[0] != L'\0' && buf[0] != L'0';
+#else
+        const char* raw = std::getenv("PREY_NATIVE_DEBUG_LOG");
+        return raw != nullptr && raw[0] != '\0' && raw[0] != '0';
+#endif
+    }();
+    return enabled;
+}
+
 fs::path g_home;
 Canvas g_verifyScreen(1080, 640);
 
@@ -1708,7 +1727,7 @@ struct LiveGameApp {
                             }
                         }
                     }
-                    if (!headless) {
+                    if (!headless && nativeDebugLogEnabled()) {
                         std::error_code logEc;
                         const fs::path logDir = std::filesystem::temp_directory_path(logEc);
                         if (!logEc && !logDir.empty()) {
@@ -3567,7 +3586,7 @@ const float sx = maxP.x - minP.x;
                              float lookDx = 0.0f,
                              float lookDy = 0.0f,
                              bool fireHeld = false) const {
-        if (headless || huntInputLogCount >= 64u) {
+        if (headless || !nativeDebugLogEnabled() || huntInputLogCount >= 64u) {
             return;
         }
         const ZoneWalkFrame wf = walkRuntime.currentFrame();
@@ -4097,7 +4116,7 @@ const float sx = maxP.x - minP.x;
                             HRESULT alphaHr,
                             const Matrix* viewProjection = nullptr,
                             const ActorPixelProbe* probe = nullptr) const {
-        if (headless) {
+        if (headless || !nativeDebugLogEnabled()) {
             return;
         }
         std::string outText;
@@ -4600,7 +4619,7 @@ const float sx = maxP.x - minP.x;
     }
 
     void appendCombatDiagIfChanged() {
-        if (headless || !fieldRuntime.hasSession()) {
+        if (headless || !nativeDebugLogEnabled() || !fieldRuntime.hasSession()) {
             return;
         }
         const FieldRuntimeStats& st = fieldRuntime.stats();
@@ -4679,7 +4698,7 @@ const float sx = maxP.x - minP.x;
 
     void appendTrophyDiag(MissionStatus missionStatus,
                           const std::optional<pp::ui::TrophyRecord>& trophy) const {
-        if (headless) {
+        if (headless || !nativeDebugLogEnabled()) {
             return;
         }
         std::error_code ec;
@@ -4774,6 +4793,9 @@ const float sx = maxP.x - minP.x;
         }
         line.push_back('\n');
         std::cerr << line;
+        if (!nativeDebugLogEnabled()) {
+            return;
+        }
         std::error_code logEc;
         const fs::path logDir = std::filesystem::temp_directory_path(logEc);
         if (!logEc && !logDir.empty()) {
@@ -5265,7 +5287,14 @@ const float sx = maxP.x - minP.x;
                         const float len = std::sqrt(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]);
                         if (std::isfinite(len) && len > 1e-3f) mg.sunDirection = {sd[0], sd[1], sd[2]};
                     }
-                    modernClockSeconds += config.fixedDtSeconds;
+                    if (!ctx.paused && !stepper.isPaused()) {
+                        const double modernDt = (std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
+                            ? std::clamp(ctx.rawDtSeconds, 0.0, 0.10)
+                            : ((std::isfinite(ctx.simDtSeconds) && ctx.simDtSeconds > 0.0)
+                                   ? std::clamp(ctx.simDtSeconds, 0.0, 0.10)
+                                   : 0.0);
+                        modernClockSeconds += modernDt;
+                    }
                     mg.timeSeconds = static_cast<float>(modernClockSeconds);
                     if (hasEpisodeAtmosphere) {
                         mg.sunDirection = activeEpisodeAtmosphere.sunDirection;
@@ -6309,6 +6338,20 @@ const float sx = maxP.x - minP.x;
                         static_cast<float>(swapChain.height());
                     vmParams.nearPlane = 0.05f;
                     vmParams.farPlane = 10.0f;
+                    const Matrix vmModel =
+                        pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceModelMatrix(vmParams, vmTransform);
+                    pp::CameraPose vmPose{};
+                    vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                    vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                    vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                    pp::PerspectiveParams vmPersp{};
+                    vmPersp.verticalFovRadians = vmParams.verticalFovRadians;
+                    vmPersp.aspectRatio = (std::isfinite(vmParams.aspectRatio) && vmParams.aspectRatio > 0.05f)
+                        ? vmParams.aspectRatio
+                        : (16.0f / 9.0f);
+                    vmPersp.nearPlane = vmParams.nearPlane;
+                    vmPersp.farPlane = vmParams.farPlane;
+                    const pp::CameraMatrices vmCam = pp::buildCameraMatrices(vmPose, vmPersp);
                     const Matrix vmMvp =
                         pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceMvp(vmParams, vmTransform);
                     // Project exact 3D barrel bore tip through vmMvp so the muzzle flash sits
@@ -6332,10 +6375,26 @@ const float sx = maxP.x - minP.x;
                     d3d11::OffscreenPassTarget vmTarget = passTarget;
                     vmTarget.boundaryFog = nullptr;
                     for (PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
-                        pmb.batch.viewProjection = vmMvp;
+                        pmb.batch.world = vmModel;
+                        pmb.batch.viewProjection = vmCam.viewProjection;
                         pmb.batch.fog.enabled = false;
                     }
-                    pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceWeapon;
+                    auto& mgVm = pp::modern::liveModernGraphicsRef();
+                    const auto prevVmCamera = mgVm.cameraPos;
+                    const auto prevVmSun = mgVm.sunDirection;
+                    mgVm.cameraPos = {0.0f, 0.0f, 0.0f};
+                    mgVm.sunDirection = {
+                        prevVmSun[0] * view.matrices.basis.right.x +
+                            prevVmSun[1] * view.matrices.basis.right.y +
+                            prevVmSun[2] * view.matrices.basis.right.z,
+                        prevVmSun[0] * view.matrices.basis.up.x +
+                            prevVmSun[1] * view.matrices.basis.up.y +
+                            prevVmSun[2] * view.matrices.basis.up.z,
+                        prevVmSun[0] * view.matrices.basis.forward.x +
+                            prevVmSun[1] * view.matrices.basis.forward.y +
+                            prevVmSun[2] * view.matrices.basis.forward.z,
+                    };
+                    mgVm.surfaceKind = pp::modern::kSurfaceWeapon;
                     (void)d3d11::submitPlacedModelPass(
                         submitter,
                         vmTarget,
@@ -6352,7 +6411,12 @@ const float sx = maxP.x - minP.x;
                         ModelPassFilter::AlphaBlendOnly,
                         nullptr,
                         true);
-                    pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
+                    mgVm.surfaceKind = pp::modern::kSurfaceNormal;
+                    mgVm.cameraPos = prevVmCamera;
+                    mgVm.sunDirection = prevVmSun;
+                    for (PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
+                        pmb.batch.world = identityMatrix();
+                    }
                 }
                 // Authentic 3D Holographic TSU Map (replaces fake 2D top-left minimap when M is active).
                 if ((tsuAnimState.beamActive || tsuAnimState.deviceRise01 > 0.005f) &&
@@ -6414,7 +6478,9 @@ const float sx = maxP.x - minP.x;
                     const auto prevSurface = mgHolo.surfaceKind;
                     const bool prevShadowValid = mgHolo.shadowMapValid;
                     const auto prevTint = mgHolo.sceneLightTint;
-                    mgHolo.surfaceKind = pp::modern::kSurfaceWeapon;
+                    // Use kSurfaceNormal so the additive hologram beam, compass, terrain, and LCD
+                    // do not receive first-person metallic gun reflections.
+                    mgHolo.surfaceKind = pp::modern::kSurfaceNormal;
                     mgHolo.shadowMapValid = false;
                     mgHolo.sceneLightTint = {1.0f, 1.0f, 1.0f};
                     if (whiteSrv != nullptr) {
@@ -6485,7 +6551,7 @@ const float sx = maxP.x - minP.x;
                 resolveMsaaFrame();
             },
             [&](const GameLoopFrameContext& ctx) {
-                if (pendingMuzzleDiagLog) {
+                if (pendingMuzzleDiagLog && nativeDebugLogEnabled()) {
                     std::error_code mLogEc;
                     const fs::path mLogDir = std::filesystem::temp_directory_path(mLogEc);
                     if (!mLogEc && !mLogDir.empty()) {
@@ -7065,7 +7131,7 @@ static bool activateLoadoutRowById(LiveGameApp& app,
     pp::ui::LiveMenuInputEvent confirm{};
     confirm.confirm = true;
     outRes = menu.handleInput(confirm, vw, vh);
-    if (!app.headless) {
+    if (!app.headless && nativeDebugLogEnabled()) {
         const auto profAfter = menu.flow().activeProfile();
         const int creditsAfter = profAfter.has_value() ? profAfter->credits : -1;
         std::error_code lLogEc;
@@ -7322,7 +7388,7 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                         ? pp::ui::LiveMenuIntegration::LoadoutTab::Equipment
                         : pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
                     res = menu->activateItem(targetItemId);
-                    if (!app.headless) {
+                    if (!app.headless && nativeDebugLogEnabled()) {
                         std::error_code eLogEc;
                         const fs::path eLogDir = std::filesystem::temp_directory_path(eLogEc);
                         if (!eLogEc && !eLogDir.empty()) {

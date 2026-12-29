@@ -237,6 +237,7 @@ bool parseSssFile(const std::filesystem::path& path,
 bool SoundRuntime::loadCorpus(const std::filesystem::path& audioDir,
                               const std::filesystem::path& scriptsDir,
                               std::vector<std::string>* errors) {
+    (void)stopAllSounds();
     bool ok = bank_.loadDirectory(audioDir, errors);
     cues_.populateDefaultsFromBank(bank_);
 

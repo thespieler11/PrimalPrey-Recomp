@@ -1082,6 +1082,87 @@ void testDec22ClaimAndSpawnPortalLoop() {
     FS_REQUIRE(rExtract.missionStatus == pp::MissionStatus::Succeeded);
 }
 
+void testTranqOverdoseUpdatesClaimOutcomeToDefeated() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.inspectRangeMeters = 8.0f;
+    cfg.hasSpawnPortalPosition = true;
+    cfg.spawnPortalPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    cfg.mission.missionId = "overdose_claim";
+    cfg.mission.missionName = "Tranq Overdose Claim Parity";
+    cfg.mission.deduplicationMode = pp::DeduplicationMode::OncePerActor;
+
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "tranq_only";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Gastonia";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::SedatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+
+    cfg.weapon = makeTranqConfig(300.0f);
+    cfg.weapon.fireIntervalSeconds = 0.0f;
+
+    pp::FieldAnimalSpawn a1{};
+    a1.actorId = 601u;
+    a1.identity.speciesTag = "Gastonia";
+    a1.identity.weight = 2000.0f;
+    a1.identity.sex = pp::TargetSex::Male;
+    a1.position = pp::Point{0.0f, 0.0f, 20.0f};
+    a1.species = makePreySpecies(21u);
+    a1.species.maxHealth = 200.0f;
+    a1.species.sleepThreshold = 150.0f;
+    a1.species.sleepDurationSeconds = 180.0f;
+    a1.species.tranqAbsorptionRatePerSec = 76.0f;
+    a1.species.tranqScaleDivisor = 1.0f;
+    a1.species.canFlee = false;
+
+    pp::FieldSession session(cfg, {a1});
+    FS_REQUIRE(session.isValid());
+    session.placeAnimals(flatGround);
+
+    const pp::Bounds b = session.animals()[0].worldBounds;
+    const pp::Point center{
+        0.5f * (b.min.x + b.max.x),
+        0.5f * (b.min.y + b.max.y),
+        0.5f * (b.min.z + b.max.z),
+    };
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 18.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 18.0f};
+    in.player.aimDirection = unitDirectionTo(in.player.eyePosition, center);
+
+    // Fire 2 darts (600 pts > 150 sleep + 200 HP) -> sleeps first, then dies of overdose.
+    in.weapon.fireHeld = true;
+    FS_REQUIRE(session.step(in, 0.05f, flatGround).shotHitAnimal);
+    in.weapon.fireHeld = false;
+    (void)session.step(in, 0.05f, flatGround);
+    in.weapon.fireHeld = true;
+    FS_REQUIRE(session.step(in, 0.05f, flatGround).shotHitAnimal);
+    in.weapon.fireHeld = false;
+
+    bool sawSedatedInspect = false;
+    bool sawDefeatedInspect = false;
+    for (int i = 0; i < 160; ++i) {
+        const auto step = session.step(in, 0.05f, flatGround);
+        if (step.inspectingDownedAnimal && step.inspectedWasTranq) {
+            sawSedatedInspect = true;
+            FS_REQUIRE(step.inspectedReward == 500);
+        }
+        if (session.animals()[0].agent.vitals.status == pp::ActorVitalStatus::Defeated) {
+            FS_REQUIRE(step.inspectingDownedAnimal);
+            FS_REQUIRE(!step.inspectedWasTranq);
+            FS_REQUIRE(step.inspectedReward == 0);
+            sawDefeatedInspect = true;
+            break;
+        }
+    }
+    FS_REQUIRE(sawSedatedInspect);
+    FS_REQUIRE(sawDefeatedInspect);
+    FS_REQUIRE(session.animals()[0].pendingOutcome == pp::TargetOutcome::Defeated);
+}
+
 } // namespace
 
 int main() {
@@ -1094,6 +1175,7 @@ int main() {
         testDeterminismResetAndValidation();
         testFieldDeployments();
         testDec22ClaimAndSpawnPortalLoop();
+        testTranqOverdoseUpdatesClaimOutcomeToDefeated();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << "\n";
         return 1;

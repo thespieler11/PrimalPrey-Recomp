@@ -1266,6 +1266,54 @@ void testPlayerCollisionFlagsAndOutOfBoundsMessage() {
                std::string(afterCooldown.outOfBoundsMessageKey) == "screens.scr:outofbounds");
 }
 
+void testQuicksandObstacleCollisionAndFallbackCamera() {
+    // 1. Regression: brushing a solid obstacle while sunk deep in quicksand must keep
+    // eyeY = groundY + eyeOffset * quicksandHeightScale (never double-subtracting quicksandSinkDepth
+    // below the terrain surface).
+    pp::ZoneMap map = makeBaseZoneMap(10.0f, 10.0f, 5.0f, 0.0f);
+    addQuad(map, {0.0f, 5.0f, 0.0f}, {20.0f, 5.0f, 0.0f},
+            {20.0f, 5.0f, 20.0f}, {0.0f, 5.0f, 20.0f}, 0x07u, {});
+    pp::ZoneWalkOptions opts{};
+    opts.sampler.boundaryMode = pp::ZoneWalkBoundaryMode::Explicit;
+    opts.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {20.0f, 0.0f}, {20.0f, 20.0f}, {0.0f, 20.0f},
+    };
+    opts.controller.ground.walkSpeed = 6.0f;
+    opts.controller.ground.enableQuicksand = true;
+    pp::ZoneWalkSession session = pp::ZoneWalkSession::create(map, opts);
+    ZW_REQUIRE(session.placeAt(10.0f, 10.0f, 0.0f, 0.0f) == pp::GroundRejectReason::None);
+    session.setStaticObstacles({pp::ZoneWalkSession::HorizontalCylinderObstacle{10.0f, 11.4f, 0.90f}});
+
+    // Simulate deep quicksand sink (heightScale = 0.2 -> eyeOffset*0.2 above groundY, sinkDepth = eyeOffset*0.8).
+    auto& st = session.mutableController().mutableState();
+    st.inQuicksand = true;
+    st.quicksandHeightScale = 0.2f;
+    st.quicksandSinkDepth = st.eyeOffset * 0.8f;
+
+    pp::GroundWalkInput walkFwd{};
+    walkFwd.forward = 1.0f;
+    const pp::ZoneWalkFrame pushedFrame = session.stepGround(walkFwd, 0.1f);
+    const float expectedEyeY = pushedFrame.footPosition.y +
+                               session.controller().state().eyeOffset *
+                                   session.controller().state().quicksandHeightScale;
+    ZW_REQUIRE(pushedFrame.cameraPose.eye.y >= pushedFrame.footPosition.y);
+    ZW_REQUIRE(std::fabs(pushedFrame.cameraPose.eye.y - expectedEyeY) < 1e-3f);
+
+    // 2. Regression: when pushing out of an obstacle would leave the valid zone boundary,
+    // fallback must restore groundY/eyeY and sync walkOut.camera to the fallback position.
+    pp::ZoneWalkSession edgeSession = pp::ZoneWalkSession::create(map, opts);
+    ZW_REQUIRE(edgeSession.placeAt(19.2f, 10.0f, 0.0f, 0.0f) == pp::GroundRejectReason::None);
+    // Place obstacle just to the left of the player so pushing out pushes past x = 20.0 (outside boundary).
+    edgeSession.setStaticObstacles({pp::ZoneWalkSession::HorizontalCylinderObstacle{18.7f, 10.0f, 1.2f}});
+    pp::input::WalkInput rawInput{};
+    rawInput.right = true;
+    const pp::ZoneWalkFrame fbFrame = edgeSession.step(rawInput, 0.05f);
+    ZW_REQUIRE(std::fabs(fbFrame.footPosition.x - 19.2f) < 1e-3f);
+    ZW_REQUIRE(std::fabs(fbFrame.walk.camera.eye.x - fbFrame.footPosition.x) < 1e-3f);
+    ZW_REQUIRE(std::fabs(fbFrame.walk.camera.eye.z - fbFrame.footPosition.z) < 1e-3f);
+    ZW_REQUIRE(std::fabs(fbFrame.walk.camera.eye.y - fbFrame.cameraPose.eye.y) < 1e-3f);
+}
+
 void runOutdoorZoneCorpus(const pp::fs::path& root, const std::string& onlyFile) {
     if (!onlyFile.empty()) {
         verifyOutdoorZoneWalk(root / onlyFile);
@@ -1289,6 +1337,7 @@ int main(int argc, char** argv) {
             testSyntheticBoundaryPolygonsAndMargins();
             testSyntheticValidationAndEdgeCases();
             testPlayerCollisionFlagsAndOutOfBoundsMessage();
+            testQuicksandObstacleCollisionAndFallbackCamera();
             std::cout << "zone_walk_synthetic PASS\n";
             return 0;
         }

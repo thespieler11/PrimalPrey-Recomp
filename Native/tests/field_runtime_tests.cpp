@@ -7396,7 +7396,8 @@ OBJECT Quetzalcoatlus:Dinosaur
         rtBlood.clearBloodDropDecals();
         FR_REQUIRE(rtBlood.bloodDropDecals().empty());
         FR_REQUIRE(rtBlood.stats().bloodDropsEmitted == emittedBeforeClear);
-        rtBlood.reset(&bloodWalk.sampler(), &bloodWalk.currentFrame());
+        const auto bloodFrame = bloodWalk.currentFrame();
+        rtBlood.reset(&bloodWalk.sampler(), &bloodFrame);
         FR_REQUIRE(rtBlood.bloodDropDecals().empty());
         FR_REQUIRE(rtBlood.stats().bloodDropsEmitted == 0u);
     }
@@ -7460,7 +7461,8 @@ OBJECT Quetzalcoatlus:Dinosaur
         rtFp.clearFootprintDecals();
         FR_REQUIRE(rtFp.footprintDecals().empty());
         FR_REQUIRE(rtFp.stats().footprintsEmitted == fpEmittedBeforeClear);
-        rtFp.reset(&fpWalk.sampler(), &fpWalk.currentFrame());
+        const auto fpFrame = fpWalk.currentFrame();
+        rtFp.reset(&fpWalk.sampler(), &fpFrame);
         FR_REQUIRE(rtFp.footprintDecals().empty());
         FR_REQUIRE(rtFp.stats().footprintsEmitted == 0u);
     }

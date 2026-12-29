@@ -146,7 +146,7 @@ public:
     std::size_t loadStexDirectory(const std::filesystem::path& stxDir,
                                   std::vector<std::string>* errors = nullptr);
 
-    // Load an authentic original Primal Prey bitmap font TGA from Interface\fonts\
+    // Load an authentic original Primal Prey bitmap font TGA from Interface/fonts
     // (8x12 ASCII 32..127 grid with bottom-left or top-left origin).
     HRESULT loadFontTga(const std::filesystem::path& tgaPath,
                         std::string* error = nullptr);
