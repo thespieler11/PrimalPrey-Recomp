@@ -1659,16 +1659,12 @@ public:
                     std::size_t pos = 0u;
                     int descLines = 0;
                     while (pos < mDesc.size() && descLines < 4) {
-                        while (pos < mDesc.size() && (mDesc[pos] == ' ' || mDesc[pos] == '
-' || mDesc[pos] == '
-')) ++pos;
+                        while (pos < mDesc.size() && (mDesc[pos] == ' ' || static_cast<unsigned char>(mDesc[pos]) < 32u)) ++pos;
                         if (pos >= mDesc.size()) break;
                         std::string line;
                         std::size_t lastSpacePos = std::string::npos;
                         std::size_t cur = pos;
-                        while (cur < mDesc.size() && mDesc[cur] != '
-' && mDesc[cur] != '
-') {
+                        while (cur < mDesc.size() && static_cast<unsigned char>(mDesc[cur]) >= 32u) {
                             line.push_back(mDesc[cur]);
                             if (mDesc[cur] == ' ') lastSpacePos = line.size() - 1u;
                             if (fSmall.measureWidth(line) > maxLineW) {
@@ -1682,9 +1678,7 @@ public:
                             }
                             ++cur;
                         }
-                        if (cur < mDesc.size() && (mDesc[cur] == '
-' || mDesc[cur] == '
-')) ++cur;
+                        while (cur < mDesc.size() && static_cast<unsigned char>(mDesc[cur]) < 32u) ++cur;
                         pos = cur;
                         drawText(fSmall, line, dx + 10.0f, lineY, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
                         lineY += 13.0f;
