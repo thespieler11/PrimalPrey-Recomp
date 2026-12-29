@@ -145,8 +145,8 @@ inline EpisodeAtmosphere buildPresetForSkyboxStem(std::string_view stem) {
         out.sunDirection = {0.32f, 0.88f, 0.34f};
         out.fogStartMeters = 155.0f;
         out.fogEndMeters = 380.0f;
-        out.customFogStartMeters = 260.0f;
-        out.customFogEndMeters = 780.0f;
+        out.customFogStartMeters = 380.0f;
+        out.customFogEndMeters = 1080.0f;
         out.shadowStrength = 0.30f;
         out.isNight = false;
     } else if (stem == "dawn") {

@@ -12595,13 +12595,13 @@ object HexDino
                                 t.text.find("inf") == std::string::npos &&
                                 t.text.size() >= 5 &&
                                 t.text.compare(t.text.size() - 5, 5, " MPS)") == 0;
-                        } else if (t.id == "hud_binoc_distance") {
+                        } else if (t.id == "hud_binoc_out_of_range") {
                             foundBinocRange = true;
                             binocRangeUntruncated =
-                                t.text.rfind("Distance: ", 0) == 0 &&
+                                t.text == "Out of Range" &&
                                 t.text.find("inf") == std::string::npos &&
                                 t.text.find("nan") == std::string::npos &&
-                                t.text.size() >= 2 && t.text.compare(t.text.size() - 2, 2, " m") == 0;
+                                t.text.size() == 12u;
                         }
                     }
                     check(foundWind && windUntruncated,
