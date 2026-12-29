@@ -26,5 +26,18 @@ See the Releases page. v0.1.0 is a pre-release and says plainly what works and w
 ## AI assistance
 Code, documentation and test tooling were written with help from AI coding agents (OpenAI Codex / ChatGPT and Claude-family assistants) under the owner's direction.
 
+## v1.0.5 notes (audit-fix integration candidate)
+
+v1.0.5 integrates Google Antigravity's audit fixes on top of v1.0.4 and keeps every v1.0.4 behavior (darts sticking to terrain, trees and rocks, the pushed-back east pond fog, the collection vortex shrink/lift/spin animation, portal and dart audio dedupe, the main menu flicker fix, Trophy Hunt selection, authentic tranq dosing, and the F7 Issue Reporter and F8 clean screenshots).
+
+- Audio: fixed an AudioBank use-after-free. `AudioBank::clips_` is now a `std::deque`, so clip pointers held by active mixer voices stay valid when clips are added, and all voices are stopped before `loadCorpus()` reloads the bank.
+- Quicksand: `resolveSolidObstacles()` no longer subtracts `quicksandSinkDepth` a second time from the eye height, and restores the pre-step ground and eye height when an obstacle push-out would land off valid terrain.
+- Modern Reflections: the first-person weapon reflection branch is bounded to `kind > 1.5 && kind < 2.5`, so quicksand and other surfaces no longer pick up metallic gun reflections. The weapon viewmodel reflection pass now runs in camera space, and the TSU hologram pass uses `kSurfaceNormal`.
+- Modern effects clock: `modernClockSeconds` advances by the clamped, unpaused raw frame time instead of the fixed simulation step, so animated effects keep real-time speed at high refresh rates and stop while paused.
+- Dinosaur obstacles: `resolveAnimalStaticObstacles()` now checks that the Z bounds are finite and skips water-only ground samples.
+- Tranq: leftover and additional sedative keeps absorbing at 76 pts/sec while a dinosaur is asleep, so excess darts can overdose it to Defeated as in the original `PrimalPrey.exe`, and stale sedative is cleared on wake-up or defeat.
+- Build: portable (non-Windows / GCC) build and test fixes.
+- Debug: the `%TEMP%\pp_native_uprez_bindings.log` diagnostic appends are off by default. Set `PREY_NATIVE_DEBUG_LOG=1` to enable them.
+
 ## License
 MIT for the code and documents in this repository (see [LICENSE](LICENSE)). Not for Primal Prey or dgVoodoo2.

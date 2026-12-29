@@ -66,6 +66,25 @@ using Clock = chrono::steady_clock;
 
 namespace {
 
+// Debug diagnostics appended to %TEMP%\pp_native_uprez_bindings.log are off by default.
+// Set the environment variable PREY_NATIVE_DEBUG_LOG=1 to re-enable them.
+bool nativeDebugLogEnabled() noexcept {
+    static const bool enabled = []() noexcept {
+#if defined(_WIN32)
+        wchar_t buf[16] = {};
+        const DWORD n = GetEnvironmentVariableW(L"PREY_NATIVE_DEBUG_LOG", buf, 16);
+        if (n == 0u || n >= 16u) {
+            return false;
+        }
+        return buf[0] != L'\0' && buf[0] != L'0';
+#else
+        const char* raw = std::getenv("PREY_NATIVE_DEBUG_LOG");
+        return raw != nullptr && raw[0] != '\0' && raw[0] != '0';
+#endif
+    }();
+    return enabled;
+}
+
 fs::path g_home;
 Canvas g_verifyScreen(1080, 640);
 
@@ -1708,7 +1727,7 @@ struct LiveGameApp {
                             }
                         }
                     }
-                    if (!headless) {
+                    if (!headless && nativeDebugLogEnabled()) {
                         std::error_code logEc;
                         const fs::path logDir = std::filesystem::temp_directory_path(logEc);
                         if (!logEc && !logDir.empty()) {
@@ -3567,7 +3586,7 @@ const float sx = maxP.x - minP.x;
                              float lookDx = 0.0f,
                              float lookDy = 0.0f,
                              bool fireHeld = false) const {
-        if (headless || huntInputLogCount >= 64u) {
+        if (headless || !nativeDebugLogEnabled() || huntInputLogCount >= 64u) {
             return;
         }
         const ZoneWalkFrame wf = walkRuntime.currentFrame();
@@ -4097,7 +4116,7 @@ const float sx = maxP.x - minP.x;
                             HRESULT alphaHr,
                             const Matrix* viewProjection = nullptr,
                             const ActorPixelProbe* probe = nullptr) const {
-        if (headless) {
+        if (headless || !nativeDebugLogEnabled()) {
             return;
         }
         std::string outText;
@@ -4600,7 +4619,7 @@ const float sx = maxP.x - minP.x;
     }
 
     void appendCombatDiagIfChanged() {
-        if (headless || !fieldRuntime.hasSession()) {
+        if (headless || !nativeDebugLogEnabled() || !fieldRuntime.hasSession()) {
             return;
         }
         const FieldRuntimeStats& st = fieldRuntime.stats();
@@ -4679,7 +4698,7 @@ const float sx = maxP.x - minP.x;
 
     void appendTrophyDiag(MissionStatus missionStatus,
                           const std::optional<pp::ui::TrophyRecord>& trophy) const {
-        if (headless) {
+        if (headless || !nativeDebugLogEnabled()) {
             return;
         }
         std::error_code ec;
@@ -4774,6 +4793,9 @@ const float sx = maxP.x - minP.x;
         }
         line.push_back('\n');
         std::cerr << line;
+        if (!nativeDebugLogEnabled()) {
+            return;
+        }
         std::error_code logEc;
         const fs::path logDir = std::filesystem::temp_directory_path(logEc);
         if (!logEc && !logDir.empty()) {
@@ -6529,7 +6551,7 @@ const float sx = maxP.x - minP.x;
                 resolveMsaaFrame();
             },
             [&](const GameLoopFrameContext& ctx) {
-                if (pendingMuzzleDiagLog) {
+                if (pendingMuzzleDiagLog && nativeDebugLogEnabled()) {
                     std::error_code mLogEc;
                     const fs::path mLogDir = std::filesystem::temp_directory_path(mLogEc);
                     if (!mLogEc && !mLogDir.empty()) {
@@ -7109,7 +7131,7 @@ static bool activateLoadoutRowById(LiveGameApp& app,
     pp::ui::LiveMenuInputEvent confirm{};
     confirm.confirm = true;
     outRes = menu.handleInput(confirm, vw, vh);
-    if (!app.headless) {
+    if (!app.headless && nativeDebugLogEnabled()) {
         const auto profAfter = menu.flow().activeProfile();
         const int creditsAfter = profAfter.has_value() ? profAfter->credits : -1;
         std::error_code lLogEc;
@@ -7366,7 +7388,7 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                         ? pp::ui::LiveMenuIntegration::LoadoutTab::Equipment
                         : pp::ui::LiveMenuIntegration::LoadoutTab::Weapons);
                     res = menu->activateItem(targetItemId);
-                    if (!app.headless) {
+                    if (!app.headless && nativeDebugLogEnabled()) {
                         std::error_code eLogEc;
                         const fs::path eLogDir = std::filesystem::temp_directory_path(eLogEc);
                         if (!eLogEc && !eLogDir.empty()) {
