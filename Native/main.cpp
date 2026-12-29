@@ -3954,9 +3954,9 @@ const float sx = maxP.x - minP.x;
             }
             const ZoneWalkFrame wfFog = walkRuntime.currentFrame();
             BoundaryFogPolicy effPolicy(boundaryFog->polygon(), ddCfg, boundaryFog->wallFadeWidth());
-            const auto bfEval = effPolicy.evaluate(BoundaryPoint2D{wfFog.cameraPose.eye.x, wfFog.cameraPose.eye.z});
-            ctx.fogStart = bfEval.fogStart;
-            ctx.fogEnd = bfEval.fogEnd;
+            const auto bfEval = effPolicy.evaluateViewFog(BoundaryPoint2D{wfFog.cameraPose.eye.x, wfFog.cameraPose.eye.z});
+            ctx.fogStart = bfEval.fog.start;
+            ctx.fogEnd = bfEval.fog.end;
         } else if (visualsHook.hasBinding()) {
             ctx.fogStart = visualsHook.lastBinding().fog.start;
             ctx.fogEnd = visualsHook.lastBinding().fog.end;
@@ -5709,11 +5709,9 @@ const float sx = maxP.x - minP.x;
                     FogParams resolvedActorFog{};
                     const FogParams* actorFrameFog = nullptr;
                     if (frameBoundaryFog != nullptr) {
-                        const auto bfEval = frameBoundaryFog->evaluate(camXZ);
+                        const auto bfEval = frameBoundaryFog->evaluateViewFog(camXZ);
+                        resolvedActorFog = bfEval.fog;
                         resolvedActorFog.enabled = true;
-                        resolvedActorFog.start = bfEval.fogStart;
-                        resolvedActorFog.end = bfEval.fogEnd;
-                        resolvedActorFog.color = frameBoundaryFog->viewConfig().color;
                         actorFrameFog = &resolvedActorFog;
                     } else if (visualsHook.hasBinding()) {
                         actorFrameFog = &visualsHook.lastBinding().fog;

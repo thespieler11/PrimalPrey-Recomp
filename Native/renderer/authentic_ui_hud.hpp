@@ -1638,15 +1638,14 @@ public:
                 std::int32_t winTime = 0;
                 if (const auto& sc = menu.flow().selectedContract(); sc.has_value()) {
                     mTitle = !sc->displayName.empty() ? sc->displayName : sc->objectName;
-                    if (catalog != nullptr) {
-                        for (const auto& ce : catalog->entries) {
-                            if (ce.selection.objectName == sc->objectName ||
-                                (!sc->displayName.empty() && ce.selection.displayName == sc->displayName)) {
-                                mDesc = ce.description;
-                                winWeight = ce.winWeightPounds;
-                                winTime = ce.winTimeSeconds;
-                                break;
-                            }
+                    mDesc = sc->description;
+                    winWeight = sc->winWeight;
+                    winTime = sc->winTime;
+                    if (mDesc.empty() && catalog != nullptr) {
+                        if (const auto* ce = catalog->findContract(sc->objectName)) {
+                            mDesc = ce->description;
+                            if (winWeight <= 0) winWeight = ce->winWeight;
+                            if (winTime <= 0) winTime = ce->winTime;
                         }
                     }
                 }
