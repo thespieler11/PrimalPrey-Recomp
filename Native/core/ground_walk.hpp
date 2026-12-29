@@ -405,13 +405,13 @@ struct GroundWalkConfig {
     //   walk speed scales by max(0.1f, heightScale * heightScale),
     //   eyeY = groundY + eyeOffset * heightScale, damage starts at heightScale < 0.5f.
     float quicksandSinkScaleRate = 0.10f;
-    float quicksandRecoverScaleRate = 0.20f;
-    float quicksandMinSpeedMultiplier = 0.10f;
+    float quicksandRecoverScaleRate = 1.80f;
+    float quicksandMinSpeedMultiplier = 0.16f;
     float quicksandSinkRate = 0.35f;
     float quicksandRecoverRate = 1.50f;
     float quicksandMaxSinkDepth = 2.00f;
     float quicksandDamageDepth = 1.00f;
-    float quicksandSpeedMultiplier = 0.28f;
+    float quicksandSpeedMultiplier = 0.43f;
     GroundWalkBounds bounds{};
 };
 

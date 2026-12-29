@@ -719,6 +719,11 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
         if (skipLoopStart && cue.looping) {
             continue;
         }
+        if (cueId == kPlayerCueQuicksand && cue.looping) {
+            // Never stack multiple overlapping quicksand loop voices.
+            (void)activeBackend_->stopStem(kPlayerCueQuicksand);
+            (void)activeBackend_->stopStem("player-in-quicksand");
+        }
 
         SpatialSoundParams params{};
         const bool spatial = pp::isVoiceSpatialized(cue.soundGroup);
