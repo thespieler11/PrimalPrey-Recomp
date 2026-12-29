@@ -5224,6 +5224,14 @@ const float sx = maxP.x - minP.x;
                     tsuAnimState.step(frameAnimDt, mappingDeviceOpen && !missionOverDialogOpen);
                     menusSavesHook.setTsuAnimProgress(tsuAnimState.deviceRise01, tsuAnimState.beamActive);
                     audioHudHook.setTsuHudHidden(tsuAnimState.deviceRise01 > 0.05f);
+                    const bool tabObjectivesHeld =
+                        focused &&
+                        ctx.phase == GameLoopPhase::Playing &&
+                        !stepper.isPaused() &&
+                        !missionOverDialogOpen &&
+                        !issueReporter.isOpen() &&
+                        ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0);
+                    menusSavesHook.setTabMissionDialogOpen(tabObjectivesHeld);
                 }
                 ZoneWalkFrame renderWf = wf;
                 if (missionOverDialogOpen) {

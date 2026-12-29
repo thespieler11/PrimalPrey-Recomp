@@ -692,12 +692,13 @@ public:
                    (ctx.phase != GameLoopPhase::Playing) ||
                    menu_->isPauseMenuOpen() ||
                    menu_->isSettingsOpen());
+        const bool tabDialogNow = authenticUi_.isTabMissionDialogOpen();
         const auto* fieldDialog = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
             ctx.lastTick && (ctx.lastTick->sim.inspectingDownedAnimal || ctx.lastTick->sim.extractionReady ||
-                             ctx.lastTick->sim.showPortalPrompt) &&
+                             ctx.lastTick->sim.showPortalPrompt || tabDialogNow) &&
             authenticUi_.isReady() ? &ctx.lastTick->sim : nullptr;
         const bool shouldDrawTsuOverlay = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
-            (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen()) && authenticUi_.isReady();
+            (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen() || tabDialogNow) && authenticUi_.isReady();
         if ((shouldDrawMenu || fieldDialog || shouldDrawTsuOverlay) &&
             ctx.rendererSubmitter != nullptr &&
             ctx.backBufferRtv != nullptr &&
@@ -925,6 +926,13 @@ public:
         authenticUi_.setTsuAnimProgress(deviceRise01, beamActive);
 #else
         (void)deviceRise01; (void)beamActive;
+#endif
+    }
+    void setTabMissionDialogOpen(bool open) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setTabMissionDialogOpen(open);
+#else
+        (void)open;
 #endif
     }
     void setMissionOverDialogOpen(bool open) noexcept {

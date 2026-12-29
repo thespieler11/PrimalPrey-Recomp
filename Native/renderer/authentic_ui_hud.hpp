@@ -1214,6 +1214,8 @@ public:
         tsuBeamActive_ = beamActive;
     }
     bool isTsuDeviceVisible() const noexcept { return mappingDeviceOpen_ || tsuDeviceRise01_ > 0.01f; }
+    void setTabMissionDialogOpen(bool open) noexcept { tabMissionDialogOpen_ = open; }
+    bool isTabMissionDialogOpen() const noexcept { return tabMissionDialogOpen_; }
     void setMissionOverDialogOpen(bool open) noexcept { missionOverDialogOpen_ = open; }
     bool isMissionOverDialogOpen() const noexcept { return missionOverDialogOpen_; }
     static bool hitTestMissionOverOk(float px, float py, float vw, float vh) noexcept {
@@ -1622,6 +1624,103 @@ public:
                 extractionBannerStartSec_ = 0.0;
             }
             }
+            if (tabMissionDialogOpen_ && !missionOverDialogOpen_) {
+                // Authentic screens.scr:missiondialog (in_game:dialog_bg at (15, yb - 200))
+                // showing mission objectives, weight/time goals, and live progress while holding Tab.
+                const float dx = 15.0f;
+                const float dy = 264.0f;
+                const float dw = 264.0f;
+                const float dh = 144.0f;
+                drawImg("in_game:dialog_bg", dx, dy, dw, dh);
+                std::string mTitle = "Mission Objectives";
+                std::string mDesc;
+                std::int32_t winWeight = 0;
+                std::int32_t winTime = 0;
+                if (const auto& sc = menu.flow().selectedContract(); sc.has_value()) {
+                    mTitle = !sc->displayName.empty() ? sc->displayName : sc->objectName;
+                    if (catalog != nullptr) {
+                        for (const auto& ce : catalog->entries) {
+                            if (ce.selection.objectName == sc->objectName ||
+                                (!sc->displayName.empty() && ce.selection.displayName == sc->displayName)) {
+                                mDesc = ce.description;
+                                winWeight = ce.winWeightPounds;
+                                winTime = ce.winTimeSeconds;
+                                break;
+                            }
+                        }
+                    }
+                }
+                float lineY = dy + 6.0f;
+                drawText(fDlg, "Mission: " + mTitle, dx + 10.0f, lineY, false, 0.96f, 0.55f, 1.00f, 0.55f, 1.0f);
+                lineY += 16.0f;
+                // Word-wrap objective description to fit inside the green CRT dialog box.
+                if (!mDesc.empty()) {
+                    const float maxLineW = dw - 24.0f;
+                    std::size_t pos = 0u;
+                    int descLines = 0;
+                    while (pos < mDesc.size() && descLines < 4) {
+                        while (pos < mDesc.size() && (mDesc[pos] == ' ' || mDesc[pos] == '
+' || mDesc[pos] == '
+')) ++pos;
+                        if (pos >= mDesc.size()) break;
+                        std::string line;
+                        std::size_t lastSpacePos = std::string::npos;
+                        std::size_t cur = pos;
+                        while (cur < mDesc.size() && mDesc[cur] != '
+' && mDesc[cur] != '
+') {
+                            line.push_back(mDesc[cur]);
+                            if (mDesc[cur] == ' ') lastSpacePos = line.size() - 1u;
+                            if (fSmall.measureWidth(line) > maxLineW) {
+                                if (lastSpacePos != std::string::npos && lastSpacePos > 0u) {
+                                    line.resize(lastSpacePos);
+                                    cur = pos + lastSpacePos + 1u;
+                                } else if (line.size() > 1u) {
+                                    line.pop_back();
+                                }
+                                break;
+                            }
+                            ++cur;
+                        }
+                        if (cur < mDesc.size() && (mDesc[cur] == '
+' || mDesc[cur] == '
+')) ++cur;
+                        pos = cur;
+                        drawText(fSmall, line, dx + 10.0f, lineY, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
+                        lineY += 13.0f;
+                        ++descLines;
+                    }
+                }
+                lineY = std::max(lineY + 4.0f, dy + 82.0f);
+                if (winWeight > 0) {
+                    drawText(fSmall, "Weight Goal: " + std::to_string(winWeight) + " lbs",
+                             dx + 10.0f, lineY, false, 0.94f, 0.60f, 1.00f, 0.60f, 1.0f);
+                    lineY += 14.0f;
+                }
+                auto fmtClock = [](int totalSec) -> std::string {
+                    const int s = std::max(0, totalSec);
+                    const int m = s / 60;
+                    const int r = s % 60;
+                    char buf[32];
+                    std::snprintf(buf, sizeof(buf), "%02d:%02d", m, r);
+                    return std::string(buf);
+                };
+                const int elapsedSec = fieldDialog ? static_cast<int>(std::max(0.0, fieldDialog->elapsedSeconds)) : 0;
+                if (winTime > 0) {
+                    const int remSec = std::max(0, winTime - elapsedSec);
+                    drawText(fSmall, "Time Remaining: " + fmtClock(remSec) + " (Limit " + fmtClock(winTime) + ")",
+                             dx + 10.0f, lineY, false, 0.94f, 0.60f, 1.00f, 0.60f, 1.0f);
+                    lineY += 14.0f;
+                } else {
+                    drawText(fSmall, "Mission Time: " + fmtClock(elapsedSec),
+                             dx + 10.0f, lineY, false, 0.94f, 0.60f, 1.00f, 0.60f, 1.0f);
+                    lineY += 14.0f;
+                }
+                if (fieldDialog && fieldDialog->extractionReady) {
+                    drawText(fSmall, "Status: Objective complete - enter Time Portal",
+                             dx + 10.0f, lineY, false, 0.94f, 0.75f, 1.00f, 0.50f, 1.0f);
+                }
+            }
             if (tsuVisibleNow) {
                 // Single authentic handheld TSU sprite (tsuDeviceSrv) is rendered smoothly in main.cpp
                 // across the entire rise/beam/stow lifecycle so it never duplicates or jumps.
@@ -1742,7 +1841,8 @@ public:
         if (menu.isPauseMenuOpen() && !menu.isSettingsOpen()) {
             drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f,
                         0.0f, 0.0f, 0.0f, 0.45f);
-            drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
+            // Extend dialog_bg vertically so the Options button sits cleanly inside the green CRT frame.
+            drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f, 242.0f, 152.0f);
             drawText(fDlg, "Activate Emergency Portal", 320.0f, 240.0f - 55.0f, true);
             drawText(fDlg, "Activating the Immediate", 320.0f, 240.0f - 38.0f, true);
             drawText(fDlg, "Emergency Exit System", 320.0f, 240.0f - 22.0f, true);
@@ -1915,17 +2015,24 @@ public:
                     hoveredBtnId == "settings_row" && hoveredBtnIdx >= 0;
                 const bool isSelectedNotHovered =
                     hoverSettingsRow && !isHi && (p.focused || focused == row);
-                if (isHi || isSelectedNotHovered) {
-                    // Match buttonRectsForScreen [ry, ry + rowStep) exactly so cursor tip and
-                    // highlighted row never diverge by a gap at the bottom edge of a row.
-                    const char* rowTex = isHi ? "options_screen:keys_focused" : "options_screen:keys_select";
-                    if (hasKey(rowTex)) {
-                        drawImg(rowTex, 48.0f, ry, 540.0f, std::max(1.0f, rowStep - 1.0f), isHi ? 0.90f : 0.75f);
-                    } else if (isHi) {
-                        drawQuadNdc(whiteSrv_.get(),
-                                    vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(540.0f), vt.toPxH(std::max(1.0f, rowStep - 1.0f)),
-                                    0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
-                    }
+                if (isHi && whiteSrv_) {
+                    // Crisp, properly aligned CRT green row highlight without horizontally stretching
+                    // keys_focused end-cap borders across the full 540px settings row.
+                    const float hx = vt.toPxX(48.0f);
+                    const float hy = vt.toPxY(ry);
+                    const float hw = vt.toPxW(540.0f);
+                    const float hh = vt.toPxH(std::max(1.0f, rowStep - 1.0f));
+                    const float bw = std::max(1.0f, vt.toPxW(1.0f));
+                    drawQuadNdc(whiteSrv_.get(), hx, hy, hw, hh,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.07f, 0.34f, 0.08f, 0.46f);
+                    drawQuadNdc(whiteSrv_.get(), hx, hy, hw, bw,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.28f, 0.88f, 0.30f, 0.75f);
+                    drawQuadNdc(whiteSrv_.get(), hx, hy + hh - bw, hw, bw,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.28f, 0.88f, 0.30f, 0.75f);
+                    drawQuadNdc(whiteSrv_.get(), hx, hy, bw, hh,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.28f, 0.88f, 0.30f, 0.75f);
+                    drawQuadNdc(whiteSrv_.get(), hx + hw - bw, hy, bw, hh,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.28f, 0.88f, 0.30f, 0.75f);
                 }
                 const pp::ui::UiDrawPrimitive* sliderPrim = nullptr;
                 for (const auto& sp : uiFallback.primitives) {
@@ -3181,6 +3288,7 @@ private:
     bool tsuBeamActive_ = false;
     bool extractionBannerLatched_ = false;
     double extractionBannerStartSec_ = 0.0;
+    bool tabMissionDialogOpen_ = false;
     bool missionOverDialogOpen_ = false;
     bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
