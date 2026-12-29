@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -176,7 +177,7 @@ public:
     void addClip(AudioClip clip);
 
     const AudioClip* findClip(std::string_view nameOrStem) const;
-    const std::vector<AudioClip>& clips() const noexcept { return clips_; }
+    const std::deque<AudioClip>& clips() const noexcept { return clips_; }
     const AudioBankStats& stats() const noexcept { return stats_; }
 
     // Select a variant stem for the given category using deterministic modulo.
@@ -188,7 +189,9 @@ public:
 private:
     void rebuildIndices();
 
-    std::vector<AudioClip> clips_;
+    // std::deque keeps element addresses stable across push_back (addClip),
+    // preventing dangling const AudioClip* pointers in active mixer voices.
+    std::deque<AudioClip> clips_;
     std::map<std::string, std::size_t> byStem_;
     std::map<AudioCueCategory, std::vector<std::size_t>> byCategory_;
     AudioBankStats stats_;

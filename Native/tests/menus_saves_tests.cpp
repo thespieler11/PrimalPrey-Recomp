@@ -1305,7 +1305,7 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
 
         // Gated weapon must be rejected at episode 1.1 even if player has enough credits.
         if (gatedWeapon != nullptr) {
-            shopper.credits = std::max(shopper.credits, static_cast<std::int64_t>(gatedWeapon->price) + 500LL);
+            shopper.credits = std::max(shopper.credits, static_cast<std::int64_t>(gatedWeapon->price) + std::int64_t{500});
             pp::profile::saveProfileState(storeSave, shopper, true);
             pp::require(storeCtrl.selectHunter("StoreHunter").ok, "corpus store: reload funded StoreHunter");
             const std::int64_t beforeGate = storeCtrl.flow().activeProfile()->credits;
@@ -19187,8 +19187,19 @@ void testDiffAndSessionBridgeCaseInsensitive() {
                 "bridge-ci: equippedEquipmentIds deduped case-insensitively first-wins");
 }
 
+bool isDirCaseInsensitive(const std::filesystem::path& dir) {
+    std::error_code ec;
+    const auto upper = dir / "_CaseProbe";
+    const auto lower = dir / "_caseprobe";
+    std::filesystem::create_directory(upper, ec);
+    const bool ci = !ec && pp::profile::detail::sameExistingPath(upper, lower);
+    std::filesystem::remove(upper, ec);
+    return ci;
+}
+
 void testSandboxStoreCaseOnlyCopyAndRename() {
     ScopedTempDir tmp("store-case-only");
+    const bool caseInsensitiveFs = isDirCaseInsensitive(tmp.dir);
     pp::profile::SandboxProfileStore store(pp::profile::SandboxRoot::fromPath(tmp.dir));
 
     // Config backup case-only rename must not delete the backup file on case-insensitive FS.
@@ -19209,6 +19220,9 @@ void testSandboxStoreCaseOnlyCopyAndRename() {
     store.saveDinoPrefs("Alice", prefs);
     pp::require(store.copyProfile("Alice", "alice"), "case-only: copyProfile Alice->alice");
     pp::require(store.profileExists("Alice"), "case-only: profile still exists after copy");
+    if (!caseInsensitiveFs) {
+        pp::require(store.deleteProfile("alice"), "case-sensitive: remove copy before rename");
+    }
     pp::require(store.renameProfile("Alice", "alice"), "case-only: renameProfile Alice->alice");
     const auto reloadedPrefs = store.loadDinoPrefs("alice");
     pp::require(reloadedPrefs.has_value() &&
@@ -19218,6 +19232,9 @@ void testSandboxStoreCaseOnlyCopyAndRename() {
     // Profile backup case-only copy & rename must succeed cleanly and keep artifacts intact.
     pp::require(store.backupProfile("alice", "Snap"), "case-only: backupProfile Snap");
     pp::require(store.copyProfileBackup("Snap", "snap"), "case-only: copyProfileBackup Snap->snap");
+    if (!caseInsensitiveFs) {
+        pp::require(store.deleteProfileBackup("snap"), "case-sensitive: remove backup copy before rename");
+    }
     pp::require(store.renameProfileBackup("Snap", "snap"),
                 "case-only: renameProfileBackup Snap->snap");
     const auto backupPrefs = store.loadProfileBackupDinoPrefs("snap");
@@ -19228,6 +19245,9 @@ void testSandboxStoreCaseOnlyCopyAndRename() {
 
 void testMenuControllerCaseOnlyProfileEdgeCases() {
     ScopedTempDir tmp("ctrl-case-only");
+    if (!isDirCaseInsensitive(tmp.dir)) {
+        return; // Case-mismatched on-disk alias tests only apply on case-insensitive filesystems.
+    }
     pp::profile::SandboxProfileStore store(pp::profile::SandboxRoot::fromPath(tmp.dir));
     pp::ui::CareerCatalog catalog;
     pp::ui::MenuController ctrl(store, catalog);
@@ -19270,6 +19290,7 @@ void testMenuControllerCaseOnlyProfileEdgeCases() {
 
 void testMenuControllerBackupDiffAndSummaryConsistency() {
     ScopedTempDir tmp("ctrl-backup-audit");
+    const bool caseInsensitiveFs = isDirCaseInsensitive(tmp.dir);
     pp::profile::SandboxProfileStore store(pp::profile::SandboxRoot::fromPath(tmp.dir));
     pp::ui::CareerCatalog catalog;
     pp::ui::ScreenFlowTrace trace;
@@ -19330,9 +19351,10 @@ void testMenuControllerBackupDiffAndSummaryConsistency() {
                 "ctrl-backup-audit: diffHunters trims names on failure");
 
     // buildProfileSummariesViewModel matches Active and Last badges via isSameProfileOnDisk.
-    ctrl.flow().activeProfile()->name = "alice";
+    const std::string badgeMatchName = caseInsensitiveFs ? "alice" : "Alice";
+    ctrl.flow().activeProfile()->name = badgeMatchName;
     auto cfg = store.loadConfig();
-    cfg.setLastHunter("alice");
+    cfg.setLastHunter(badgeMatchName);
     store.saveConfig(cfg);
     const auto sumVm = ctrl.buildProfileSummariesViewModel();
     pp::require(sumVm.rows.size() == 1u && sumVm.rows[0].badge == "Active",
@@ -20021,6 +20043,40 @@ void testLiveMenuReadOnlyProfileImport() {
                 "imported episode marker mismatch");
 }
 
+pp::ZoneMap makeSyntheticMenuTestZoneMap() {
+    std::vector<char> data;
+    auto u8 = [&](std::uint8_t v) { data.push_back(static_cast<char>(v)); };
+    auto u16 = [&](std::uint16_t v) { u8(static_cast<std::uint8_t>(v & 0xFFu)); u8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu)); };
+    auto u32 = [&](std::uint32_t v) { u16(static_cast<std::uint16_t>(v & 0xFFFFu)); u16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu)); };
+    auto f32 = [&](float v) { std::uint32_t bits = 0u; std::memcpy(&bits, &v, sizeof bits); u32(bits); };
+    auto raw = [&](const char* p, std::size_t n) { data.insert(data.end(), p, p + n); };
+    auto zeros = [&](std::size_t n) { data.insert(data.end(), n, '\0'); };
+    auto str = [&](std::string_view s) { u16(static_cast<std::uint16_t>(s.size())); raw(s.data(), s.size()); };
+    raw("SMAP", 4u); u16(0x0202u); u32(1u); u32(1u); f32(16.0f); f32(0.0f); f32(0.0f); f32(0.0f); zeros(14u); u32(0u);
+    u16(5u); u32(66u); u32(1u); str("PlayerStart"); f32(10.0f); f32(10.0f); f32(5.0f); f32(0.0f); f32(0.0f); f32(0.0f); zeros(29u);
+    u16(7u); u32(4u); u32(0u);
+    u16(10u); u32(4u); u32(0u);
+    u16(12u); u32(8u); u32(0u); u32(0u);
+    u16(13u); u32(4u); u32(0u);
+    u16(15u); u32(4u); u16(0u);
+    u16(16u); u32(4u); u32(0u);
+    u16(18u); u32(6u); u32(1u); u16(0u);
+    u16(20u); u32(1u); u8(0u);
+    u16(21u); u32(1u); u8(0u);
+    u16(22u); u32(0u); u32(0u);
+    u16(23u); u32(4u); u32(0u);
+    u8(2u);
+    pp::Reader r(data);
+    pp::ZoneMap m(r);
+    m.vertices.push_back(pp::ZoneMap::Vertex{pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}});
+    m.vertices.push_back(pp::ZoneMap::Vertex{pp::Point{20.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}});
+    m.vertices.push_back(pp::ZoneMap::Vertex{pp::Point{20.0f, 5.0f, 20.0f}, {0.0f, 0.0f, 0.0f}});
+    m.vertices.push_back(pp::ZoneMap::Vertex{pp::Point{0.0f, 5.0f, 20.0f}, {0.0f, 0.0f, 0.0f}});
+    pp::ZoneMap::Triangle t0{}; t0.code = 0x07u; t0.vertices = {0u, 1u, 2u}; m.triangles.push_back(t0);
+    pp::ZoneMap::Triangle t1{}; t1.code = 0x07u; t1.vertices = {0u, 2u, 3u}; m.triangles.push_back(t1);
+    return m;
+}
+
 void testMenusSavesGameLoopHook() {
     using namespace pp::ui;
     using namespace pp::profile;
@@ -20079,9 +20135,8 @@ void testMenusSavesGameLoopHook() {
         ++completeCallbacks;
     });
 
-    // Default-constructed runtimes are enough for the stepper; menu-phase frames do not simulate the field.
-    pp::Reader zoneReader(std::filesystem::path("H:/PP-scratch/native/verify-1215/corpus/zones/cretaceous13.zon"));
-    pp::ZoneMap zoneMap(zoneReader);
+    // Self-contained synthetic ZoneMap so synthetic tests never depend on private local game files.
+    pp::ZoneMap zoneMap = makeSyntheticMenuTestZoneMap();
     pp::WalkRuntimeConfig walkCfg{};
     pp::WalkRuntime walk = pp::WalkRuntime::create(zoneMap, walkCfg);
     pp::FieldRuntime field = pp::FieldRuntime::create(walk);
@@ -21588,9 +21643,7 @@ void testMenusSavesHookOwningMode() {
             ++completeCallbacks;
         });
 
-        pp::Reader zoneReader(std::filesystem::path(
-            "H:/PP-scratch/native/verify-1215/corpus/zones/cretaceous13.zon"));
-        pp::ZoneMap zm(zoneReader);
+        pp::ZoneMap zm = makeSyntheticMenuTestZoneMap();
         pp::WalkRuntimeConfig walkCfg{};
         pp::WalkRuntime walk = pp::WalkRuntime::create(zm, walkCfg);
         pp::FieldRuntime field = pp::FieldRuntime::create(walk);
@@ -21655,9 +21708,7 @@ void testMenusSavesHookOwningMode() {
         const std::uint64_t startsAfterFirst = menu->huntStartCount();
         require(startsAfterFirst == 1u, "first hunt incremented huntStartCount()");
 
-        pp::Reader zoneReader(std::filesystem::path(
-            "H:/PP-scratch/native/verify-1215/corpus/zones/cretaceous13.zon"));
-        pp::ZoneMap zm(zoneReader);
+        pp::ZoneMap zm = makeSyntheticMenuTestZoneMap();
         pp::WalkRuntimeConfig walkCfg{};
         pp::WalkRuntime walk = pp::WalkRuntime::create(zm, walkCfg);
         pp::FieldRuntime field = pp::FieldRuntime::create(walk);

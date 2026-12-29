@@ -676,6 +676,132 @@ void testValidationAndFailClosedSafety() {
     ST_REQUIRE(std::isfinite(s.health) && std::isfinite(s.sleepMeter));
 }
 
+void testAuthenticTranqAbsorptionOverdoseAndWakeup() {
+    // 1. Non-lethal multi-tick overdose continues draining after KO, and wake-up leaves zero stale sedative.
+    {
+        pp::ActorVitalState s{};
+        s.maxHealth = 1000.0f;
+        s.health = 1000.0f;
+        s.sleepThreshold = 400.0f;
+        s.sleepDurationSeconds = 5.0f;
+        s.tranqScaleDivisor = 1.0f;
+        s.tranqAbsorptionRatePerSec = 76.0f;
+
+        // Queue 500 pts (100 pts over sleepThreshold -> should knock out at 400 and drain full 100 HP while Asleep).
+        const pp::ShotApplyResult r =
+            pp::applyShotPayload(s, {pp::ShotEffectMode::Sleep, 0.0f, 500.0f, false});
+        ST_REQUIRE(r.affected && s.status == pp::ActorVitalStatus::Awake);
+        ST_REQUIRE_NEAR(s.sleepPendingDose, 500.0, 1e-4);
+
+        // Step 5.5s at 60Hz -> enters Asleep around 5.26s, with leftover ~82 pts still absorbing.
+        for (int i = 0; i < 330; ++i) {
+            ST_REQUIRE(!pp::stepActorVitalState(s, 1.0f / 60.0f));
+        }
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Asleep);
+        ST_REQUIRE(s.sleepPendingDose > 50.0f);
+        ST_REQUIRE(s.health < 995.0f && s.health > 900.0f);
+
+        // Step 2.0s more -> full 100 HP overdose completes while Asleep (health ~ 900, sleepPendingDose == 0).
+        for (int i = 0; i < 120; ++i) {
+            ST_REQUIRE(!pp::stepActorVitalState(s, 1.0f / 60.0f));
+        }
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Asleep);
+        ST_REQUIRE_NEAR(s.sleepPendingDose, 0.0, 1e-4);
+        ST_REQUIRE_NEAR(s.health, 900.0, 0.25);
+
+        // Step until wake-up -> returns true, Awake, and subsequent steps must NOT phantom-re-KO.
+        bool woke = false;
+        for (int i = 0; i < 300 && !woke; ++i) {
+            woke = pp::stepActorVitalState(s, 1.0f / 60.0f);
+        }
+        ST_REQUIRE(woke);
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Awake);
+        ST_REQUIRE_NEAR(s.sleepMeter, 0.0, 1e-6);
+        ST_REQUIRE_NEAR(s.sleepPendingDose, 0.0, 1e-6);
+        for (int i = 0; i < 120; ++i) {
+            ST_REQUIRE(!pp::stepActorVitalState(s, 1.0f / 60.0f));
+        }
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Awake);
+    }
+
+    // 2. Lethal excess tranq queued while Awake kills the sleeping dino via continued overdose absorption.
+    {
+        pp::ActorVitalState s{};
+        s.maxHealth = 300.0f;
+        s.health = 300.0f;
+        s.sleepThreshold = 200.0f;
+        s.sleepDurationSeconds = 180.0f;
+        s.tranqScaleDivisor = 1.0f;
+        s.tranqAbsorptionRatePerSec = 76.0f;
+
+        // 600 pts > 200 (sleep) + 300 (HP) -> sleeps at ~2.63s, dies of overdose around ~6.58s.
+        (void)pp::applyShotPayload(s, {pp::ShotEffectMode::Sleep, 0.0f, 600.0f, false});
+        bool sawAsleep = false;
+        for (int i = 0; i < 600; ++i) {
+            (void)pp::stepActorVitalState(s, 1.0f / 60.0f);
+            if (s.status == pp::ActorVitalStatus::Asleep) sawAsleep = true;
+            if (s.status == pp::ActorVitalStatus::Defeated) break;
+        }
+        ST_REQUIRE(sawAsleep);
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Defeated);
+        ST_REQUIRE_NEAR(s.health, 0.0, 1e-6);
+        ST_REQUIRE_NEAR(s.sleepPendingDose, 0.0, 1e-6);
+        ST_REQUIRE_NEAR(s.sleepMeter, 0.0, 1e-6);
+    }
+
+    // 3. Shooting an already-Asleep dino (even with indefinite sleep) queues overdose and kills it.
+    {
+        pp::ActorVitalState s{};
+        s.maxHealth = 150.0f;
+        s.health = 150.0f;
+        s.sleepThreshold = 100.0f;
+        s.sleepDurationSeconds = 0.0f; // Indefinite sleep
+        s.tranqScaleDivisor = 1.0f;
+        s.tranqAbsorptionRatePerSec = 76.0f;
+        s.status = pp::ActorVitalStatus::Asleep;
+
+        const pp::ShotApplyResult extra =
+            pp::applyShotPayload(s, {pp::ShotEffectMode::Sleep, 0.0f, 200.0f, false});
+        ST_REQUIRE(extra.affected);
+        ST_REQUIRE_NEAR(s.sleepPendingDose, 200.0, 1e-4);
+
+        for (int i = 0; i < 240; ++i) {
+            ST_REQUIRE(!pp::stepActorVitalState(s, 1.0f / 60.0f));
+            if (s.status == pp::ActorVitalStatus::Defeated) break;
+        }
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Defeated);
+        ST_REQUIRE_NEAR(s.health, 0.0, 1e-6);
+        ST_REQUIRE_NEAR(s.sleepPendingDose, 0.0, 1e-6);
+    }
+
+    // 4. Short sleep duration wake-up clears any residual unabsorbed dose so waking dino stays Awake.
+    {
+        pp::ActorVitalState s{};
+        s.maxHealth = 1000.0f;
+        s.health = 1000.0f;
+        s.sleepThreshold = 100.0f;
+        s.sleepDurationSeconds = 0.5f;
+        s.sleepRemainingSeconds = 0.5f;
+        s.tranqAbsorptionRatePerSec = 76.0f;
+        s.status = pp::ActorVitalStatus::Asleep;
+        s.sleepPendingDose = 500.0f; // More than 0.5 * 76 = 38 pts
+
+        bool woke = false;
+        for (int i = 0; i < 40 && !woke; ++i) {
+            woke = pp::stepActorVitalState(s, 1.0f / 60.0f);
+        }
+        ST_REQUIRE(woke);
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Awake);
+        ST_REQUIRE_NEAR(s.sleepPendingDose, 0.0, 1e-6);
+        ST_REQUIRE(s.health < 970.0f && s.health > 955.0f);
+
+        for (int i = 0; i < 120; ++i) {
+            ST_REQUIRE(!pp::stepActorVitalState(s, 1.0f / 60.0f));
+        }
+        ST_REQUIRE(s.status == pp::ActorVitalStatus::Awake);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -686,6 +812,7 @@ int main() {
         testHealthAndNonlethalSleepStates();
         testEndToEndResolutionAndDeterminism();
         testValidationAndFailClosedSafety();
+        testAuthenticTranqAbsorptionOverdoseAndWakeup();
         std::cout << "shot_trace_tests: all synthetic checks passed\n";
         return 0;
     } catch (const std::exception& ex) {

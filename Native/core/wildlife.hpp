@@ -623,6 +623,7 @@ struct WildlifeStepResult {
     bool chargeContact = false;
     bool wokeFromSleep = false;
     bool fellAsleep = false;
+    bool becameDefeated = false;
     bool emittedCall = false;
     float callScale = 0.0f;
     bool callDeactivated = false;
@@ -1775,6 +1776,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     result.wokeFromSleep = wokeFromSleep;
     result.fellAsleep = (preVitalStatus == ActorVitalStatus::Awake &&
                          agent.vitals.status == ActorVitalStatus::Asleep);
+    result.becameDefeated = (preVitalStatus != ActorVitalStatus::Defeated &&
+                             agent.vitals.status == ActorVitalStatus::Defeated);
     if (dt > 0.0) {
         const double nextChargeCd = static_cast<double>(agent.chargeCooldownSeconds) - dt;
         const double nextFleeCd = static_cast<double>(agent.fleeCooldownSeconds) - dt;

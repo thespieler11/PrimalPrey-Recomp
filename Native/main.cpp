@@ -5265,7 +5265,14 @@ const float sx = maxP.x - minP.x;
                         const float len = std::sqrt(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]);
                         if (std::isfinite(len) && len > 1e-3f) mg.sunDirection = {sd[0], sd[1], sd[2]};
                     }
-                    modernClockSeconds += config.fixedDtSeconds;
+                    if (!ctx.paused && !stepper.isPaused()) {
+                        const double modernDt = (std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
+                            ? std::clamp(ctx.rawDtSeconds, 0.0, 0.10)
+                            : ((std::isfinite(ctx.simDtSeconds) && ctx.simDtSeconds > 0.0)
+                                   ? std::clamp(ctx.simDtSeconds, 0.0, 0.10)
+                                   : 0.0);
+                        modernClockSeconds += modernDt;
+                    }
                     mg.timeSeconds = static_cast<float>(modernClockSeconds);
                     if (hasEpisodeAtmosphere) {
                         mg.sunDirection = activeEpisodeAtmosphere.sunDirection;
@@ -6309,6 +6316,20 @@ const float sx = maxP.x - minP.x;
                         static_cast<float>(swapChain.height());
                     vmParams.nearPlane = 0.05f;
                     vmParams.farPlane = 10.0f;
+                    const Matrix vmModel =
+                        pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceModelMatrix(vmParams, vmTransform);
+                    pp::CameraPose vmPose{};
+                    vmPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                    vmPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                    vmPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                    pp::PerspectiveParams vmPersp{};
+                    vmPersp.verticalFovRadians = vmParams.verticalFovRadians;
+                    vmPersp.aspectRatio = (std::isfinite(vmParams.aspectRatio) && vmParams.aspectRatio > 0.05f)
+                        ? vmParams.aspectRatio
+                        : (16.0f / 9.0f);
+                    vmPersp.nearPlane = vmParams.nearPlane;
+                    vmPersp.farPlane = vmParams.farPlane;
+                    const pp::CameraMatrices vmCam = pp::buildCameraMatrices(vmPose, vmPersp);
                     const Matrix vmMvp =
                         pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceMvp(vmParams, vmTransform);
                     // Project exact 3D barrel bore tip through vmMvp so the muzzle flash sits
@@ -6332,10 +6353,26 @@ const float sx = maxP.x - minP.x;
                     d3d11::OffscreenPassTarget vmTarget = passTarget;
                     vmTarget.boundaryFog = nullptr;
                     for (PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
-                        pmb.batch.viewProjection = vmMvp;
+                        pmb.batch.world = vmModel;
+                        pmb.batch.viewProjection = vmCam.viewProjection;
                         pmb.batch.fog.enabled = false;
                     }
-                    pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceWeapon;
+                    auto& mgVm = pp::modern::liveModernGraphicsRef();
+                    const auto prevVmCamera = mgVm.cameraPos;
+                    const auto prevVmSun = mgVm.sunDirection;
+                    mgVm.cameraPos = {0.0f, 0.0f, 0.0f};
+                    mgVm.sunDirection = {
+                        prevVmSun[0] * view.matrices.basis.right.x +
+                            prevVmSun[1] * view.matrices.basis.right.y +
+                            prevVmSun[2] * view.matrices.basis.right.z,
+                        prevVmSun[0] * view.matrices.basis.up.x +
+                            prevVmSun[1] * view.matrices.basis.up.y +
+                            prevVmSun[2] * view.matrices.basis.up.z,
+                        prevVmSun[0] * view.matrices.basis.forward.x +
+                            prevVmSun[1] * view.matrices.basis.forward.y +
+                            prevVmSun[2] * view.matrices.basis.forward.z,
+                    };
+                    mgVm.surfaceKind = pp::modern::kSurfaceWeapon;
                     (void)d3d11::submitPlacedModelPass(
                         submitter,
                         vmTarget,
@@ -6352,7 +6389,12 @@ const float sx = maxP.x - minP.x;
                         ModelPassFilter::AlphaBlendOnly,
                         nullptr,
                         true);
-                    pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
+                    mgVm.surfaceKind = pp::modern::kSurfaceNormal;
+                    mgVm.cameraPos = prevVmCamera;
+                    mgVm.sunDirection = prevVmSun;
+                    for (PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
+                        pmb.batch.world = identityMatrix();
+                    }
                 }
                 // Authentic 3D Holographic TSU Map (replaces fake 2D top-left minimap when M is active).
                 if ((tsuAnimState.beamActive || tsuAnimState.deviceRise01 > 0.005f) &&
@@ -6414,7 +6456,9 @@ const float sx = maxP.x - minP.x;
                     const auto prevSurface = mgHolo.surfaceKind;
                     const bool prevShadowValid = mgHolo.shadowMapValid;
                     const auto prevTint = mgHolo.sceneLightTint;
-                    mgHolo.surfaceKind = pp::modern::kSurfaceWeapon;
+                    // Use kSurfaceNormal so the additive hologram beam, compass, terrain, and LCD
+                    // do not receive first-person metallic gun reflections.
+                    mgHolo.surfaceKind = pp::modern::kSurfaceNormal;
                     mgHolo.shadowMapValid = false;
                     mgHolo.sceneLightTint = {1.0f, 1.0f, 1.0f};
                     if (whiteSrv != nullptr) {
