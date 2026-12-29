@@ -411,7 +411,7 @@ struct GroundWalkConfig {
     float quicksandRecoverRate = 1.50f;
     float quicksandMaxSinkDepth = 2.00f;
     float quicksandDamageDepth = 1.00f;
-    float quicksandSpeedMultiplier = 0.34f;
+    float quicksandSpeedMultiplier = 0.28f;
     GroundWalkBounds bounds{};
 };
 
@@ -913,10 +913,12 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
         speed *= static_cast<double>(config.swimSpeedMultiplier);
     }
     if (config.enableQuicksand && state.inQuicksand) {
-        // Exact PrimalPrey.exe 0x004A5497..0x004A54BB: speed *= max(0.1f, heightScale * heightScale)
+        // Immediately slow walking speed in quicksand (matching water drag) and slow
+        // further toward quicksandMinSpeedMultiplier as the player sinks deeper.
         const double h = ground_detail::clampD(static_cast<double>(state.quicksandHeightScale), 0.0, 1.0);
+        const double baseMult = ground_detail::clampD(static_cast<double>(config.quicksandSpeedMultiplier), 0.01, 1.0);
         const double minMult = ground_detail::clampD(static_cast<double>(config.quicksandMinSpeedMultiplier), 0.01, 1.0);
-        speed *= std::max(minMult, h * h);
+        speed *= std::max(minMult, baseMult * h * h);
     }
     if (!std::isfinite(speed) || speed < 0.0) {
         speed = 0.0;

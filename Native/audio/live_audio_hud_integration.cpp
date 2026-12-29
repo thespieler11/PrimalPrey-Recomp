@@ -1163,6 +1163,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     // FieldRuntime reports a hit or incapacitation, since FieldSession::step()
     // only emits idle vocal calls and footsteps.
     if (sr.soundEnabled()) {
+        if (activeBackend_) { activeBackend_->setListener(out.listener); }
         std::size_t dispatchedActors = 0u;
         for (const pp::FieldActorSyncState& actor : actors) {
             const bool isHitTarget =
@@ -1291,8 +1292,15 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             (tick.sim.spawnPortalPosition.x != 0.0f ||
              tick.sim.spawnPortalPosition.y != 0.0f ||
              tick.sim.spawnPortalPosition.z != 0.0f);
+        if (tick.sim.extractedAtSpawnPortal && sr.soundEnabled() && hasPortalPos) {
+            // Play authentic portal entry/extraction whoosh when walking into the Time Portal.
+            (void)playTeleportPortalWhoosh(
+                true,
+                Vec3{tick.sim.spawnPortalPosition.x, tick.sim.spawnPortalPosition.y, tick.sim.spawnPortalPosition.z},
+                out.listener);
+        }
         const bool wantPortalLoop = sr.soundEnabled() &&
-                                    tick.mission.status == pp::MissionStatus::Active &&
+                                    (tick.mission.status == pp::MissionStatus::Active || tick.sim.extractionReady) &&
                                     !missionOutcomeTriggered &&
                                     hasPortalPos;
         if (!wantPortalLoop) {
