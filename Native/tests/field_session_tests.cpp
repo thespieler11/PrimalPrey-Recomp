@@ -1163,6 +1163,119 @@ void testTranqOverdoseUpdatesClaimOutcomeToDefeated() {
     FS_REQUIRE(session.animals()[0].pendingOutcome == pp::TargetOutcome::Defeated);
 }
 
+void testPermanentTranqRemainsClaimable() {
+    pp::FieldSessionConfig cfg{};
+    cfg.permanentTranqSleep = true;
+    cfg.requireClaimAndExtract = true;
+    cfg.inspectRangeMeters = 8.0f;
+    cfg.hasSpawnPortalPosition = true;
+    cfg.spawnPortalPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    cfg.mission.missionId = "dec22_loop";
+    cfg.mission.missionName = "Dec22 Portal Loop";
+    cfg.mission.autoCompleteOnRequiredMet = true; // adapter default must not bypass the portal
+    cfg.mission.deduplicationMode = pp::DeduplicationMode::OncePerActor;
+
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "tranq_iguanodon";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Iguanodon";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::SedatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+
+    cfg.weapon = makeTranqConfig(100.0f);
+    cfg.weapon.fireIntervalSeconds = 0.0f;
+
+    pp::FieldAnimalSpawn a1{};
+    a1.actorId = 501u;
+    a1.identity.speciesTag = "Iguanodon";
+    a1.identity.weight = 4200.0f;
+    a1.identity.sex = pp::TargetSex::Female;
+    a1.position = pp::Point{0.0f, 0.0f, 20.0f};
+    a1.species = makePreySpecies(20u);
+    a1.species.sleepDurationSeconds = 30.0f;
+    a1.species.canFlee = false;
+
+    pp::FieldSession session(cfg, {a1});
+    FS_REQUIRE(session.isValid());
+    session.placeAnimals(flatGround);
+
+    // 1. Tranq animal from spawn portal (0,0,0) -> MUST NOT auto-end mission
+    const pp::Bounds b = session.animals()[0].worldBounds;
+    const pp::Point center{
+        0.5f * (b.min.x + b.max.x),
+        0.5f * (b.min.y + b.max.y),
+        0.5f * (b.min.z + b.max.z),
+    };
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    in.player.aimDirection = unitDirectionTo(in.player.eyePosition, center);
+    in.weapon.fireHeld = true;
+    const auto rShot = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rShot.shotHitAnimal && rShot.wildlifeShotImpact.vital.transitionedToAsleep);
+    FS_REQUIRE(rShot.missionStatus == pp::MissionStatus::Active);
+    FS_REQUIRE(!rShot.extractionReady);
+
+    // Advance 10 simulated minutes with the hunter standing beside the sleeping dinosaur.
+    in.weapon.fireHeld = false;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 18.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 18.0f};
+    in.player.hasNoiseOverride = true;
+    in.player.noiseOverride = 1.0f;
+    for (int i = 0; i < 6000; ++i) {
+        (void)session.step(in, 0.1f, flatGround);
+        if (session.animals()[0].agent.vitals.status != pp::ActorVitalStatus::Asleep) break;
+    }
+    FS_REQUIRE(session.isActive());
+    FS_REQUIRE(session.elapsedSeconds() >= 599.0);
+    auto& animal = session.mutableAnimals()[0];
+    FS_REQUIRE(animal.agent.vitals.status == pp::ActorVitalStatus::Asleep);
+    (void)pp::applyWildlifeShot(animal.agent, pp::makeDamageShotPayload(10.0f, true), animal.species);
+    (void)session.step(in, 0.1f, flatGround);
+    FS_REQUIRE(animal.agent.vitals.status == pp::ActorVitalStatus::Asleep);
+    FS_REQUIRE(animal.awaitingClaim && !animal.claimed && !animal.portaledAway);
+    FS_REQUIRE(animal.pendingOutcome == pp::TargetOutcome::Sedated);
+
+    // 2. Walk up to downed animal -> inspect stats shown, mission STILL Active
+    in.weapon.fireHeld = false;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 18.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 18.0f};
+    const auto rInspect = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rInspect.inspectingDownedAnimal && rInspect.inspectedWasTranq);
+    FS_REQUIRE(rInspect.inspectedSpecies == "Iguanodon");
+    FS_REQUIRE(rInspect.inspectedSex == pp::TargetSex::Female && rInspect.inspectedReward == 500);
+    FS_REQUIRE(rInspect.inspectedWeightLbs == 4200.0f);
+    FS_REQUIRE(rInspect.missionStatus == pp::MissionStatus::Active);
+
+    // 3. Press confirmClaimPressed -> animal claimed & portaled away, extractionReady, mission STILL Active
+    in.confirmClaimPressed = true;
+    const auto rClaim = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rClaim.animalClaimedThisTick && rClaim.extractionReady);
+    FS_REQUIRE(rClaim.missionStatus == pp::MissionStatus::Active);
+    FS_REQUIRE(session.animals()[0].portaledAway);
+    FS_REQUIRE(!session.buildShotTargets()[0].active);
+    FS_REQUIRE(!session.completeExtraction());
+
+    // STimePortal uses strict thresholds, including vertical distance.
+    in.confirmClaimPressed = false;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 20.0f};
+    FS_REQUIRE(!session.step(in, 0.05f, flatGround).showPortalPrompt);
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 4.0f};
+    const auto edge = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(edge.showPortalPrompt && !edge.extractedAtSpawnPortal);
+    in.player.footPosition = pp::Point{0.0f, 5.0f, 1.0f};
+    FS_REQUIRE(!session.step(in, 0.05f, flatGround).extractedAtSpawnPortal);
+
+    // 4. Return to starting spawn portal at (0,0,0) -> mission completes!
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 1.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 1.0f};
+    const auto rExtract = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rExtract.extractedAtSpawnPortal);
+    FS_REQUIRE(rExtract.missionStatus == pp::MissionStatus::Succeeded);
+}
+
 } // namespace
 
 int main() {
@@ -1176,6 +1289,7 @@ int main() {
         testFieldDeployments();
         testDec22ClaimAndSpawnPortalLoop();
         testTranqOverdoseUpdatesClaimOutcomeToDefeated();
+        testPermanentTranqRemainsClaimable();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << "\n";
         return 1;

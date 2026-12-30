@@ -630,6 +630,7 @@ struct FieldSessionConfig {
     Point spawnPortalPosition{};
     bool hasSpawnPortalPosition = false;
     std::function<float(const ShotTraceResult&)> hitMaterialScale;
+    bool permanentTranqSleep = false;        // FieldRuntime enables this for every dinosaur in a hunt
 };
 
 struct FieldAnimalSpawn {
@@ -1165,12 +1166,16 @@ public:
         state.species = spawn.species;
         state.species.emitFootstepAudioCues =
             state.species.emitFootstepAudioCues || config_.emitWildlifeFootstepAudioCues;
+        if (config_.permanentTranqSleep) {
+            state.species.permanentSleep = true;
+            state.species.sleepDurationSeconds = 0.0f;
+        }
         state.agent = makeWildlifeAgent(
             assignedId,
             spawn.position,
             spawn.yawRadians,
             spawn.rngSeed,
-            spawn.species,
+            config_.permanentTranqSleep ? state.species : spawn.species,
             config_.wildlife);
         if (spawn.hasInitialVelocity &&
             state.agent.vitals.status == ActorVitalStatus::Awake) {
