@@ -372,6 +372,7 @@ struct ActorVitalState {
     bool immuneToDamage = false;
     bool immuneToSleep = false;
     ActorVitalStatus status = ActorVitalStatus::Awake;
+    bool permanentSleep = false;           // v1.0.8: once tranquilized, stays asleep until killed or mission ends
 };
 
 inline bool isActorImmobilized(const ActorVitalState& state) noexcept {
@@ -1257,7 +1258,7 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
                         out.transitionedToDefeated = true;
                         return out;
                     }
-                    if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage) {
+                    if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage && !state.permanentSleep) {
                         state.status = ActorVitalStatus::Awake;
                         state.sleepMeter = 0.0f;
                         state.sleepRemainingSeconds = 0.0f;
@@ -1320,7 +1321,7 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
                         out.transitionedToDefeated = true;
                         return out;
                     }
-                    if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage) {
+                    if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage && !state.permanentSleep) {
                         state.status = ActorVitalStatus::Awake;
                         state.sleepMeter = 0.0f;
                         state.sleepRemainingSeconds = 0.0f;
@@ -1432,7 +1433,7 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
             return out;
         }
 
-        if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage) {
+        if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage && !state.permanentSleep) {
             state.status = ActorVitalStatus::Awake;
             state.sleepMeter = 0.0f;
             state.sleepRemainingSeconds = 0.0f;
@@ -1616,8 +1617,9 @@ inline bool stepActorVitalState(ActorVitalState& state, float dtSeconds) noexcep
         }
     }
 
-    // Asleep: sleepDurationSeconds == 0 represents indefinite sleep (no auto-wake).
-    if (state.sleepDurationSeconds <= 0.0f) {
+    // Asleep: permanent sleep or sleepDurationSeconds == 0 means no auto-wake.
+    // Overdose absorption above still applies and can defeat a sleeping actor.
+    if (state.permanentSleep || state.sleepDurationSeconds <= 0.0f) {
         return false;
     }
 

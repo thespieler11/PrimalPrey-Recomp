@@ -1652,8 +1652,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.7",
-              "v1.0.7: IssueReporter version string updated to v1.0.7");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.8",
+              "v1.0.8: IssueReporter version string updated to v1.0.8");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");

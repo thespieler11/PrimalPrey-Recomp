@@ -904,8 +904,9 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     // divide tranq dose by physical Size/100 scale and absorb at 76.0 pts/sec.
     t.tranqAbsorptionRatePerSec = 76.0f;
     t.tranqScaleDivisor = static_cast<float>(scale);
-    // Keep tranquilized dinosaurs down long enough to track on the TSU map and claim (~2 min).
-    t.sleepDurationSeconds = 120.0f;
+    // v1.0.8: tranquilized dinosaurs stay asleep for the entire mission (Clint's playtest rule).
+    t.sleepDurationSeconds = 0.0f;
+    t.permanentSleep = true;
 
     // Derived from Dinosaurs.sss StunDelayTime (ms -> s) and AttackDamage (8-slot ranges).
     if (policy.scaleHealthFromDinosaurScript && spec != nullptr) {
@@ -1362,6 +1363,8 @@ public:
             kFirstFieldActorId,
             resolvedConfig.session.player.actorId);
 
+        // Applies to default and overridden species, including animals added later and mission resets.
+        resolvedConfig.session.permanentTranqSleep = true;
         FieldSession session(resolvedConfig.session, std::move(spawns));
         if (!session.isValid()) {
             throw std::runtime_error(

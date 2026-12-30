@@ -414,6 +414,7 @@ struct WildlifeSpeciesTuning {
     float lowHealthFleeFraction = 0.25f;
     float defaultDamageScale = kDefaultDamageScale; // SDinosaur::vtable[27] (0x0044B933): default DamageScale = 1.0f
     bool provokeOnHit = true;
+    bool permanentSleep = false;
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell mission-wide wildlife multiplier and dt-cap defaults.
@@ -1517,6 +1518,7 @@ inline WildlifeAgent makeWildlifeAgent(ActorId id, Point position, float yawRadi
     agent.vitals.sleepMeter = 0.0f;
     agent.vitals.sleepDecayPerSecond = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDecayPerSecond));
     agent.vitals.sleepDurationSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDurationSeconds));
+    agent.vitals.permanentSleep = species.permanentSleep;
     agent.vitals.sleepDelaySeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDelaySeconds));
     agent.vitals.sleepPendingSeconds = 0.0f;
     agent.vitals.sleepPendingDose = 0.0f;

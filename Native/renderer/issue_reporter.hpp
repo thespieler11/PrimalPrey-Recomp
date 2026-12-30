@@ -24,7 +24,7 @@
 
 namespace pp {
 
-inline constexpr const char* kIssueReporterBuildVersion = "v1.0.7";
+inline constexpr const char* kIssueReporterBuildVersion = "v1.0.8";
 
 struct IssuePoint {
     float x = 0.0f;

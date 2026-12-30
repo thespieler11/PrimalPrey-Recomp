@@ -778,6 +778,112 @@ OBJECT Utahraptor:Dinosaur
     FR_REQUIRE(lethalSum.objectiveCredited && lethalSum.usedWalkVantage &&
                lethalSum.finalStatus == pp::MissionStatus::Succeeded);
 
+    // v1.0.8: dinosaurs tranquilized in a hunt never wake up during that mission.
+    {
+        pp::FieldRuntimeConfig cfg = makeTestRuntimeConfig();
+        auto runtime = pp::FieldRuntime::create(walkRuntime, &lethalHunt, lethalSpec, &dinos, cfg);
+        FR_REQUIRE(!runtime.session().animals().empty());
+        const auto& initial = runtime.session().animals()[0];
+        FR_REQUIRE(initial.agent.vitals.permanentSleep);
+        FR_REQUIRE(initial.agent.vitals.sleepDurationSeconds == 0.0f);
+
+        pp::WildlifeAgent agent = initial.agent;
+        const pp::WildlifeSpeciesTuning species = initial.species;
+        pp::WildlifeMissionTuning mission{};
+        mission.maxDtSeconds = 1.0f;
+        const auto ground = [](float, float) {
+            pp::GroundSample g{};
+            g.valid = true;
+            return g;
+        };
+        pp::WildlifePlayerStimulus stim{};
+        stim.present = true;
+        stim.noiseLevel = 1.0f;
+        stim.emittedLoudImpulse = true;
+        stim.impulseNoise = 1.0f;
+
+        (void)pp::applyWildlifeShot(agent, pp::makeSleepShotPayload(agent.vitals.sleepThreshold *
+                                    agent.vitals.tranqScaleDivisor + 0.01f), species, mission);
+        for (int i = 0; i < 120 && agent.vitals.status == pp::ActorVitalStatus::Awake; ++i) {
+            (void)pp::stepWildlifeAgent(agent, stim, 1.0f, species, mission, ground);
+        }
+        FR_REQUIRE(agent.vitals.status == pp::ActorVitalStatus::Asleep);
+
+        bool stayedAsleep = true;
+        for (int i = 0; i < 3600; ++i) {
+            stim.position = agent.position;
+            stim.impulsePosition = agent.position;
+            const auto result = pp::stepWildlifeAgent(agent, stim, 1.0f, species, mission, ground);
+            if (result.wokeFromSleep || agent.vitals.status != pp::ActorVitalStatus::Asleep ||
+                agent.behavior != pp::WildlifeBehaviorState::Asleep) {
+                stayedAsleep = false;
+                break;
+            }
+        }
+        FR_REQUIRE(stayedAsleep);
+
+        const float healthBefore = agent.vitals.health;
+        const auto hurt = pp::applyWildlifeShot(
+            agent, pp::makeDamageShotPayload(healthBefore * 0.1f, true), species, mission);
+        FR_REQUIRE(hurt.vital.damageApplied > 0.0f && agent.vitals.health < healthBefore);
+        FR_REQUIRE(!hurt.vital.wokeFromDamage);
+        FR_REQUIRE(agent.vitals.status == pp::ActorVitalStatus::Asleep);
+        FR_REQUIRE(agent.behavior == pp::WildlifeBehaviorState::Asleep);
+
+        (void)pp::stepWildlifeAgent(agent, stim, 1.0f, species, mission, ground);
+        FR_REQUIRE(agent.vitals.status == pp::ActorVitalStatus::Asleep);
+
+        // Stasis and foam fallback damage must not wake a tranquilized dinosaur either.
+        for (const auto mode : {pp::ShotEffectMode::Stun, pp::ShotEffectMode::Foam}) {
+            pp::ActorVitalState v = agent.vitals;
+            v.allowStasisAndFoam = false;
+            pp::ShotPayload shot{};
+            shot.mode = mode;
+            shot.healthDamage = v.health * 0.1f;
+            shot.wakeOnDamage = true;
+            const auto result = pp::applyShotPayload(v, shot);
+            FR_REQUIRE(!result.wokeFromDamage && v.status == pp::ActorVitalStatus::Asleep);
+        }
+        {
+            pp::ActorVitalState v = agent.vitals;
+            const auto result = pp::applyShotPayload(
+                v, pp::makeCombinedShotPayload(v.health * 0.1f, 1.0f, true));
+            FR_REQUIRE(!result.wokeFromDamage && v.status == pp::ActorVitalStatus::Asleep);
+            // Even a stale positive timer must not wake a permanent sleeper.
+            v.sleepDurationSeconds = 120.0f;
+            v.sleepRemainingSeconds = 1.0f;
+            FR_REQUIRE(!pp::stepActorVitalState(v, 86400.0f));
+            FR_REQUIRE(v.status == pp::ActorVitalStatus::Asleep);
+        }
+
+        // The existing overdose rule still allows extra darts to kill a sleeping dinosaur.
+        pp::WildlifeAgent overdosed = agent;
+        (void)pp::applyWildlifeShot(
+            overdosed,
+            pp::makeSleepShotPayload((overdosed.vitals.health + 10.0f) *
+                                     overdosed.vitals.tranqScaleDivisor),
+            species, mission);
+        (void)pp::stepWildlifeAgent(overdosed, stim, 1.0f, species, mission, ground);
+        FR_REQUIRE(overdosed.vitals.status == pp::ActorVitalStatus::Asleep);
+        FR_REQUIRE(overdosed.vitals.health < agent.vitals.health);
+        for (int i = 0; i < 1000 && overdosed.vitals.status == pp::ActorVitalStatus::Asleep; ++i) {
+            (void)pp::stepWildlifeAgent(overdosed, stim, 1.0f, species, mission, ground);
+        }
+        FR_REQUIRE(overdosed.vitals.status == pp::ActorVitalStatus::Defeated);
+
+        const auto killed = pp::applyWildlifeShot(
+            agent, pp::makeDamageShotPayload(agent.vitals.health + 1000.0f, true), species, mission);
+        FR_REQUIRE(killed.vital.transitionedToDefeated);
+        FR_REQUIRE(agent.vitals.status == pp::ActorVitalStatus::Defeated);
+
+        runtime.reset();
+        FR_REQUIRE(!runtime.session().animals().empty());
+        for (const auto& a : runtime.session().animals()) {
+            FR_REQUIRE(a.agent.vitals.status == pp::ActorVitalStatus::Awake);
+            FR_REQUIRE(a.agent.vitals.permanentSleep);
+        }
+    }
+
     // Verify Dinosaurs.sss TranqPoints populates sleepThreshold separately from HitPoints,
     // and falls back to maxHealth when TranqPoints is absent.
     {
