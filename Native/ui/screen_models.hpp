@@ -776,8 +776,10 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
             if (profile.has_value()) {
                 if (!profile->unlockedEpisode.meets(item.baseEpisode, item.subEpisode)) {
                     row.locked = true;
+                    row.value = "EPISODE " + std::to_string(item.baseEpisode);
                     row.lockReason = "Requires " +
                                      formatEpisodeBadge(item.baseEpisode, item.subEpisode);
+                    row.tooltip = "You don't own this episode.";
                 } else if (profile->credits < item.price) {
                     row.locked = true;
                     row.lockReason = std::string(itemId) + " will cost " +

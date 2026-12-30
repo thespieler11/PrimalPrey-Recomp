@@ -1268,6 +1268,124 @@ int main() {
               "v1.0.4: weapon reflection branch is bounded so quicksand (kind 3/4) does not receive metallic gun reflections");
     }
 
+    // =========================================================================
+    // v1.0.14: Store episode lock matches original PrimalPrey.exe
+    // =========================================================================
+    {
+        pp::ui::CareerCatalog cat{};
+        pp::ui::StoreItem shotgun{};
+        shotgun.kind = pp::ui::StoreItem::Kind::Weapon;
+        shotgun.id = "ShotgunProj";
+        shotgun.displayName = "Shotgun";
+        shotgun.price = 500;
+        shotgun.baseEpisode = 1;
+        shotgun.subEpisode = 1;
+        cat.weapons.push_back(shotgun);
+
+        pp::ui::StoreItem stasis{};
+        stasis.kind = pp::ui::StoreItem::Kind::Weapon;
+        stasis.id = "StasisProj";
+        stasis.displayName = "Stasis Gun";
+        stasis.price = 18000;
+        stasis.baseEpisode = 5;
+        stasis.subEpisode = 1;
+        cat.weapons.push_back(stasis);
+
+        pp::ui::StoreItem scope{};
+        scope.kind = pp::ui::StoreItem::Kind::Equipment;
+        scope.id = "WeaponScope";
+        scope.displayName = "Weapon Scope";
+        scope.price = 4000;
+        scope.baseEpisode = 2;
+        scope.subEpisode = 1;
+        cat.equipment.push_back(scope);
+
+        pp::ui::CareerFlow cf;
+        pp::ui::HunterProfileState hp;
+        hp.name = "EP1TEST";
+        hp.credits = 99999;
+        hp.unlockedEpisode = {1, 2};
+        cf.activeProfile() = hp;
+
+        const auto vm = pp::ui::buildLoadoutStoreView(cf, cat);
+        bool sawStasisLocked = false;
+        bool sawShotgunUnlocked = false;
+        for (const auto& row : vm.rows) {
+            if (row.id == "StasisProj") {
+                sawStasisLocked = row.locked && row.value == "EPISODE 5" &&
+                                  row.tooltip == "You don't own this episode.";
+            }
+            if (row.id == "ShotgunProj") {
+                sawShotgunUnlocked = !row.locked && row.value == "500 Credits";
+            }
+        }
+        check(sawStasisLocked,
+              "v1.0.14: LoadoutStore view marks Ep5 Stasis Gun locked with EPISODE 5 & original tooltip");
+        check(sawShotgunUnlocked,
+              "v1.0.14: LoadoutStore view keeps Ep1 Shotgun unlocked for Ep1 hunter");
+        check(!cf.purchaseItem(cat, pp::ui::StoreItem::Kind::Weapon, "StasisProj").ok,
+              "v1.0.14: default purchaseItem blocks Ep5 weapon for Ep1 hunter");
+        check(!cf.purchaseItem(cat, pp::ui::StoreItem::Kind::Equipment, "WeaponScope").ok,
+              "v1.0.14: default purchaseItem blocks Ep2 equipment for Ep1 hunter");
+        check(cf.purchaseItem(cat, pp::ui::StoreItem::Kind::Weapon, "ShotgunProj").ok,
+              "v1.0.14: default purchaseItem allows Ep1 weapon for Ep1 hunter");
+    }
+
+    // =========================================================================
+    // v1.0.14: Widescreen scope/binocular optics pillarbox & mouse sensitivity
+    // =========================================================================
+    {
+        pp::hud::OpticsState opt;
+        opt.setScope(true);
+        pp::hud::BitmapFontMetrics fm{};
+        const auto lay16x9 = opt.buildOverlayLayout(1920.0f, 1080.0f, fm);
+        check(lay16x9.sprites.size() == 3u &&
+                  lay16x9.sprites[0].id == "optics_scope_overlay" &&
+                  std::fabs(lay16x9.sprites[0].rect.x - 240.0f) < 1.0f &&
+                  std::fabs(lay16x9.sprites[0].rect.w - 1440.0f) < 1.0f &&
+                  lay16x9.sprites[1].id == "optics_pillarbox_left" &&
+                  lay16x9.sprites[2].id == "optics_pillarbox_right",
+              "v1.0.14: 16:9 scope overlay preserves circular 4:3 center with black pillarboxes");
+
+        const auto lay4x3 = opt.buildOverlayLayout(640.0f, 480.0f, fm);
+        check(lay4x3.sprites.size() == 1u &&
+                  std::fabs(lay4x3.sprites[0].rect.x) < 1e-3f &&
+                  std::fabs(lay4x3.sprites[0].rect.w - 640.0f) < 1.0f,
+              "v1.0.14: 4:3 scope overlay fills full frame with no pillarboxes");
+
+        pp::visuals::OpticsOverlayDrawDesc desc{};
+        desc.active = true;
+        desc.kind = pp::visuals::OpticsOverlayKind::Binoculars;
+        desc.opacity01 = 1.0f;
+        pp::DrawBatch batch16{};
+        check(pp::visuals::d3d11_adapter::buildOpticsOverlayBatch(desc, pp::TextureRef{}, batch16, 16.0f / 9.0f) &&
+                  batch16.vertices.size() == 12u &&
+                  std::fabs(batch16.vertices[0].position.x - (-0.75f)) < 1e-3f &&
+                  std::fabs(batch16.vertices[1].position.x - 0.75f) < 1e-3f,
+              "v1.0.14: buildOpticsOverlayBatch 16:9 centers 4:3 quad [-0.75, 0.75] with pillarboxes");
+
+        pp::input::WalkInputConfig cfg1{};
+        cfg1.mouseYawDegreesPerCount = pp::input::kWalkDefaultMouseDegreesPerCount * 1.0f;
+        pp::WalkDevice dev1(cfg1);
+        dev1.setFocus(true);
+        dev1.setCursorEngaged(true);
+        dev1.onRawMouseDelta(20, 10, false);
+        const auto s1 = dev1.pollFrame(true, 1.0f / 60.0f, 100u);
+
+        pp::input::WalkInputConfig cfg2{};
+        cfg2.mouseYawDegreesPerCount = pp::input::kWalkDefaultMouseDegreesPerCount * 2.0f;
+        cfg2.mousePitchDegreesPerCount = pp::input::kWalkDefaultMouseDegreesPerCount * 2.0f;
+        cfg2.invertMouseY = true;
+        pp::WalkDevice dev2(cfg2);
+        dev2.setFocus(true);
+        dev2.setCursorEngaged(true);
+        dev2.onRawMouseDelta(20, 10, false);
+        const auto s2 = dev2.pollFrame(true, 1.0f / 60.0f, 100u);
+        check(std::fabs(s2.input.lookYawDeltaRad - 2.0f * s1.input.lookYawDeltaRad) < 1e-4f &&
+                  std::fabs(s2.input.lookPitchDeltaRad + 2.0f * s1.input.lookPitchDeltaRad) < 1e-4f,
+              "v1.0.14: WalkDevice scales mouse sensitivity 2x and honors invertMouseY");
+    }
+
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;
@@ -1652,8 +1770,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.13",
-              "v1.0.13: IssueReporter version string updated to v1.0.13");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.14",
+              "v1.0.14: IssueReporter version string updated to v1.0.14");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
@@ -1698,8 +1816,8 @@ int main() {
     // =========================================================================
     {
         // 1. Version bump
-        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.13",
-              "v1.0.13: kIssueReporterBuildVersion bumped to v1.0.13");
+        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.14",
+              "v1.0.14: kIssueReporterBuildVersion bumped to v1.0.14");
 
         // 2. TsuTuningConfig defaults (baked from user's F9 tsu_tuning.txt) & save/load round-trip
         pp::TsuTuningConfig defCfg{};

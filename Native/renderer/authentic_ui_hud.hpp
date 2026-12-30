@@ -2616,19 +2616,31 @@ public:
                                         vt.toPxW(3.5f), vt.toPxH(20.0f),
                                         0.0f, 0.0f, 1.0f, 1.0f, 0.28f, 1.0f, 0.36f, 0.95f);
                         }
+                        const bool rowEpLocked = !rowOwned && rowItem && profRef.has_value() &&
+                            menu.menu().enforceEpisodeGate() &&
+                            !profRef->unlockedEpisode.meets(rowItem->baseEpisode, rowItem->subEpisode);
                         drawText(fSmall, p.text.substr(0u, 19u), 40.0f, ry + 3.0f, false, 0.92f,
-                                 rowEquipped ? 0.85f : 1.0f, 1.0f, rowEquipped ? 0.85f : 1.0f, 1.0f);
-                        // Right-aligned EQUIPPED / OWNED / $price status tag on every row.
+                                 rowEpLocked ? 0.62f : (rowEquipped ? 0.85f : 1.0f),
+                                 rowEpLocked ? 0.60f : 1.0f,
+                                 rowEpLocked ? 0.58f : (rowEquipped ? 0.85f : 1.0f),
+                                 1.0f);
+                        // Right-aligned EQUIPPED / OWNED / EPISODE %d / $price status tag on every row
+                        // (matches original PrimalPrey.exe Choose Equipment strings at 0x1f82c4).
                         if (rowItem) {
                             const std::string tag = rowEquipped
                                 ? std::string("EQUIPPED")
                                 : (rowOwned
                                     ? std::string("OWNED")
-                                    : ("$" + std::to_string(rowItem->price)));
+                                    : (rowEpLocked
+                                        ? ("EPISODE " + std::to_string(rowItem->baseEpisode))
+                                        : ("$" + std::to_string(rowItem->price))));
                             const float tw = fSmall.measureWidth(tag) * 0.88f;
                             if (rowEquipped) {
                                 drawText(fSmall, tag, 240.0f - tw, ry + 3.0f, false, 0.88f,
                                          0.35f, 1.0f, 0.42f, 1.0f);
+                            } else if (rowEpLocked) {
+                                drawText(fSmall, tag, 240.0f - tw, ry + 3.0f, false, 0.88f,
+                                         0.72f, 0.64f, 0.52f, 1.0f);
                             } else {
                                 drawText(fSmall, tag, 240.0f - tw, ry + 3.0f, false, 0.88f);
                             }
@@ -2716,7 +2728,14 @@ public:
                             ((activeLoadoutTab_ == 0)
                                 ? profRef->isWeaponEquipped(found->id)
                                 : (profRef->equippedEquipmentIds.count(found->id) > 0u));
-                        if (!equipped) {
+                        const bool epLocked = !owned && profRef.has_value() &&
+                            menu.menu().enforceEpisodeGate() &&
+                            !profRef->unlockedEpisode.meets(found->baseEpisode, found->subEpisode);
+                        if (epLocked) {
+                            // Original PrimalPrey.exe (0x1f81f4): locked-episode items cannot be bought.
+                            drawText(fSmall, "You don't own this episode.", 268.0f, 392.0f, false, 0.90f,
+                                     0.92f, 0.72f, 0.50f, 1.0f);
+                        } else if (!equipped) {
                             drawBasicTextButton(owned ? "EQUIP" : "BUY", 508.0f, 387.0f,
                                                 hoveredBtnId == "buy_item");
                         } else if (activeLoadoutTab_ == 1) {

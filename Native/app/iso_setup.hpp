@@ -1201,4 +1201,71 @@ inline SetupPrepareResult prepareGameData(const SetupPrepareOptions& opts) {
     return res;
 }
 
+
+// Scans a single directory (non-recursive) for a dropped Primal Prey .iso image.
+// Prefers filenames containing "primal" or "prey" if multiple .iso files exist.
+inline std::filesystem::path findDroppedIso(const std::filesystem::path& dir) {
+    std::error_code ec;
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec) || ec) {
+        return {};
+    }
+    std::vector<std::filesystem::path> preferred;
+    std::vector<std::filesystem::path> others;
+    for (const auto& ent : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        std::error_code fEc;
+        if (!ent.is_regular_file(fEc) || fEc) continue;
+        const std::string ext = ent.path().extension().u8string();
+        if (!detail::iequalsAscii(ext, ".iso")) continue;
+        std::string lowerName = ent.path().filename().u8string();
+        for (char& ch : lowerName) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        if (lowerName.find("primal") != std::string::npos ||
+            lowerName.find("prey") != std::string::npos) {
+            preferred.push_back(ent.path());
+        } else {
+            others.push_back(ent.path());
+        }
+    }
+    auto pick = [](std::vector<std::filesystem::path>& v) -> std::filesystem::path {
+        std::sort(v.begin(), v.end());
+        return v.front();
+    };
+    if (!preferred.empty()) return pick(preferred);
+    if (!others.empty()) return pick(others);
+    return {};
+}
+
+// Easy-install first-run helper: if a player drops Primal-Prey-V100.iso next to
+// the executable (or in the current working directory), extract /Setup/* (never
+// /Crack/, source strictly read-only) into <exeDir>/game-data and return its Home dir.
+// If no .iso is found, returns empty path and leaves errorOut empty.
+// If an .iso is found but extraction fails, returns empty path and sets errorOut.
+inline std::filesystem::path autoPrepareDroppedIso(
+    const std::filesystem::path& exeDir,
+    const std::filesystem::path& cwd,
+    std::string& errorOut) {
+    errorOut.clear();
+    std::filesystem::path isoPath = findDroppedIso(exeDir);
+    if (isoPath.empty() && !cwd.empty() && cwd != exeDir) {
+        isoPath = findDroppedIso(cwd);
+    }
+    if (isoPath.empty()) {
+        return {};
+    }
+    SetupPrepareOptions opts{};
+    opts.sourcePath = isoPath;
+    opts.destRoot = exeDir / "game-data";
+    const SetupPrepareResult res = prepareGameData(opts);
+    if (!res.ok) {
+        errorOut = "Found ISO '" + isoPath.filename().u8string() +
+                   "' but could not extract Primal Prey game data: " + res.error +
+                   " Place a valid Primal Prey PC ISO (Primal-Prey-V100.iso) in '" +
+                   exeDir.u8string() + "' or pass --home <path-to-Home>.";
+        return {};
+    }
+    return res.resolvedHomeDir;
+}
+
 }  // namespace pp::app::iso_setup
