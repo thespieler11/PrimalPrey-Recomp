@@ -2736,10 +2736,10 @@ public:
                 const bool hoverLoadoutFooter = (hoveredBtnId == "back" || hoveredBtnId == "hunt_now");
                 drawBasicTextButton("BACK", 33.0f, 425.0f,
                                     hoverLoadoutFooter ? (hoveredBtnId == "back") : false);
-                if (activeLoadoutTab_ == 0) {
-                    drawText(fSmall, "Choose any two weapons to take on the hunt.",
-                             320.0f, 430.0f, true, 0.86f, 0.45f, 0.85f, 0.45f, 0.88f);
-                }
+                drawText(fSmall, (activeLoadoutTab_ == 0)
+                             ? "Choose any two weapons to take on the hunt."
+                             : "Choose any three equipment items to take on the hunt.",
+                         320.0f, 430.0f, true, 0.86f, 0.45f, 0.85f, 0.45f, 0.88f);
                 drawBasicTextButton("HUNT", 527.0f, 425.0f,
                                     hoverLoadoutFooter ? (hoveredBtnId == "hunt_now")
                                                        : (loadoutFocusHunt_ || focused == -1));
@@ -2748,7 +2748,7 @@ public:
             case pp::ui::ScreenId::ProfileSelect: {
                 // Exact screens.scr:createhunter coordinates.
                 drawCommonChrome("create_hunter:pp_02_newhunter");
-                drawText(fTitle, "Select Hunter", 320.0f, 108.0f, true, 0.80f);
+                drawText(fTitle, "New Hunter", 320.0f, 108.0f, true, 0.80f);
                 int row = 0;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&

@@ -537,7 +537,7 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
     ScreenViewModel vm;
     vm.screenId = ScreenId::ProfileSelect;
     vm.screenKey = std::string(screenName(ScreenId::ProfileSelect));
-    vm.title = "Select Hunter";
+    vm.title = "New Hunter";
 
     const std::string_view activeTrimmed = trimAscii(activeName);
     const std::string_view lastTrimmed = trimAscii(lastHunter);
@@ -571,7 +571,7 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
     }
     vm.summaryLines.push_back("Profiles: " + std::to_string(vm.rows.size()));
 
-    vm.actions.push_back({"create", "Create Hunter", true, std::nullopt, {},
+    vm.actions.push_back({"create", "NEW HUNTER", true, std::nullopt, {},
                           std::string(kProfileCreateTip)});
     vm.actions.push_back({"delete", "Delete Hunter", hasActive, std::nullopt,
                           hasActive ? "" : "No hunter selected.",
