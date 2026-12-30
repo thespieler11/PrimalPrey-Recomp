@@ -2806,7 +2806,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
             }
         }
         pushAuthText(dl, t, 235.0f, 404.0f, 360.0f, 14.0f,
-                     "Click mission to proceed to Loadout", "font:f_11",
+                     "Click to choose a mission.", "font:f_11",
                      UiColor{190, 215, 165, 255}, false, true, "mission_click_hint", -1, 10.0f);
     } else {
         pushAuthText(dl, t, 235.0f, 210.0f, 340.0f, 24.0f,
@@ -2838,7 +2838,9 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     const ScreenViewModel vm = menu_.buildCurrentView();
     const ScreenTransform640 t = computeScreenTransform640(dl.viewportW, dl.viewportH);
     // Exact screens.scr:chooseequipment layout
-    emitAuthShell640(dl, t, "choose_equipment:pp_02_choose_bg", vm.title, 152.0f, 294.0f);
+    emitAuthShell640(dl, t, "choose_equipment:pp_02_choose_bg",
+                     (loadoutTab_ == LoadoutTab::Weapons) ? vm.title : std::string("Choose Equipment"),
+                     152.0f, 294.0f);
 
     // Weapon / Items tab headers per screens.scr:chooseequipment (38, 154) and (105, 154).
     const bool weaponsActive = (loadoutTab_ == LoadoutTab::Weapons);
@@ -2854,7 +2856,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                  weaponsActive ? UiColor{255, 245, 185, 255} : UiColor{175, 185, 170, 255},
                  true, true, "tab_weapons", -1, 10.0f);
     pushHitRegion(dl, rect640(t, 38.0f, 154.0f, 67.0f, 21.0f), "tab_weapons", -1, true);
-    pushAuthText(dl, t, 105.0f, 155.0f, 99.0f, 19.0f, "ITEMS", "font:f_11",
+    pushAuthText(dl, t, 105.0f, 155.0f, 99.0f, 19.0f, "EQUIPMENT", "font:f_11",
                  !weaponsActive ? UiColor{255, 245, 185, 255} : UiColor{175, 185, 170, 255},
                  true, true, "tab_equipment", -1, 10.0f);
     pushHitRegion(dl, rect640(t, 105.0f, 154.0f, 99.0f, 21.0f), "tab_equipment", -1, true);
@@ -2979,7 +2981,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
             };
             const StatBarSpec bars[3] = {
                 {"RANGE", storeItem->uiRangeBar},
-                {"STUN", storeItem->uiStunBar},
+                {"POWER", storeItem->uiStunBar},
                 {"AMMO", storeItem->uiAmmoBar},
             };
             float barY = 374.0f;
@@ -3009,7 +3011,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         if (a.id == "back" || a.id == "contracts") {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, navIdx, focused, hovered, a.enabled);
         } else if (a.id == "hunt" || a.id == "briefing" || a.id == "continue" || a.id == "launch_hunt") {
-            pushAuthTextButton(dl, t, 495.0f, 425.0f, 110.0f, 21.0f, "START HUNT", a.id, navIdx, focused, hovered, a.enabled);
+            pushAuthTextButton(dl, t, 495.0f, 425.0f, 110.0f, 21.0f, "HUNT", a.id, navIdx, focused, hovered, a.enabled);
         } else if (a.id == "buy" || a.id == "buy_weapon" || a.id == "buy_equipment") {
             pushAuthTextButton(dl, t, 508.0f, 387.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
         } else {
@@ -3514,7 +3516,7 @@ UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) 
             emitMainMenuPrimitives(dl);
             break;
         case ScreenId::ProfileSelect:
-            dl.title = "Select Hunter";
+            dl.title = "New Hunter";
             emitProfileSelectPrimitives(dl);
             break;
         case ScreenId::ContractSelect:

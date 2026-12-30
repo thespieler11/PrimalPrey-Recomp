@@ -6226,10 +6226,21 @@ void testDec22PlaytestSpecs() {
     const bool hasItemsTab = (loadoutDl.findHitById("tab_equipment") != nullptr);
     bool hasStartHunt = false;
     for (const auto& p : loadoutDl.primitives) {
-        if (p.kind == UiPrimitiveKind::Text && p.text == "START HUNT") hasStartHunt = true;
+        if (p.kind == UiPrimitiveKind::Text && p.text == "HUNT" && p.itemId != "tab_weapons") hasStartHunt = true;
     }
+    bool v112EquipmentLabel = false;
+    for (const auto& p : loadoutDl.primitives) {
+        if (p.kind == UiPrimitiveKind::Text && p.itemId == "tab_equipment" && p.text == "EQUIPMENT")
+            v112EquipmentLabel = true;
+    }
+    pp::require(v112EquipmentLabel, "v1.0.12: loadout equipment tab is labeled EQUIPMENT");
+    const auto v112Hunters = pp::ui::buildProfileSelectView({"HunterA"}, "HunterA");
+    pp::require(v112Hunters.title == "New Hunter", "v1.0.12: hunter screen title is New Hunter");
+    pp::require(!v112Hunters.actions.empty() && v112Hunters.actions.front().id == "create" &&
+                v112Hunters.actions.front().label == "NEW HUNTER",
+                "v1.0.12: hunter creation action is labeled NEW HUNTER");
     pp::require(hasWeaponsTab && hasItemsTab && hasStartHunt,
-                "LoadoutStore has Weapons tab, Items tab, and START HUNT button");
+                "LoadoutStore has Weapons tab, Equipment tab, and HUNT button");
 
     // 3. Settings supports Borderless Fullscreen + 16:9 & 21:9 ultrawide resolutions + VSync + FPS cap
     pp::require(menu.openSettings(), "open Settings");
