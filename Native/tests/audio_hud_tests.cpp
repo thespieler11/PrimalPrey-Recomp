@@ -527,8 +527,8 @@ void testHudReticleCompassAndLayout() {
         }
         if (sp.id == "hud_callbox_bg") {
             sawCallboxBg = true;
-            check(sp.tint.r == 255 && sp.tint.g == 255 && sp.tint.b == 255,
-                  "hud_callbox_bg preserves authentic sprite RGB instead of dark pill tint");
+            check(sp.textureStem == "hud_icon_back",
+                  "hud_callbox_bg uses clean dark hud_icon_back panel instead of health bar sprite");
         }
     }
     check(vitalsClearOfAnchors,
@@ -15554,7 +15554,7 @@ void testAudioHudGameLoopHook() {
                     bool sawSolidFull = false;
                     for (const auto& sp : cbLayout.sprites) {
                         if (sp.id == "callbox_panel_bg" &&
-                            sp.textureStem == "hud_bar_solid_empty") {
+                            sp.textureStem == "hud_icon_back") {
                             sawSolidEmpty = true;
                         }
                         if (sp.id == "callbox_progress" &&

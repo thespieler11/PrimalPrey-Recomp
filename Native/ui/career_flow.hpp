@@ -784,30 +784,55 @@ public:
         outcome.deathMessage.clear();
         outcome.lostWeaponId.clear();
         if (outcome.hunterDied && !outcome.succeeded) {
-            // Original death dialog (screens.scr:deathdialog / deathnoweapdialog): dying on a
-            // hunt loses the weapon used in that hunt, which must then be rebought.
-            std::string used(trimAscii(outcome.weaponUsedId));
-            if (used.empty()) {
-                used = std::string(trimAscii(activeProfile_->equippedWeaponId));
-            }
-            if (used.empty() && !activeProfile_->equippedWeaponIds.empty()) {
-                used = std::string(trimAscii(activeProfile_->equippedWeaponIds.front()));
-            }
-            auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedWeapons, used);
-            if (!used.empty() && ownedIt != activeProfile_->ownedWeapons.end()) {
-                const std::string canonical(trimAscii(*ownedIt));
-                activeProfile_->ownedWeapons.erase(ownedIt);
-                auto& slots = activeProfile_->equippedWeaponIds;
-                slots.erase(std::remove_if(slots.begin(), slots.end(),
-                                           [&canonical](const std::string& w) {
-                                               return detail::hunt::iequalsAscii(trimAscii(w), canonical);
-                                           }),
-                            slots.end());
-                if (detail::hunt::iequalsAscii(trimAscii(activeProfile_->equippedWeaponId), canonical)) {
-                    activeProfile_->equippedWeaponId = slots.empty() ? std::string{} : slots.front();
+            // Dying on a hunt loses the weapons equipped during that mission so they must be rebought.
+            std::vector<std::string> toLose;
+            auto pushUnique = [&](std::string_view candidate) {
+                const std::string trimmed(trimAscii(candidate));
+                if (trimmed.empty()) return;
+                for (const auto& existing : toLose) {
+                    if (detail::hunt::iequalsAscii(existing, trimmed)) return;
                 }
-                outcome.lostWeaponId = canonical;
-                outcome.deathMessage = "You have lost your " + canonical;
+                toLose.push_back(trimmed);
+            };
+            pushUnique(outcome.weaponUsedId);
+            for (const auto& eq : activeProfile_->equippedWeaponIds) {
+                pushUnique(eq);
+            }
+            pushUnique(activeProfile_->equippedWeaponId);
+
+            std::vector<std::string> lostCanonical;
+            for (const auto& candidate : toLose) {
+                auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedWeapons, candidate);
+                if (ownedIt != activeProfile_->ownedWeapons.end()) {
+                    const std::string canonical(trimAscii(*ownedIt));
+                    activeProfile_->ownedWeapons.erase(ownedIt);
+                    auto& slots = activeProfile_->equippedWeaponIds;
+                    slots.erase(std::remove_if(slots.begin(), slots.end(),
+                                               [&canonical](const std::string& w) {
+                                                   return detail::hunt::iequalsAscii(trimAscii(w), canonical);
+                                               }),
+                                slots.end());
+                    if (detail::hunt::iequalsAscii(trimAscii(activeProfile_->equippedWeaponId), canonical)) {
+                        activeProfile_->equippedWeaponId.clear();
+                    }
+                    lostCanonical.push_back(canonical);
+                }
+            }
+            if (activeProfile_->equippedWeaponId.empty() && !activeProfile_->equippedWeaponIds.empty()) {
+                activeProfile_->equippedWeaponId = activeProfile_->equippedWeaponIds.front();
+            }
+            if (!lostCanonical.empty()) {
+                outcome.lostWeaponId = lostCanonical.front();
+                if (lostCanonical.size() == 1u) {
+                    outcome.deathMessage = "You have lost your " + lostCanonical.front();
+                } else {
+                    std::string joined;
+                    for (std::size_t i = 0u; i < lostCanonical.size(); ++i) {
+                        if (i > 0u) joined += " and ";
+                        joined += lostCanonical[i];
+                    }
+                    outcome.deathMessage = "You have lost your " + joined;
+                }
             } else {
                 outcome.deathMessage = "You have died.";
             }

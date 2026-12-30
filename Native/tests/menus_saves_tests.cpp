@@ -22386,7 +22386,7 @@ void testDec22FidelityEconomyDeathAmmoDamage() {
         p.credits = 500;
         p.ownedWeapons = {"TrankProj", "RifleProj"};
         p.equippedWeaponId = "RifleProj";
-        p.equippedWeaponIds = {"RifleProj", "TrankProj"};
+        p.equippedWeaponIds = {"RifleProj"};
         pp::profile::saveProfileState(store, p, true);
         bool ok = c.selectHunter(name).ok;
         ok = c.dispatchAction("contracts").ok && ok;

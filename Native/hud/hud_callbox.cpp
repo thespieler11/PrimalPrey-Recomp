@@ -341,14 +341,14 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
 
     HudSpriteCommand bg;
     bg.id = "callbox_panel_bg";
-    bg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
+    bg.textureStem = "hud_icon_back";
     bg.layer = 10;
     bg.rect = r;
     bg.blend = CrosshairBlendMode::AlphaBlend;
-    bg.tint.a = 217;
+    bg.tint = {14, 24, 18, 225};
     layout.sprites.push_back(std::move(bg));
 
-    const double padX = 8.0;
+    const double padX = 10.0;
     const double padY = 6.0;
     const double rx = static_cast<double>(r.x);
     const double ry = static_cast<double>(r.y);
@@ -361,8 +361,8 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     title.text = target ? target->dinoName : "NONE";
     title.x = clampToFloat(rx + padX);
     title.y = clampToFloat(ry + padY);
-    title.scale = 1.0f;
-    title.color.a = 255;
+    title.scale = 1.05f;
+    title.color = {240, 255, 240, 255};
     layout.texts.push_back(std::move(title));
 
     HudTextCommand group;
@@ -374,8 +374,8 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     }
     group.x = clampToFloat(rx + padX);
     group.y = clampToFloat(ry + padY + static_cast<double>(safeLineSpacing));
-    group.scale = 0.8f;
-    group.color.a = 217;
+    group.scale = 0.85f;
+    group.color = {180, 235, 190, 245};
     layout.texts.push_back(std::move(group));
 
     HudTextCommand status;
