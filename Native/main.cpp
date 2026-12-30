@@ -2441,19 +2441,15 @@ const float sx = maxP.x - minP.x;
         return false;
     }
 
-    // Original Equip.sss WeaponScope: passive gun attachment for Rail Gun, Sniper Rifle, and
-    // Tranq Rifle. Owning WeaponScope attaches it automatically even when all 3 active gadget
-    // slots (Binoculars, CallBox, Nightvision, etc.) are already full.
+    // Original PrimalPrey.exe attaches the Weapon Scope only when it is one of the
+    // hunter's equipped equipment items: the scope flag is set only if the scope is in
+    // both the owned-equipment list (0x4af9d9 -> 0x4d0b28) and the equipped-equipment
+    // list (0x4afa61 -> 0x4d0dc4), see 0x4afa7b, and "loadscope" is sent only when that
+    // flag is set (0x4b002f). The original help says the scope uses "an equipment slot",
+    // and the equipment screen says "Choose any three equipment items to take on the
+    // hunt." Owning the scope without equipping it does not attach it.
     bool huntHasScope() const {
-        if (huntEquipmentEquipped({"scope"})) return true;
-        const auto* menu = menusSavesHook.menu();
-        if (menu == nullptr) return false;
-        const auto& prof = menu->flow().activeProfile();
-        if (!prof.has_value()) return false;
-        for (const std::string& id : prof->ownedEquipment) {
-            if (toLowerAscii(id).find("scope") != std::string::npos) return true;
-        }
-        return false;
+        return huntEquipmentEquipped({"scope"});
     }
 
     void setMappingDeviceOpen(bool open) {
