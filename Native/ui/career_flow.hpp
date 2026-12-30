@@ -374,6 +374,11 @@ struct TrophyRecord {
     std::string missionName;
 };
 
+struct MissionScoreRecord {
+    std::int32_t bestWeight = 0;      // Highest scored weight (lbs)
+    std::int32_t bestTimeSeconds = 0; // Lowest completion time (seconds; 0 = unrecorded)
+};
+
 struct HunterProfileState {
     std::string name;
     // Original Primal Prey: a new hunter starts with $0 and must buy/select a weapon.
@@ -386,6 +391,7 @@ struct HunterProfileState {
     std::vector<std::string> equippedWeaponIds;
     std::set<std::string> equippedEquipmentIds;
     std::set<std::string> completedMissions;
+    std::map<std::string, MissionScoreRecord> missionRecords;
     std::vector<TrophyRecord> trophies;
 
     bool isWeaponEquipped(std::string_view weaponId) const noexcept {
@@ -426,6 +432,7 @@ struct PostHuntOutcome {
     bool succeeded = false;
     std::string missionObjectName;
     std::int32_t prizeMoney = 0; // "Prize money: " VA 0x005EE974
+    std::int32_t scoredWeight = 0;
     std::int32_t elapsedSeconds = 0;
     std::string notes;
     std::optional<TrophyRecord> trophy;
@@ -853,6 +860,18 @@ public:
             }
             if (!outcome.missionObjectName.empty()) {
                 activeProfile_->completedMissions.insert(outcome.missionObjectName);
+                std::int32_t weightVal = outcome.scoredWeight;
+                if (weightVal <= 0 && outcome.trophy.has_value() && outcome.trophy->weight > 0) {
+                    weightVal = outcome.trophy->weight;
+                }
+                auto& rec = activeProfile_->missionRecords[outcome.missionObjectName];
+                if (weightVal > rec.bestWeight) {
+                    rec.bestWeight = weightVal;
+                }
+                if (outcome.elapsedSeconds > 0 &&
+                    (rec.bestTimeSeconds <= 0 || outcome.elapsedSeconds < rec.bestTimeSeconds)) {
+                    rec.bestTimeSeconds = outcome.elapsedSeconds;
+                }
             }
         }
         if (outcome.trophy.has_value() && hasNonWhitespace(outcome.trophy->species)) {

@@ -2373,9 +2373,31 @@ public:
                             ? "choose_mission:big_star_lo"
                             : starDoneKey;
 
+                    std::int32_t bestWeight = 0;
+                    std::int32_t bestTime = 0;
+                    if (activeProfile.has_value() && !activeContract->objectName.empty()) {
+                        const std::string wantKey = detail::toLowerAscii(activeContract->objectName);
+                        for (const auto& kv : activeProfile->missionRecords) {
+                            if (detail::toLowerAscii(kv.first) == wantKey) {
+                                bestWeight = kv.second.bestWeight;
+                                bestTime = kv.second.bestTimeSeconds;
+                                break;
+                            }
+                        }
+                    }
+                    const bool weightGoalMet =
+                        activeDone && activeContract->winWeight > 0 && bestWeight >= activeContract->winWeight;
+                    const bool timeGoalMet =
+                        activeDone && activeContract->winTime > 0 && bestTime > 0 && bestTime <= activeContract->winTime;
+                    const std::string_view starWeightKey =
+                        (weightGoalMet && hasKey("choose_mission:big_star_hi")) ? "choose_mission:big_star_hi" : starDimKey;
+                    const std::string_view starTimeKey =
+                        (timeGoalMet && hasKey("choose_mission:big_star_hi")) ? "choose_mission:big_star_hi" : starDimKey;
+
                     const std::string compVal = activeDone ? "YES" : "NO";
-                    const std::string weightVal = "0 / " + std::to_string(std::max<std::int32_t>(0, activeContract->winWeight));
-                    const std::string timeVal = "0:00 / " + formatMmSs(activeContract->winTime);
+                    const std::string weightVal = std::to_string(std::max<std::int32_t>(0, bestWeight)) +
+                                                  " / " + std::to_string(std::max<std::int32_t>(0, activeContract->winWeight));
+                    const std::string timeVal = formatMmSs(bestTime) + " / " + formatMmSs(activeContract->winTime);
 
                     struct StatRowSpec {
                         std::string_view starKey;
@@ -2384,9 +2406,9 @@ public:
                         float y;
                     };
                     const std::array<StatRowSpec, 3> kStats = {{
-                        {starDoneKey, "COMPLETED", compVal, 198.0f},
-                        {starDimKey,  "WEIGHT",    weightVal, 227.0f},
-                        {starDimKey,  "TIME",      timeVal, 256.0f},
+                        {starDoneKey,   "COMPLETED", compVal, 198.0f},
+                        {starWeightKey, "WEIGHT",    weightVal, 227.0f},
+                        {starTimeKey,   "TIME",      timeVal, 256.0f},
                     }};
                     for (const auto& sr : kStats) {
                         if (hasKey(sr.starKey)) {
@@ -2439,10 +2461,11 @@ public:
                         if (!rowContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
                             rowContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
                         }
-                        const bool isRandRow = (rowContract && rowContract->isRandom) ||
-                                               (detail::toLowerAscii(p.text) == "random mission");
                         const bool isTrophyRow = (rowContract && rowContract->isTrophyHunt) ||
                                                  (detail::toLowerAscii(p.text).find("trophy") != std::string::npos);
+                        const bool isRandRow = !isTrophyRow &&
+                                               ((rowContract && rowContract->isRandom) ||
+                                                (detail::toLowerAscii(p.text) == "random mission"));
                         if (isRandRow) {
                             if (sawRandomRow) continue;
                             sawRandomRow = true;
