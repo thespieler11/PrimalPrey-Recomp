@@ -2705,7 +2705,8 @@ public:
                         } else {
                             drawText(fSmall, "STATUS: EQUIPPED", 268.0f, 392.0f, false, 0.92f,
                                      0.35f, 1.0f, 0.42f, 1.0f);
-                            drawBasicTextButton("EQUIPPED", 508.0f, 387.0f, true);
+                            drawBasicTextButton("UNEQUIP", 508.0f, 387.0f,
+                                                hoveredBtnId == "buy_item");
                         }
                     }
                 }

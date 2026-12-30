@@ -373,33 +373,33 @@ struct TsuMapAnimState {
 // Opt-in live tuning parameters for the handheld TSU emitter device, projection beam,
 // and 3D hologram camera (saved/loaded at <Home>/tsu_tuning.txt via F9 editor).
 struct TsuTuningConfig {
-    // Handheld TSU device transform (position, Euler rotation in degrees, uniform scale).
+    // Handheld TSU device transform (baked from user's F9 tsu_tuning.txt for v1.0.10).
     float devPosX = 0.00f;
-    float devPosY = -0.57f;
-    float devPosZ = -0.34f;
-    float devPitchDeg = 12.0f;   // Tilted slightly away from player (v1.0.9 default)
-    float devYawDeg = 180.0f;    // 180 deg so front face (LCD/buttons/emitter) faces player
+    float devPosY = -0.45f;
+    float devPosZ = -0.32f;
+    float devPitchDeg = -66.0f;
+    float devYawDeg = 180.0f;
     float devRollDeg = 0.0f;
-    float devScale = 0.54f;
+    float devScale = 0.64f;
 
-    // Hologram camera framing (restored to v1.0.6 defaults).
+    // Hologram camera framing (baked from user's F9 tsu_tuning.txt for v1.0.10).
     float camEyeX = 0.00f;
-    float camEyeY = 1.56f;
-    float camEyeZ = -1.42f;
+    float camEyeY = 1.64f;
+    float camEyeZ = -1.66f;
     float camTargetX = 0.00f;
     float camTargetY = -0.02f;
     float camTargetZ = 0.00f;
-    float camFovDeg = 44.0f;
-    float holoScale = 0.88f;
-    float holoLift = -0.025f;
+    float camFovDeg = 45.0f;
+    float holoScale = 1.00f;
+    float holoLift = 0.055f;
 
-    // Emitter-lens & projection cone alignment.
+    // Emitter-lens & projection cone alignment (baked from user's F9 tsu_tuning.txt).
     float emitterX = 0.00f;
-    float emitterY = -0.59f;
+    float emitterY = -0.55f;
     float emitterZ = -0.33f;
-    float beamRimY = -0.03f;
+    float beamRimY = -0.05f;
     float beamRimZ = -0.02f;
-    float beamRimRadius = 0.66f;
+    float beamRimRadius = 0.76f;
 };
 
 inline constexpr int kTsuTuningParamCount = 22;

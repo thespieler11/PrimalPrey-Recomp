@@ -1652,8 +1652,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.9",
-              "v1.0.9: IssueReporter version string updated to v1.0.9");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.10",
+              "v1.0.10: IssueReporter version string updated to v1.0.10");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
@@ -1698,15 +1698,24 @@ int main() {
     // =========================================================================
     {
         // 1. Version bump
-        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.9",
-              "v1.0.9: kIssueReporterBuildVersion bumped to v1.0.9");
+        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.10",
+              "v1.0.10: kIssueReporterBuildVersion bumped to v1.0.10");
 
-        // 2. TsuTuningConfig defaults (restored v1.0.6 holo eye + tilted device) & save/load round-trip
+        // 2. TsuTuningConfig defaults (baked from user's F9 tsu_tuning.txt) & save/load round-trip
         pp::TsuTuningConfig defCfg{};
-        check(std::fabs(defCfg.camEyeY - 1.56f) < 1e-4f && std::fabs(defCfg.camEyeZ - (-1.42f)) < 1e-4f,
-              "v1.0.9: TSU hologram camera defaults restored to v1.0.6 (eyeY=1.56, eyeZ=-1.42)");
-        check(defCfg.devPitchDeg > 0.0f,
-              "v1.0.9: TSU handheld device tilted away from player by default");
+        check(std::fabs(defCfg.camEyeY - 1.64f) < 1e-4f &&
+                  std::fabs(defCfg.camEyeZ - (-1.66f)) < 1e-4f &&
+                  std::fabs(defCfg.camFovDeg - 45.0f) < 1e-4f &&
+                  std::fabs(defCfg.holoScale - 1.00f) < 1e-4f &&
+                  std::fabs(defCfg.holoLift - 0.055f) < 1e-4f,
+              "v1.0.10: TSU hologram camera defaults match baked tsu_tuning.txt");
+        check(std::fabs(defCfg.devPosY - (-0.45f)) < 1e-4f &&
+                  std::fabs(defCfg.devPosZ - (-0.32f)) < 1e-4f &&
+                  std::fabs(defCfg.devPitchDeg - (-66.0f)) < 1e-4f &&
+                  std::fabs(defCfg.devScale - 0.64f) < 1e-4f &&
+                  std::fabs(defCfg.emitterY - (-0.55f)) < 1e-4f &&
+                  std::fabs(defCfg.beamRimRadius - 0.76f) < 1e-4f,
+              "v1.0.10: TSU handheld device & beam defaults match baked tsu_tuning.txt");
 
         pp::TsuTuningConfig customCfg = defCfg;
         pp::adjustTsuTuningParam(customCfg, 0, 2.0f);  // devPosX + 0.04
@@ -1805,6 +1814,36 @@ int main() {
         check(cf.purchaseItem(cat, pp::ui::StoreItem::Kind::Weapon, "StasisProj", false).ok &&
               cf.activeProfile()->credits == 99999 - 18000,
               "v1.0.9: purchaseItem with enforceEpisodeGate=false allows buying Ep4 Stasis Gun with credits");
+
+        // v1.0.10: dying in a hunt loses ALL weapons equipped during the mission
+        hp.ownedWeapons = {"RailProj", "TrankRifleProj", "ShotgunProj"};
+        hp.equippedWeaponIds = {"RailProj", "TrankRifleProj"};
+        hp.equippedWeaponId = "RailProj";
+        cf.activeProfile() = hp;
+        pp::ui::ContractEntry c11{};
+        c11.objectName = "Mission11";
+        c11.displayName = "Test Hunt";
+        c11.mapName = "cretaceous13";
+        c11.requiredBaseEpisode = 1;
+        c11.requiredSubEpisode = 1;
+        cat.contracts.push_back(c11);
+        (void)cf.transitionTo(pp::ui::ScreenId::ProfileSelect);
+        (void)cf.transitionTo(pp::ui::ScreenId::ContractSelect);
+        (void)cf.selectContract(cat, "Mission11", false);
+        (void)cf.enterHuntBriefing();
+        (void)cf.transitionTo(pp::ui::ScreenId::Loading);
+        (void)cf.transitionTo(pp::ui::ScreenId::InHunt);
+        pp::ui::PostHuntOutcome deathOut{};
+        deathOut.succeeded = false;
+        deathOut.hunterDied = true;
+        deathOut.weaponUsedId = "RailProj";
+        const auto deathTr = cf.finishHunt(deathOut);
+        check(deathTr.ok &&
+                  cf.activeProfile()->ownedWeapons.count("RailProj") == 0u &&
+                  cf.activeProfile()->ownedWeapons.count("TrankRifleProj") == 0u &&
+                  cf.activeProfile()->ownedWeapons.count("ShotgunProj") == 1u &&
+                  cf.activeProfile()->equippedWeaponIds.empty(),
+              "v1.0.10: dying on a mission removes all equipped weapons while keeping unequipped ones");
     }
 
     if (gFailures > 0) {

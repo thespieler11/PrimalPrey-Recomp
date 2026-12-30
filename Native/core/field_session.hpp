@@ -2144,11 +2144,26 @@ public:
             const float inspectRange = (std::isfinite(config_.inspectRangeMeters) && config_.inspectRangeMeters > 0.0f)
                                            ? config_.inspectRangeMeters
                                            : 8.0f;
+            const auto& claimMission = tracker_.config();
+            auto isMissionClaimable = [&](const FieldAnimalState& a) -> bool {
+                if (claimMission.objectives.empty()) {
+                    return true;
+                }
+                for (const auto& obj : claimMission.objectives) {
+                    if (obj.role == ObjectiveRole::Prohibited) {
+                        continue;
+                    }
+                    if (matchesTargetFilter(obj.filter, a.identity, claimMission.normalizeSpeciesAliases)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
             std::size_t closestIdx = animals_.size();
             float closestDistSq = inspectRange * inspectRange;
             for (std::size_t i = 0u; i < animals_.size(); ++i) {
                 const FieldAnimalState& a = animals_[i];
-                if (!a.awaitingClaim || a.claimed || a.portaledAway) {
+                if (!a.awaitingClaim || a.claimed || a.portaledAway || !isMissionClaimable(a)) {
                     continue;
                 }
                 const float dx = a.agent.position.x - player_.footPosition.x;

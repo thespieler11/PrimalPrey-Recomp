@@ -2439,6 +2439,21 @@ const float sx = maxP.x - minP.x;
         return false;
     }
 
+    // Original Equip.sss WeaponScope: passive gun attachment for Rail Gun, Sniper Rifle, and
+    // Tranq Rifle. Owning WeaponScope attaches it automatically even when all 3 active gadget
+    // slots (Binoculars, CallBox, Nightvision, etc.) are already full.
+    bool huntHasScope() const {
+        if (huntEquipmentEquipped({"scope"})) return true;
+        const auto* menu = menusSavesHook.menu();
+        if (menu == nullptr) return false;
+        const auto& prof = menu->flow().activeProfile();
+        if (!prof.has_value()) return false;
+        for (const std::string& id : prof->ownedEquipment) {
+            if (toLowerAscii(id).find("scope") != std::string::npos) return true;
+        }
+        return false;
+    }
+
     void setMappingDeviceOpen(bool open) {
         const bool changed = (mappingDeviceOpen != open);
         mappingDeviceOpen = open;
@@ -4936,7 +4951,7 @@ const float sx = maxP.x - minP.x;
                 }
                 const bool canUseScope =
                     !binocularsActive &&
-                    huntEquipmentEquipped({"scope"}) &&
+                    huntHasScope() &&
                     weaponAcceptsScope(activeWeaponId);
                 appShellHook.setAllowSprint(false);
                 appShellHook.setAllowScopeAim(canUseScope);
@@ -5010,14 +5025,50 @@ const float sx = maxP.x - minP.x;
                     }
                     prevThermalKeyDown = thermalDown;
                     const bool callBoxDown = (GetAsyncKeyState('C') & 0x8000) != 0;
-                    if (callBoxDown && !prevCallBoxKeyDown && focused && gadgetHud != nullptr &&
-                        huntEquipmentEquipped({"call"})) {
+                    if (gadgetHud != nullptr) {
                         auto& cb = gadgetHud->session().hud().callBox();
-                        cb.equip(&gadgetHud->session().hud().screens());
-                        if (cb.isCalling()) {
-                            (void)cb.stopCall();
-                        } else {
-                            (void)cb.triggerCall();
+                        if (cb.isEquipped() && !cb.isCalling()) {
+                            cb.unequip(&gadgetHud->session().hud().screens());
+                        }
+                        if (callBoxDown && !prevCallBoxKeyDown && focused &&
+                            huntEquipmentEquipped({"call"})) {
+                            if (cb.isCalling()) {
+                                (void)cb.stopCall();
+                                cb.unequip(&gadgetHud->session().hud().screens());
+                            } else {
+                                // Auto-select the mission's primary target dino species before calling.
+                                if (fieldRuntime.hasSession()) {
+                                    const auto& missionObjs =
+                                        fieldRuntime.session().missionTracker().config().objectives;
+                                    for (const auto& obj : missionObjs) {
+                                        if (obj.role == pp::ObjectiveRole::Prohibited ||
+                                            obj.filter.speciesTag.empty()) {
+                                            continue;
+                                        }
+                                        const std::string want = toLowerAscii(obj.filter.speciesTag);
+                                        if (cb.selectByName(obj.filter.speciesTag)) {
+                                            break;
+                                        }
+                                        bool matched = false;
+                                        const auto& targets = cb.targets();
+                                        for (std::size_t ti = 0u; ti < targets.size(); ++ti) {
+                                            const std::string cand = toLowerAscii(targets[ti].dinoName);
+                                            if (cand.find(want) != std::string::npos ||
+                                                want.find(cand) != std::string::npos ||
+                                                ((want.find("rex") != std::string::npos ||
+                                                  want.find("tyranno") != std::string::npos) &&
+                                                 cand.find("rex") != std::string::npos)) {
+                                                (void)cb.selectIndex(ti);
+                                                matched = true;
+                                                break;
+                                            }
+                                        }
+                                        if (matched) break;
+                                    }
+                                }
+                                cb.equip(&gadgetHud->session().hud().screens());
+                                (void)cb.triggerCall();
+                            }
                         }
                     }
                     prevCallBoxKeyDown = callBoxDown;
@@ -5161,7 +5212,7 @@ const float sx = maxP.x - minP.x;
         const bool aimingNow =
             visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
         const bool scopeAllowedNow =
-            huntEquipmentEquipped({"scope"}) && weaponAcceptsScope(activeWeaponId);
+            huntHasScope() && weaponAcceptsScope(activeWeaponId);
         const bool scopeActiveNow =
             scopeCaptureActive || (aimingNow && scopeAllowedNow);
         const bool has3dWeapon =
@@ -6687,9 +6738,7 @@ const float sx = maxP.x - minP.x;
                         ? (static_cast<float>(swapChain.width()) / static_cast<float>(swapChain.height()))
                         : (4.0f / 3.0f);
                     ID3D11ShaderResourceView* whiteSrv = pureWhiteSrv ? pureWhiteSrv.get() : fallbackTerrainSrv.get();
-                    const std::string lowerZoneForMap = toLowerAscii(activeZoneName);
-                    const bool isEp1Zone = lowerZoneForMap.find("cretaceous13") != std::string::npos;
-                    const bool hasMapTex = isEp1Zone && static_cast<bool>(tsuMapSrv);
+                    const bool hasMapTex = static_cast<bool>(tsuMapSrv);
                     const bool hasBeamTex = static_cast<bool>(tsuBeamSrv);
                     const bool hasCompassTex = static_cast<bool>(tsuCompassSrv);
                     const float holoElapsedSec = ctx.lastTick
@@ -7593,13 +7642,14 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 app.menusSavesHook.setLoadoutFocusHunt(false);
             } else if (hitId == "equip_row" && hitIdx >= 0) {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+                // Clicking an item row only selects/views it; the right-hand BUY/EQUIP/UNEQUIP
+                // button ("buy_item") confirms purchasing, equipping, or unequipping.
                 app.menusSavesHook.setLoadoutCursorRow(hitIdx);
                 app.menusSavesHook.setLoadoutFocusHunt(false);
                 const int tab = app.menusSavesHook.loadoutTab();
                 const auto dl = menu->buildDrawList(vw, vh);
                 const auto& cat = app.menusSavesHook.catalog();
                 int targetNavIdx = -1;
-                std::string targetItemId;
                 int visibleIdx = 0;
                 for (const auto& p : dl.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
@@ -7608,16 +7658,15 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                                 &cat, p.itemId, tab)) {
                             if (visibleIdx == hitIdx) {
                                 targetNavIdx = p.itemIndex;
-                                targetItemId = p.itemId;
                                 break;
                             }
                             ++visibleIdx;
                         }
                     }
                 }
-                if (targetNavIdx >= 0 && !targetItemId.empty()) {
-                    (void)activateLoadoutRowById(
-                        app, *menu, targetItemId, targetNavIdx, vw, vh, res);
+                if (targetNavIdx >= 0) {
+                    res.handled = true;
+                    res.stateChanged = true;
                 }
 #endif
             } else if (hitId == "buy_item" &&
@@ -8294,20 +8343,10 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
-        case WM_MBUTTONDOWN: {
-            if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
-                app->walkDevice.onRawMouseInput(
-                    0, 0, pp::walk_device_detail::kRawMouseMiddleButtonDown, 0u, false,
-                    (GetKeyState(VK_MENU) & 0x8000) != 0);
-                return 0;
-            }
-            return DefWindowProcW(hwnd, msg, wParam, lParam);
-        }
+        case WM_MBUTTONDOWN:
         case WM_MBUTTONUP: {
+            // Do not route middle mouse button into weapon fire or payload cycling.
             if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
-                app->walkDevice.onRawMouseInput(
-                    0, 0, pp::walk_device_detail::kRawMouseMiddleButtonUp, 0u, false,
-                    (GetKeyState(VK_MENU) & 0x8000) != 0);
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -8513,7 +8552,12 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                 ++app->rawMouseEventsThisFrame;
                                 app->hasPlayMousePos = false;
                             }
-                            app->walkDevice.onRawMouse(raw->data.mouse, false);
+                            {
+                    RAWMOUSE filteredMouse = raw->data.mouse;
+                    filteredMouse.usButtonFlags &=
+                        static_cast<USHORT>(~(RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_UP));
+                    app->walkDevice.onRawMouse(filteredMouse, false);
+                }
                         }
                     }
                 }
@@ -9076,10 +9120,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         if (targetRow >= 0 && targetRow < 10) {
                             const int creditsBefore = profBefore->credits;
                             clickVirt(120.0f, 180.0f + static_cast<float>(targetRow) * 24.0f + 11.0f);
+                            const auto profViewed = menu->flow().activeProfile();
+                            require(profViewed.has_value() &&
+                                        profViewed->credits == creditsBefore,
+                                    "LoadoutStore equip_row click must only view, not auto-buy");
+                            clickVirt(545.0f, 398.0f);
                             const auto profAfter = menu->flow().activeProfile();
                             require(profAfter.has_value() &&
                                         profAfter->credits == creditsBefore - targetPrice,
-                                    "LoadoutStore equip_row click did not purchase/charge credits");
+                                    "LoadoutStore buy_item click did not purchase/charge credits");
                         }
                     }
                 }
@@ -9572,7 +9621,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             // and West triggers reload after firing.
             {
                 const bool expectScope =
-                    app.huntEquipmentEquipped({"scope"}) &&
+                    app.huntHasScope() &&
                     app.weaponAcceptsScope(app.activeWeaponId);
                 pp::app::RawFrameInput aimPad{};
                 aimPad.padConnected = true;

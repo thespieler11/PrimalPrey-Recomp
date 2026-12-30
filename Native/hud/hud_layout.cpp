@@ -1221,12 +1221,11 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     if (snapshot.callboxActive) {
         HudSpriteCommand cbBg;
         cbBg.id = "hud_callbox_bg";
-        cbBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
+        cbBg.textureStem = "hud_icon_back";
         cbBg.rect = callboxBgRect;
         const float cbBgY = cbBg.rect.y;
         const float cbBgCenterY = cbBg.rect.centerY();
-        // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.
-        cbBg.tint = {255, 255, 255, 180};
+        cbBg.tint = {14, 24, 18, 225};
         cbBg.layer = 2;
         layout.sprites.push_back(std::move(cbBg));
 
