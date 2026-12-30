@@ -554,6 +554,18 @@ public:
                     lastTick_.sim.hitAnimalIndex = hitAnimalIndexThisFrame;
                     lastTick_.sim.wildlifeShotImpact = hitImpactThisFrame;
                 }
+            } else if (steps == 0u && hasLastTick_) {
+                // On >60Hz displays (e.g. 120Hz), intermediate render-only frames run 0 sim steps.
+                // Clear edge-triggered per-tick events so gunshot SFX, reload SFX, and hit cues
+                // never replay a second time ~8ms later (shotgun double-echo bug).
+                lastTick_.sim.weapon.fired = false;
+                lastTick_.sim.weapon.reloadStarted = false;
+                lastTick_.sim.weapon.reloadCompleted = false;
+                lastTick_.sim.weapon.shotResolved = false;
+                lastTick_.sim.shotHitAnimal = false;
+                lastTick_.sim.animalClaimedThisTick = false;
+                lastTick_.sim.claimedAnimalId = kInvalidActorId;
+                lastTick_.sim.audioCues.clear();
             }
         }
         ctx.simStepsThisFrame = steps;

@@ -1652,8 +1652,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.8",
-              "v1.0.8: IssueReporter version string updated to v1.0.8");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.9",
+              "v1.0.9: IssueReporter version string updated to v1.0.9");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
@@ -1691,6 +1691,120 @@ int main() {
         const auto posPortal = mainSrc.find("Deferred translucent Time Portal & Claim Vortex pass");
         check(posWater != std::string::npos && posPortal != std::string::npos && posWater < posPortal,
               "v1.0.6: Translucent Time Portal & Claim Vortex submit after deferred water pass");
+    }
+
+    // =========================================================================
+    // v1.0.9 F7 Bug Fixes + Opt-in F9 TSU Map Editor Unit Tests
+    // =========================================================================
+    {
+        // 1. Version bump
+        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.9",
+              "v1.0.9: kIssueReporterBuildVersion bumped to v1.0.9");
+
+        // 2. TsuTuningConfig defaults (restored v1.0.6 holo eye + tilted device) & save/load round-trip
+        pp::TsuTuningConfig defCfg{};
+        check(std::fabs(defCfg.camEyeY - 1.56f) < 1e-4f && std::fabs(defCfg.camEyeZ - (-1.42f)) < 1e-4f,
+              "v1.0.9: TSU hologram camera defaults restored to v1.0.6 (eyeY=1.56, eyeZ=-1.42)");
+        check(defCfg.devPitchDeg > 0.0f,
+              "v1.0.9: TSU handheld device tilted away from player by default");
+
+        pp::TsuTuningConfig customCfg = defCfg;
+        pp::adjustTsuTuningParam(customCfg, 0, 2.0f);  // devPosX + 0.04
+        pp::adjustTsuTuningParam(customCfg, 3, 5.0f);  // devPitchDeg + 10.0 (coarse)
+        pp::adjustTsuTuningParam(customCfg, 6, 0.2f);  // devScale + 0.004 (fine)
+        pp::adjustTsuTuningParam(customCfg, 8, -1.0f); // camEyeY - 0.04
+        pp::adjustTsuTuningParam(customCfg, 17, 1.5f); // emitterY + 0.03
+
+        const std::filesystem::path tmpTuning =
+            std::filesystem::temp_directory_path() / "pp_v109_tsu_tuning_test.txt";
+        std::error_code ec;
+        std::filesystem::remove(tmpTuning, ec);
+        check(pp::saveTsuTuningConfig(tmpTuning, customCfg),
+              "v1.0.9: saveTsuTuningConfig writes tuning file");
+        pp::TsuTuningConfig reloaded{};
+        check(pp::loadTsuTuningConfig(tmpTuning, reloaded),
+              "v1.0.9: loadTsuTuningConfig reads saved tuning file");
+        check(std::fabs(reloaded.devPosX - customCfg.devPosX) < 1e-3f &&
+              std::fabs(reloaded.devPitchDeg - customCfg.devPitchDeg) < 1e-3f &&
+              std::fabs(reloaded.devScale - customCfg.devScale) < 1e-3f &&
+              std::fabs(reloaded.camEyeY - customCfg.camEyeY) < 1e-3f &&
+              std::fabs(reloaded.emitterY - customCfg.emitterY) < 1e-3f,
+              "v1.0.9: TSU tuning round-trip preserves all edited device/camera/emitter values");
+
+        int hiLine = -1;
+        const auto edLines = pp::buildTsuEditorOverlayLines(reloaded, 3, "SAVED", hiLine);
+        check(edLines.size() >= static_cast<std::size_t>(pp::kTsuTuningParamCount + 3) && hiLine == 5,
+              "v1.0.9: buildTsuEditorOverlayLines formats all parameters and highlights selected row");
+        std::filesystem::remove(tmpTuning, ec);
+
+        // 3. Shotgun & Sniper Rifle reload durations match original shell-by-shell / round-by-round timing
+        pp::FieldWeaponConfig sgCfg{}, rfCfg{}, tqCfg{};
+        const auto* sgSpec = pp::findOriginalWeaponSpec("SDWShotg");
+        const auto* rfSpec = pp::findOriginalWeaponSpec("SDWRifle");
+        const auto* tqSpec = pp::findOriginalWeaponSpec("SDWTranq");
+        check(sgSpec != nullptr && rfSpec != nullptr && tqSpec != nullptr,
+              "v1.0.9: original weapon specs found for shotgun, sniper, tranq");
+        if (sgSpec && rfSpec && tqSpec) {
+            pp::applyOriginalWeaponSpecToWeaponConfig(sgCfg, *sgSpec);
+            pp::applyOriginalWeaponSpecToWeaponConfig(rfCfg, *rfSpec);
+            pp::applyOriginalWeaponSpecToWeaponConfig(tqCfg, *tqSpec);
+            check(std::fabs(sgCfg.reloadDurationSeconds - 3.40f) < 0.05f,
+                  "v1.0.9: Shotgun full 7-shell reload is ~3.40s (not 0.45s)");
+            check(std::fabs(rfCfg.reloadDurationSeconds - 3.25f) < 0.05f,
+                  "v1.0.9: Sniper Rifle full 5-round reload is ~3.25s (not 0.60s)");
+            check(std::fabs(tqCfg.reloadDurationSeconds - 2.50f) < 0.05f,
+                  "v1.0.9: Tranq Pistol magazine reload remains 2.50s");
+        }
+
+        // 4. allowWaterOnlySwimming=false blocks out-of-bounds waterOnly while preserving terrain-bed lake swimming
+        pp::GroundWalkConfig boundCfg{};
+        boundCfg.allowSwimming = true;
+        boundCfg.allowWaterOnlySwimming = false;
+        const auto waterOnlySampler = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 10.0f;
+            s.hasWater = true;
+            s.waterY = 10.0f;
+            s.waterOnly = true;
+            return s;
+        };
+        const auto lakeBedSampler = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 8.0f;
+            s.hasWater = true;
+            s.waterY = 10.0f;
+            s.waterOnly = false;
+            return s;
+        };
+        pp::GroundWalkState ws1{}, ws2{};
+        check(pp::placeGroundWalk(ws1, waterOnlySampler, boundCfg) == pp::GroundRejectReason::Water,
+              "v1.0.9: allowWaterOnlySwimming=false blocks out-of-bounds waterOnly faces");
+        check(pp::placeGroundWalk(ws2, lakeBedSampler, boundCfg) == pp::GroundRejectReason::None && ws2.grounded,
+              "v1.0.9: allowWaterOnlySwimming=false still permits swimming in terrain-bed lakes");
+
+        // 5. LoadoutStore purchase without episode lock when hunter has enough credits
+        pp::ui::CareerCatalog cat{};
+        pp::ui::StoreItem stasis{};
+        stasis.kind = pp::ui::StoreItem::Kind::Weapon;
+        stasis.id = "StasisProj";
+        stasis.displayName = "Stasis Gun";
+        stasis.price = 18000;
+        stasis.baseEpisode = 4;
+        stasis.subEpisode = 1;
+        cat.weapons.push_back(stasis);
+        pp::ui::CareerFlow cf{};
+        pp::ui::HunterProfileState hp{};
+        hp.name = "TEST 99999";
+        hp.credits = 99999;
+        hp.unlockedEpisode = {1, 1};
+        cf.activeProfile() = hp;
+        check(!cf.purchaseItem(cat, pp::ui::StoreItem::Kind::Weapon, "StasisProj", true).ok,
+              "v1.0.9: purchaseItem with enforceEpisodeGate=true still enforces episode lock");
+        check(cf.purchaseItem(cat, pp::ui::StoreItem::Kind::Weapon, "StasisProj", false).ok &&
+              cf.activeProfile()->credits == 99999 - 18000,
+              "v1.0.9: purchaseItem with enforceEpisodeGate=false allows buying Ep4 Stasis Gun with credits");
     }
 
     if (gFailures > 0) {

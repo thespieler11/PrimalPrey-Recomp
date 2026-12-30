@@ -928,6 +928,13 @@ public:
         (void)deviceRise01; (void)beamActive;
 #endif
     }
+    void setTsuEditorOverlay(std::vector<std::string> lines, int highlightLine = -1) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setTsuEditorOverlay(std::move(lines), highlightLine);
+#else
+        (void)lines; (void)highlightLine;
+#endif
+    }
     void setTabMissionDialogOpen(bool open) noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         authenticUi_.setTabMissionDialogOpen(open);

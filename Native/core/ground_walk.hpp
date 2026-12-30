@@ -396,6 +396,10 @@ struct GroundWalkConfig {
     bool allowAxisSlide = true;
     // Swimming & quicksand gameplay mechanics (opt-in so legacy unit tests remain unchanged).
     bool allowSwimming = false;
+    // When false, swimming requires an underlying terrain lakebed (hasTerrain);
+    // waterOnly faces outside the walkable terrain mesh remain blocked so the
+    // player cannot fall/swim out of level boundaries (e.g. behind Ep4 spawn portal).
+    bool allowWaterOnlySwimming = true;
     float swimSpeedMultiplier = 0.28f;
     float swimDepthThreshold = 1.10f;
     float swimSubmergeOffset = 1.35f;
@@ -636,7 +640,7 @@ inline CandidateEval evaluateCandidate(double candX,
     bool isSwimmingCandidate = false;
     double effectiveGroundY = static_cast<double>(sample.groundY);
     if (sample.waterOnly) {
-        if (!config.allowSwimming) {
+        if (!config.allowSwimming || !config.allowWaterOnlySwimming) {
             out.reason = GroundRejectReason::Water;
             return out;
         }
