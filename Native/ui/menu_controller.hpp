@@ -3176,11 +3176,12 @@ public:
 
     TransitionResult purchaseItemAndSave(StoreItem::Kind kind,
                                          std::string_view itemId,
-                                         bool autoEquip = true) {
+                                         bool autoEquip = true,
+                                         bool enforceEpisodeGate = true) {
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedId = trimAscii(itemId);
         CareerFlow prevFlow = flow_;
-        const TransitionResult res = flow_.purchaseItem(catalog_, kind, trimmedId);
+        const TransitionResult res = flow_.purchaseItem(catalog_, kind, trimmedId, enforceEpisodeGate);
         if (!res.ok) {
             return failAndTrace(cur, flow_.currentScreen(), "purchase_item", trimmedId, res.error);
         }

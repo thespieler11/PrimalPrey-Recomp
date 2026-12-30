@@ -1207,7 +1207,14 @@ inline void applyOriginalWeaponSpecToWeaponConfig(FieldWeaponConfig& config,
                             ? spec.minEnergy12c
                             : 0.0f;
     config.fireIntervalSeconds = spec.fireInterval13c;
-    config.reloadDurationSeconds = spec.reloadDuration140;
+    // Tube-fed / bolt-action weapons (SDWShotg 0.45s/shell x 7 + 0.25s pump = 3.40s;
+    // SDWRifle 0.60s/round x 5 + 0.25s bolt = 3.25s) store per-round timing at [+0x140]
+    // and pump/bolt cock delay at [+0x108] in PrimalPrey.exe. Magazine weapons (cockDelay108 == 0)
+    // store full-magazine reload time directly at [+0x140].
+    config.reloadDurationSeconds =
+        (spec.cockDelay108 > 0.0f && spec.magSize170 > 1)
+            ? (spec.reloadDuration140 * static_cast<float>(spec.magSize170) + spec.cockDelay108)
+            : spec.reloadDuration140;
     config.chargeSeconds = spec.energyCap128;
     config.chargeDrainPerSecond = spec.energyDrain130;
     // SDWElectro 0x462D11 and SDWShrink 0x4656A7 set +178=1 and +17C=.2.

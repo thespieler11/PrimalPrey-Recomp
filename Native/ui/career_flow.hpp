@@ -593,7 +593,7 @@ public:
         return activeProfile_->unlockedEpisode.advance();
     }
 
-    TransitionResult purchaseItem(const CareerCatalog& catalog, StoreItem::Kind kind, std::string_view itemId) {
+    TransitionResult purchaseItem(const CareerCatalog& catalog, StoreItem::Kind kind, std::string_view itemId, bool enforceEpisodeGate = true) {
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
@@ -610,7 +610,7 @@ public:
         if (findSetCaseInsensitive(owned, item->id) != owned.end()) {
             return TransitionResult::success(); // already owned
         }
-        if (!activeProfile_->unlockedEpisode.meets(item->baseEpisode, item->subEpisode)) {
+        if (enforceEpisodeGate && !activeProfile_->unlockedEpisode.meets(item->baseEpisode, item->subEpisode)) {
             return TransitionResult::fail("episode requirement not met for " + item->id);
         }
         if (item->price < 0) {

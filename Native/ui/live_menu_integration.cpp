@@ -1756,7 +1756,10 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                         if (!pp::detail::hunt::iequalsAscii(item.id, itemId)) continue;
                         const bool owned = containsCaseInsensitive(ownedSet, item.id);
                         if (!owned) {
-                            return menu_.purchaseItemAndSave(kind, item.id);
+                            // LoadoutStore displays all Ep1-Ep4 weapons & equipment with an active BUY
+                            // button (matching Select Mission's non-episode-gated selection), so allow
+                            // purchasing any displayed store item when the hunter has enough credits.
+                            return menu_.purchaseItemAndSave(kind, item.id, true, false);
                         }
                         if (isWeapon) {
                             const bool equipped = active->isWeaponEquipped(item.id);

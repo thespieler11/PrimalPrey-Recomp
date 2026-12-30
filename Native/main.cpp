@@ -794,6 +794,24 @@ struct LiveGameApp {
     std::vector<Matrix> dartBases{};
     std::vector<StuckTranqDart> stuckTranqDarts{};
     std::uint64_t lastDartAttachTick = 0u;
+    struct WorldBulletHole {
+        Point position{};
+        Point normal{0.0f, 1.0f, 0.0f};
+        bool isGround = true;
+        float halfSize = 0.14f;
+    };
+    std::vector<WorldBulletHole> worldBulletHoles{};
+    d3d11::ComRef<ID3D11ShaderResourceView> bulletHoleGroundSrv;
+    d3d11::ComRef<ID3D11ShaderResourceView> bulletHoleGeneralSrv;
+    // Deferred interactive hunt load so ScreenId::Loading (pp_loading_bg.bmp) presents before sync world init.
+    bool pendingDeferredHuntLoad = false;
+    bool pendingDeferredHuntForceReload = false;
+    // Opt-in F9 TSU Map Position/Alignment Editor (off by default, active only while TSU map M is open).
+    TsuTuningConfig tsuTuning{};
+    bool tsuTuningLoaded = false;
+    bool tsuEditorOpen = false;
+    int tsuEditorParam = 0;
+    std::string tsuEditorStatus{};
     ActorPlaybackScene timePortal{}, claimPortal{};
     Point claimPosition{};
     float claimScale = 1.f;
@@ -1045,8 +1063,10 @@ struct LiveGameApp {
                     confirmedWallMask[wf.faceIndex] = true;
                 }
             }
+            // Keep all non-wall, non-transparent water faces in live rendering so lake/river
+            // meshes never suffer jagged triangular cutouts near zone shorelines or boundaries.
             auto filtered = pp::detail::still_boundary::filterStillVisibleFaces(
-                *zoneMap, detailed.boundary.polygon, &confirmedWallMask);
+                *zoneMap, detailed.boundary.polygon, &confirmedWallMask, true);
             poly = std::move(detailed.boundary.polygon);
             visibleTerrainFaces = std::move(filtered.visibleFaces);
             realBoundaryLoop = true;
@@ -1109,6 +1129,7 @@ struct LiveGameApp {
         walkCfg.session.controller.ground.sprintSpeedMultiplier = 1.0f;
         walkCfg.session.controller.ground.rejectSteepDownhill = false;
         walkCfg.session.controller.ground.allowSwimming = true;
+        walkCfg.session.controller.ground.allowWaterOnlySwimming = false;
         walkCfg.session.controller.ground.enableQuicksand = true;
         walkRuntime = WalkRuntime::create(*zoneMap, walkCfg);
         tsuTerrainCache.build(walkRuntime.sampler(), &poly);
@@ -1155,7 +1176,12 @@ struct LiveGameApp {
         dartModel = PlacedModelScene{};
         dartBases.clear();
         stuckTranqDarts.clear();
+        worldBulletHoles.clear();
         lastDartAttachTick = 0u;
+        if (!tsuTuningLoaded && !homePath.empty()) {
+            (void)loadTsuTuningConfig(homePath / "tsu_tuning.txt", tsuTuning);
+            tsuTuningLoaded = true;
+        }
         timePortal = ActorPlaybackScene{};
         claimPortal = ActorPlaybackScene{};
         claimStartSeconds = -1.0;
@@ -4419,6 +4445,8 @@ const float sx = maxP.x - minP.x;
 
     void uploadWorldDecalTextures() {
         bloodDropDecalSrv.reset();
+        bulletHoleGroundSrv.reset();
+        bulletHoleGeneralSrv.reset();
         footprintDecalSrv.reset();
         hunterFootprintDecalSrv.reset();
         for (auto& srv : footprintDecalSpeciesSrvs) {
@@ -4534,6 +4562,17 @@ const float sx = maxP.x - minP.x;
         const fs::path bloodMask = findFileCI("blood_mask.jpg");
         if (!uploadFromExternalPair(bloodRgb, bloodMask, bloodDropDecalSrv)) {
             (void)uploadFromStx(findFileCI("blood.stx"), bloodDropDecalSrv);
+        }
+        // 1b. Bullet hole decals for ground & tree/prop impacts (bullet hole ground.stx / general.stx).
+        if (!uploadFromExternalPair(findFileCI("bullet hole ground.jpg"),
+                                    findFileCI("bullet hole ground_mask.jpg"),
+                                    bulletHoleGroundSrv)) {
+            (void)uploadFromStx(findFileCI("bullet hole ground.stx"), bulletHoleGroundSrv);
+        }
+        if (!uploadFromExternalPair(findFileCI("bullet hole general.jpg"),
+                                    findFileCI("bullet hole general_mask.jpg"),
+                                    bulletHoleGeneralSrv)) {
+            (void)uploadFromStx(findFileCI("bullet hole general.stx"), bulletHoleGeneralSrv);
         }
 
         // 2. Footprint decals: prefer uprez footprint_black.jpg + footprint_*_a.jpg, fallback to *.stx.
@@ -5902,103 +5941,243 @@ const float sx = maxP.x - minP.x;
                         }
                     } else if (sim.weapon.fired && !sim.shotHitAnimal &&
                                sim.tickIndex != lastDartAttachTick) {
+                        lastDartAttachTick = sim.tickIndex;
                         const std::string lowerWep = toLowerAscii(activeWeaponId);
                         const bool isTranqWep =
                             (lowerWep.find("trank") != std::string::npos ||
                              lowerWep.find("tranq") != std::string::npos);
-                        if (isTranqWep) {
-                            lastDartAttachTick = sim.tickIndex;
-                            Point rayDir = wf.cameraPose.lookDirection;
+                        const bool isShotgunWep = (lowerWep.find("shotgun") != std::string::npos);
+                        const bool isEnergyOrSpecial =
+                            (lowerWep.find("foam") != std::string::npos ||
+                             lowerWep.find("electro") != std::string::npos ||
+                             lowerWep.find("stasis") != std::string::npos ||
+                             lowerWep.find("shrink") != std::string::npos ||
+                             lowerWep.find("net") != std::string::npos);
+                        if (isTranqWep || !isEnergyOrSpecial) {
+                            Point baseDir = wf.cameraPose.lookDirection;
                             const float rlen = std::sqrt(
-                                rayDir.x * rayDir.x + rayDir.y * rayDir.y + rayDir.z * rayDir.z);
+                                baseDir.x * baseDir.x + baseDir.y * baseDir.y + baseDir.z * baseDir.z);
                             if (std::isfinite(rlen) && rlen > 1.0e-5f) {
-                                rayDir = Point{rayDir.x / rlen, rayDir.y / rlen, rayDir.z / rlen};
+                                baseDir = Point{baseDir.x / rlen, baseDir.y / rlen, baseDir.z / rlen};
                             } else {
-                                rayDir = Point{0.0f, 0.0f, 1.0f};
+                                baseDir = Point{0.0f, 0.0f, 1.0f};
                             }
+                            // Right & up basis for shotgun pellet spread.
+                            Point rightVec{baseDir.z, 0.0f, -baseDir.x};
+                            const float rightLen = std::sqrt(rightVec.x * rightVec.x + rightVec.z * rightVec.z);
+                            if (rightLen > 1.0e-4f) {
+                                rightVec.x /= rightLen; rightVec.z /= rightLen;
+                            } else {
+                                rightVec = Point{1.0f, 0.0f, 0.0f};
+                            }
+                            const Point upVec{
+                                rightVec.y * baseDir.z - rightVec.z * baseDir.y,
+                                rightVec.z * baseDir.x - rightVec.x * baseDir.z,
+                                rightVec.x * baseDir.y - rightVec.y * baseDir.x};
+                            const int pelletCount = (!isTranqWep && isShotgunWep) ? 5 : 1;
+                            static const float kPelletOffsets[5][2] = {
+                                { 0.000f,  0.000f},
+                                { 0.022f,  0.015f},
+                                {-0.024f,  0.012f},
+                                { 0.016f, -0.020f},
+                                {-0.018f, -0.017f},
+                            };
                             const Point rayO = wf.cameraPose.eye;
-                            bool foundWorldHit = false;
-                            float bestT = 180.0f;
-                            Point bestHit{};
-                            // 1) Check FieldSession world trace hit first (terrain/world geometry).
-                            if (sim.weapon.shot.trace.hitKind == pp::ShotHitKind::World &&
-                                std::isfinite(sim.weapon.shot.trace.distance) &&
-                                sim.weapon.shot.trace.distance > 0.25f &&
-                                sim.weapon.shot.trace.distance < bestT) {
-                                bestT = sim.weapon.shot.trace.distance;
-                                bestHit = sim.weapon.shot.trace.hitPoint;
-                                foundWorldHit = true;
-                            }
-                            // 2) Check solid tree trunks / rocks / static obstacles along the shot ray.
                             const auto& solidObs = walkRuntime.session().staticObstacles();
-                            const float dirHorizSq = rayDir.x * rayDir.x + rayDir.z * rayDir.z;
-                            if (dirHorizSq > 1.0e-6f) {
-                                for (const auto& obs : solidObs) {
-                                    const float ox = rayO.x - obs.x;
-                                    const float oz = rayO.z - obs.z;
-                                    const float r = (std::max)(0.18f, obs.radius - 0.18f);
-                                    const float b = 2.0f * (ox * rayDir.x + oz * rayDir.z);
-                                    const float c = ox * ox + oz * oz - r * r;
-                                    const float disc = b * b - 4.0f * dirHorizSq * c;
-                                    if (disc < 0.0f) continue;
-                                    const float tHit = (-b - std::sqrt(disc)) / (2.0f * dirHorizSq);
-                                    if (tHit <= 0.25f || tHit >= bestT) continue;
-                                    const float hitY = rayO.y + rayDir.y * tHit;
-                                    const GroundSample gsObs = walkRuntime.sampler().sample(obs.x, obs.z);
-                                    const float baseY = gsObs.valid ? gsObs.groundY : (rayO.y - 2.0f);
-                                    if (hitY >= baseY - 0.5f && hitY <= baseY + 18.0f) {
-                                        bestT = tHit;
-                                        bestHit = Point{rayO.x + rayDir.x * tHit, hitY, rayO.z + rayDir.z * tHit};
-                                        foundWorldHit = true;
+                            for (int pi = 0; pi < pelletCount; ++pi) {
+                                Point rayDir = baseDir;
+                                if (pelletCount > 1) {
+                                    const float ox = kPelletOffsets[pi][0];
+                                    const float oy = kPelletOffsets[pi][1];
+                                    rayDir.x += rightVec.x * ox + upVec.x * oy;
+                                    rayDir.y += rightVec.y * ox + upVec.y * oy;
+                                    rayDir.z += rightVec.z * ox + upVec.z * oy;
+                                    const float pl = std::sqrt(rayDir.x * rayDir.x + rayDir.y * rayDir.y + rayDir.z * rayDir.z);
+                                    if (pl > 1.0e-5f) {
+                                        rayDir.x /= pl; rayDir.y /= pl; rayDir.z /= pl;
                                     }
                                 }
-                            }
-                            // 3) Raymarch against terrain heightmap if no closer obstacle hit.
-                            const float maxMarchT = bestT;
-                            float prevT = 0.25f;
-                            float prevDiff = 1.0f;
-                            for (float tStep = 0.5f; tStep <= maxMarchT; tStep += 0.5f) {
-                                const float sx = rayO.x + rayDir.x * tStep;
-                                const float sy = rayO.y + rayDir.y * tStep;
-                                const float sz = rayO.z + rayDir.z * tStep;
-                                const GroundSample gs = walkRuntime.sampler().sample(sx, sz);
-                                if (!gs.valid) continue;
-                                const float diff = sy - gs.groundY;
-                                if (diff <= 0.0f) {
-                                    const float frac = (prevDiff > 0.0f)
-                                        ? std::clamp(prevDiff / (prevDiff - diff), 0.0f, 1.0f)
-                                        : 0.5f;
-                                    const float hitT = prevT + (tStep - prevT) * frac;
-                                    if (hitT < bestT) {
-                                        bestT = hitT;
-                                        bestHit = Point{
-                                            rayO.x + rayDir.x * hitT,
-                                            rayO.y + rayDir.y * hitT,
-                                            rayO.z + rayDir.z * hitT};
-                                        foundWorldHit = true;
+                                bool foundWorldHit = false;
+                                bool hitTreeOrProp = false;
+                                float bestT = 180.0f;
+                                Point bestHit{};
+                                Point bestNormal{0.0f, 1.0f, 0.0f};
+                                // 1) Check FieldSession world trace hit first (primary ray only).
+                                if (pi == 0 &&
+                                    sim.weapon.shot.trace.hitKind == pp::ShotHitKind::World &&
+                                    std::isfinite(sim.weapon.shot.trace.distance) &&
+                                    sim.weapon.shot.trace.distance > 0.25f &&
+                                    sim.weapon.shot.trace.distance < bestT) {
+                                    bestT = sim.weapon.shot.trace.distance;
+                                    bestHit = sim.weapon.shot.trace.hitPoint;
+                                    foundWorldHit = true;
+                                }
+                                // 2) Check solid tree trunks / rocks / static obstacles along the shot ray.
+                                const float dirHorizSq = rayDir.x * rayDir.x + rayDir.z * rayDir.z;
+                                if (dirHorizSq > 1.0e-6f) {
+                                    for (const auto& obs : solidObs) {
+                                        const float ox = rayO.x - obs.x;
+                                        const float oz = rayO.z - obs.z;
+                                        const float r = (std::max)(0.18f, obs.radius - 0.18f);
+                                        const float b = 2.0f * (ox * rayDir.x + oz * rayDir.z);
+                                        const float c = ox * ox + oz * oz - r * r;
+                                        const float disc = b * b - 4.0f * dirHorizSq * c;
+                                        if (disc < 0.0f) continue;
+                                        const float tHit = (-b - std::sqrt(disc)) / (2.0f * dirHorizSq);
+                                        if (tHit <= 0.25f || tHit >= bestT) continue;
+                                        const float hitY = rayO.y + rayDir.y * tHit;
+                                        const GroundSample gsObs = walkRuntime.sampler().sample(obs.x, obs.z);
+                                        const float baseY = gsObs.valid ? gsObs.groundY : (rayO.y - 2.0f);
+                                        if (hitY >= baseY - 0.5f && hitY <= baseY + 18.0f) {
+                                            bestT = tHit;
+                                            bestHit = Point{rayO.x + rayDir.x * tHit, hitY, rayO.z + rayDir.z * tHit};
+                                            const float nx = bestHit.x - obs.x;
+                                            const float nz = bestHit.z - obs.z;
+                                            const float nl = std::sqrt(nx * nx + nz * nz);
+                                            bestNormal = (nl > 1.0e-4f) ? Point{nx / nl, 0.0f, nz / nl} : Point{-rayDir.x, 0.0f, -rayDir.z};
+                                            hitTreeOrProp = true;
+                                            foundWorldHit = true;
+                                        }
                                     }
-                                    break;
                                 }
-                                prevT = tStep;
-                                prevDiff = diff;
-                            }
-                            if (foundWorldHit) {
-                                StuckTranqDart d{};
-                                d.actorId = kInvalidActorId;
-                                d.worldAnchored = true;
-                                // Embed dart tip slightly into surface along flight vector.
-                                d.worldPosition = Point{
-                                    bestHit.x + rayDir.x * 0.03f,
-                                    bestHit.y + rayDir.y * 0.03f,
-                                    bestHit.z + rayDir.z * 0.03f};
-                                d.worldYaw = std::atan2(rayDir.x, rayDir.z);
-                                d.worldPitch = -std::asin(std::clamp(rayDir.y, -1.0f, 1.0f));
-                                if (stuckTranqDarts.size() >= 128u) {
-                                    stuckTranqDarts.erase(stuckTranqDarts.begin());
+                                // 3) Raymarch against terrain heightmap if no closer obstacle hit.
+                                const float maxMarchT = bestT;
+                                float prevT = 0.25f;
+                                float prevDiff = 1.0f;
+                                for (float tStep = 0.5f; tStep <= maxMarchT; tStep += 0.5f) {
+                                    const float sx = rayO.x + rayDir.x * tStep;
+                                    const float sy = rayO.y + rayDir.y * tStep;
+                                    const float sz = rayO.z + rayDir.z * tStep;
+                                    const GroundSample gs = walkRuntime.sampler().sample(sx, sz);
+                                    if (!gs.valid) continue;
+                                    const float diff = sy - gs.groundY;
+                                    if (diff <= 0.0f) {
+                                        const float frac = (prevDiff > 0.0f)
+                                            ? std::clamp(prevDiff / (prevDiff - diff), 0.0f, 1.0f)
+                                            : 0.5f;
+                                        const float hitT = prevT + (tStep - prevT) * frac;
+                                        if (hitT < bestT) {
+                                            bestT = hitT;
+                                            bestHit = Point{
+                                                rayO.x + rayDir.x * hitT,
+                                                rayO.y + rayDir.y * hitT,
+                                                rayO.z + rayDir.z * hitT};
+                                            // Compute terrain surface normal via finite differences.
+                                            const GroundSample gx1 = walkRuntime.sampler().sample(bestHit.x + 0.35f, bestHit.z);
+                                            const GroundSample gx0 = walkRuntime.sampler().sample(bestHit.x - 0.35f, bestHit.z);
+                                            const GroundSample gz1 = walkRuntime.sampler().sample(bestHit.x, bestHit.z + 0.35f);
+                                            const GroundSample gz0 = walkRuntime.sampler().sample(bestHit.x, bestHit.z - 0.35f);
+                                            const float dhdx = (gx1.valid && gx0.valid) ? (gx1.groundY - gx0.groundY) / 0.70f : 0.0f;
+                                            const float dhdz = (gz1.valid && gz0.valid) ? (gz1.groundY - gz0.groundY) / 0.70f : 0.0f;
+                                            float nx = -dhdx, ny = 1.0f, nz = -dhdz;
+                                            const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+                                            bestNormal = (nl > 1.0e-4f) ? Point{nx / nl, ny / nl, nz / nl} : Point{0.0f, 1.0f, 0.0f};
+                                            hitTreeOrProp = false;
+                                            foundWorldHit = true;
+                                        }
+                                        break;
+                                    }
+                                    prevT = tStep;
+                                    prevDiff = diff;
                                 }
-                                stuckTranqDarts.push_back(d);
+                                if (foundWorldHit) {
+                                    if (isTranqWep) {
+                                        StuckTranqDart d{};
+                                        d.actorId = kInvalidActorId;
+                                        d.worldAnchored = true;
+                                        d.worldPosition = Point{
+                                            bestHit.x + rayDir.x * 0.03f,
+                                            bestHit.y + rayDir.y * 0.03f,
+                                            bestHit.z + rayDir.z * 0.03f};
+                                        d.worldYaw = std::atan2(rayDir.x, rayDir.z);
+                                        d.worldPitch = -std::asin(std::clamp(rayDir.y, -1.0f, 1.0f));
+                                        if (stuckTranqDarts.size() >= 128u) {
+                                            stuckTranqDarts.erase(stuckTranqDarts.begin());
+                                        }
+                                        stuckTranqDarts.push_back(d);
+                                    } else {
+                                        WorldBulletHole bh{};
+                                        bh.position = Point{
+                                            bestHit.x + bestNormal.x * 0.035f,
+                                            bestHit.y + bestNormal.y * 0.035f,
+                                            bestHit.z + bestNormal.z * 0.035f};
+                                        bh.normal = bestNormal;
+                                        bh.isGround = !hitTreeOrProp;
+                                        bh.halfSize = isShotgunWep ? 0.11f : 0.15f;
+                                        if (worldBulletHoles.size() >= 128u) {
+                                            worldBulletHoles.erase(worldBulletHoles.begin());
+                                        }
+                                        worldBulletHoles.push_back(bh);
+                                    }
+                                }
                             }
                         }
+                    }
+                    if (!worldBulletHoles.empty()) {
+                        auto drawHoleGroup = [&](bool groundGroup, ID3D11ShaderResourceView* srv) {
+                            if (!srv) return;
+                            DrawBatch hb{};
+                            hb.source = BatchSourceKind::Custom;
+                            hb.texture.bound = true;
+                            hb.texture.id = 0u;
+                            hb.world = identityMatrix();
+                            hb.viewProjection = view.matrices.viewProjection;
+                            if (visualsHook.hasBinding()) {
+                                visualsHook.lastBinding().applyFogToBatch(hb, true, true);
+                            }
+                            hb.state.alpha = AlphaMode::AlphaBlend;
+                            hb.state.depth = DepthMode::ReadOnly;
+                            hb.state.cull = CullMode::None;
+                            hb.state.vertexColor = VertexColorMode::ModulateRgba;
+                            hb.state.addressU = AddressMode::Clamp;
+                            hb.state.addressV = AddressMode::Clamp;
+                            hb.state.filter = FilterMode::Linear;
+                            for (const WorldBulletHole& bh : worldBulletHoles) {
+                                if (bh.isGround != groundGroup) continue;
+                                const Point& n = bh.normal;
+                                const Point refUp = (std::fabs(n.y) < 0.92f) ? Point{0.0f, 1.0f, 0.0f} : Point{0.0f, 0.0f, 1.0f};
+                                Point t1{refUp.y * n.z - refUp.z * n.y,
+                                         refUp.z * n.x - refUp.x * n.z,
+                                         refUp.x * n.y - refUp.y * n.x};
+                                const float t1l = std::sqrt(t1.x * t1.x + t1.y * t1.y + t1.z * t1.z);
+                                if (t1l < 1.0e-4f) continue;
+                                t1.x /= t1l; t1.y /= t1l; t1.z /= t1l;
+                                const Point t2{n.y * t1.z - n.z * t1.y,
+                                               n.z * t1.x - n.x * t1.z,
+                                               n.x * t1.y - n.y * t1.x};
+                                const float hs = bh.halfSize;
+                                const std::uint32_t base = static_cast<std::uint32_t>(hb.vertices.size());
+                                auto mkHoleV = [&](float sx, float sy, float u, float v) {
+                                    SceneVertex sv{};
+                                    sv.position = Point{
+                                        bh.position.x + t1.x * (sx * hs) + t2.x * (sy * hs),
+                                        bh.position.y + t1.y * (sx * hs) + t2.y * (sy * hs),
+                                        bh.position.z + t1.z * (sx * hs) + t2.z * (sy * hs)};
+                                    sv.u = u; sv.v = v;
+                                    sv.color = {255u, 255u, 255u};
+                                    sv.alpha = 235u;
+                                    return sv;
+                                };
+                                hb.vertices.push_back(mkHoleV(-1.0f, -1.0f, 0.0f, 1.0f));
+                                hb.vertices.push_back(mkHoleV( 1.0f, -1.0f, 1.0f, 1.0f));
+                                hb.vertices.push_back(mkHoleV( 1.0f,  1.0f, 1.0f, 0.0f));
+                                hb.vertices.push_back(mkHoleV(-1.0f,  1.0f, 0.0f, 0.0f));
+                                hb.indices.push_back(base + 0u);
+                                hb.indices.push_back(base + 1u);
+                                hb.indices.push_back(base + 2u);
+                                hb.indices.push_back(base + 0u);
+                                hb.indices.push_back(base + 2u);
+                                hb.indices.push_back(base + 3u);
+                            }
+                            if (!hb.vertices.empty()) {
+                                (void)submitter.submitBatch(passTarget, hb, srv);
+                            }
+                        };
+                        ID3D11ShaderResourceView* gSrv = bulletHoleGroundSrv ? bulletHoleGroundSrv.get()
+                            : (bulletHoleGeneralSrv ? bulletHoleGeneralSrv.get() : nullptr);
+                        ID3D11ShaderResourceView* tSrv = bulletHoleGeneralSrv ? bulletHoleGeneralSrv.get() : gSrv;
+                        drawHoleGroup(true, gSrv);
+                        drawHoleGroup(false, tSrv);
                     }
                     if (!dartModel.batches.empty() && !stuckTranqDarts.empty()) {
                         const auto& actors = fieldRuntime.actors();
@@ -6525,7 +6704,8 @@ const float sx = maxP.x - minP.x;
                         hasBeamTex,
                         tsuAnimState.hologramScale01,
                         hasCompassTex,
-                        holoElapsedSec);
+                        holoElapsedSec,
+                        &tsuTuning);
                     if (passTarget.depthTarget != nullptr) {
                         context->ClearDepthStencilView(
                             passTarget.depthTarget,
@@ -6558,7 +6738,8 @@ const float sx = maxP.x - minP.x;
                             DrawBatch devBatch = buildTsuDeviceBatch(
                                 tsuDeviceMeshCache,
                                 holoAspect,
-                                tsuAnimState.deviceRise01);
+                                tsuAnimState.deviceRise01,
+                                &tsuTuning);
                             if (!devBatch.vertices.empty()) {
                                 (void)submitter.submitBatch(
                                     holoTarget,
@@ -6608,6 +6789,16 @@ const float sx = maxP.x - minP.x;
                     mgHolo.surfaceKind = prevSurface;
                     mgHolo.shadowMapValid = prevShadowValid;
                     mgHolo.sceneLightTint = prevTint;
+                }
+                if (tsuEditorOpen && (tsuAnimState.beamActive || tsuAnimState.deviceRise01 > 0.005f)) {
+                    int hiLine = -1;
+                    auto edLines = buildTsuEditorOverlayLines(tsuTuning, tsuEditorParam, tsuEditorStatus, hiLine);
+                    menusSavesHook.setTsuEditorOverlay(std::move(edLines), hiLine);
+                } else {
+                    if (tsuEditorOpen && !tsuAnimState.beamActive && tsuAnimState.deviceRise01 <= 0.005f) {
+                        tsuEditorOpen = false;
+                    }
+                    menusSavesHook.setTsuEditorOverlay({}, -1);
                 }
                 // MSAA: resolve the multisampled scene into the back buffer before HUD/menu overlays.
                 resolveMsaaFrame();
@@ -7005,6 +7196,16 @@ const float sx = maxP.x - minP.x;
 static void applyMenuStepResult(LiveGameApp& app,
                                 pp::ui::LiveMenuIntegration& menu,
                                 const pp::ui::LiveMenuStepResult& res) {
+    if (!app.headless && menu.currentScreen() == pp::ui::ScreenId::Loading && res.launchedHunt) {
+        // Defer synchronous zone/model loading by 1 frame so ScreenId::Loading
+        // (pp_loading_bg.bmp + "Opening Time Portal") renders and presents first.
+        app.pendingDeferredHuntLoad = true;
+        app.pendingDeferredHuntForceReload = (res.activatedId == "restart_hunt");
+        app.stepper.setPaused(false);
+        app.stepper.setPhase(GameLoopPhase::Menu);
+        syncGameplayMouseCapture(app, false, false);
+        return;
+    }
     if (menu.currentScreen() == pp::ui::ScreenId::Loading) {
         (void)menu.finishHuntLoad();
     }
@@ -8112,6 +8313,19 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_MOUSEWHEEL: {
+            if (app && app->tsuEditorOpen &&
+                app->stepper.phase() == GameLoopPhase::Playing &&
+                !app->stepper.isPaused()) {
+                const short wheelDelta = GET_WHEEL_DELTA_WPARAM(wParam);
+                if (wheelDelta != 0) {
+                    const bool coarse = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                    const bool fine = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                    const float mult = (wheelDelta > 0 ? 1.0f : -1.0f) * (coarse ? 5.0f : (fine ? 0.2f : 1.0f));
+                    adjustTsuTuningParam(app->tsuTuning, app->tsuEditorParam, mult);
+                    app->tsuEditorStatus.clear();
+                }
+                return 0;
+            }
             if (app &&
                 app->stepper.phase() == GameLoopPhase::Playing &&
                 !app->stepper.isPaused() &&
@@ -8142,6 +8356,59 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (isDown && wParam == VK_F8) {
                     app->f8ScreenshotPending = true;
                     return 0;
+                }
+                if (isDown && wParam == VK_F9 &&
+                    app->stepper.phase() == GameLoopPhase::Playing &&
+                    !app->stepper.isPaused() &&
+                    !app->issueReporter.isOpen() &&
+                    (app->mappingDeviceOpen || app->tsuAnimState.deviceRise01 > 0.01f || app->tsuEditorOpen)) {
+                    app->tsuEditorOpen = !app->tsuEditorOpen;
+                    app->tsuEditorStatus = app->tsuEditorOpen ? "Live editing (not saved yet)" : "";
+                    return 0;
+                }
+                if (app->tsuEditorOpen && !app->issueReporter.isOpen()) {
+                    if (isDown) {
+                        const bool coarse = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                        const bool fine = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                        const float mult = coarse ? 5.0f : (fine ? 0.2f : 1.0f);
+                        if (wParam == VK_UP || wParam == VK_OEM_4) {
+                            app->tsuEditorParam = (app->tsuEditorParam + kTsuTuningParamCount - 1) % kTsuTuningParamCount;
+                            return 0;
+                        }
+                        if (wParam == VK_DOWN || wParam == VK_OEM_6) {
+                            app->tsuEditorParam = (app->tsuEditorParam + 1) % kTsuTuningParamCount;
+                            return 0;
+                        }
+                        if (wParam == VK_LEFT) {
+                            adjustTsuTuningParam(app->tsuTuning, app->tsuEditorParam, -mult);
+                            app->tsuEditorStatus.clear();
+                            return 0;
+                        }
+                        if (wParam == VK_RIGHT) {
+                            adjustTsuTuningParam(app->tsuTuning, app->tsuEditorParam, +mult);
+                            app->tsuEditorStatus.clear();
+                            return 0;
+                        }
+                        if (wParam == VK_F10 || wParam == VK_RETURN) {
+                            const fs::path savePath = app->homePath.empty()
+                                ? fs::path("tsu_tuning.txt")
+                                : (app->homePath / "tsu_tuning.txt");
+                            const bool ok = saveTsuTuningConfig(savePath, app->tsuTuning);
+                            app->tsuEditorStatus = ok
+                                ? ("SAVED -> " + savePath.filename().string())
+                                : "SAVE FAILED";
+                            return 0;
+                        }
+                        if (wParam == VK_BACK) {
+                            app->tsuTuning = TsuTuningConfig{};
+                            app->tsuEditorStatus = "Reset to defaults (press F10 to save)";
+                            return 0;
+                        }
+                    }
+                    if (wParam == VK_UP || wParam == VK_DOWN || wParam == VK_LEFT || wParam == VK_RIGHT ||
+                        wParam == VK_F10 || wParam == VK_RETURN || wParam == VK_BACK) {
+                        return 0;
+                    }
                 }
                 if (isDown && wParam == VK_F7) {
                     if (app->issueReporter.isOpen()) {
@@ -11385,6 +11652,25 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
         const double rawDt = chrono::duration<double>(now - app.lastTime).count();
         app.lastTime = now;
         app.stepOneFrame(rawDt);
+        if (app.pendingDeferredHuntLoad) {
+            app.pendingDeferredHuntLoad = false;
+            const bool forceReload = app.pendingDeferredHuntForceReload;
+            app.pendingDeferredHuntForceReload = false;
+            if (auto* loadMenu = app.menusSavesHook.menu(); loadMenu != nullptr) {
+                (void)loadMenu->finishHuntLoad();
+                if (const auto& pending = loadMenu->pendingLaunch(); pending.has_value()) {
+                    app.reloadWorldForLaunch(*pending, forceReload);
+                }
+                (void)app.walkRuntime.mutableSession().placeAtPlayerStart();
+                app.walkRuntime.mutableSession().mutableController().mutableState().pitch = 0.0f;
+                app.walkDevice.clearMouseDelta();
+                app.hasPlayMousePos = false;
+                app.stepper.setPaused(false);
+                app.stepper.setPhase(GameLoopPhase::Playing);
+                syncGameplayMouseCapture(app, true, false);
+                app.lastTime = Clock::now();
+            }
+        }
         if (auto* hoverMenu = app.menusSavesHook.menu();
             hoverMenu != nullptr &&
             app.stepper.phase() != GameLoopPhase::Playing) {

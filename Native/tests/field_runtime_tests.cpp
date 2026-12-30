@@ -1688,7 +1688,8 @@ object FoamProj:Projectile
             FR_REQUIRE(bridge.runtime().session().weaponConfig().equipmentMode == 1);
             FR_REQUIRE(bridge.runtime().session().weaponConfig().magazineCapacity == 7u);
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().fireIntervalSeconds, 0.75, 1e-6);
-            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().reloadDurationSeconds, 0.45, 1e-6);
+            // v1.0.9: 7 shells x 0.45s/shell + 0.25s pump cockDelay = 3.40s full shotgun reload.
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().reloadDurationSeconds, 3.40, 1e-5);
 
             FR_REQUIRE(bridge.setProjectile(*projScript.findById("FoamProj"), 0.5f));
             FR_REQUIRE(bridge.runtime().session().weaponConfig().payload.mode == pp::ShotEffectMode::Foam);

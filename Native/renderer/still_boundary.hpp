@@ -260,7 +260,8 @@ struct StillVisibleFaceSummary {
 inline StillVisibleFaceSummary filterStillVisibleFaces(
     const ZoneMap& mesh,
     const std::vector<BoundaryPoint2D>& polygon,
-    const std::vector<bool>* confirmedWallMask = nullptr) {
+    const std::vector<bool>* confirmedWallMask = nullptr,
+    bool keepAllWaterFaces = false) {
     using namespace mesh_boundary;
     const std::size_t triN = mesh.triangles.size(), vertN = mesh.vertices.size();
     if (triN == 0u || triN > static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)()))
@@ -524,7 +525,7 @@ inline StillVisibleFaceSummary filterStillVisibleFaces(
                 summary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
                 summary.framingVisibleFaces.push_back(static_cast<std::uint32_t>(f));
                 ++keptWater;
-            } else if (recoverWater[f]) {
+            } else if (recoverWater[f] || keepAllWaterFaces) {
                 summary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
                 ++keptWater;
                 ++overlapWater;

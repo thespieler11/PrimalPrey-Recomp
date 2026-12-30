@@ -1215,6 +1215,10 @@ public:
     }
     bool isTsuDeviceVisible() const noexcept { return mappingDeviceOpen_ || tsuDeviceRise01_ > 0.01f; }
     void setTabMissionDialogOpen(bool open) noexcept { tabMissionDialogOpen_ = open; }
+    void setTsuEditorOverlay(std::vector<std::string> lines, int highlightLine = -1) {
+        tsuEditorOverlayLines_ = std::move(lines);
+        tsuEditorHighlightLine_ = highlightLine;
+    }
     bool isTabMissionDialogOpen() const noexcept { return tabMissionDialogOpen_; }
     void setMissionOverDialogOpen(bool open) noexcept { missionOverDialogOpen_ = open; }
     bool isMissionOverDialogOpen() const noexcept { return missionOverDialogOpen_; }
@@ -1268,9 +1272,9 @@ public:
         std::vector<ButtonRect> out;
         if (pauseOpen && !settingsOpen) {
             // Exact screens.scr:quickquitdialog: Yes (exit) left, No (resume) right, Options below.
-            out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "exit_hunt", 0});
-            out.push_back({320.0f + 25.0f, 240.0f + 32.0f, 76.0f, 24.0f, "resume", 1});
-            out.push_back({320.0f - 38.0f, 240.0f + 66.0f, 76.0f, 24.0f, "pause_options", 2});
+            out.push_back({320.0f - 100.0f, 240.0f + 36.0f, 76.0f, 24.0f, "exit_hunt", 0});
+            out.push_back({320.0f + 25.0f, 240.0f + 36.0f, 76.0f, 24.0f, "resume", 1});
+            out.push_back({320.0f - 38.0f, 240.0f + 68.0f, 76.0f, 24.0f, "pause_options", 2});
             return out;
         }
         if (settingsOpen) {
@@ -1624,6 +1628,26 @@ public:
                 extractionBannerStartSec_ = 0.0;
             }
             }
+            if (!tsuEditorOverlayLines_.empty() && !menu.isPauseMenuOpen() && !menu.isSettingsOpen() && !missionOverDialogOpen_) {
+                const float boxW = 294.0f;
+                const float lineH = 10.5f;
+                const float boxH = 10.0f + static_cast<float>(tsuEditorOverlayLines_.size()) * lineH;
+                const float px0 = std::round(vt.toPxX(6.0f));
+                const float py0 = std::round(vt.toPxY(6.0f));
+                const float px1 = std::round(vt.toPxX(6.0f + boxW));
+                const float py1 = std::round(vt.toPxY(6.0f + boxH));
+                drawQuadNdc(whiteSrv_.get(), px0, py0,
+                            std::max(1.0f, px1 - px0), std::max(1.0f, py1 - py0),
+                            0.0f, 0.0f, 1.0f, 1.0f, 0.02f, 0.07f, 0.04f, 0.86f);
+                for (std::size_t li = 0u; li < tsuEditorOverlayLines_.size(); ++li) {
+                    const bool sel = (static_cast<int>(li) == tsuEditorHighlightLine_);
+                    const float r = sel ? 1.0f : (li == 0u ? 0.55f : 0.84f);
+                    const float g = sel ? 0.96f : (li == 0u ? 1.0f : 0.96f);
+                    const float b = sel ? 0.30f : (li == 0u ? 0.65f : 0.86f);
+                    drawText(fDlg, tsuEditorOverlayLines_[li], 11.0f,
+                             10.0f + static_cast<float>(li) * lineH, false, 0.62f, r, g, b, 1.0f);
+                }
+            }
             if (tabMissionDialogOpen_ && !missionOverDialogOpen_) {
                 // Authentic screens.scr:missiondialog (in_game:dialog_bg at (15, yb - 200))
                 // showing mission objectives, weight/time goals, and live progress while holding Tab.
@@ -1834,18 +1858,19 @@ public:
         if (menu.isPauseMenuOpen() && !menu.isSettingsOpen()) {
             drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f,
                         0.0f, 0.0f, 0.0f, 0.45f);
-            // Extend dialog_bg vertically so the Options button sits cleanly inside the green CRT frame.
-            drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f, 242.0f, 152.0f);
-            drawText(fDlg, "Activate Emergency Portal", 320.0f, 240.0f - 55.0f, true);
-            drawText(fDlg, "Activating the Immediate", 320.0f, 240.0f - 38.0f, true);
-            drawText(fDlg, "Emergency Exit System", 320.0f, 240.0f - 22.0f, true);
+            // Keep the green title bar strictly for "Activate Emergency Portal" and place the
+            // body lines cleanly below the title bar with balanced vertical spacing.
+            drawImg("in_game:dialog_bg", 320.0f - 132.0f, 240.0f - 66.0f, 264.0f, 166.0f);
+            drawText(fDlg, "Activate Emergency Portal", 320.0f, 240.0f - 54.0f, true);
+            drawText(fDlg, "Activating the Immediate", 320.0f, 240.0f - 23.0f, true);
+            drawText(fDlg, "Emergency Exit System", 320.0f, 240.0f - 9.0f, true);
             if (const auto& sc = menu.flow().selectedContract(); sc.has_value()) {
                 const int rescueCost = pp::computeRescueCreditCost(
                     sc->rewardCredits, std::max(1, sc->requiredBaseEpisode));
                 const std::string penaltyLine = "will cost " + std::to_string(rescueCost) + " Credits.";
-                drawText(fDlg, penaltyLine, 320.0f, 240.0f - 6.0f, true);
+                drawText(fDlg, penaltyLine, 320.0f, 240.0f + 5.0f, true);
             }
-            drawText(fDlg, "Are you sure?", 320.0f, 240.0f + 10.0f, true);
+            drawText(fDlg, "Are you sure?", 320.0f, 240.0f + 19.0f, true);
 
             const bool hoverPauseBtn =
                 mouseDrivenFocus_ ||
@@ -1858,17 +1883,17 @@ public:
             const bool focusOpts =
                 hoverPauseBtn ? (hoveredBtnId == "pause_options") : (menu.focusedIndex() >= 2);
             drawImg(focusYes ? "in_game:button_down" : "in_game:button_up",
-                    320.0f - 100.0f, 240.0f + 32.0f);
-            drawText(fDlg, "Yes", 320.0f - 62.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
-            drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
+                    320.0f - 100.0f, 240.0f + 36.0f);
+            drawText(fDlg, "Yes", 320.0f - 62.0f + 1.0f, 240.0f + 39.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
+            drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 39.0f, true);
             drawImg(focusNo ? "in_game:button_down" : "in_game:button_up",
-                    320.0f + 25.0f, 240.0f + 32.0f);
-            drawText(fDlg, "No", 320.0f + 63.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
-            drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
+                    320.0f + 25.0f, 240.0f + 36.0f);
+            drawText(fDlg, "No", 320.0f + 63.0f + 1.0f, 240.0f + 39.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
+            drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 39.0f, true);
             drawImg(focusOpts ? "in_game:button_down" : "in_game:button_up",
-                    320.0f - 38.0f, 240.0f + 66.0f);
-            drawText(fDlg, "Options", 320.0f + 1.0f, 240.0f + 69.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
-            drawText(fDlg, "Options", 320.0f, 240.0f + 69.0f, true);
+                    320.0f - 38.0f, 240.0f + 68.0f);
+            drawText(fDlg, "Options", 320.0f + 1.0f, 240.0f + 71.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
+            drawText(fDlg, "Options", 320.0f, 240.0f + 71.0f, true);
             return finalizeRender();
         }
 
@@ -3279,6 +3304,8 @@ private:
     bool mappingDeviceOpen_ = false;
     float tsuDeviceRise01_ = 0.0f;
     bool tsuBeamActive_ = false;
+    std::vector<std::string> tsuEditorOverlayLines_;
+    int tsuEditorHighlightLine_ = -1;
     bool extractionBannerLatched_ = false;
     double extractionBannerStartSec_ = 0.0;
     bool tabMissionDialogOpen_ = false;
