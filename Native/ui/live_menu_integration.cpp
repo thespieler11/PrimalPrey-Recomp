@@ -1463,7 +1463,15 @@ LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
         }
     }
     outcome.elapsedSeconds = static_cast<std::int32_t>(
-        sum.elapsedSeconds > 0.0 ? sum.elapsedSeconds : 0.0);
+        sum.elapsedSeconds > 0.0 ? std::max(1.0, sum.elapsedSeconds) : 0.0);
+    std::int32_t scoredLbs = 0;
+    if (std::isfinite(sum.totalWeightTaken) && sum.totalWeightTaken > 0.0) {
+        scoredLbs = static_cast<std::int32_t>(std::lround(sum.totalWeightTaken));
+    }
+    if (scoredLbs <= 0 && trophy.has_value() && trophy->weight > 0) {
+        scoredLbs = trophy->weight;
+    }
+    outcome.scoredWeight = scoredLbs;
     outcome.trophy = std::move(trophy);
     outcome.hunterDied = !succeeded &&
                          runtime.missionFailureReason() == pp::MissionFailureReason::HunterDowned;

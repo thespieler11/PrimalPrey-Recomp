@@ -274,6 +274,20 @@ inline void saveProfileStateImpl(const SandboxProfileStore& store,
     upsertSetRecord(prefs, "owned_equipment", detail::joinCsv(state.ownedEquipment), true);
     upsertSetRecord(prefs, "equipped_equipment", detail::joinCsv(state.equippedEquipmentIds), true);
     upsertSetRecord(prefs, "completed_missions", detail::joinCsv(state.completedMissions), true);
+    {
+        std::string recCsv;
+        bool firstRec = true;
+        for (const auto& kv : state.missionRecords) {
+            const std::string_view key = ui::trimAscii(kv.first);
+            if (key.empty()) continue;
+            if (!firstRec) recCsv.push_back(',');
+            firstRec = false;
+            recCsv += detail::sanitizePipeField(key) + "|" +
+                      std::to_string(std::max<std::int32_t>(0, kv.second.bestWeight)) + "|" +
+                      std::to_string(std::max<std::int32_t>(0, kv.second.bestTimeSeconds));
+        }
+        upsertSetRecord(prefs, "mission_records", recCsv, true);
+    }
 
     const std::int32_t trophyCount = detail::clampToInt32(static_cast<std::int64_t>(state.trophies.size()));
     upsertSetInt(prefs, "trophy_count", trophyCount, false);
@@ -396,6 +410,19 @@ inline ui::HunterProfileState decodeProfileState(std::string_view fallbackName,
     }
     state.completedMissions =
         detail::splitCsv(getLastSetValue(prefs, "completed_missions").value_or(""));
+    for (const std::string& rawRec :
+         detail::splitCsv(getLastSetValue(prefs, "mission_records").value_or(""))) {
+        const auto parts = detail::splitPipe(rawRec);
+        if (parts.size() == 3u) {
+            const std::string key(ui::trimAscii(parts[0]));
+            if (!key.empty()) {
+                ui::MissionScoreRecord mr{};
+                if (auto w = ui::parseInt32(parts[1])) mr.bestWeight = std::max<std::int32_t>(0, *w);
+                if (auto t = ui::parseInt32(parts[2])) mr.bestTimeSeconds = std::max<std::int32_t>(0, *t);
+                state.missionRecords[key] = mr;
+            }
+        }
+    }
 
     if (auto eqW = getLastSetValue(prefs, "equipped_weapon")) {
         const std::string_view trimmed = ui::trimAscii(*eqW);

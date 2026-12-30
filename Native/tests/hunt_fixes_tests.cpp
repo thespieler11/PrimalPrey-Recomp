@@ -1652,8 +1652,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.10",
-              "v1.0.10: IssueReporter version string updated to v1.0.10");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.11",
+              "v1.0.11: IssueReporter version string updated to v1.0.11");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
@@ -1698,8 +1698,8 @@ int main() {
     // =========================================================================
     {
         // 1. Version bump
-        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.10",
-              "v1.0.10: kIssueReporterBuildVersion bumped to v1.0.10");
+        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.11",
+              "v1.0.11: kIssueReporterBuildVersion bumped to v1.0.11");
 
         // 2. TsuTuningConfig defaults (baked from user's F9 tsu_tuning.txt) & save/load round-trip
         pp::TsuTuningConfig defCfg{};
@@ -1844,6 +1844,36 @@ int main() {
                   cf.activeProfile()->ownedWeapons.count("ShotgunProj") == 1u &&
                   cf.activeProfile()->equippedWeaponIds.empty(),
               "v1.0.10: dying on a mission removes all equipped weapons while keeping unequipped ones");
+
+        // v1.0.11: completing a mission records max scored weight & lowest completion time
+        (void)cf.transitionTo(pp::ui::ScreenId::ContractSelect);
+        (void)cf.selectContract(cat, "Mission11", false);
+        (void)cf.enterHuntBriefing();
+        (void)cf.transitionTo(pp::ui::ScreenId::Loading);
+        (void)cf.transitionTo(pp::ui::ScreenId::InHunt);
+        pp::ui::PostHuntOutcome win1{};
+        win1.succeeded = true;
+        win1.missionObjectName = "Mission11";
+        win1.scoredWeight = 4013;
+        win1.elapsedSeconds = 185;
+        check(cf.finishHunt(win1).ok &&
+                  cf.activeProfile()->missionRecords["Mission11"].bestWeight == 4013 &&
+                  cf.activeProfile()->missionRecords["Mission11"].bestTimeSeconds == 185,
+              "v1.0.11: first mission win records scoredWeight and elapsedSeconds");
+        (void)cf.transitionTo(pp::ui::ScreenId::ContractSelect);
+        (void)cf.selectContract(cat, "Mission11", false);
+        (void)cf.enterHuntBriefing();
+        (void)cf.transitionTo(pp::ui::ScreenId::Loading);
+        (void)cf.transitionTo(pp::ui::ScreenId::InHunt);
+        pp::ui::PostHuntOutcome win2{};
+        win2.succeeded = true;
+        win2.missionObjectName = "Mission11";
+        win2.scoredWeight = 3500; // lower than 4013 -> keep 4013
+        win2.elapsedSeconds = 120; // faster than 185 -> update to 120
+        check(cf.finishHunt(win2).ok &&
+                  cf.activeProfile()->missionRecords["Mission11"].bestWeight == 4013 &&
+                  cf.activeProfile()->missionRecords["Mission11"].bestTimeSeconds == 120,
+              "v1.0.11: repeat win preserves max weight and updates lowest completion time");
     }
 
     if (gFailures > 0) {

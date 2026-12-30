@@ -1132,7 +1132,9 @@ struct LiveGameApp {
         walkCfg.session.controller.ground.allowWaterOnlySwimming = false;
         walkCfg.session.controller.ground.enableQuicksand = true;
         walkRuntime = WalkRuntime::create(*zoneMap, walkCfg);
-        tsuTerrainCache.build(walkRuntime.sampler(), &poly);
+        // Use full-zone terrain bounds so tsu_map.jpg UVs and pin worldToHoloLocal()
+        // match real-world coordinates 1:1 without shifting the east lake under dry land.
+        tsuTerrainCache.build(walkRuntime.sampler(), nullptr);
         staticPropChunkBounds.clear();
         hasEpisodeAtmosphere = false;
 
@@ -5560,16 +5562,15 @@ const float sx = maxP.x - minP.x;
                         }
                     }
                     if (dinoClaimPortal.active) {
-                        const bool playClose = dinoClaimPortal.step(static_cast<double>(frameAnimDt));
-                        if (playClose) {
-                            audioHudHook.playTeleportPortalWhoosh(true, dinoClaimPortal.position, wf);
-                        }
+                        (void)dinoClaimPortal.step(static_cast<double>(frameAnimDt));
                         if (!dinoClaimPortal.active) {
                             dinoClaimActorId = kInvalidActorId;
                         }
                     }
-                    // Egg-nest / objective pickup teleport mini-portal (~5s ground swirl + warp/close whoosh).
-                    if (sim.objectiveEventSubmitted && !sim.animalClaimedThisTick) {
+                    // Egg-nest / objective pickup teleport mini-portal (never spawn a second portal
+                    // during an active dino claim vortex).
+                    if (sim.objectiveEventSubmitted && !sim.animalClaimedThisTick &&
+                        !dinoClaimPortal.active && !eggNestPortal.active) {
                         const GroundSample gsNest = walkRuntime.sampler().sample(
                             wf.cameraPose.eye.x + wf.cameraPose.lookDirection.x * 2.0f,
                             wf.cameraPose.eye.z + wf.cameraPose.lookDirection.z * 2.0f);
@@ -7484,7 +7485,28 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
             } else if (hitId == "newhunter") {
                 (void)menu->openProfileSelect();
             } else if (hitId == "trophy_room") {
-                (void)menu->openTrophyRoom();
+                // Authentic PrimalPrey.exe (0x005F5564): "session init trophy_gallery 1" —
+                // load directly into the 3D trophy_gallery.ZON map.
+                pp::ui::HuntLaunchDescriptor trophyLaunch{};
+                trophyLaunch.hunterName = menu->flow().activeProfile().has_value()
+                    ? menu->flow().activeProfile()->name
+                    : std::string("Dino Hunter");
+                trophyLaunch.contractObjectName = "TrophyRoom";
+                trophyLaunch.contractDisplayName = "Trophy Room";
+                trophyLaunch.zoneName = "trophy_gallery.ZON";
+                trophyLaunch.weaponId = "";
+                const fs::path galleryPath = app.homePath / "maps" / "trophy_gallery.ZON";
+                if (fs::exists(galleryPath)) {
+                    app.reloadWorldForLaunch(trophyLaunch, true);
+                    app.stepper.setPaused(false);
+                    app.stepper.setPhase(GameLoopPhase::Playing);
+                    syncGameplayMouseCapture(app, true, true);
+                    res.handled = true;
+                    res.stateChanged = true;
+                    res.activatedId = "trophy_room";
+                } else {
+                    (void)menu->openTrophyRoom();
+                }
             } else if (hitId == "options") {
                 (void)menu->openSettings();
             } else if (hitId == "quit") {
@@ -7610,8 +7632,11 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                         p.itemIndex >= 0 && !p.text.empty() &&
                         !pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
                         const pp::ui::ContractEntry* ce = !p.itemId.empty() ? cat.findContract(p.itemId) : nullptr;
-                        const bool isRand = (ce && ce->isRandom) ||
-                                            (toLowerAscii(p.text) == "random mission");
+                        const bool isTrophy = (ce && ce->isTrophyHunt) ||
+                                              (toLowerAscii(p.text).find("trophy") != std::string::npos);
+                        const bool isRand = !isTrophy &&
+                                            ((ce && ce->isRandom) ||
+                                             (toLowerAscii(p.text) == "random mission"));
                         if (isRand) {
                             if (sawRandom) continue;
                             sawRandom = true;
@@ -7719,17 +7744,21 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 }
 #endif
             } else if (hitId == "hunter_row" && hitIdx >= 0) {
-                // Clicking a hunter row on ProfileSelect selects that hunter without prematurely confirming/leaving the screen.
+                // Clicking a hunter row selects that hunter; clicking the "Create Hunter" row
+                // ("create") creates and selects a new hunter profile.
                 const auto dl = menu->buildDrawList(vw, vh);
                 int visibleIdx = 0;
                 for (const auto& p : dl.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && !p.text.empty() &&
                         !pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId) &&
-                        p.itemId != "create" && p.itemId != "delete_hunter" &&
+                        p.itemId != "delete_hunter" &&
                         p.itemId != "confirm_delete" && p.itemId != "cancel_delete") {
                         if (visibleIdx == hitIdx) {
-                            if (menu->selectProfile(p.text)) {
+                            if (p.itemId == "create" ||
+                                toLowerAscii(p.text) == "create hunter") {
+                                res = menu->activateItem("create");
+                            } else if (menu->selectProfile(p.text)) {
                                 res.handled = true;
                                 res.stateChanged = true;
                             }
@@ -11625,6 +11654,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     syncGameplayMouseCapture(app, true);
     app.menuCursor = createMenuCursorFromBmp(app.homePath);
     app.menusSavesHook.setDrawSoftwareCursor(false); // live window uses zero-latency Win32 hardware cursor
+    // Prime all 3 DXGI_SWAP_EFFECT_FLIP_DISCARD backbuffers with clean black frames and
+    // sync graphics state before showing the window to eliminate initial Main Menu flicker.
+    app.syncModernGraphicsFromSettings();
+    for (int prime = 0; prime < 3; ++prime) {
+        if (SUCCEEDED(app.swapChain.beginFrame({0.0f, 0.0f, 0.0f, 1.0f}))) {
+            (void)app.swapChain.present(0u, 0u);
+        }
+    }
     ShowWindow(hwnd, showCmd);
     UpdateWindow(hwnd);
     syncOsCursorHidden(false, app.menuCursor);
