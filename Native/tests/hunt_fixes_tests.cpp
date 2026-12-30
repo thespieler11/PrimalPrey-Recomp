@@ -1652,8 +1652,8 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.12",
-              "v1.0.12: IssueReporter version string updated to v1.0.12");
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.13",
+              "v1.0.13: IssueReporter version string updated to v1.0.13");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
         const auto ep1Atmo = pp::detail::episode_atmo::buildPresetForSkyboxStem("day");
@@ -1698,8 +1698,8 @@ int main() {
     // =========================================================================
     {
         // 1. Version bump
-        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.12",
-              "v1.0.12: kIssueReporterBuildVersion bumped to v1.0.12");
+        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.13",
+              "v1.0.13: kIssueReporterBuildVersion bumped to v1.0.13");
 
         // 2. TsuTuningConfig defaults (baked from user's F9 tsu_tuning.txt) & save/load round-trip
         pp::TsuTuningConfig defCfg{};
