@@ -34,9 +34,10 @@
     ],
     "label": "Extracting Primal Prey game data from your ISO or folder",
     "done": [
-      "{data}/Home/Dinosaurs.sss",
-      "{data}/Home/Guns.sss",
-      "{data}/Home/Missions.sss"
+      "{data}/Dinosaurs.sss",
+      "{data}/Projectiles.sss",
+      "{data}/Missions.sss",
+      "{data}/Equip.sss"
     ]
   },
   "start": {
@@ -49,6 +50,9 @@
     ],
     "opens": "game"
   },
+  "saves": [
+    "{install}/Saves"
+  ],
   "system": {
     "windows": {
       "version": "10",

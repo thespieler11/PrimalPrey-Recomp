@@ -1167,7 +1167,8 @@ inline HRESULT submitCelestialWithVisualFrame(
 [[nodiscard]] inline bool buildOpticsOverlayBatch(
     const OpticsOverlayDrawDesc& desc,
     const pp::TextureRef& texture,
-    pp::DrawBatch& outBatch) {
+    pp::DrawBatch& outBatch,
+    float viewportAspect = (4.0f / 3.0f)) {
     outBatch = pp::DrawBatch{};
     if (!desc.active || desc.kind == OpticsOverlayKind::None) {
         return false;
@@ -1188,13 +1189,45 @@ inline HRESULT submitCelestialWithVisualFrame(
     outBatch.state.cull = pp::CullMode::None;
     outBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
 
-    outBatch.vertices = {
-        pp::SceneVertex{{-1.0f, -1.0f, 0.0f}, 0.0f, 1.0f, desc.tintRgb, alphaByte},
-        pp::SceneVertex{{ 1.0f, -1.0f, 0.0f}, 1.0f, 1.0f, desc.tintRgb, alphaByte},
-        pp::SceneVertex{{ 1.0f,  1.0f, 0.0f}, 1.0f, 0.0f, desc.tintRgb, alphaByte},
-        pp::SceneVertex{{-1.0f,  1.0f, 0.0f}, 0.0f, 0.0f, desc.tintRgb, alphaByte},
-    };
-    outBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    const bool circularOptic =
+        (desc.kind == OpticsOverlayKind::WeaponScope ||
+         desc.kind == OpticsOverlayKind::Binoculars);
+    const float safeAspect = (std::isfinite(viewportAspect) && viewportAspect > 0.1f)
+        ? viewportAspect : (4.0f / 3.0f);
+    if (circularOptic && safeAspect > (4.0f / 3.0f) + 0.01f) {
+        const float halfW = (4.0f / 3.0f) / safeAspect;
+        const std::array<std::uint8_t, 3> blackRgb{0u, 0u, 0u};
+        outBatch.vertices = {
+            // Centered 4:3 circular optics quad
+            pp::SceneVertex{{-halfW, -1.0f, 0.0f}, 0.0f, 1.0f, desc.tintRgb, alphaByte},
+            pp::SceneVertex{{ halfW, -1.0f, 0.0f}, 1.0f, 1.0f, desc.tintRgb, alphaByte},
+            pp::SceneVertex{{ halfW,  1.0f, 0.0f}, 1.0f, 0.0f, desc.tintRgb, alphaByte},
+            pp::SceneVertex{{-halfW,  1.0f, 0.0f}, 0.0f, 0.0f, desc.tintRgb, alphaByte},
+            // Left opaque black pillarbox
+            pp::SceneVertex{{-1.0f,  -1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+            pp::SceneVertex{{-halfW, -1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+            pp::SceneVertex{{-halfW,  1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+            pp::SceneVertex{{-1.0f,   1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+            // Right opaque black pillarbox
+            pp::SceneVertex{{ halfW, -1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+            pp::SceneVertex{{ 1.0f,  -1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+            pp::SceneVertex{{ 1.0f,   1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+            pp::SceneVertex{{ halfW,  1.0f, 0.0f}, 0.0f, 0.0f, blackRgb, 255u},
+        };
+        outBatch.indices = {
+            0u, 1u, 2u, 0u, 2u, 3u,
+            4u, 5u, 6u, 4u, 6u, 7u,
+            8u, 9u, 10u, 8u, 10u, 11u,
+        };
+    } else {
+        outBatch.vertices = {
+            pp::SceneVertex{{-1.0f, -1.0f, 0.0f}, 0.0f, 1.0f, desc.tintRgb, alphaByte},
+            pp::SceneVertex{{ 1.0f, -1.0f, 0.0f}, 1.0f, 1.0f, desc.tintRgb, alphaByte},
+            pp::SceneVertex{{ 1.0f,  1.0f, 0.0f}, 1.0f, 0.0f, desc.tintRgb, alphaByte},
+            pp::SceneVertex{{-1.0f,  1.0f, 0.0f}, 0.0f, 0.0f, desc.tintRgb, alphaByte},
+        };
+        outBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    }
     return true;
 }
 

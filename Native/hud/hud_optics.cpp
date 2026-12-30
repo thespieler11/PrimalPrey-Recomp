@@ -1127,28 +1127,49 @@ OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
         overlay.blend = CrosshairBlendMode::AlphaBlend;
         overlay.layer = 4;
         out.sprites.push_back(std::move(overlay));
-    } else if (isBinocActive()) {
+    } else if (isBinocActive() || isScopeActive()) {
+        const float w43 = viewportH * (4.0f / 3.0f);
+        const bool pillarbox = (viewportW > w43 + 1.0f);
+        const float centerX = pillarbox ? ((viewportW - w43) * 0.5f) : 0.0f;
+        const float centerW = pillarbox ? w43 : viewportW;
+
         HudSpriteCommand overlay;
-        overlay.id = isNightVisionActive() ? "optics_nightvision_overlay" : "optics_binoculars_overlay";
-        overlay.textureStem = kBinocularsOverlayStem;
-        overlay.rect = HudRect{0.0f, 0.0f, viewportW, viewportH};
-        overlay.tint = isNightVisionActive()
-            ? HudColorRgba{96, 255, 112, overlayAlpha}
-            : HudColorRgba{255, 255, 255, overlayAlpha};
-        overlay.blend = isNightVisionActive()
-            ? CrosshairBlendMode::Multiply
-            : CrosshairBlendMode::AlphaBlend;
+        if (isBinocActive()) {
+            overlay.id = isNightVisionActive() ? "optics_nightvision_overlay" : "optics_binoculars_overlay";
+            overlay.textureStem = kBinocularsOverlayStem;
+            overlay.tint = isNightVisionActive()
+                ? HudColorRgba{96, 255, 112, overlayAlpha}
+                : HudColorRgba{255, 255, 255, overlayAlpha};
+            overlay.blend = isNightVisionActive()
+                ? CrosshairBlendMode::Multiply
+                : CrosshairBlendMode::AlphaBlend;
+        } else {
+            overlay.id = "optics_scope_overlay";
+            overlay.textureStem = kScopeOverlayStem;
+            overlay.tint = HudColorRgba{255, 255, 255, 255};
+            overlay.blend = CrosshairBlendMode::AlphaBlend;
+        }
+        overlay.rect = HudRect{centerX, 0.0f, centerW, viewportH};
         overlay.layer = 4;
         out.sprites.push_back(std::move(overlay));
-    } else if (isScopeActive()) {
-        HudSpriteCommand overlay;
-        overlay.id = "optics_scope_overlay";
-        overlay.textureStem = kScopeOverlayStem;
-        overlay.rect = HudRect{0.0f, 0.0f, viewportW, viewportH};
-        overlay.tint = HudColorRgba{255, 255, 255, 255};
-        overlay.blend = CrosshairBlendMode::AlphaBlend;
-        overlay.layer = 4;
-        out.sprites.push_back(std::move(overlay));
+
+        if (pillarbox) {
+            HudSpriteCommand leftBar;
+            leftBar.id = "optics_pillarbox_left";
+            leftBar.rect = HudRect{0.0f, 0.0f, centerX, viewportH};
+            leftBar.tint = HudColorRgba{0, 0, 0, 255};
+            leftBar.blend = CrosshairBlendMode::AlphaBlend;
+            leftBar.layer = 4;
+            out.sprites.push_back(std::move(leftBar));
+
+            HudSpriteCommand rightBar;
+            rightBar.id = "optics_pillarbox_right";
+            rightBar.rect = HudRect{centerX + centerW, 0.0f, viewportW - (centerX + centerW), viewportH};
+            rightBar.tint = HudColorRgba{0, 0, 0, 255};
+            rightBar.blend = CrosshairBlendMode::AlphaBlend;
+            rightBar.layer = 4;
+            out.sprites.push_back(std::move(rightBar));
+        }
     }
 
     // Telemetry lines anchored in binocinfo region.

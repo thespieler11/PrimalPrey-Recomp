@@ -195,7 +195,8 @@ std::vector<std::wstring> splitCommandLineArgs() {
 }
 
 fs::path locateHomeDirectory(const std::wstring& overridePath,
-                            const std::wstring& gameDir = {}) {
+                            const std::wstring& gameDir = {},
+                            bool allowEmptyFallback = true) {
     if (!overridePath.empty()) {
         fs::path candidate(overridePath);
         require(fs::is_directory(candidate), "Specified --home directory missing");
@@ -217,10 +218,36 @@ fs::path locateHomeDirectory(const std::wstring& overridePath,
     }
     wchar_t path[32768];
     GetModuleFileNameW(nullptr, path, 32768);
+    const fs::path exeDir = fs::path(path).parent_path();
     // Search upward from the exe folder for "Primal Prey/Home", "game-data/Home"
     // (packaged layout used by Play Primal Prey.bat) or "Home", so double-clicking
     // PreyNative.exe / PrimalPreyRecomp.exe finds the prepared game data.
-    return pp::app::findHomeDirectoryUpward(fs::path(path).parent_path());
+    fs::path found = pp::app::findHomeDirectoryUpward(exeDir);
+    if (!found.empty()) {
+        return found;
+    }
+    // Easy install: auto-detect a dropped Primal Prey .iso next to the exe (or in cwd)
+    // and extract /Setup/* (never /Crack/, source strictly read-only) into game-data/.
+    std::error_code cwdEc;
+    const fs::path cwd = fs::current_path(cwdEc);
+    std::string isoErr;
+    found = pp::app::iso_setup::autoPrepareDroppedIso(exeDir, cwdEc ? fs::path{} : cwd, isoErr);
+    if (!found.empty()) {
+        return found;
+    }
+    if (!isoErr.empty()) {
+        require(false, isoErr.c_str());
+    }
+    if (!allowEmptyFallback) {
+        const std::string msg =
+            "Primal Prey game data not found.\n\n"
+            "Easy install: drop your Primal Prey PC ISO (e.g. Primal-Prey-V100.iso) into:\n  " +
+            exeDir.u8string() +
+            "\nand launch PrimalPreyRecomp.exe again.\n\n"
+            "Or pass --home <path-to-Home> or --game-dir <path>.";
+        require(false, msg.c_str());
+    }
+    return {};
 }
 
 #if defined(_WIN64)
@@ -987,6 +1014,9 @@ struct LiveGameApp {
     int appliedResolutionH = 0;
     bool appliedVsync = true;
     int appliedFpsCap = 0;
+    bool appliedInputInitialized = false;
+    int appliedMouseSensitivity = 100;
+    bool appliedInvertMouseY = false;
     HWND liveHwnd = nullptr;
     HCURSOR menuCursor = nullptr;
     float lastMenuMouseX = -1.0f;
@@ -5359,7 +5389,10 @@ const float sx = maxP.x - minP.x;
                 }
                 const double zoomDamp = 1.0 / std::max(1.0, static_cast<double>(
                     (ctx.lastTick != nullptr) ? ctx.lastTick->sim.effectiveZoom : 1.0f));
-                const double baseFovDeg = 60.0 + static_cast<double>(vortexDist.fovDeltaDeg) * zoomDamp;
+                const double userFov = (menusSavesHook.menu() != nullptr)
+                    ? std::clamp(static_cast<double>(menusSavesHook.menu()->workingSettings().fov), 60.0, 120.0)
+                    : 90.0;
+                const double baseFovDeg = 60.0 * (userFov / 90.0) + static_cast<double>(vortexDist.fovDeltaDeg) * zoomDamp;
                 const double fovRad =
                     fieldRuntime.zoomedVerticalFovDegrees(baseFovDeg) * (3.14159265358979323846 / 180.0);
                 bool drewSkybox = false;
@@ -8695,7 +8728,7 @@ std::size_t countPixelDiff(const std::vector<std::uint8_t>& a,
 
 int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& cli) {
     LiveGameApp app;
-    const fs::path homePath = locateHomeDirectory(cli.homeOverride, cli.gameDir);
+    const fs::path homePath = locateHomeDirectory(cli.homeOverride, cli.gameDir, cli.mode == GameLoopMode::Headless);
     if (!app.initWorld(homePath, cli.zoneName, cli.missionName, cli.huntSeed)) {
         return 1;
     }
@@ -11689,6 +11722,23 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.config.syncInterval = s.vsyncEnabled ? 1u : 0u;
             app.appliedVsync = s.vsyncEnabled;
             app.appliedFpsCap = s.fpsCap;
+            if (!app.appliedInputInitialized ||
+                s.mouseSensitivity != app.appliedMouseSensitivity ||
+                s.invertMouseY != app.appliedInvertMouseY) {
+                app.appliedInputInitialized = true;
+                app.appliedMouseSensitivity = s.mouseSensitivity;
+                app.appliedInvertMouseY = s.invertMouseY;
+                auto wCfg = app.walkDevice.inputConfig();
+                const float sensScale = std::clamp(
+                    static_cast<float>(s.mouseSensitivity) / 100.0f, 0.2f, 3.0f);
+                wCfg.mouseYawDegreesPerCount =
+                    pp::input::kWalkDefaultMouseDegreesPerCount * sensScale;
+                wCfg.mousePitchDegreesPerCount =
+                    pp::input::kWalkDefaultMouseDegreesPerCount * sensScale;
+                wCfg.invertMouseY = s.invertMouseY;
+                wCfg.sticks.invertStickY = s.invertMouseY;
+                app.walkDevice.configure(wCfg, app.walkDevice.deviceOptions());
+            }
             if (!app.appliedDisplayInitialized ||
                 s.borderlessFullscreen != app.appliedBorderlessFullscreen ||
                 s.resolutionWidth != app.appliedResolutionW ||
@@ -11819,13 +11869,20 @@ int runPrepareSource(const std::wstring& sourcePath,
     if (!uprezDir.empty()) {
         opts.uprezOverlayDir = fs::path(uprezDir);
     }
+    std::fputs("progress 0.1 Checking Primal Prey ISO or game folder\n", stdout);
+    std::fflush(stdout);
     const auto res = pp::app::iso_setup::prepareGameData(opts);
     if (!res.ok) {
+        // RecompLauncher Easy Setup protocol: wrong-input <id> <reason>
+        const std::string rlMsg = "wrong-input game " + res.error + "\n";
+        std::fputs(rlMsg.c_str(), stdout);
+        std::fflush(stdout);
         const std::string msg = "[PreyNative prepare error] " + res.error + "\n";
         std::fputs(msg.c_str(), stderr);
         std::fflush(stderr);
         return 1;
     }
+    std::fputs("progress 1.0 Primal Prey game data ready\n", stdout);
     std::fprintf(stdout,
                  "Prepared ok kind=%d joliet=%d volume=%s files=%zu skipped=%zu uprez=%zu bytes=%llu home=%s\n",
                  static_cast<int>(res.detectedKind),
