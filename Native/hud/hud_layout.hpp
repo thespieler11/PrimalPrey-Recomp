@@ -280,6 +280,7 @@ struct HudWeaponState {
     // normalized weapon charge [0..1] (display count trunc(charge * 10)).
     bool chargeMode = false;
     float charge = 1.0f; // [0..1]
+    bool firing = false;
 };
 
 struct HudEquipmentSlot {

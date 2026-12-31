@@ -6611,7 +6611,8 @@ const float sx = maxP.x - minP.x;
                 const bool weaponHasMuzzleFlash =
                     lowerFiredWid != "dino_bait" && lowerFiredWid != "stasis_mine";
                 if (shotFiredThisFrame && weaponHasMuzzleFlash) {
-                    muzzleFlashTimer = kMuzzleFlashDurationSec;
+                    const bool isShrinkWep = (lowerFiredWid.find("shrink") != std::string::npos);
+                    muzzleFlashTimer = isShrinkWep ? 0.36f : kMuzzleFlashDurationSec;
                     audioHudHook.setMuzzleFlashActive(1.0f);
                 }
 

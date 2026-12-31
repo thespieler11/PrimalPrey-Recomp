@@ -187,6 +187,7 @@ pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
     snap.weapon.charge = inputs.weaponChargeMode
                              ? inputs.weaponCharge
                              : (std::isfinite(tick.chargeValue) ? tick.chargeValue : 0.0f);
+    snap.weapon.firing = tick.sim.weapon.fired || tick.sim.weapon.loopSoundActive || tick.sim.showShrinkBeam;
     if (snap.weapon.chargeMode) {
         snap.weapon.ammoIcon = pp::hud::HudAmmoIcon::Battery;
     }
@@ -708,6 +709,11 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                 outStoppedCount += activeBackend_->stopStem(cueId);
                 if (cueId == kPlayerCueQuicksand) {
                     outStoppedCount += activeBackend_->stopStem("player-in-quicksand");
+                } else if (cueId == kWeaponCueShrinkrayLoop || cueId == "ws-shrinkray-hum-loop") {
+                    outStoppedCount += activeBackend_->stopStem("ws-shrinkray-hum-loop");
+                    outStoppedCount += activeBackend_->stopStem("ws-shrinkray-fire");
+                } else if (cueId == kWeaponCueRailgunLoop || cueId == "ws-railgun-loop") {
+                    outStoppedCount += activeBackend_->stopStem("ws-railgun-loop");
                 }
             }
             ++stats_.fieldAudioCuesStopped;

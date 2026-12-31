@@ -981,7 +981,9 @@ inline bool buildTsuDeviceMeshCache(const std::filesystem::path& tsuSsmPath,
             Point p[3];
             for (int c = 0; c < 3; ++c) {
                 const Point& raw = verts[tri.idx[c]];
-                p[c] = Point{(raw.x - cx) * invSpan, (raw.y - cy) * invSpan, (raw.z - cz) * invSpan};
+                // Negate X when mapping RH SSM vertices into LH D3D11 space so the handheld
+                // emitter and its LCD text (tsu.jpg) are not horizontally mirrored.
+                p[c] = Point{-(raw.x - cx) * invSpan, (raw.y - cy) * invSpan, (raw.z - cz) * invSpan};
             }
             const detail::tsu_holo::Vec3 e1{p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z};
             const detail::tsu_holo::Vec3 e2{p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z};
@@ -1000,8 +1002,8 @@ inline bool buildTsuDeviceMeshCache(const std::filesystem::path& tsuSsmPath,
                 out.vertices.push_back(sv);
             }
             out.indices.push_back(base);
-            out.indices.push_back(base + 1u);
             out.indices.push_back(base + 2u);
+            out.indices.push_back(base + 1u);
         }
         out.minX = (mnX - cx) * invSpan; out.maxX = (mxX - cx) * invSpan;
         out.minY = (mnY - cy) * invSpan; out.maxY = 0.0f;

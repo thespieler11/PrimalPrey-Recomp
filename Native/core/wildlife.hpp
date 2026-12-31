@@ -1725,8 +1725,14 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
                 agent.hasLastStimulus = true;
             }
             agent.fleeCooldownSeconds = 0.0f;
-            if (!dw::tryEscalateThreat(agent, species, mission, true, true, gunKind)) {
-                dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+            const bool isFlyerHit = (std::isfinite(species.flightHeight) && species.flightHeight > 0.1f);
+            const bool keepFlyerDive = isFlyerHit && species.prefersChargeOnAnger &&
+                                       agent.behavior == WildlifeBehaviorState::Charge &&
+                                       dw::agentHealthFraction(agent) > species.lowHealthFleeFraction;
+            if (!keepFlyerDive) {
+                if (!dw::tryEscalateThreat(agent, species, mission, true, true, gunKind)) {
+                    dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+                }
             }
         } else if (wasIncap) {
             dw::enterIdle(agent, species);
@@ -2412,19 +2418,25 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 agent.position.y = dw::safeNarrowF(nextY);
                 agent.grounded = (nextY <= groundY + 0.05);
             } else {
-                const double cruiseHeight = (std::max)(static_cast<double>(species.flightHeight), 52.0);
+                const double cruiseHeight = static_cast<double>(species.flightHeight);
                 const double thermalWave = std::sin(static_cast<double>(agent.stateElapsedSeconds) * 0.65 +
-                                                    static_cast<double>(agent.id) * 1.7) * 2.2;
+                                                    static_cast<double>(agent.id) * 1.7) * 2.0;
                 const double minAirY = groundY + 1.4;
-                const double maxAirY = groundY + cruiseHeight + 6.0; // Verified [0x5C1674]=5.0f slack
-                double targetY = groundY + cruiseHeight + thermalWave;
+                const double maxAirY = groundY + cruiseHeight + 5.0; // Verified [0x5C1674]=5.0f slack
+                double desiredAlt = cruiseHeight;
+                if (agent.behavior == WildlifeBehaviorState::Alert) {
+                    desiredAlt = (std::min)(cruiseHeight, 26.0);
+                } else if (agent.behavior == WildlifeBehaviorState::Flee) {
+                    desiredAlt = cruiseHeight * 0.72;
+                }
+                double targetY = groundY + desiredAlt + thermalWave;
                 if (agent.behavior == WildlifeBehaviorState::Charge && stimulus.present &&
                     dw::isFinitePoint(stimulus.position)) {
                     const double hd = dw::horizDistD(agent.position, stimulus.position);
                     const double diveT = dw::clampD(1.0 - (hd / 105.0), 0.0, 1.0);
                     const double smoothDive = diveT * diveT * (3.0 - 2.0 * diveT);
                     const double strikeY = static_cast<double>(stimulus.position.y) + 1.4;
-                    targetY = targetY + (strikeY - targetY) * smoothDive;
+                    targetY = (groundY + cruiseHeight + thermalWave) + (strikeY - (groundY + cruiseHeight + thermalWave)) * smoothDive;
                     // Emit echoing Quetzalcoatlus screech when initiating DiveStrike.
                     if (agent.behavior != result.previousBehavior) {
                         result.emittedCall = true;
@@ -2433,7 +2445,13 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 }
                 targetY = dw::clampD(targetY, minAirY, maxAirY);
                 const double curY = static_cast<double>(agent.position.y);
-                const double maxClimb = (agent.behavior == WildlifeBehaviorState::Charge ? 38.0 : 15.0) * dt;
+                const double vhNow = std::hypot(static_cast<double>(agent.velocity.x),
+                                                static_cast<double>(agent.velocity.z));
+                // Keep climb angle shallow relative to horizontal airspeed so flyers never rocket straight up.
+                const double climbRate = (agent.behavior == WildlifeBehaviorState::Charge)
+                                             ? 24.0
+                                             : dw::clampD(vhNow * 0.32, 3.0, 5.5);
+                const double maxClimb = climbRate * dt;
                 const double dy = targetY - curY;
                 const double nextY = (std::abs(dy) <= maxClimb)
                                          ? targetY

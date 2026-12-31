@@ -1831,19 +1831,28 @@ public:
         }
 
         auto finalizeRender = [&]() -> HRESULT {
-            // Subtle menu-only CRT filter: thin scanlines, soft vignette, gentle phosphor warmth.
-            // Drawn under the authentic cursor; low alpha keeps uprez'd 2D art crisp.
+            // Optional menu-only CRT monitor glass effect (default OFF to match original 1:1).
+            // When toggled ON, applies steady integer-snapped scanlines + subtle inner edge
+            // vignette strictly inside the green monitor glass (never over the stone bezel).
             if (menu.workingSettings().menuCrtFilterEnabled && whiteSrv_) {
-                // Procedural 1px horizontal scanline quads removed: they caused flickering
-                // horizontal moire lines against the authentic baked CRT scanlines in
-                // pp_screen_02.bmp / options_bg.bmp. Keep only neutral contrast + soft vignette.
-                // Match the original menu monitor: the old warm phosphor wash lifted
-                // the dark green background and made the menus look brighter/washed out.
-                // A neutral darkening brings the monitor background and green text back
-                // toward the original screenshots without changing the CRT scanlines.
-                // Clean, steady neutral CRT contrast tint with zero horizontal band quads.
-                drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
-                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.20f);
+                const float mx0 = std::round(vt.toPxX(33.0f));
+                const float my0 = std::round(vt.toPxY(106.0f));
+                const float mx1 = std::round(vt.toPxX(605.0f));
+                const float my1 = std::round(vt.toPxY(455.0f));
+                const float mw = std::max(1.0f, mx1 - mx0);
+                const float mh = std::max(1.0f, my1 - my0);
+                const float stepPx = std::max(3.0f, std::round(vt.scale * 2.0f));
+                const float lineH = std::max(1.0f, std::floor(stepPx * 0.35f));
+                for (float sy = my0; sy < my1; sy += stepPx) {
+                    drawQuadNdc(whiteSrv_.get(), mx0, sy, mw, lineH,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.085f);
+                }
+                const float vigH = std::max(2.0f, mh * 0.045f);
+                const float vigW = std::max(2.0f, mw * 0.030f);
+                drawQuadNdc(whiteSrv_.get(), mx0, my0, mw, vigH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.14f);
+                drawQuadNdc(whiteSrv_.get(), mx0, my1 - vigH, mw, vigH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.14f);
+                drawQuadNdc(whiteSrv_.get(), mx0, my0, vigW, mh, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.12f);
+                drawQuadNdc(whiteSrv_.get(), mx1 - vigW, my0, vigW, mh, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.12f);
             }
             if (drawSoftwareCursor_ && hasMousePos_ && cursorSrv_) {
                 // c_menu.bmp (11x19) arrow tip pixel sits at (0, 1); shift Y by -1*scale so
@@ -2075,14 +2084,17 @@ public:
                 const float barX = kSettingsTabSliderX;
                 const float barW = kSettingsTabSliderW;
                 const float maxTextW = sliderPrim ? (barX - 52.0f - 10.0f) : 520.0f;
+                const float boxVirtH = std::max(1.0f, rowStep - 1.0f);
+                const float fontCellH = (fSmall.cellH > 1.0f) ? fSmall.cellH : 17.0f;
+                const float textScale = std::min(1.0f, std::max(0.65f, (boxVirtH - 2.0f) / fontCellH));
                 std::string label = p.text;
-                while (!label.empty() && fSmall.measureWidth(label) > maxTextW) {
+                while (!label.empty() && fSmall.measureWidth(label) * textScale > maxTextW) {
                     label.pop_back();
                 }
-                const float textPadY = std::max(1.0f, (rowStep - 11.0f) * 0.5f);
+                const float textPadY = std::max(0.5f, (boxVirtH - fontCellH * textScale) * 0.5f);
                 drawText(fSmall,
                          label,
-                         52.0f, ry + textPadY, false, 1.0f,
+                         52.0f, ry + textPadY, false, textScale,
                          isHi ? 1.0f : 0.85f,
                          isHi ? 1.0f : 0.90f,
                          isHi ? 1.0f : 0.85f,
@@ -3117,6 +3129,109 @@ public:
             case pp::ui::ScreenId::Loading: {
                 drawCommonChrome("loading_screen:pp_loading_bg", 153.0f);
                 drawText(fTitle, "Opening Time Portal", 320.0f, 114.0f, true, 0.85f);
+                const pp::ui::ContractEntry* activeContract = nullptr;
+                if (menu.flow().selectedContract().has_value()) {
+                    if (catalog && !menu.flow().selectedContract()->objectName.empty()) {
+                        activeContract = catalog->findContract(menu.flow().selectedContract()->objectName);
+                    }
+                    if (!activeContract) {
+                        activeContract = &(*menu.flow().selectedContract());
+                    }
+                }
+                const auto& activeProfile = menu.flow().activeProfile();
+                auto formatMmSsLoad = [](std::int32_t totalSec) -> std::string {
+                    const std::int32_t s = std::max<std::int32_t>(0, totalSec);
+                    const std::int32_t m = s / 60;
+                    const std::int32_t r = s % 60;
+                    return std::to_string(m) + ":" + (r < 10 ? "0" : "") + std::to_string(r);
+                };
+                if (activeContract) {
+                    const std::string titleStr = activeContract->displayName.empty()
+                        ? activeContract->objectName : activeContract->displayName;
+                    drawText(fBody, titleStr, 182.0f, 170.0f, false, 0.92f);
+                    drawText(fBody, "$" + pp::formatMissionPayString(activeContract->rewardCredits, activeContract->specialKind, activeContract->perTakePayFlag), 490.0f, 170.0f, false, 0.92f);
+                    bool done = false;
+                    std::int32_t bestWeight = 0;
+                    std::int32_t bestTime = 0;
+                    if (activeProfile.has_value() && !activeContract->objectName.empty()) {
+                        const std::string needle = detail::toLowerAscii(activeContract->objectName);
+                        for (const std::string& cm : activeProfile->completedMissions) {
+                            if (detail::toLowerAscii(cm) == needle) { done = true; break; }
+                        }
+                        for (const auto& kv : activeProfile->missionRecords) {
+                            if (detail::toLowerAscii(kv.first) == needle) {
+                                bestWeight = kv.second.bestWeight;
+                                bestTime = kv.second.bestTimeSeconds;
+                                break;
+                            }
+                        }
+                    }
+                    const bool weightMet = done && activeContract->winWeight > 0 && bestWeight >= activeContract->winWeight;
+                    const bool timeMet = done && activeContract->winTime > 0 && bestTime > 0 && bestTime <= activeContract->winTime;
+                    const std::string_view starHi = hasKey("choose_mission:big_star_hi") ? "choose_mission:big_star_hi" : "choose_mission:big_star_lo";
+                    const std::string_view starLo = hasKey("choose_mission:big_star_lo") ? "choose_mission:big_star_lo" : starHi;
+                    if (hasKey(done ? starHi : starLo)) drawImg(done ? starHi : starLo, 138.0f, 207.0f, 20.0f, 20.0f);
+                    if (hasKey(weightMet ? starHi : starLo)) drawImg(weightMet ? starHi : starLo, 138.0f, 232.0f, 20.0f, 20.0f);
+                    if (hasKey(timeMet ? starHi : starLo)) drawImg(timeMet ? starHi : starLo, 138.0f, 259.0f, 20.0f, 20.0f);
+                    drawText(fSmall, done ? "YES" : "NO", 246.0f, 211.0f, false, 0.94f);
+                    drawText(fSmall, std::to_string(std::max<std::int32_t>(0, bestWeight)) + " / " + std::to_string(std::max<std::int32_t>(0, activeContract->winWeight)), 246.0f, 236.0f, false, 0.94f);
+                    drawText(fSmall, formatMmSsLoad(bestTime) + " / " + formatMmSsLoad(activeContract->winTime), 246.0f, 263.0f, false, 0.94f);
+                    std::string previewKey = "preview:e1_m1";
+                    if (activeContract->isTrophyHunt && hasKey("preview:trophy")) {
+                        previewKey = "preview:trophy";
+                    } else if (activeContract->isRandom && hasKey("preview:random")) {
+                        previewKey = "preview:random";
+                    } else {
+                        const int epNum = std::clamp(activeContract->requiredBaseEpisode, 1, 4);
+                        int missionInEp = 1;
+                        int epSeen = 0;
+                        if (catalog) {
+                            for (const auto& ce : catalog->contracts) {
+                                if (ce.requiredBaseEpisode == epNum && !ce.isRandom && !ce.isTrophyHunt) {
+                                    ++epSeen;
+                                    if (detail::toLowerAscii(ce.objectName) == detail::toLowerAscii(activeContract->objectName)) {
+                                        missionInEp = std::clamp(epSeen, 1, 6);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        const std::string cand = "preview:e" + std::to_string(epNum) + "_m" + std::to_string(missionInEp);
+                        if (hasKey(cand)) previewKey = cand;
+                    }
+                    if (hasKey(previewKey)) {
+                        drawImg(previewKey, 418.0f, 196.0f, 162.0f, 102.0f);
+                    }
+                }
+                if (activeProfile.has_value()) {
+                    auto prettyItemName = [&](const std::string& id) -> std::string {
+                        if (catalog) {
+                            if (const auto* w = catalog->findWeapon(id); w && !w->displayName.empty()) {
+                                return w->displayName;
+                            }
+                            if (const auto* e = catalog->findEquipment(id); e && !e->displayName.empty()) {
+                                return e->displayName;
+                            }
+                        }
+                        return id;
+                    };
+                    float wy = 334.0f;
+                    int wShown = 0;
+                    for (const std::string& wid : activeProfile->equippedWeaponIds) {
+                        if (wShown >= 3) break;
+                        drawText(fSmall, prettyItemName(wid), 120.0f, wy, false, 0.84f);
+                        wy += 11.0f;
+                        ++wShown;
+                    }
+                    float ey = 334.0f;
+                    int eShown = 0;
+                    for (const std::string& eid : activeProfile->equippedEquipmentIds) {
+                        if (eShown >= 3) break;
+                        drawText(fSmall, prettyItemName(eid), 328.0f, ey, false, 0.84f);
+                        ey += 11.0f;
+                        ++eShown;
+                    }
+                }
                 drawImg("loading_screen:bar", 39.0f, 369.0f);
                 break;
             }
