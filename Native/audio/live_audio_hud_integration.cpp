@@ -1054,12 +1054,14 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                 session_->sound().stopWeaponLoop();
                 if (activeBackend_) {
                     const VoiceHandle keepAmbient = ambientLoopVoice_;
+    const VoiceHandle keepLava = lavaLoopVoice_;
                     const VoiceHandle keepWeather = session_->sound().weather().loopVoice();
                     const auto& emitters = session_->sound().emitters();
                     const auto snapshots = activeBackend_->activeVoiceSnapshots();
                     for (const auto& snap : snapshots) {
                         if (snap.handle == kInvalidVoice ||
                             snap.handle == keepAmbient ||
+            snap.handle == keepLava ||
                             snap.handle == keepWeather) {
                             continue;
                         }
@@ -1292,6 +1294,38 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         } else if (std::fabs(ambientGain - ambientLoopGain_) > 0.001f) {
             activeBackend_->setVoiceGain(ambientLoopVoice_, ambientGain);
             ambientLoopGain_ = ambientGain;
+        }
+        // Proximity ambient lava.wav loop (PrimalPrey.exe IsLava @ 0x004A53E2, Home/sound/lava.wav).
+        {
+            constexpr float kLavaHearRadius = 45.0f;
+            const float lavaFrac = (nearestLavaDistMeters_ < kLavaHearRadius)
+                ? std::clamp(1.0f - (nearestLavaDistMeters_ / kLavaHearRadius), 0.0f, 1.0f)
+                : 0.0f;
+            const float lavaGain = 0.45f * lavaFrac * lavaFrac * std::clamp(areaScale * safeBus, 0.0f, 1.0f);
+            const bool wantLava = wantAmbientBed && lavaGain > 0.005f;
+            if (!wantLava) {
+                if (lavaLoopVoice_ != kInvalidVoice) {
+                    activeBackend_->stop(lavaLoopVoice_);
+                    lavaLoopVoice_ = kInvalidVoice;
+                    lavaLoopGain_ = -1.0f;
+                }
+            } else if (lavaLoopVoice_ == kInvalidVoice || !activeBackend_->isPlaying(lavaLoopVoice_)) {
+                SpatialSoundParams lp{};
+            lp.positional = false;
+            lp.loop = true;
+            lp.baseGain = lavaGain;
+            lp.position = out.listener.position;
+            CuePlayResult lr = playCueAt(
+                *activeBackend_, sr.bank(), sr.cues(), kAmbientCueLava,
+                out.listener, lp);
+                if (lr.handle != kInvalidVoice) {
+                    lavaLoopVoice_ = lr.handle;
+                    lavaLoopGain_ = lavaGain;
+                }
+            } else if (std::fabs(lavaGain - lavaLoopGain_) > 0.005f) {
+                activeBackend_->setVoiceGain(lavaLoopVoice_, lavaGain);
+                lavaLoopGain_ = lavaGain;
+            }
         }
         out.ambientLoopActive =
             (ambientLoopVoice_ != kInvalidVoice && activeBackend_->isPlaying(ambientLoopVoice_));

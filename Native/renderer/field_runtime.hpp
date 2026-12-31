@@ -989,7 +989,9 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
                         dfr::hasReactionToken(spec->hungerReactions, "Surround");
         t.prefersChargeOnAnger = hasChargeReaction;
         t.canCharge = hasChargeReaction || hasDefendReaction;
-        t.canFlee = hasFleeReaction || true; // Keep low-health flee enabled across species
+        // Apex carnivores with charge reactions and no FearReaction (e.g. TRex in Dinosaurs.sss)
+        // must not flee when spotting the player outside the default 18m trigger range.
+        t.canFlee = hasFleeReaction || (!isPredator && !hasChargeReaction);
         if (hasChargeReaction || hasDefendReaction || isPredator) {
             t.aggression = policy.predatorAggression;
         } else {
@@ -1068,6 +1070,15 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
         if (spec->maxSightRange.valid) {
             const float interpSight = spec->maxSightRange.interpolate(clampedHour, spawn.sex, rf);
             if (std::isfinite(interpSight) && interpSight > 0.0f) t.sightRange = interpSight;
+        }
+        // Dinosaurs.sss carnivores (TRex MaxSightRange 90..100m, HungerReaction=Sprint, AngerReaction=Strike)
+        // pursue across their sight range instead of stopping at the 18m default chargeTriggerRange.
+        if (t.canCharge && (isPredator || spec->species == DinosaurSpecies::TRex ||
+                            spec->species == DinosaurSpecies::Utahraptor ||
+                            spec->species == DinosaurSpecies::Troodon)) {
+            t.chargeTriggerRange = std::max(t.chargeTriggerRange, t.sightRange);
+            t.chargeLeashDistance = std::max(t.chargeLeashDistance, t.sightRange * 1.5f);
+            t.chargeMaxDurationSeconds = std::max(t.chargeMaxDurationSeconds, 18.0f);
         }
         if (spec->maxHearingRange.valid) {
             const float interpHear = spec->maxHearingRange.interpolate(clampedHour, spawn.sex, rf);

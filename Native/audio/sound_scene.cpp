@@ -35,6 +35,33 @@ std::string normalizeSpeciesToken(std::string_view sv) {
     if (out == "velociraptor") {
         return "raptor";
     }
+    if (out.find("triceratops") != std::string::npos || out == "trike") {
+        return "triceratops";
+    }
+    if (out.find("trex") != std::string::npos || out.find("tyrannosaur") != std::string::npos) {
+        return "trex";
+    }
+    if (out.find("utahraptor") != std::string::npos) {
+        return "utahraptor";
+    }
+    if (out.find("styracosaurus") != std::string::npos) {
+        return "styracosaurus";
+    }
+    if (out.find("gastonia") != std::string::npos) {
+        return "gastonia";
+    }
+    if (out.find("iguanodon") != std::string::npos) {
+        return "iguanodon";
+    }
+    if (out.find("lambeosaurus") != std::string::npos) {
+        return "lambeosaurus";
+    }
+    if (out.find("quetzalcoatlus") != std::string::npos) {
+        return "quetzalcoatlus";
+    }
+    if (out.find("troodon") != std::string::npos) {
+        return "troodon";
+    }
     return out;
 }
 

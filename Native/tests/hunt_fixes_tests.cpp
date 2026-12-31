@@ -1386,6 +1386,154 @@ int main() {
               "v1.0.14: WalkDevice scales mouse sensitivity 2x and honors invertMouseY");
     }
 
+
+    // v1.0.19 (report_20261231_163931): Headless sim test — T-Rex at 30m pursues, reaches, and damages player.
+    {
+        pp::DinosaurScript dscript{};
+        pp::DinosaurSpec trexSpec{};
+        trexSpec.objectName = "TRex";
+        trexSpec.species = pp::DinosaurSpecies::TRex;
+        trexSpec.isCarnivore = true;
+        trexSpec.hasWalkSpeed = true;
+        trexSpec.walkSpeed = 3.0f;
+        trexSpec.hasRunSpeed = true;
+        trexSpec.runSpeed = 16.0f;
+        trexSpec.hasRunTurnRate = true;
+        trexSpec.runTurnRateDeg = 90.0f;
+        trexSpec.hasDamageRange = true;
+        trexSpec.damageRange = 4.5f;
+        trexSpec.angerReactions = {"Strike"};
+        trexSpec.hungerReactions = {"Sprint"};
+        trexSpec.maxSightRange.valid = true;
+        for (float& sl : trexSpec.maxSightRange.slots) sl = 95.0f;
+        trexSpec.maxHearingRange.valid = true;
+        for (float& sl : trexSpec.maxHearingRange.slots) sl = 95.0f;
+        trexSpec.attackDamage.valid = true;
+        for (float& sl : trexSpec.attackDamage.slots) sl = 900.0f;
+        dscript.dinosaurs.push_back(trexSpec);
+
+        pp::FieldLoadedActor loaded{};
+        loaded.huntSpawnIndex = 0u;
+        loaded.spawn.species = pp::DinosaurSpecies::TRex;
+        loaded.spawn.speciesName = "TRex";
+        loaded.spawn.scale = 1.0f;
+        loaded.spawn.sex = pp::DinosaurSex::Male;
+        loaded.spawn.hasResolvedGround = true;
+
+        auto spawns = pp::convertLoadedActorsToFieldSpawns({loaded}, &dscript, 42u, 12);
+        check(spawns.size() == 1u &&
+                  spawns[0].species.canCharge &&
+                  !spawns[0].species.canFlee &&
+                  spawns[0].species.chargeTriggerRange >= 90.0f,
+              "v1.0.19: TRex tuning charges across Dinosaurs.sss sight range (95m) and does not flee");
+        spawns[0].position = pp::Point{0.0f, 0.0f, 30.0f};
+        spawns[0].yawRadians = 3.14159265f;
+
+        pp::FieldSessionConfig fcfg{};
+        fcfg.player.maxHealth = 100.0f;
+        fcfg.freezeSimulationOnMissionEnd = false;
+        pp::FieldSession session(fcfg, spawns);
+
+        FlatSurfaceSampler flatSampler{};
+        flatSampler.groundY = 0.0f;
+        const float startHp = session.player().health;
+        bool sawCharge = false;
+        bool sawContact = false;
+        for (int stepIdx = 0; stepIdx < 240; ++stepIdx) {
+            pp::FieldSessionInput fin{};
+            fin.player.present = true;
+            fin.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+            fin.player.eyePosition = pp::Point{0.0f, 1.7f, 0.0f};
+            fin.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            const auto out = session.step(fin, 0.05f, flatSampler);
+            if (!out.animalSteps.empty() &&
+                out.animalSteps[0].wildlife.newBehavior == pp::WildlifeBehaviorState::Charge) {
+                sawCharge = true;
+            }
+            if (out.anyChargeContact) {
+                sawContact = true;
+            }
+            if (session.player().health < startHp) {
+                break;
+            }
+        }
+        check(sawCharge && sawContact && session.player().health < startHp,
+              "v1.0.19: headless sim — T-Rex at 30m pursues, reaches, and damages player");
+    }
+
+    // v1.0.19 (report_20261231_163345): Strict 3-item equipment loadout (no built-in Binoculars/NV).
+    {
+        pp::ui::CareerCatalog cat{};
+        pp::ui::ContractEntry c11{};
+        c11.objectName = "Mission11";
+        c11.requiredBaseEpisode = 1;
+        c11.requiredSubEpisode = 1;
+        cat.contracts.push_back(c11);
+
+        pp::ui::HunterProfileState prof{};
+        prof.name = "LoadoutStrict";
+        prof.ownedWeapons = {"TrankProj"};
+        prof.equippedWeaponIds = {"TrankProj"};
+        prof.ownedEquipment = {"Binoculars", "Nightvision", "DinoBait", "CallBox", "CoverScent"};
+        prof.equippedEquipmentIds = {};
+
+        pp::ui::CareerFlow cf{};
+        (void)cf.transitionTo(pp::ui::ScreenId::ProfileSelect);
+        (void)cf.selectProfile(prof);
+        check(cf.equipEquipment("DinoBait", true).ok &&
+                  cf.equipEquipment("CallBox", true).ok &&
+                  cf.equipEquipment("CoverScent", true).ok,
+              "v1.0.19: equip 3 chosen items (DinoBait, CallBox, CoverScent)");
+        check(!cf.equipEquipment("Binoculars", true).ok,
+              "v1.0.19: 4th equipment item rejected at kMaxLoadoutEquipment=3");
+        (void)cf.transitionTo(pp::ui::ScreenId::ContractSelect);
+        (void)cf.selectContract(cat, "Mission11", false);
+        (void)cf.enterHuntBriefing();
+        const auto& br = cf.currentBriefing();
+        check(br.has_value() && br->equippedEquipmentIds.size() == 3u,
+              "v1.0.19: HuntBriefing carries exactly the 3 chosen equipment items");
+        auto hasEq = [&](const char* needle) {
+            if (!br.has_value()) return false;
+            for (const auto& id : br->equippedEquipmentIds) {
+                if (id == needle) return true;
+            }
+            return false;
+        };
+        check(hasEq("DinoBait") && hasEq("CallBox") && hasEq("CoverScent") &&
+                  !hasEq("Binoculars") && !hasEq("Nightvision"),
+              "v1.0.19: HuntBriefing contains DinoBait and omits unequipped Binoculars/Nightvision");
+    }
+
+    // v1.0.19 (report_20261231_164325): Triceratops vocalization & pain routing (As-Triceratops-*.wav).
+    {
+        pp::audio::AudioBank bank;
+        pp::audio::AudioClip roar{};
+        roar.stem = "as-triceratops-roar";
+        roar.basename = "As-Triceratops-roar.wav";
+        roar.sampleRate = 22050u;
+        roar.channels = 1u;
+        roar.decodedFrames = 4u;
+        roar.pcm = {1000, -1000, 2000, -2000};
+        bank.addClip(roar);
+        pp::audio::AudioClip pain = roar;
+        pain.stem = "as-triceratops-pain";
+        pain.basename = "As-Triceratops-pain.wav";
+        bank.addClip(pain);
+
+        pp::audio::AudioCueTable cues;
+        pp::audio::SoftwareAudioMixer backend(44100u);
+        pp::audio::ListenerState listener{};
+        pp::audio::SpatialSoundParams sp{};
+        sp.baseGain = 1.0f;
+        const auto r1 = pp::audio::playDinoCue(backend, bank, cues, "Triceratops", pp::audio::DinoCueKind::Vocal, listener, sp, 0u);
+        const auto r2 = pp::audio::playDinoCue(backend, bank, cues, "triceratops_m", pp::audio::DinoCueKind::Vocal, listener, sp, 0u);
+        const auto r3 = pp::audio::playDinoCue(backend, bank, cues, "Triceratops_01", pp::audio::DinoCueKind::Pain, listener, sp, 0u);
+        check(r1.handle != pp::audio::kInvalidVoice && r1.stem == "as-triceratops-roar" &&
+                  r2.handle != pp::audio::kInvalidVoice && r2.stem == "as-triceratops-roar" &&
+                  r3.handle != pp::audio::kInvalidVoice && r3.stem == "as-triceratops-pain",
+              "v1.0.19: Triceratops (plain, gender-suffixed, numbered) resolves As-Triceratops-* clips");
+    }
+
     if (gFailures > 0) {
         std::cerr << "hunt_fixes_tests FAILED (" << gFailures << " failures)\n";
         return 1;
@@ -1770,7 +1918,7 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.18",
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.19",
               "v1.0.14: IssueReporter version string updated to v1.0.14");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
@@ -1816,7 +1964,7 @@ int main() {
     // =========================================================================
     {
         // 1. Version bump
-        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.18",
+        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.19",
               "v1.0.14: kIssueReporterBuildVersion bumped to v1.0.14");
 
         // 2. TsuTuningConfig defaults (baked from user's F9 tsu_tuning.txt) & save/load round-trip

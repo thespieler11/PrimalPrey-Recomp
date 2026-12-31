@@ -124,6 +124,9 @@ ListenerState buildListenerFromZoneWalk(const pp::ZoneWalkFrame& walk) noexcept;
 //   - HudOverlayDrawList generation for D3D11 / offscreen 2D overlay rendering
 class LiveAudioHudIntegration {
 public:
+    void setNearestLavaDistance(float distMeters) noexcept {
+        nearestLavaDistMeters_ = (std::isfinite(distMeters) && distMeters >= 0.0f) ? distMeters : 1.0e9f;
+    }
     // Owning constructor: creates a WasapiAudioBackend (when enabled & available)
     // or falls back cleanly to SoftwareAudioMixer.
     explicit LiveAudioHudIntegration(LiveAudioHudConfig config = {});
@@ -206,6 +209,9 @@ private:
     std::string backendStatus_;
     VoiceHandle ambientLoopVoice_ = kInvalidVoice;
     float ambientLoopGain_ = -1.0f;
+    VoiceHandle lavaLoopVoice_ = kInvalidVoice;
+    float lavaLoopGain_ = -1.0f;
+    float nearestLavaDistMeters_ = 1.0e9f;
     VoiceHandle portalLoopVoice_ = kInvalidVoice;
     VoiceHandle menuMusicVoice_ = kInvalidVoice;
     bool menuMusicIntroStarted_ = false;
