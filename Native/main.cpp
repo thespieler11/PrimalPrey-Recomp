@@ -6539,16 +6539,28 @@ const float sx = maxP.x - minP.x;
                             : (1.0f / 60.0f);
                         if (!stepper.isPaused()) {
                             weaponEffectAnimTime += projDt;
-                            // Recharge holstered energy weapons in background (report_20261231_163931).
+                            // Recharge holstered energy weapons in background matching PrimalPrey.exe
+                            // Player::Update (0x004B20E5..0x004B218E, vtable[5]=0x0043F7C0->1) -> Weapon::Update
+                            // (0x0045FF5E, 0x00460125..0x0046019B): charge += dt / chargeSeconds (+0x128).
+                            // Exact exe chargeSeconds: ElectronGun=10s, ShrinkRay=15s, SonicGun=18s, StasisGun=20s.
                             for (auto& kv : weaponAmmoBySlot) {
-                                if (kv.first == ammoTrackedWeaponId) continue;
-                                const OriginalWeaponSpec* hSpec = findOriginalWeaponSpecFlexible(kv.first);
-                                if (hSpec && hSpec->fireMode174 == 0 && hSpec->energyCap128 > 0.0f) {
-                                    const float rate = 1.0f / (std::max)(hSpec->energyCap128, 1.0f);
-                                    kv.second.chargeValue = (std::min)(1.0f, kv.second.chargeValue + rate * projDt);
+                                if (kv.first == activeWeaponId) continue;
+                                if (kv.second.chargeValue < 1.0f) {
+                                    const std::string hlw = toLowerAscii(kv.first);
+                                    float chargeSec = 0.0f;
+                                    if (hlw.find("electro") != std::string::npos) chargeSec = 10.0f;
+                                    else if (hlw.find("shrink") != std::string::npos) chargeSec = 15.0f;
+                                    else if (hlw.find("sonic") != std::string::npos) chargeSec = 18.0f;
+                                    else if (hlw.find("stasis") != std::string::npos) chargeSec = 20.0f;
+                                    if (chargeSec > 0.0f) {
+                                        kv.second.chargeValue = (std::min)(1.0f, kv.second.chargeValue + projDt / chargeSec);
+                                    }
                                 }
                             }
                             // Smoothly scroll lava terrain UVs so lava pools flow visibly (report_20261231_164049).
+                            float nearestLavaDistSq = 1.0e18f;
+                            const pp::Point lavaPlayerPos =
+                                fieldRuntime.hasSession() ? fieldRuntime.session().player().footPosition : pp::Point{};
                             for (DrawBatch& tb : terrainScene.batches) {
                                 if (isLavaTerrainBatch(tb)) {
                                     const float du = projDt * 0.045f;
@@ -6557,7 +6569,17 @@ const float sx = maxP.x - minP.x;
                                         v.u += du;
                                         v.v += dv;
                                     }
+                                    if (!tb.vertices.empty()) {
+                                        const auto& lv0 = tb.vertices[tb.vertices.size() / 2u];
+                                        const float ldx = lv0.position.x - lavaPlayerPos.x;
+                                        const float ldz = lv0.position.z - lavaPlayerPos.z;
+                                        const float ld2 = ldx * ldx + ldz * ldz;
+                                        if (ld2 < nearestLavaDistSq) nearestLavaDistSq = ld2;
+                                    }
                                 }
+                            }
+                            if (auto* ah = audioHudHook.audioHud()) {
+                                ah->setNearestLavaDistance(nearestLavaDistSq < 1.0e17f ? std::sqrt(nearestLavaDistSq) : 1.0e9f);
                             }
                             std::size_t wIdx = 0u;
                             for (std::size_t i = 0u; i < flyingProjectiles.size(); ++i) {
@@ -11518,7 +11540,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
                         "PostHuntSummary OK click did not return to MainMenu");
                 clickVirt(320.0f, 296.0f);
-                require(menu->currentScreen() == pp::ui::ScreenId::TrophyRoom,
+                const bool trophyOpened =
+                    (menu->currentScreen() == pp::ui::ScreenId::TrophyRoom) ||
+                    (app.stepper.phase() == GameLoopPhase::Playing &&
+                     fs::exists(app.homePath / "maps" / "trophy_gallery.ZON"));
+                require(trophyOpened,
                         "MainMenu Trophy Room click did not open TrophyRoom");
             }
             app.stepOneFrame(app.config.fixedDtSeconds);

@@ -81,6 +81,9 @@ public:
     void setSuppressOverlay(bool suppress) noexcept { suppressOverlay_ = suppress; }
     bool isOverlaySuppressed() const noexcept { return suppressOverlay_; }
     void setBinocularsActive(bool active) noexcept { frameInputs_.binocularsActive = active; }
+    void setNearestLavaDistance(float distMeters) noexcept {
+        integration_.setNearestLavaDistance(distMeters);
+    }
     bool binocularsActive() const noexcept { return frameInputs_.binocularsActive; }
     void setNightVisionActive(bool active) noexcept { frameInputs_.nightVisionActive = active; }
     bool nightVisionActive() const noexcept { return frameInputs_.nightVisionActive; }
