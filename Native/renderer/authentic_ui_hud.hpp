@@ -17,6 +17,7 @@
 #include "hud/hud_d3d11_overlay.hpp"
 #include "hud/hud_layout.hpp"
 #include "ui/live_menu_integration.hpp"
+#include "input/key_bindings.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1817,6 +1818,16 @@ public:
                                 hoveredBtnIdx,
                                 confirmDeleteHunterOpen_,
                                 quickExitDialogOpen_);
+            if (menu.isSettingsOpen() &&
+                menu.settingsTab() == pp::ui::LiveMenuIntegration::SettingsTab::Keys) {
+                const detail::VirtualScreenTransform kvt =
+                    detail::VirtualScreenTransform::compute(viewportW, viewportH);
+                const int krow = pp::keybind::hitTestKeysRow(kvt.toVirtualX(mouseX_), kvt.toVirtualY(mouseY_));
+                if (krow >= 0) {
+                    hoveredBtnId = "keys_row";
+                    hoveredBtnIdx = krow;
+                }
+            }
         }
 
         auto finalizeRender = [&]() -> HRESULT {
@@ -2108,32 +2119,46 @@ public:
                 ++row;
             }
             // Authentic KEYS tab grid using the original bitmap font.
-            static constexpr std::array<std::pair<const char*, const char*>, 15> kKeyRows = {{
-                {"Move", "W / A / S / D"},
-                {"Turn", "Left / Right"},
-                {"Fire", "Left Mouse"},
-                {"Scope", "Right Mouse"},
-                {"Reload", "R"},
-                {"Weapon Switch", "E / Wheel"},
-                {"Claim", "Q"},
-                {"Map / TSU", "M"},
-                {"Crouch", "Left Ctrl"},
-                {"Jump", "Space"},
-                {"Binoculars", "B"},
-                {"Night Vision", "N"},
-                {"Thermal", "T"},
-                {"Call Box", "C"},
-                {"Pause / Menu", "Esc"},
-            }};
+            // v1.0.15: click an action, then press a key or mouse button to bind it.
+            // Esc cancels. A key already used by another action swaps the two.
             if (keysTab) {
-                static constexpr float kKeyRowStep = 22.0f;
-                for (std::size_t ki = 0u; ki < kKeyRows.size(); ++ki) {
-                    const std::size_t col = ki / 8u;
-                    const std::size_t rowInCol = ki % 8u;
-                    const float ky = kSettingsTabRowsTop + static_cast<float>(rowInCol) * kKeyRowStep;
-                    const float kx = 64.0f + static_cast<float>(col) * 280.0f;
-                    drawText(fSmall, kKeyRows[ki].first, kx, ky + 3.0f, false, 1.0f, 0.88f, 0.90f, 0.82f, 1.0f);
-                    drawText(fSmall, kKeyRows[ki].second, kx + 130.0f, ky + 3.0f, false, 1.0f, 0.72f, 0.96f, 0.62f, 1.0f);
+                pp::keybind::ensureLoaded();
+                const auto& binds = pp::keybind::liveBindings();
+                const auto& ui = pp::keybind::uiState();
+                for (int kr = 0; kr < pp::keybind::kKeysRowCount; ++kr) {
+                    const int col = kr / pp::keybind::kKeysRowsPerCol;
+                    const int rowInCol = kr % pp::keybind::kKeysRowsPerCol;
+                    const float ky = pp::keybind::kKeysTop + static_cast<float>(rowInCol) * pp::keybind::kKeysStep;
+                    const float kx = pp::keybind::keysColX(col);
+                    const bool listening = (ui.listeningRow == kr);
+                    const bool hover = (hoveredBtnId == "keys_row" && hoveredBtnIdx == kr);
+                    if ((listening || hover) && kr != pp::keybind::kKeysJumpRow) {
+                        if (hasKey("options_screen:keys_focused")) {
+                            drawImg("options_screen:keys_focused", kx - 8.0f, ky, 262.0f, 18.0f, listening ? 1.0f : 0.75f);
+                        }
+                    }
+                    std::string label;
+                    std::string value;
+                    if (kr == pp::keybind::kKeysJumpRow) {
+                        label = "Jump";
+                        value = "Space";
+                    } else if (kr == pp::keybind::kKeysResetRow) {
+                        label = "Reset Defaults";
+                    } else {
+                        const auto& info = pp::keybind::actionInfos()[static_cast<std::size_t>(kr)];
+                        label = info.label;
+                        value = pp::keybind::displayNameForInput(binds.get(info.action));
+                    }
+                    if (listening) {
+                        value = ui.invalidKey ? "That key is locked." : "press new key";
+                    }
+                    const bool hi = listening || hover;
+                    drawText(fSmall, label, kx, ky + 3.0f, false, 1.0f,
+                             hi ? 1.0f : 0.88f, hi ? 1.0f : 0.90f, hi ? 0.85f : 0.82f, 1.0f);
+                    if (!value.empty()) {
+                        drawText(fSmall, value, kx + 130.0f, ky + 3.0f, false, 1.0f,
+                                 listening ? 1.0f : 0.72f, listening ? 0.92f : 0.96f, listening ? 0.45f : 0.62f, 1.0f);
+                    }
                 }
             }
             const bool hoverSettingsFooter = (hoveredBtnId == "back" || hoveredBtnId == "apply");

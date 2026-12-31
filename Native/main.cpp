@@ -43,6 +43,7 @@
 #include "renderer/still_boundary.hpp"
 #include "renderer/texture_upload.hpp"
 #include "renderer/walk_device.hpp"
+#include "input/key_bindings.hpp"
 #include "renderer/walk_runtime.hpp"
 #include "visuals/d3d11_visuals_adapter.hpp"
 #include <unordered_map>
@@ -5041,7 +5042,9 @@ const float sx = maxP.x - minP.x;
                     // Authentic binds: T = usethermal, C = set weapon callbox,
                     // X = set weapon bait, I = set weapon StasisMine.
                     auto* gadgetHud = audioHudHook.audioHud();
-                    const bool thermalDown = (GetAsyncKeyState('T') & 0x8000) != 0;
+                    const bool thermalDown = pp::keybind::actionHeld(pp::keybind::KeyAction::Thermal,
+                        [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; },
+                        [](int mb) { return (GetAsyncKeyState(mb) & 0x8000) != 0; });
                     if (thermalDown && !prevThermalKeyDown && focused &&
                         huntEquipmentEquipped({"thermal"})) {
                         thermalOpticsActive = !thermalOpticsActive;
@@ -5052,7 +5055,9 @@ const float sx = maxP.x - minP.x;
                         }
                     }
                     prevThermalKeyDown = thermalDown;
-                    const bool callBoxDown = (GetAsyncKeyState('C') & 0x8000) != 0;
+                    const bool callBoxDown = pp::keybind::actionHeld(pp::keybind::KeyAction::CallBox,
+                        [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; },
+                        [](int mb) { return (GetAsyncKeyState(mb) & 0x8000) != 0; });
                     if (gadgetHud != nullptr) {
                         auto& cb = gadgetHud->session().hud().callBox();
                         if (cb.isEquipped() && !cb.isCalling()) {
@@ -5100,21 +5105,25 @@ const float sx = maxP.x - minP.x;
                         }
                     }
                     prevCallBoxKeyDown = callBoxDown;
-                    const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0;
+                    const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0 && pp::keybind::liveBindings().actionForKey('X') < 0;
                     if (baitDown && !prevBaitKeyDown && focused) (void)selectDeployable(false);
                     prevBaitKeyDown = baitDown;
-                    const bool mineDown = (GetAsyncKeyState('I') & 0x8000) != 0;
+                    const bool mineDown = (GetAsyncKeyState('I') & 0x8000) != 0 && pp::keybind::liveBindings().actionForKey('I') < 0;
                     if (mineDown && !prevMineKeyDown && focused) (void)selectDeployable(true);
                     prevMineKeyDown = mineDown;
                 }
                 // 'M' toggles the Mapping Device (TSU overhead map/radar disc). Always
                 // available on every hunt, matching the original game.
-                const bool mappingKeyDown = (GetAsyncKeyState('M') & 0x8000) != 0;
+                const bool mappingKeyDown = pp::keybind::actionHeld(pp::keybind::KeyAction::Map,
+                    [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; },
+                    [](int mb) { return (GetAsyncKeyState(mb) & 0x8000) != 0; });
                 if (mappingKeyDown && !prevMappingKeyDown && focused) {
                     setMappingDeviceOpen(!mappingDeviceOpen);
                 }
                 prevMappingKeyDown = mappingKeyDown;
-                const bool claimKeyDown = (GetAsyncKeyState('Q') & 0x8000) != 0;
+                const bool claimKeyDown = pp::keybind::actionHeld(pp::keybind::KeyAction::Claim,
+                [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; },
+                [](int mb) { return (GetAsyncKeyState(mb) & 0x8000) != 0; });
                 tickInput.confirmClaimPressed = claimKeyDown && !prevClaimKeyDown;
                 prevClaimKeyDown = claimKeyDown;
             }
@@ -7494,7 +7503,86 @@ static bool activateLoadoutRowById(LiveGameApp& app,
     return true;
 }
 
+// Remembers what a physical mouse button produced on press so its release matches.
+static int g_mouseLogical[3] = {pp::keybind::kMouseLeft, pp::keybind::kMouseRight, pp::keybind::kMouseMiddle};
+static int g_mouseKeyOut[3] = {0, 0, 0};
+
+static int mouseSlot(int code) {
+    return code == pp::keybind::kMouseLeft ? 0 : code == pp::keybind::kMouseRight ? 1 : 2;
+}
+
+static void releaseTranslatedMouse(LiveGameApp& app, int physical) {
+    const int slot = mouseSlot(physical);
+    const int keyOut = g_mouseKeyOut[slot];
+    const int logical = g_mouseLogical[slot];
+    g_mouseKeyOut[slot] = 0;
+    g_mouseLogical[slot] = physical;
+    if (keyOut != 0) {
+        app.walkDevice.onRawKeyboard(static_cast<std::uint16_t>(keyOut), 0u,
+                                     static_cast<std::uint16_t>(RI_KEY_BREAK), false, false);
+        return;
+    }
+    if (logical == 0) return;
+    std::uint16_t flags = pp::walk_device_detail::kRawMouseLeftButtonUp;
+    if (logical == pp::keybind::kMouseRight) flags = pp::walk_device_detail::kRawMouseRightButtonUp;
+    if (logical == pp::keybind::kMouseMiddle) flags = pp::walk_device_detail::kRawMouseMiddleButtonUp;
+    app.walkDevice.onRawMouseInput(0, 0, flags, 0u, false, (GetKeyState(VK_MENU) & 0x8000) != 0);
+}
+
+static bool keysTabActive(LiveGameApp& app) {
+    auto* menu = app.menusSavesHook.menu();
+    return menu != nullptr && menu->isSettingsOpen() &&
+           menu->settingsTab() == pp::ui::LiveMenuIntegration::SettingsTab::Keys;
+}
+
+static void bindListeningMouse(int mouseCode) {
+    auto& ui = pp::keybind::uiState();
+    const int act = pp::keybind::actionIndexForRow(ui.listeningRow);
+    if (act >= 0) {
+        pp::keybind::liveBindings().bind(static_cast<pp::keybind::KeyAction>(act), mouseCode);
+        pp::keybind::saveLive();
+    }
+    ui.listeningRow = -1;
+    ui.invalidKey = false;
+}
+
 static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
+    pp::keybind::ensureLoaded(app.menusSavesHook.sandboxDir());
+    if (keysTabActive(app)) {
+        const float kvw = static_cast<float>(app.stepper.width());
+        const float kvh = static_cast<float>(app.stepper.height());
+        const auto kvt = pp::authentic::detail::VirtualScreenTransform::compute(kvw, kvh);
+        const int row = pp::keybind::hitTestKeysRow(kvt.toVirtualX(mx), kvt.toVirtualY(my));
+        auto& ui = pp::keybind::uiState();
+        if (ui.listeningRow >= 0) {
+            if (row >= 0 && row != ui.listeningRow && row != pp::keybind::kKeysJumpRow) {
+                // Clicking a different row moves the selection instead of binding Left Mouse.
+                if (row == pp::keybind::kKeysResetRow) {
+                    pp::keybind::liveBindings().resetDefaults();
+                    pp::keybind::saveLive();
+                    ui.listeningRow = -1;
+                } else {
+                    ui.listeningRow = row;
+                }
+                ui.invalidKey = false;
+                return true;
+            }
+            bindListeningMouse(pp::keybind::kMouseLeft);
+            return true;
+        }
+        if (row >= 0) {
+            if (row == pp::keybind::kKeysResetRow) {
+                pp::keybind::liveBindings().resetDefaults();
+                pp::keybind::saveLive();
+            } else if (row != pp::keybind::kKeysJumpRow) {
+                ui.listeningRow = row;
+                ui.invalidKey = false;
+            }
+            return true;
+        }
+    } else if (pp::keybind::uiState().listeningRow >= 0) {
+        pp::keybind::uiState().listeningRow = -1;
+    }
     const float vw = static_cast<float>(app.stepper.width());
     const float vh = static_cast<float>(app.stepper.height());
     app.menusSavesHook.setMenuMousePos(mx, my);
@@ -8360,8 +8448,31 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (app) {
                 app->focused = true;
                 syncGameplayMouseCapture(*app, false);
+                pp::keybind::ensureLoaded(app->menusSavesHook.sandboxDir());
+                int keyOut = 0;
+                const int logical = pp::keybind::translateMouse(pp::keybind::kMouseLeft, keyOut);
+                g_mouseLogical[0] = logical;
+                g_mouseKeyOut[0] = keyOut;
+                if (pp::keybind::liveBindings().actionForMouse(pp::keybind::kMouseLeft) ==
+                        static_cast<int>(pp::keybind::KeyAction::Pause)) {
+                    app->stepper.setPaused(true);
+                    app->menusSavesHook.syncPhaseToMenu(app->stepper.phase());
+                    syncGameplayMouseCapture(*app, false);
+                    syncMenuMouseFromOsCursor(*app);
+                    return 0;
+                }
+                if (keyOut != 0) {
+                    app->walkDevice.onRawKeyboard(static_cast<std::uint16_t>(keyOut), 0u, 0u, false, false);
+                    return 0;
+                }
+                if (logical == 0 && !pp::keybind::liveBindings().isDefault()) {
+                    return 0;
+                }
+                std::uint16_t flags = pp::walk_device_detail::kRawMouseLeftButtonDown;
+                if (logical == pp::keybind::kMouseRight) flags = pp::walk_device_detail::kRawMouseRightButtonDown;
+                if (logical == pp::keybind::kMouseMiddle) flags = pp::walk_device_detail::kRawMouseMiddleButtonDown;
                 app->walkDevice.onRawMouseInput(
-                    0, 0, pp::walk_device_detail::kRawMouseLeftButtonDown, 0u, false,
+                    0, 0, flags, 0u, false,
                     (GetKeyState(VK_MENU) & 0x8000) != 0);
                 return 0;
             }
@@ -8373,20 +8484,54 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 return 0;
             }
             if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                if (!pp::keybind::liveBindings().isDefault()) {
+                    releaseTranslatedMouse(*app, pp::keybind::kMouseLeft);
+                    return 0;
+                }
                 app->walkDevice.onRawMouseInput(
                     0, 0, pp::walk_device_detail::kRawMouseLeftButtonUp, 0u, false,
                     (GetKeyState(VK_MENU) & 0x8000) != 0);
                 return 0;
             }
+            if (app && !pp::keybind::liveBindings().isDefault() && g_mouseKeyOut[0] != 0) {
+                releaseTranslatedMouse(*app, pp::keybind::kMouseLeft);
+            }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_RBUTTONDOWN: {
+            if (app && pp::keybind::uiState().listeningRow >= 0 &&
+                (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
+                bindListeningMouse(pp::keybind::kMouseRight);
+                return 0;
+            }
             if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
                 app->focused = true;
                 app->walkDevice.setFocus(true);
                 app->walkDevice.setCursorEngaged(true);
+                int keyOut = 0;
+                const int logical = pp::keybind::translateMouse(pp::keybind::kMouseRight, keyOut);
+                g_mouseLogical[1] = logical;
+                g_mouseKeyOut[1] = keyOut;
+                if (pp::keybind::liveBindings().actionForMouse(pp::keybind::kMouseRight) ==
+                        static_cast<int>(pp::keybind::KeyAction::Pause)) {
+                    app->stepper.setPaused(true);
+                    app->menusSavesHook.syncPhaseToMenu(app->stepper.phase());
+                    syncGameplayMouseCapture(*app, false);
+                    syncMenuMouseFromOsCursor(*app);
+                    return 0;
+                }
+                if (keyOut != 0) {
+                    app->walkDevice.onRawKeyboard(static_cast<std::uint16_t>(keyOut), 0u, 0u, false, false);
+                    return 0;
+                }
+                if (logical == 0 && !pp::keybind::liveBindings().isDefault()) {
+                    return 0;
+                }
+                std::uint16_t rflags = pp::walk_device_detail::kRawMouseRightButtonDown;
+                if (logical == pp::keybind::kMouseLeft) rflags = pp::walk_device_detail::kRawMouseLeftButtonDown;
+                if (logical == pp::keybind::kMouseMiddle) rflags = pp::walk_device_detail::kRawMouseMiddleButtonDown;
                 app->walkDevice.onRawMouseInput(
-                    0, 0, pp::walk_device_detail::kRawMouseRightButtonDown, 0u, false,
+                    0, 0, rflags, 0u, false,
                     (GetKeyState(VK_MENU) & 0x8000) != 0);
                 return 0;
             }
@@ -8394,6 +8539,10 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         case WM_RBUTTONUP: {
             if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                if (!pp::keybind::liveBindings().isDefault()) {
+                    releaseTranslatedMouse(*app, pp::keybind::kMouseRight);
+                    return 0;
+                }
                 app->walkDevice.onRawMouseInput(
                     0, 0, pp::walk_device_detail::kRawMouseRightButtonUp, 0u, false,
                     (GetKeyState(VK_MENU) & 0x8000) != 0);
@@ -8403,6 +8552,11 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         case WM_MBUTTONDOWN:
         case WM_MBUTTONUP: {
+            if (app && msg == WM_MBUTTONDOWN && pp::keybind::uiState().listeningRow >= 0 &&
+                (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
+                bindListeningMouse(pp::keybind::kMouseMiddle);
+                return 0;
+            }
             // Do not route middle mouse button into weapon fire or payload cycling.
             if (app && app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
                 return 0;
@@ -8450,6 +8604,38 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_KEYUP: {
             if (app) {
                 const bool isDown = (msg == WM_KEYDOWN);
+                pp::keybind::ensureLoaded(app->menusSavesHook.sandboxDir());
+                // v1.0.15 KEYS tab: while waiting for a new key, capture it here.
+                if (pp::keybind::uiState().listeningRow >= 0) {
+                    if (isDown) {
+                        const bool repeat = (lParam & (1LL << 30)) != 0;
+                        if (!repeat) {
+                            int vk = static_cast<int>(wParam);
+                            const bool ext = (lParam & (1LL << 24)) != 0;
+                            if (vk == VK_CONTROL) vk = ext ? VK_RCONTROL : VK_LCONTROL;
+                            if (vk == VK_SHIFT) {
+                                const UINT mapped = MapVirtualKeyW(static_cast<UINT>((lParam >> 16) & 0xFF), MAPVK_VSC_TO_VK_EX);
+                                vk = (mapped == VK_RSHIFT) ? VK_RSHIFT : VK_LSHIFT;
+                            }
+                            auto& ui = pp::keybind::uiState();
+                            if (vk == VK_ESCAPE) {
+                                ui.listeningRow = -1;
+                                ui.invalidKey = false;
+                            } else if (pp::keybind::isLockedKey(vk) || vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU) {
+                                ui.invalidKey = true;
+                            } else {
+                                const int act = pp::keybind::actionIndexForRow(ui.listeningRow);
+                                if (act >= 0) {
+                                    pp::keybind::liveBindings().bind(static_cast<pp::keybind::KeyAction>(act), vk);
+                                    pp::keybind::saveLive();
+                                }
+                                ui.listeningRow = -1;
+                                ui.invalidKey = false;
+                            }
+                        }
+                    }
+                    return 0;
+                }
                 if (isDown && wParam == VK_F8) {
                     app->f8ScreenshotPending = true;
                     return 0;
@@ -8544,14 +8730,31 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     return 0;
                 }
                 if (isDown && wParam >= '1' && wParam <= '9' &&
-                    app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                    app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused() &&
+                    pp::keybind::liveBindings().actionForKey(static_cast<int>(wParam)) < 0) {
                     const std::size_t slot = static_cast<std::size_t>(wParam - '1');
                     if (slot < app->equippedWeaponIds.size()) {
                         (void)app->selectWeaponSlot(slot);
                         return 0;
                     }
                 }
+                if (isDown && wParam != VK_ESCAPE &&
+                    pp::keybind::liveBindings().get(pp::keybind::KeyAction::Pause) != VK_ESCAPE &&
+                    pp::keybind::liveBindings().actionForKey(static_cast<int>(wParam)) ==
+                        static_cast<int>(pp::keybind::KeyAction::Pause) &&
+                    (app->stepper.phase() == GameLoopPhase::Playing || app->stepper.isPaused())) {
+                    auto* pmenu = app->menusSavesHook.menu();
+                    if (!pmenu || !pmenu->isSettingsOpen()) {
+                        const bool nextPaused = !app->stepper.isPaused();
+                        app->stepper.setPaused(nextPaused);
+                        app->menusSavesHook.syncPhaseToMenu(app->stepper.phase());
+                        syncGameplayMouseCapture(*app, !nextPaused);
+                        if (nextPaused) { syncMenuMouseFromOsCursor(*app); }
+                        return 0;
+                    }
+                }
                 if (isDown && wParam == 'P' &&
+                    pp::keybind::liveBindings().actionForKey('P') < 0 &&
                     (app->stepper.phase() == GameLoopPhase::Playing || app->stepper.isPaused())) {
                     auto* menu = app->menusSavesHook.menu();
                     if (!menu || !menu->isSettingsOpen()) {
@@ -8564,6 +8767,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     }
                 }
                 if (isDown && wParam == VK_ESCAPE &&
+                    pp::keybind::liveBindings().get(pp::keybind::KeyAction::Pause) == VK_ESCAPE &&
                     app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
                     app->stepper.setPaused(true);
                     app->menusSavesHook.syncPhaseToMenu(app->stepper.phase());
@@ -8584,8 +8788,30 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 const bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
                 const bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                std::uint16_t gameplayVk = static_cast<std::uint16_t>(wParam);
+                bool swallowKey = false;
+                if (app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused() &&
+                    !pp::keybind::liveBindings().isDefault()) {
+                    int phys = static_cast<int>(wParam);
+                    if (phys == VK_CONTROL) phys = isExtended ? VK_RCONTROL : VK_LCONTROL;
+                    int mouseOut = 0;
+                    const int logical = pp::keybind::translateKeyDown(phys, mouseOut);
+                    if (mouseOut != 0) {
+                        std::uint16_t flags = 0u;
+                        if (mouseOut == pp::keybind::kMouseLeft) flags = isDown ? pp::walk_device_detail::kRawMouseLeftButtonDown : pp::walk_device_detail::kRawMouseLeftButtonUp;
+                        else if (mouseOut == pp::keybind::kMouseRight) flags = isDown ? pp::walk_device_detail::kRawMouseRightButtonDown : pp::walk_device_detail::kRawMouseRightButtonUp;
+                        else flags = isDown ? pp::walk_device_detail::kRawMouseMiddleButtonDown : pp::walk_device_detail::kRawMouseMiddleButtonUp;
+                        app->walkDevice.onRawMouseInput(0, 0, flags, 0u, false, altDown);
+                        return 0;
+                    }
+                    if (logical == 0) swallowKey = true;
+                    else gameplayVk = static_cast<std::uint16_t>(logical);
+                }
+                if (swallowKey) {
+                    return 0;
+                }
                 const auto esc = app->walkDevice.onRawKeyboard(
-                    static_cast<std::uint16_t>(wParam), scan, riFlags, altDown, ctrlDown);
+                    gameplayVk, scan, riFlags, altDown, ctrlDown);
                 if (esc == WalkDeviceEscAction::CloseWindow) {
                     app->running = false;
                     PostQuitMessage(0);
