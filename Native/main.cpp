@@ -822,6 +822,31 @@ struct LiveGameApp {
     std::vector<Matrix> dartBases{};
     std::vector<StuckTranqDart> stuckTranqDarts{};
     std::uint64_t lastDartAttachTick = 0u;
+    PlacedModelScene shrinkArcModel{};
+    std::vector<Matrix> shrinkArcBases{};
+    PlacedModelScene shockArcModel{};
+    std::vector<Matrix> shockArcBases{};
+    PlacedModelScene railTrailModel{};
+    std::vector<Matrix> railTrailBases{};
+    PlacedModelScene sonicProjModel{};
+    std::vector<Matrix> sonicProjBases{};
+    PlacedModelScene stasisProjModel{};
+    std::vector<Matrix> stasisProjBases{};
+    std::array<d3d11::ComRef<ID3D11ShaderResourceView>, 11> railTrailFrameSrvs{};
+    struct FlyingWeaponProjectile {
+        enum class Kind { Stasis, Sonic, Dart } kind = Kind::Stasis;
+        Point position{};
+        Point velocity{};
+        float gravity = 0.0f;
+        float ageSec = 0.0f;
+        float maxLifeSec = 2.0f;
+        float startScale = 1.0f;
+        float endScale = 1.0f;
+    };
+    std::vector<FlyingWeaponProjectile> flyingProjectiles{};
+    float weaponEffectAnimTime = 0.0f;
+    Point lastWeaponMuzzleWorld{0.0f, 0.0f, 0.0f};
+    bool hasLastWeaponMuzzleWorld = false;
     struct WorldBulletHole {
         Point position{};
         Point normal{0.0f, 1.0f, 0.0f};
@@ -1209,6 +1234,13 @@ struct LiveGameApp {
         dartModel = PlacedModelScene{};
         dartBases.clear();
         stuckTranqDarts.clear();
+        shrinkArcModel = PlacedModelScene{}; shrinkArcBases.clear();
+        shockArcModel = PlacedModelScene{}; shockArcBases.clear();
+        railTrailModel = PlacedModelScene{}; railTrailBases.clear();
+        sonicProjModel = PlacedModelScene{}; sonicProjBases.clear();
+        stasisProjModel = PlacedModelScene{}; stasisProjBases.clear();
+        flyingProjectiles.clear();
+        hasLastWeaponMuzzleWorld = false;
         worldBulletHoles.clear();
         lastDartAttachTick = 0u;
         if (!tsuTuningLoaded && !homePath.empty()) {
@@ -1583,7 +1615,7 @@ struct LiveGameApp {
                     }
                     // Share the world texture cache, but draw these templates only at deployed positions.
                     const auto firstItem = allPlacements.size();
-                    for (const char* model : {"dino_bait", "stasis_mine", "dart"}) {
+                    for (const char* model : {"dino_bait", "stasis_mine", "dart", "shrink_arc", "shock_arc", "rail_trail", "sonic_projectile", "stasis_projectile"}) {
                         PlacedModelSpec item{};
                         item.model = model;
                         item.kind = "equipment";
@@ -1623,12 +1655,106 @@ struct LiveGameApp {
                         if (index < 2u) {
                             deploymentBases[index].push_back(batch.batch.world);
                             deploymentModels[index].batches.push_back(std::move(batch));
-                        } else {
+                        } else if (index == 2u) {
                             dartBases.push_back(batch.batch.world);
                             dartModel.batches.push_back(std::move(batch));
+                        } else {
+                            batch.usesAdditiveBlend = true;
+                            batch.batch.state.alpha = AlphaMode::AlphaBlend;
+                            batch.batch.state.cull = CullMode::None;
+                            batch.materialFogEnabled = false;
+                            batch.batch.fog.enabled = false;
+                            if (index == 3u) { shrinkArcBases.push_back(batch.batch.world); shrinkArcModel.batches.push_back(std::move(batch)); }
+                            else if (index == 4u) { shockArcBases.push_back(batch.batch.world); shockArcModel.batches.push_back(std::move(batch)); }
+                            else if (index == 5u) { railTrailBases.push_back(batch.batch.world); railTrailModel.batches.push_back(std::move(batch)); }
+                            else if (index == 6u) { sonicProjBases.push_back(batch.batch.world); sonicProjModel.batches.push_back(std::move(batch)); }
+                            else if (index == 7u) { stasisProjBases.push_back(batch.batch.world); stasisProjModel.batches.push_back(std::move(batch)); }
                         }
                         return true;
                     }), batches.end());
+                    // Auto-normalize elongated beam/trail meshes (shrink_arc, shock_arc, rail_trail)
+                    // so their longest axis maps to +Z in [0, 1] and cross-section is centered at (0,0).
+                    auto normalizeBeamScene = [](PlacedModelScene& scene, std::vector<Matrix>& bases) {
+                        if (scene.batches.empty() || bases.size() != scene.batches.size()) return;
+                        float mnX = (std::numeric_limits<float>::max)(), mxX = -(std::numeric_limits<float>::max)();
+                        float mnY = (std::numeric_limits<float>::max)(), mxY = -(std::numeric_limits<float>::max)();
+                        float mnZ = (std::numeric_limits<float>::max)(), mxZ = -(std::numeric_limits<float>::max)();
+                        bool any = false;
+                        for (std::size_t bi = 0u; bi < scene.batches.size(); ++bi) {
+                            const Matrix& m = bases[bi];
+                            for (const auto& v : scene.batches[bi].batch.vertices) {
+                                const Point p = transformPoint(v.position, m);
+                                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+                                mnX = (std::min)(mnX, p.x); mxX = (std::max)(mxX, p.x);
+                                mnY = (std::min)(mnY, p.y); mxY = (std::max)(mxY, p.y);
+                                mnZ = (std::min)(mnZ, p.z); mxZ = (std::max)(mxZ, p.z);
+                                any = true;
+                            }
+                        }
+                        if (!any) return;
+                        const float sx = mxX - mnX, sy = mxY - mnY, sz = mxZ - mnZ;
+                        const float cx = 0.5f * (mnX + mxX), cy = 0.5f * (mnY + mxY), cz = 0.5f * (mnZ + mxZ);
+                        int axis = 2;
+                        float maxSpan = sz;
+                        if (sx >= sy && sx >= sz) { axis = 0; maxSpan = sx; }
+                        else if (sy >= sx && sy >= sz) { axis = 1; maxSpan = sy; }
+                        const float invLen = (maxSpan > 1.0e-4f) ? (1.0f / maxSpan) : 1.0f;
+                        const float crossSpan = (axis == 0) ? (std::max)(sy, sz)
+                                              : (axis == 1) ? (std::max)(sx, sz)
+                                                            : (std::max)(sx, sy);
+                        const float invCross = (crossSpan > 1.0e-4f) ? (1.0f / crossSpan) : 1.0f;
+                        for (std::size_t bi = 0u; bi < scene.batches.size(); ++bi) {
+                            const Matrix& m = bases[bi];
+                            for (auto& v : scene.batches[bi].batch.vertices) {
+                                const Point p = transformPoint(v.position, m);
+                                if (axis == 0) {
+                                    v.position = Point{(p.z - cz) * invCross, (p.y - cy) * invCross, (p.x - mnX) * invLen};
+                                } else if (axis == 1) {
+                                    v.position = Point{(p.x - cx) * invCross, (p.z - cz) * invCross, (p.y - mnY) * invLen};
+                                } else {
+                                    v.position = Point{(p.x - cx) * invCross, (p.y - cy) * invCross, (p.z - mnZ) * invLen};
+                                }
+                            }
+                            bases[bi] = identityMatrix();
+                            scene.batches[bi].batch.world = identityMatrix();
+                        }
+                    };
+                    auto normalizeCenteredProjectile = [](PlacedModelScene& scene, std::vector<Matrix>& bases) {
+                        if (scene.batches.empty() || bases.size() != scene.batches.size()) return;
+                        float mnX = (std::numeric_limits<float>::max)(), mxX = -(std::numeric_limits<float>::max)();
+                        float mnY = (std::numeric_limits<float>::max)(), mxY = -(std::numeric_limits<float>::max)();
+                        float mnZ = (std::numeric_limits<float>::max)(), mxZ = -(std::numeric_limits<float>::max)();
+                        bool any = false;
+                        for (std::size_t bi = 0u; bi < scene.batches.size(); ++bi) {
+                            const Matrix& m = bases[bi];
+                            for (const auto& v : scene.batches[bi].batch.vertices) {
+                                const Point p = transformPoint(v.position, m);
+                                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+                                mnX = (std::min)(mnX, p.x); mxX = (std::max)(mxX, p.x);
+                                mnY = (std::min)(mnY, p.y); mxY = (std::max)(mxY, p.y);
+                                mnZ = (std::min)(mnZ, p.z); mxZ = (std::max)(mxZ, p.z);
+                                any = true;
+                            }
+                        }
+                        if (!any) return;
+                        const float cx = 0.5f * (mnX + mxX), cy = 0.5f * (mnY + mxY), cz = 0.5f * (mnZ + mxZ);
+                        const float maxSpan = (std::max)({mxX - mnX, mxY - mnY, mxZ - mnZ, 1.0e-4f});
+                        const float invSpan = 1.0f / maxSpan;
+                        for (std::size_t bi = 0u; bi < scene.batches.size(); ++bi) {
+                            const Matrix& m = bases[bi];
+                            for (auto& v : scene.batches[bi].batch.vertices) {
+                                const Point p = transformPoint(v.position, m);
+                                v.position = Point{(p.x - cx) * invSpan, (p.y - cy) * invSpan, (p.z - cz) * invSpan};
+                            }
+                            bases[bi] = identityMatrix();
+                            scene.batches[bi].batch.world = identityMatrix();
+                        }
+                    };
+                    normalizeBeamScene(shrinkArcModel, shrinkArcBases);
+                    normalizeBeamScene(shockArcModel, shockArcBases);
+                    normalizeBeamScene(railTrailModel, railTrailBases);
+                    normalizeCenteredProjectile(sonicProjModel, sonicProjBases);
+                    normalizeCenteredProjectile(stasisProjModel, stasisProjBases);
                     // Re-center dartModel bases so (0, 0, 0) sits at the dart's needle tip (+Z end)
                     // and the shaft trails along -Z, eliminating any floating gap on dino meshes.
                     if (!dartModel.batches.empty() && dartBases.size() == dartModel.batches.size()) {
@@ -4618,6 +4744,16 @@ const float sx = maxP.x - minP.x;
                                     bulletHoleGeneralSrv)) {
             (void)uploadFromStx(findFileCI("bullet hole general.stx"), bulletHoleGeneralSrv);
         }
+        for (int rf = 0; rf < 11; ++rf) {
+            railTrailFrameSrvs[static_cast<std::size_t>(rf)].reset();
+            char jpgName[32]{};
+            char stxName[32]{};
+            std::snprintf(jpgName, sizeof(jpgName), "rail_trail%04d.jpg", rf);
+            std::snprintf(stxName, sizeof(stxName), "rail_trail%04d.stx", rf);
+            if (!uploadFromExternalPair(findFileCI(jpgName), fs::path{}, railTrailFrameSrvs[static_cast<std::size_t>(rf)])) {
+                (void)uploadFromStx(findFileCI(stxName), railTrailFrameSrvs[static_cast<std::size_t>(rf)]);
+            }
+        }
 
         // 2. Footprint decals: prefer uprez footprint_black.jpg + footprint_*_a.jpg, fallback to *.stx.
         const fs::path fpBaseRgb = findFileCI("footprint_black.jpg");
@@ -6365,6 +6501,106 @@ const float sx = maxP.x - minP.x;
                             (void)d3d11::submitPlacedModelPass(submitter, passTarget, dartModel, placedModelGpuCache);
                         }
                     }
+
+                    // Advance and render visible 3D flying weapon projectiles (Stasis long arc, Sonic wave, Tranq dart)
+                    {
+                        const float projDt = std::isfinite(rawDtSeconds) && rawDtSeconds > 0.0
+                            ? static_cast<float>((std::min)(rawDtSeconds, 0.05))
+                            : (1.0f / 60.0f);
+                        if (!stepper.isPaused()) {
+                            weaponEffectAnimTime += projDt;
+                            std::size_t wIdx = 0u;
+                            for (std::size_t i = 0u; i < flyingProjectiles.size(); ++i) {
+                                FlyingWeaponProjectile& fp = flyingProjectiles[i];
+                                fp.ageSec += projDt;
+                                fp.velocity.y -= fp.gravity * projDt;
+                                fp.position.x += fp.velocity.x * projDt;
+                                fp.position.y += fp.velocity.y * projDt;
+                                fp.position.z += fp.velocity.z * projDt;
+                                bool alive = (fp.ageSec < fp.maxLifeSec);
+                                if (alive && fp.position.y < -50.0f) alive = false;
+                                if (alive) flyingProjectiles[wIdx++] = fp;
+                            }
+                            flyingProjectiles.resize(wIdx);
+                        }
+                        auto drawFlyingScene = [&](PlacedModelScene& scene, const FlyingWeaponProjectile& fp) {
+                            if (scene.batches.empty()) return;
+                            const float t01 = std::clamp(fp.ageSec / (std::max)(fp.maxLifeSec, 0.01f), 0.0f, 1.0f);
+                            const float sc = fp.startScale + (fp.endScale - fp.startScale) * t01;
+                            const float vx = fp.velocity.x, vy = fp.velocity.y, vz = fp.velocity.z;
+                            const float vLen = std::sqrt(vx * vx + vy * vy + vz * vz);
+                            const float yaw = (vLen > 1.0e-4f) ? std::atan2(vx, vz) : 0.0f;
+                            const float horiz = std::sqrt(vx * vx + vz * vz);
+                            const float pitch = (vLen > 1.0e-4f) ? std::atan2(-vy, (std::max)(horiz, 1.0e-4f)) : 0.0f;
+                            const float cy = std::cos(yaw), sy = std::sin(yaw);
+                            const float cp = std::cos(pitch), sp = std::sin(pitch);
+                            for (auto& pmb : scene.batches) {
+                                Matrix m = identityMatrix();
+                                // Scale -> Pitch -> Yaw -> Translate
+                                m[0][0] = sc * cy;           m[0][1] = 0.0f;      m[0][2] = -sc * sy;
+                                m[1][0] = sc * sy * sp;      m[1][1] = sc * cp;   m[1][2] = sc * cy * sp;
+                                m[2][0] = sc * sy * cp;      m[2][1] = -sc * sp;  m[2][2] = sc * cy * cp;
+                                m[3][0] = fp.position.x;     m[3][1] = fp.position.y; m[3][2] = fp.position.z;
+                                pmb.batch.world = m;
+                                pmb.batch.viewProjection = view.matrices.viewProjection;
+                                pmb.batch.fog.enabled = false;
+                            }
+                            (void)d3d11::submitPlacedModelPass(submitter, passTarget, scene, placedModelGpuCache);
+                        };
+                        for (const FlyingWeaponProjectile& fp : flyingProjectiles) {
+                            if (fp.kind == FlyingWeaponProjectile::Kind::Stasis) drawFlyingScene(stasisProjModel, fp);
+                            else if (fp.kind == FlyingWeaponProjectile::Kind::Sonic) drawFlyingScene(sonicProjModel, fp);
+                            else if (fp.kind == FlyingWeaponProjectile::Kind::Dart && !dartModel.batches.empty()) drawFlyingScene(dartModel, fp);
+                        }
+                    }
+
+                    // Render 3D animated 11-frame 2mm Rail Gun trails (rail_trail.SSM + rail_trail0000..0010.jpg)
+                    if (!railTrailModel.batches.empty() && fieldRuntime.hasSession()) {
+                        const auto& trails = fieldRuntime.session().activeRailTrails();
+                        for (const FieldRailTrailInstance& tr : trails) {
+                            if (tr.state.expired) continue;
+                            const float dx = tr.endPoint.x - tr.origin.x;
+                            const float dy = tr.endPoint.y - tr.origin.y;
+                            const float dz = tr.endPoint.z - tr.origin.z;
+                            const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+                            if (!std::isfinite(len) || len < 0.25f) continue;
+                            const float fx = dx / len, fy = dy / len, fz = dz / len;
+                            // Offset trail start slightly toward barrel (right & down) so player sees the glowing beam leave the gun.
+                            float rx = fz, ry = 0.0f, rz = -fx;
+                            const float rLen = std::sqrt(rx * rx + rz * rz);
+                            if (rLen > 1.0e-4f) { rx /= rLen; rz /= rLen; } else { rx = 1.0f; rz = 0.0f; }
+                            const float ux = fy * rz - fz * ry;
+                            const float uy = fz * rx - fx * rz;
+                            const float uz = fx * ry - fy * rx;
+                            const Point startPt{
+                                tr.origin.x + rx * 0.16f - ux * 0.11f + fx * 0.55f,
+                                tr.origin.y + ry * 0.16f - uy * 0.11f + fy * 0.55f,
+                                tr.origin.z + rz * 0.16f - uz * 0.11f + fz * 0.55f
+                            };
+                            const float bdx = tr.endPoint.x - startPt.x;
+                            const float bdy = tr.endPoint.y - startPt.y;
+                            const float bdz = tr.endPoint.z - startPt.z;
+                            const float bLen = std::clamp(std::sqrt(bdx * bdx + bdy * bdy + bdz * bdz), 0.5f, 180.0f);
+                            const float bfx = bdx / bLen, bfy = bdy / bLen, bfz = bdz / bLen;
+                            const float beamWidth = 0.28f;
+                            const int frameIdx = std::clamp(tr.state.currentFrame, 0, 10);
+                            ID3D11ShaderResourceView* frameSrv = railTrailFrameSrvs[static_cast<std::size_t>(frameIdx)].get();
+                            for (auto& pmb : railTrailModel.batches) {
+                                Matrix m = identityMatrix();
+                                m[0][0] = rx * beamWidth; m[0][1] = ry * beamWidth; m[0][2] = rz * beamWidth;
+                                m[1][0] = ux * beamWidth; m[1][1] = uy * beamWidth; m[1][2] = uz * beamWidth;
+                                m[2][0] = bfx * bLen;     m[2][1] = bfy * bLen;     m[2][2] = bfz * bLen;
+                                m[3][0] = startPt.x;      m[3][1] = startPt.y;      m[3][2] = startPt.z;
+                                pmb.batch.world = m;
+                                pmb.batch.viewProjection = view.matrices.viewProjection;
+                                pmb.batch.fog.enabled = false;
+                                ID3D11ShaderResourceView* srv = frameSrv ? frameSrv : placedModelGpuCache.findSrv(pmb.batch.texture.id);
+                                if (srv) {
+                                    (void)submitter.submitBatch(passTarget, pmb.batch, srv, d3d11::BlendMode::Additive);
+                                }
+                            }
+                        }
+                    }
                 }
 
                     // Classic shadows: original Generic_Shadow blobs under dinosaurs
@@ -6612,8 +6848,59 @@ const float sx = maxP.x - minP.x;
                     lowerFiredWid != "dino_bait" && lowerFiredWid != "stasis_mine";
                 if (shotFiredThisFrame && weaponHasMuzzleFlash) {
                     const bool isShrinkWep = (lowerFiredWid.find("shrink") != std::string::npos);
-                    muzzleFlashTimer = isShrinkWep ? 0.36f : kMuzzleFlashDurationSec;
+                    const bool isElectroWep = (lowerFiredWid.find("electro") != std::string::npos || lowerFiredWid.find("shock") != std::string::npos);
+                    const bool isRailWep = (lowerFiredWid.find("rail") != std::string::npos);
+                    const bool isStasisWep = (lowerFiredWid.find("stasis") != std::string::npos);
+                    const bool isSonicWep = (lowerFiredWid.find("sonic") != std::string::npos);
+                    const bool isTranqWep = (lowerFiredWid.find("tranq") != std::string::npos || lowerFiredWid.find("trank") != std::string::npos);
+                    muzzleFlashTimer = (isShrinkWep || isElectroWep) ? 0.24f : (isRailWep ? 0.16f : kMuzzleFlashDurationSec);
                     audioHudHook.setMuzzleFlashActive(1.0f);
+
+                    // Spawn visible 3D world projectiles matching Projectiles.sss & Clint's original F7 references
+                    if (isStasisWep || isSonicWep || isTranqWep) {
+                        const Point& eye = wf.cameraPose.eye;
+                        const Point& fwd = view.matrices.basis.forward;
+                        const Point& rgt = view.matrices.basis.right;
+                        const Point& upv = view.matrices.basis.up;
+                        const Point startPos{
+                            eye.x + rgt.x * 0.18f - upv.x * 0.12f + fwd.x * 0.75f,
+                            eye.y + rgt.y * 0.18f - upv.y * 0.12f + fwd.y * 0.75f,
+                            eye.z + rgt.z * 0.18f - upv.z * 0.12f + fwd.z * 0.75f
+                        };
+                        FlyingWeaponProjectile fp{};
+                        fp.position = startPos;
+                        if (isStasisWep) {
+                            // Stasis Gun: glowing pink/white orb fired in a long ballistic gravity arc
+                            fp.kind = FlyingWeaponProjectile::Kind::Stasis;
+                            const float spd = 38.0f;
+                            fp.velocity = Point{fwd.x * spd, fwd.y * spd + 2.8f, fwd.z * spd};
+                            fp.gravity = 15.0f;
+                            fp.maxLifeSec = 2.8f;
+                            fp.startScale = 0.42f;
+                            fp.endScale = 0.58f;
+                        } else if (isSonicWep) {
+                            // Sonic Blaster (Projectiles.sss SonicVisible: Velocity=50, Drop=0)
+                            fp.kind = FlyingWeaponProjectile::Kind::Sonic;
+                            const float spd = 50.0f;
+                            fp.velocity = Point{fwd.x * spd, fwd.y * spd, fwd.z * spd};
+                            fp.gravity = 0.0f;
+                            fp.maxLifeSec = 1.5f;
+                            fp.startScale = 0.65f;
+                            fp.endScale = 2.20f;
+                        } else {
+                            // Tranq Pistol / Rifle visible flying dart
+                            fp.kind = FlyingWeaponProjectile::Kind::Dart;
+                            const bool isPistol = (lowerFiredWid.find("pistol") != std::string::npos);
+                            const float spd = isPistol ? 90.0f : 155.0f;
+                            fp.velocity = Point{fwd.x * spd, fwd.y * spd, fwd.z * spd};
+                            fp.gravity = 9.8f;
+                            fp.maxLifeSec = 0.65f;
+                            fp.startScale = 1.35f;
+                            fp.endScale = 1.35f;
+                        }
+                        if (flyingProjectiles.size() >= 64u) flyingProjectiles.erase(flyingProjectiles.begin());
+                        flyingProjectiles.push_back(fp);
+                    }
                 }
 
                 // First-person 3D weapon viewmodel pass (depth cleared, fog disabled).
@@ -6693,7 +6980,12 @@ const float sx = maxP.x - minP.x;
                             static_cast<float>(swapChain.height()),
                             muzzlePxX, muzzlePxY)) {
                         float flashScaleMul = 1.0f;
-                        if (lowerWid.find("shot") != std::string::npos) flashScaleMul = 1.15f;
+                        if (lowerWid.find("shrink") != std::string::npos) flashScaleMul = 1.30f;
+                        else if (lowerWid.find("rail") != std::string::npos) flashScaleMul = 1.25f;
+                        else if (lowerWid.find("shot") != std::string::npos) flashScaleMul = 1.20f;
+                        else if (lowerWid.find("electro") != std::string::npos || lowerWid.find("shock") != std::string::npos) flashScaleMul = 1.15f;
+                        else if (lowerWid.find("sonic") != std::string::npos) flashScaleMul = 1.15f;
+                        else if (lowerWid.find("stasis") != std::string::npos) flashScaleMul = 1.05f;
                         else if (lowerWid.find("pistol") != std::string::npos) flashScaleMul = 0.82f;
                         else if (lowerWid.find("tranq") != std::string::npos || lowerWid.find("trank") != std::string::npos) flashScaleMul = 0.88f;
                         audioHudHook.setMuzzleFlashScreenPos(muzzlePxX, muzzlePxY, flashScaleMul);
@@ -6740,6 +7032,51 @@ const float sx = maxP.x - minP.x;
                         ModelPassFilter::AlphaBlendOnly,
                         nullptr,
                         true);
+                    // Render authentic 3D Shrink Ray (shrink_arc.SSM) and Electron Gun (shock_arc.SSM)
+                    // energy arcs projecting from the exact 3D barrel tip straight toward the crosshair.
+                    const bool showShrinkArc =
+                        (lowerWid.find("shrink") != std::string::npos) &&
+                        !shrinkArcModel.batches.empty() &&
+                        (muzzleFlashTimer > 0.0f || (ctx.lastTick != nullptr && ctx.lastTick->sim.showShrinkBeam));
+                    const bool showShockArc =
+                        (lowerWid.find("electro") != std::string::npos || lowerWid.find("shock") != std::string::npos) &&
+                        !shockArcModel.batches.empty() &&
+                        (muzzleFlashTimer > 0.0f);
+                    if (showShrinkArc || showShockArc) {
+                        PlacedModelScene& arcScene = showShrinkArc ? shrinkArcModel : shockArcModel;
+                        const Point tipCam = transformPoint(weaponMuzzleTipLocal, vmModel);
+                        const Point targetCam{0.0f, 0.0f, 7.5f};
+                        const float dx = targetCam.x - tipCam.x;
+                        const float dy = targetCam.y - tipCam.y;
+                        const float dz = targetCam.z - tipCam.z;
+                        const float bLen = (std::max)(std::sqrt(dx * dx + dy * dy + dz * dz), 0.25f);
+                        const float fx = dx / bLen, fy = dy / bLen, fz = dz / bLen;
+                        // Orthonormal basis around beam axis + animated roll spin
+                        float rx = fz, ry = 0.0f, rz = -fx;
+                        const float rLen = std::sqrt(rx * rx + rz * rz);
+                        if (rLen > 1.0e-4f) { rx /= rLen; rz /= rLen; } else { rx = 1.0f; rz = 0.0f; }
+                        const float ux = fy * rz - fz * ry;
+                        const float uy = fz * rx - fx * rz;
+                        const float uz = fx * ry - fy * rx;
+                        const float roll = weaponEffectAnimTime * (showShrinkArc ? 16.0f : 26.0f);
+                        const float cr = std::cos(roll), sr = std::sin(roll);
+                        const float rrx = rx * cr + ux * sr, rry = ry * cr + uy * sr, rrz = rz * cr + uz * sr;
+                        const float uux = -rx * sr + ux * cr, uuy = -ry * sr + uy * cr, uuz = -rz * sr + uz * cr;
+                        const float width = showShrinkArc ? 0.34f : 0.30f;
+                        for (PlacedModelBatch& pmb : arcScene.batches) {
+                            Matrix m = identityMatrix();
+                            m[0][0] = rrx * width; m[0][1] = rry * width; m[0][2] = rrz * width;
+                            m[1][0] = uux * width; m[1][1] = uuy * width; m[1][2] = uuz * width;
+                            m[2][0] = fx * bLen;   m[2][1] = fy * bLen;   m[2][2] = fz * bLen;
+                            m[3][0] = tipCam.x;    m[3][1] = tipCam.y;    m[3][2] = tipCam.z;
+                            pmb.batch.world = m;
+                            pmb.batch.viewProjection = vmCam.viewProjection;
+                            pmb.batch.fog.enabled = false;
+                            pmb.usesAdditiveBlend = true;
+                        }
+                        (void)d3d11::submitPlacedModelPass(
+                            submitter, vmTarget, arcScene, placedModelGpuCache, ModelPassFilter::All, nullptr, true);
+                    }
                     mgVm.surfaceKind = pp::modern::kSurfaceNormal;
                     mgVm.cameraPos = prevVmCamera;
                     mgVm.sunDirection = prevVmSun;
@@ -6990,7 +7327,9 @@ const float sx = maxP.x - minP.x;
             !stepper.isPaused() &&
             ((visualsHook.hasBinding() && visualsHook.lastOutput().weaponFiredThisFrame) ||
              muzzleDiagFired)) {
-            muzzleFlashTimer = kMuzzleFlashDurationSec;
+            const std::string lw = toLowerAscii(activeWeaponId);
+            const bool isCont = (lw.find("shrink") != std::string::npos || lw.find("electro") != std::string::npos || lw.find("shock") != std::string::npos);
+            muzzleFlashTimer = (std::max)(muzzleFlashTimer, isCont ? 0.24f : kMuzzleFlashDurationSec);
             audioHudHook.setMuzzleFlashActive(1.0f);
         } else if (muzzleFlashTimer > 0.0f) {
             const float decayDt = std::isfinite(rawDtSeconds) && rawDtSeconds > 0.0
