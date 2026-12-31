@@ -1928,7 +1928,7 @@ private:
             out.asleep = (out.vitalStatus == ActorVitalStatus::Asleep);
             out.defeated = (out.vitalStatus == ActorVitalStatus::Defeated);
             out.incapacitated = out.asleep || out.defeated;
-            out.freezeAnimation = out.incapacitated;
+            out.freezeAnimation = out.incapacitated || (sim.agent.vitals.stunRemainingSeconds > 0.0f) || sim.agent.vitals.foamed;
 
             out.health = sim.agent.vitals.health;
             out.maxHealth = sim.agent.vitals.maxHealth;

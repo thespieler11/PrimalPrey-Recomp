@@ -1640,44 +1640,7 @@ public:
                 const float pulse = 0.76f + 0.24f * intensity;
                 const std::string flashStem = resolveMuzzleFlashStem();
                 if (!flashStem.empty()) {
-                    // For Shrink Ray (SDWShrink, Projectiles.sss ShrinkProj), render the authentic
-                    // glowing green sinusoidal energy wave (models\weapons\shrink_arc.jpg) projecting
-                    // forward from the barrel toward the crosshair along with expanding wave pulses.
-                    if (flashStem == "flash_shrink" &&
-                        std::find(loadedMuzzleFlashStems_.begin(), loadedMuzzleFlashStems_.end(), "shrink_arc") != loadedMuzzleFlashStems_.end()) {
-                        const float tx = vw * 0.50f;
-                        const float ty = vh * 0.50f;
-                        const float progress = 1.0f - intensity;
-                        for (int seg = 0; seg < 4; ++seg) {
-                            const float frac = std::clamp(0.16f + static_cast<float>(seg) * 0.22f + progress * 0.28f, 0.0f, 1.0f);
-                            const float px = cx + (tx - cx) * frac;
-                            const float py = cy + (ty - cy) * frac;
-                            const float segW = (110.0f + frac * 170.0f) * scale * muzzleFlashScaleMul_;
-                            const float segH = (160.0f + frac * 120.0f) * scale * muzzleFlashScaleMul_;
-                            const float fade = intensity * (1.0f - frac * 0.45f);
-                            pp::hud::HudOverlayQuad wq{};
-                            wq.x = px - segW * 0.5f;
-                            wq.y = py - segH * 0.5f;
-                            wq.width = segW;
-                            wq.height = segH;
-                            wq.ndcMinX = wq.x * invW - 1.0f;
-                            wq.ndcMaxX = (wq.x + wq.width) * invW - 1.0f;
-                            wq.ndcMaxY = 1.0f - wq.y * invH;
-                            wq.ndcMinY = 1.0f - (wq.y + wq.height) * invH;
-                            const float vShift = std::fmod(progress * 2.5f + static_cast<float>(seg) * 0.25f, 1.0f);
-                            wq.uvMinX = 0.0f;
-                            wq.uvMaxX = 1.0f;
-                            wq.uvMinY = vShift;
-                            wq.uvMaxY = vShift + 1.0f;
-                            wq.layer = 99;
-                            wq.stem = "shrink_arc";
-                            wq.blendMode = pp::hud::CrosshairBlendMode::Additive;
-                            wq.category = pp::hud::HudOverlayCategory::Other;
-                            wq.color = pp::hud::HudOverlayColor{fade * 0.85f, fade, fade * 0.85f, fade};
-                            wq.spriteTint = wq.color;
-                            flashDl.quads.push_back(std::move(wq));
-                        }
-                    }
+                    // 3D shrink_arc.SSM & shock_arc.SSM beams are rendered directly in 3D viewmodel space in main.cpp.
                     // Use authentic uprez'd models\weapons\flash_*.jpg sprite with additive blend.
                     const float size = (flashStem == "flash_shrink" ? 235.0f : 188.0f) * scale * muzzleFlashScaleMul_ * pulse;
                     pp::hud::HudOverlayQuad q{};
