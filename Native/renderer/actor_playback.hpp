@@ -848,7 +848,8 @@ public:
         if (!hasMinY || !std::isfinite(minY) || minY >= targetMinY) {
             return;
         }
-        const float liftY = targetMinY - minY;
+        // Clamp lift so steep hillside death poses don't levitate the entire carcass meters into the air.
+        const float liftY = std::clamp(targetMinY - minY, 0.0f, 0.28f);
         for (AnimatedActorBatch& ab : actor.batches) {
             ab.pmb.batch.world[3][1] += liftY;
             ab.pmb.worldOrigin.y += liftY;

@@ -1897,7 +1897,9 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     }
 
     // 2. Grounding validation.
-    const double maxSlope = dw::clampD(dw::sanitizeFiniteD(species.maxSlopeRadians), 0.0, dw::kHardMaxSlopeRadians);
+    const bool pursuing = (agent.behavior == WildlifeBehaviorState::Charge);
+    const double baseMaxSlope = dw::clampD(dw::sanitizeFiniteD(species.maxSlopeRadians), 0.0, dw::kHardMaxSlopeRadians);
+    const double maxSlope = pursuing ? (std::max)(baseMaxSlope, 1.05) : baseMaxSlope;
     const double cosMaxSlope = std::cos(maxSlope);
     const double tanMaxSlope = std::tan(maxSlope);
     const double maxWaterDepth = dw::sanitizeNonNegativeD(species.maxWaterDepth);

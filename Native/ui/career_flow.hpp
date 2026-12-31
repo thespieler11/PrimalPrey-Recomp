@@ -305,6 +305,17 @@ struct CareerCatalog {
             if (!p.ui.hasUiMetadata) {
                 continue;
             }
+            // Projectiles.sss FoamProj ("Stun Gun") is cut content ("removed because it sucked")
+            // that reuses ElectronGun's model; exclude it from the store catalog.
+            {
+                std::string pid(trimAscii(p.id));
+                std::string pname(trimAscii(p.ui.displayName));
+                for (char& c : pid) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                for (char& c : pname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (pid == "foamproj" || pname == "stun gun") {
+                    continue;
+                }
+            }
             StoreItem item;
             item.kind = StoreItem::Kind::Weapon;
             item.id = std::string(trimAscii(p.id));
