@@ -1770,7 +1770,7 @@ int main() {
     // =========================================================================
     {
         // 1. Issue Reporter version tag updated to v1.0.6
-        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.14",
+        check(std::string_view(pp::kIssueReporterBuildVersion) == "v1.0.15",
               "v1.0.14: IssueReporter version string updated to v1.0.14");
 
         // 2. Episode 1 daytime custom fog pushed back for lake island visibility
@@ -1816,7 +1816,7 @@ int main() {
     // =========================================================================
     {
         // 1. Version bump
-        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.14",
+        check(std::string(pp::kIssueReporterBuildVersion) == "v1.0.15",
               "v1.0.14: kIssueReporterBuildVersion bumped to v1.0.14");
 
         // 2. TsuTuningConfig defaults (baked from user's F9 tsu_tuning.txt) & save/load round-trip
