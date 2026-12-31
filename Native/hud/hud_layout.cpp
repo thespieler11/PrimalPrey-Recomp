@@ -1032,14 +1032,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             reportedFrac = static_cast<float>(filledCols) / static_cast<float>(kHudBarSegments);
         }
 
+        // Match original Primal Prey energy bar direction (verified in report_20261231_145328):
+        // depleted YELLOW sits on the LEFT (next to compass), remaining GREEN sits on the RIGHT (next to battery).
         HudSpriteCommand staminaBg;
         staminaBg.id = "hud_stamina_bar_bg";
         staminaBg.textureStem = hudBarSpriteStem(HudBarState::Empty, snapshot.weapon.chargeMode);
-        staminaBg.rect = {clampToFloat(rightBarX + barW * static_cast<double>(splitU)),
+        staminaBg.rect = {clampToFloat(rightBarX),
                           clampToFloat(barTop),
                           clampToFloat(barW * static_cast<double>(1.0f - splitU)),
                           clampToFloat(barH)};
-        staminaBg.uvOffsetU = 0.0f;
+        staminaBg.uvOffsetU = splitU;
         staminaBg.uvWidth = 1.0f - splitU;
         staminaBg.flipX = true;
         staminaBg.tint = {255, 255, 255, 255};
@@ -1050,9 +1052,11 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         staminaFill.id = "hud_stamina_bar_fill";
         staminaFill.textureStem = hudBarSpriteStem(
             splitU > 0.0f ? HudBarState::Full : HudBarState::Empty, snapshot.weapon.chargeMode);
-        staminaFill.rect = {clampToFloat(rightBarX), clampToFloat(barTop),
-                            clampToFloat(barW * static_cast<double>(splitU)), clampToFloat(barH)};
-        staminaFill.uvOffsetU = 1.0f - splitU;
+        staminaFill.rect = {clampToFloat(rightBarX + barW * static_cast<double>(1.0f - splitU)),
+                            clampToFloat(barTop),
+                            clampToFloat(barW * static_cast<double>(splitU)),
+                            clampToFloat(barH)};
+        staminaFill.uvOffsetU = 0.0f;
         staminaFill.uvWidth = splitU;
         staminaFill.flipX = true;
         staminaFill.fillFraction = reportedFrac;
@@ -1217,8 +1221,13 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         eqY -= static_cast<double>(safeLineSpacing);
     }
 
-    // Callbox widget anchored to screens.scr:hudcallbox (0x005F18E4 / 0x005F1A00).
-    if (snapshot.callboxActive) {
+    // Only show mission outcome banners (HUNT COMPLETE / MISSION FAILED); omit synthetic
+    // bottom-left dark callbox/Normal_dinosaurs box per Clint playtest report_20261231_163521.
+    // v1.0.18: Hide live "[CALL]" / "Normal_dinosaurs" callbox clutter while keeping explicit banners.
+    const bool isClutterCallText =
+        (snapshot.callboxText.find("[CALL]") != std::string::npos) ||
+        (snapshot.callboxText.find("Normal_dinosaurs") != std::string::npos);
+    if (snapshot.callboxActive && !isClutterCallText) {
         HudSpriteCommand cbBg;
         cbBg.id = "hud_callbox_bg";
         cbBg.textureStem = "hud_icon_back";

@@ -712,6 +712,8 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                 } else if (cueId == kWeaponCueShrinkrayLoop || cueId == "ws-shrinkray-hum-loop") {
                     outStoppedCount += activeBackend_->stopStem("ws-shrinkray-hum-loop");
                     outStoppedCount += activeBackend_->stopStem("ws-shrinkray-fire");
+                } else if (cueId == kWeaponCueElectronRodLoop || cueId == "ws-electron-rod") {
+                    outStoppedCount += activeBackend_->stopStem("ws-electron-rod");
                 } else if (cueId == kWeaponCueRailgunLoop || cueId == "ws-railgun-loop") {
                     outStoppedCount += activeBackend_->stopStem("ws-railgun-loop");
                 }

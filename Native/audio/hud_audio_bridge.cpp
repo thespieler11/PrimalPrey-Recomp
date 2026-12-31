@@ -516,10 +516,13 @@ std::string_view weaponFireCueForName(std::string_view weaponName) noexcept {
         }
         return kWeaponCueTrankFire;
     }
-    if (containsCaseInsensitive(weaponName, "electron")) {
+    if (containsCaseInsensitive(weaponName, "electro")) {
         return kWeaponCueElectronRodFire;
     }
     if (containsCaseInsensitive(weaponName, "stasis")) {
+        if (containsCaseInsensitive(weaponName, "gun")) {
+            return kWeaponCueStasisPowerup;
+        }
         return kWeaponCueStasisMine;
     }
     if (containsCaseInsensitive(weaponName, "mine")) {
@@ -591,7 +594,7 @@ std::string_view weaponIdleLoopCueForName(std::string_view weaponName) noexcept 
     if (containsCaseInsensitive(weaponName, "shrink")) {
         return kWeaponCueShrinkrayLoop;
     }
-    if (containsCaseInsensitive(weaponName, "electron")) {
+    if (containsCaseInsensitive(weaponName, "electro")) {
         return kWeaponCueElectronRodLoop;
     }
     return {};

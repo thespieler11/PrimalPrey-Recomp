@@ -815,7 +815,7 @@ void testHudReticleCompassAndLayout() {
             }
         }
         check(chargeStem == "hud_bar_solid_full" && near(chargeFrac, 0.75f) &&
-                  chargeFlipX && near(chargeUvOff, 0.25f),
+                  chargeFlipX && near(chargeUvOff, 0.0f),
               "hud_stamina_bar_fill binds to weapon.charge when chargeMode is true");
         check(chargeDigits.size() == 1u && chargeDigits[0] == "hud_icon_3",
               "chargeMode digit readout displays spare-battery count (ammoReserve = 3)");

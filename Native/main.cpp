@@ -681,6 +681,12 @@ static bool isWaterTerrainBatch(const DrawBatch& batch) {
            pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "water");
 }
 
+static bool isLavaTerrainBatch(const DrawBatch& batch) {
+    return batch.source == BatchSourceKind::ZoneTerrain &&
+           !batch.texture.name.empty() &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "lava");
+}
+
 static bool isQuicksandTerrainBatch(const DrawBatch& batch) {
     return batch.source == BatchSourceKind::ZoneTerrain &&
            !batch.texture.name.empty() &&
@@ -1221,7 +1227,7 @@ struct LiveGameApp {
         submitter.clearStaticGeometryCache();
         terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
         for (DrawBatch& tb : terrainScene.batches) {
-            if (!isWaterTerrainBatch(tb)) {
+            if (!isWaterTerrainBatch(tb) && !isLavaTerrainBatch(tb)) {
                 tb.staticGeometryKey = nextStaticGeoKey++;
             }
         }
@@ -4827,6 +4833,13 @@ const float sx = maxP.x - minP.x;
             opts.enableDepthTest = (passTarget.depthTarget != nullptr);
             opts.texture.bound = true;
             if (fieldRuntime.buildBloodDropDecalBatch(opts, bloodDropBatchScratch_)) {
+                for (auto& v : bloodDropBatchScratch_.vertices) {
+                    const GroundSample gs = walkRuntime.sampler().sample(v.position.x, v.position.z);
+                    if (gs.valid && std::isfinite(gs.groundY)) {
+                        v.position.y = gs.groundY + 0.025f;
+                    }
+                    v.alpha = static_cast<std::uint8_t>((static_cast<unsigned>(v.alpha) * 185u) / 255u);
+                }
                 (void)submitter.submitBatch(
                     passTarget, bloodDropBatchScratch_, bloodDropDecalSrv.get());
             }
@@ -4862,6 +4875,13 @@ const float sx = maxP.x - minP.x;
                 const DinosaurSpecies sp = static_cast<DinosaurSpecies>(slot);
                 if (fieldRuntime.buildFootprintDecalBatchForSpecies(
                         sp, opts, footprintBatchScratch_)) {
+                    for (auto& v : footprintBatchScratch_.vertices) {
+                        const GroundSample gs = walkRuntime.sampler().sample(v.position.x, v.position.z);
+                        if (gs.valid && std::isfinite(gs.groundY)) {
+                            v.position.y = gs.groundY + 0.025f;
+                        }
+                        v.alpha = static_cast<std::uint8_t>((static_cast<unsigned>(v.alpha) * 145u) / 255u);
+                    }
                     (void)submitter.submitBatch(passTarget, footprintBatchScratch_, srv);
                 }
             }
@@ -5241,10 +5261,10 @@ const float sx = maxP.x - minP.x;
                         }
                     }
                     prevCallBoxKeyDown = callBoxDown;
-                    const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0 && pp::keybind::liveBindings().actionForKey('X') < 0;
+                    const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0;
                     if (baitDown && !prevBaitKeyDown && focused) (void)selectDeployable(false);
                     prevBaitKeyDown = baitDown;
-                    const bool mineDown = (GetAsyncKeyState('I') & 0x8000) != 0 && pp::keybind::liveBindings().actionForKey('I') < 0;
+                    const bool mineDown = (GetAsyncKeyState('I') & 0x8000) != 0;
                     if (mineDown && !prevMineKeyDown && focused) (void)selectDeployable(true);
                     prevMineKeyDown = mineDown;
                 }
@@ -5939,12 +5959,22 @@ const float sx = maxP.x - minP.x;
                         for (const auto& fa : liveActors) {
                             if (fa.portaledAway || fa.isFlyer) continue;
                             if (!std::isfinite(fa.position.x) || !std::isfinite(fa.position.z)) continue;
-                            const float halfX = (std::max)(0.25f, 0.5f * (fa.worldBounds.max.x - fa.worldBounds.min.x));
-                            const float halfZ = (std::max)(0.25f, 0.5f * (fa.worldBounds.max.z - fa.worldBounds.min.z));
+                            const float halfX = (std::max)(0.35f, 0.5f * (fa.worldBounds.max.x - fa.worldBounds.min.x));
+                            const float halfZ = (std::max)(0.35f, 0.5f * (fa.worldBounds.max.z - fa.worldBounds.min.z));
                             const float shrink = std::clamp(fa.shrinkScale, 0.15f, 1.0f);
-                            const float dinoR = std::clamp(0.42f * std::hypot(halfX, halfZ), 0.45f, 1.65f) * shrink;
+                            const float majorHalf = (std::max)(halfX, halfZ);
+                            const float dinoR = std::clamp(0.72f * majorHalf, 0.85f, 2.85f) * shrink;
                             dinoObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{
                                 fa.position.x, fa.position.z, dinoR});
+                            if (majorHalf > 1.35f) {
+                                const float off = (std::min)(majorHalf * 0.52f, 2.2f) * shrink;
+                                const float sy = std::sin(fa.yawRadians), cy = std::cos(fa.yawRadians);
+                                const float endR = dinoR * 0.72f;
+                                dinoObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{
+                                    fa.position.x + sy * off, fa.position.z + cy * off, endR});
+                                dinoObstacles.push_back(ZoneWalkSession::HorizontalCylinderObstacle{
+                                    fa.position.x - sy * off, fa.position.z - cy * off, endR});
+                            }
                         }
                         walkRuntime.mutableSession().setDynamicObstacles(std::move(dinoObstacles));
                     }
@@ -6509,6 +6539,26 @@ const float sx = maxP.x - minP.x;
                             : (1.0f / 60.0f);
                         if (!stepper.isPaused()) {
                             weaponEffectAnimTime += projDt;
+                            // Recharge holstered energy weapons in background (report_20261231_163931).
+                            for (auto& kv : weaponAmmoBySlot) {
+                                if (kv.first == ammoTrackedWeaponId) continue;
+                                const OriginalWeaponSpec* hSpec = findOriginalWeaponSpecFlexible(kv.first);
+                                if (hSpec && hSpec->fireMode174 == 0 && hSpec->energyCap128 > 0.0f) {
+                                    const float rate = 1.0f / (std::max)(hSpec->energyCap128, 1.0f);
+                                    kv.second.chargeValue = (std::min)(1.0f, kv.second.chargeValue + rate * projDt);
+                                }
+                            }
+                            // Smoothly scroll lava terrain UVs so lava pools flow visibly (report_20261231_164049).
+                            for (DrawBatch& tb : terrainScene.batches) {
+                                if (isLavaTerrainBatch(tb)) {
+                                    const float du = projDt * 0.045f;
+                                    const float dv = projDt * 0.030f;
+                                    for (auto& v : tb.vertices) {
+                                        v.u += du;
+                                        v.v += dv;
+                                    }
+                                }
+                            }
                             std::size_t wIdx = 0u;
                             for (std::size_t i = 0u; i < flyingProjectiles.size(); ++i) {
                                 FlyingWeaponProjectile& fp = flyingProjectiles[i];
@@ -6898,6 +6948,19 @@ const float sx = maxP.x - minP.x;
                             fp.startScale = 1.35f;
                             fp.endScale = 1.35f;
                         }
+                        if (ctx.lastTick != nullptr && ctx.lastTick->sim.shotHitAnimal &&
+                            ctx.lastTick->sim.weapon.shot.trace.hitKind == pp::ShotHitKind::Actor) {
+                            const Point& hp = ctx.lastTick->sim.weapon.shot.trace.hitPoint;
+                            const float hd = std::sqrt((hp.x - startPos.x) * (hp.x - startPos.x) +
+                                                       (hp.y - startPos.y) * (hp.y - startPos.y) +
+                                                       (hp.z - startPos.z) * (hp.z - startPos.z));
+                            const float vmag = std::sqrt(fp.velocity.x * fp.velocity.x +
+                                                         fp.velocity.y * fp.velocity.y +
+                                                         fp.velocity.z * fp.velocity.z);
+                            if (std::isfinite(hd) && vmag > 1.0f) {
+                                fp.maxLifeSec = (std::min)(fp.maxLifeSec, std::clamp(hd / vmag, 0.04f, fp.maxLifeSec));
+                            }
+                        }
                         if (flyingProjectiles.size() >= 64u) flyingProjectiles.erase(flyingProjectiles.begin());
                         flyingProjectiles.push_back(fp);
                     }
@@ -7044,7 +7107,13 @@ const float sx = maxP.x - minP.x;
                         (muzzleFlashTimer > 0.0f);
                     if (showShrinkArc || showShockArc) {
                         PlacedModelScene& arcScene = showShrinkArc ? shrinkArcModel : shockArcModel;
-                        const Point tipCam = transformPoint(weaponMuzzleTipLocal, vmModel);
+                        Point tipCam = transformPoint(weaponMuzzleTipLocal, vmModel);
+                        if (showShockArc) {
+                            // Align shock_arc cleanly to the Electron Gun's front yellow prongs.
+                            tipCam.x += 0.012f;
+                            tipCam.y += 0.022f;
+                            tipCam.z += 0.045f;
+                        }
                         const Point targetCam{0.0f, 0.0f, 7.5f};
                         const float dx = targetCam.x - tipCam.x;
                         const float dy = targetCam.y - tipCam.y;
@@ -7058,11 +7127,14 @@ const float sx = maxP.x - minP.x;
                         const float ux = fy * rz - fz * ry;
                         const float uy = fz * rx - fx * rz;
                         const float uz = fx * ry - fy * rx;
-                        const float roll = weaponEffectAnimTime * (showShrinkArc ? 16.0f : 26.0f);
+                        // Keep Electron Gun arc steady (subtle crackle jitter instead of spinning ribbon);
+                        // Shrink Ray retains its twin-helix twist.
+                        const float roll = showShrinkArc ? (weaponEffectAnimTime * 14.0f)
+                                                         : (std::sin(weaponEffectAnimTime * 45.0f) * 0.04f);
                         const float cr = std::cos(roll), sr = std::sin(roll);
                         const float rrx = rx * cr + ux * sr, rry = ry * cr + uy * sr, rrz = rz * cr + uz * sr;
                         const float uux = -rx * sr + ux * cr, uuy = -ry * sr + uy * cr, uuz = -rz * sr + uz * cr;
-                        const float width = showShrinkArc ? 0.34f : 0.30f;
+                        const float width = showShrinkArc ? 0.32f : 0.16f;
                         for (PlacedModelBatch& pmb : arcScene.batches) {
                             Matrix m = identityMatrix();
                             m[0][0] = rrx * width; m[0][1] = rry * width; m[0][2] = rrz * width;

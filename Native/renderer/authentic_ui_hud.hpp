@@ -1831,28 +1831,23 @@ public:
         }
 
         auto finalizeRender = [&]() -> HRESULT {
-            // Optional menu-only CRT monitor glass effect (default OFF to match original 1:1).
-            // When toggled ON, applies steady integer-snapped scanlines + subtle inner edge
-            // vignette strictly inside the green monitor glass (never over the stone bezel).
-            if (menu.workingSettings().menuCrtFilterEnabled && whiteSrv_) {
+            // Optional front-end-menu-only CRT glass edge vignette (default OFF to match original 1:1).
+            // Never draws on in-game Pause/Emergency Portal/Mission Over overlays, and omits 1px horizontal
+            // scanline loops that trigger OLED/LCD pixel-inversion shimmer/flicker or footer banding.
+            if (menu.workingSettings().menuCrtFilterEnabled && whiteSrv_ &&
+                !menu.isInLiveHunt() && !menu.isPauseMenuOpen() && !missionOverDialogOpen_) {
                 const float mx0 = std::round(vt.toPxX(33.0f));
                 const float my0 = std::round(vt.toPxY(106.0f));
                 const float mx1 = std::round(vt.toPxX(605.0f));
                 const float my1 = std::round(vt.toPxY(455.0f));
                 const float mw = std::max(1.0f, mx1 - mx0);
                 const float mh = std::max(1.0f, my1 - my0);
-                const float stepPx = std::max(3.0f, std::round(vt.scale * 2.0f));
-                const float lineH = std::max(1.0f, std::floor(stepPx * 0.35f));
-                for (float sy = my0; sy < my1; sy += stepPx) {
-                    drawQuadNdc(whiteSrv_.get(), mx0, sy, mw, lineH,
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.085f);
-                }
-                const float vigH = std::max(2.0f, mh * 0.045f);
-                const float vigW = std::max(2.0f, mw * 0.030f);
-                drawQuadNdc(whiteSrv_.get(), mx0, my0, mw, vigH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.14f);
-                drawQuadNdc(whiteSrv_.get(), mx0, my1 - vigH, mw, vigH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.14f);
-                drawQuadNdc(whiteSrv_.get(), mx0, my0, vigW, mh, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.12f);
-                drawQuadNdc(whiteSrv_.get(), mx1 - vigW, my0, vigW, mh, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.12f);
+                const float vigH = std::max(2.0f, mh * 0.015f);
+                const float vigW = std::max(2.0f, mw * 0.015f);
+                drawQuadNdc(whiteSrv_.get(), mx0, my0, mw, vigH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.08f);
+                drawQuadNdc(whiteSrv_.get(), mx0, my1 - vigH, mw, vigH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.08f);
+                drawQuadNdc(whiteSrv_.get(), mx0, my0, vigW, mh, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.07f);
+                drawQuadNdc(whiteSrv_.get(), mx1 - vigW, my0, vigW, mh, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.07f);
             }
             if (drawSoftwareCursor_ && hasMousePos_ && cursorSrv_) {
                 // c_menu.bmp (11x19) arrow tip pixel sits at (0, 1); shift Y by -1*scale so
