@@ -6512,8 +6512,14 @@ void testSoundRuntimeWeaponLoop() {
               std::fabs(spy.lastGain - expectedScaled) < 1e-4f,
           "SoundRuntime live-scales weapon loop via AreaLimitations and Sfx bus on liveTarget");
 
-    // Switch weapon to Shrink Ray -> old loop stopped, new loop started.
+    // Switch weapon to Shrink Ray while idle -> old loop stopped, shrink hum stays silent until firing.
     snap.weapon.name = "SDWShrink";
+    snap.weapon.ammoInMag = 10;
+    snap.weapon.firing = false;
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() == kInvalidVoice && !mixer.isPlaying(railHandle),
+          "SDWShrink does not loop hum when idle");
+    snap.weapon.firing = true;
     session.step(snap, 0.016);
     const VoiceHandle shrinkHandle = rt.activeWeaponLoop();
     check(shrinkHandle != kInvalidVoice &&
@@ -6521,13 +6527,21 @@ void testSoundRuntimeWeaponLoop() {
               !mixer.isPlaying(railHandle) &&
               mixer.isPlaying(shrinkHandle) &&
               rt.activeWeaponLoopCue() == kWeaponCueShrinkrayLoop,
-          "switching weapon to SDWShrink transitions active weapon loop");
+          "firing SDWShrink with ammo starts shrink hum loop");
+    snap.weapon.firing = false;
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() == kInvalidVoice && !mixer.isPlaying(shrinkHandle),
+          "stopping SDWShrink fire immediately stops shrink hum loop");
 
-    // Switch to non-looping weapon -> loop stopped cleanly.
+    // Re-fire SDWShrink then switch to non-looping weapon -> loop stopped cleanly.
+    snap.weapon.firing = true;
+    session.step(snap, 0.016);
+    const VoiceHandle shrinkHandle2 = rt.activeWeaponLoop();
     snap.weapon.name = "Rifle";
+    snap.weapon.firing = false;
     session.step(snap, 0.016);
     check(rt.activeWeaponLoop() == kInvalidVoice &&
-              !mixer.isPlaying(shrinkHandle) &&
+              !mixer.isPlaying(shrinkHandle2) &&
               rt.weaponLoopGain() == 0.0f &&
               rt.formatSoundStatus().find("wp_loop=0") != std::string::npos,
           "switching to Rifle stops weapon loop and updates formatSoundStatus");

@@ -1225,8 +1225,9 @@ struct SettingsSnapshot {
     bool invertMouseY = false;
     // Fog option: 0 = Original (authentic Primal Prey atmospheric fog), 1 = Reduced, 2 = Off.
     std::int32_t fogMode = 0;
-    // Subtle CRT filter on menus only (scanlines, vignette, phosphor warmth). Default On.
-    bool menuCrtFilterEnabled = true;
+    // Optional retro CRT monitor scanlines (menus only). Default Off to match original Primal Prey 1:1
+    // (original pp_screen_02.bmp and OBS recordings have flat dark-green monitor glass with no CRT filter).
+    bool menuCrtFilterEnabled = false;
     // Modern graphics options (defaults reproduce the original look).
     std::int32_t msaaSamples = 0;     // 0 = Off, 2, 4, 8
     std::int32_t anisoLevel = 0;      // 0 = Off, 4, 8, 16

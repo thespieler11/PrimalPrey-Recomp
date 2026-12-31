@@ -471,12 +471,18 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
     // Keep live equipped-weapon idle loop (SDWRail / SDWShrink vtable[17]/[18])
     // synchronized with snapshot.weapon.name and scaled by Sfx bus/duck/AreaLimitations.
     // Stop the loop when the player is dead (health <= 0 or NaN).
+    const std::string_view idleLoopCue = weaponIdleLoopCueForName(snapshot.weapon.name);
     const bool railgunFullyCharged =
-        (weaponIdleLoopCueForName(snapshot.weapon.name) == kWeaponCueRailgunLoop) &&
+        (idleLoopCue == kWeaponCueRailgunLoop) &&
         snapshot.weapon.chargeMode &&
         (snapshot.weapon.charge >= 0.999f);
+    // SDWShrink vtable[17]/[18]: ws-shrinkray-hum-loop only plays while firing with ammo,
+    // never continuously while idle or empty.
+    const bool shrinkrayNotFiring =
+        (idleLoopCue == kWeaponCueShrinkrayLoop) &&
+        (!snapshot.weapon.firing || (snapshot.weapon.ammoInMag <= 0 && !snapshot.weapon.chargeMode));
     const std::string_view activeLoopWeapon =
-        (!(snapshot.vitals.health > 0.0f) || railgunFullyCharged)
+        (!(snapshot.vitals.health > 0.0f) || railgunFullyCharged || shrinkrayNotFiring)
             ? std::string_view{}
             : std::string_view(snapshot.weapon.name);
     weaponLoop_.update(backend_, bank_, cues_, activeLoopWeapon,

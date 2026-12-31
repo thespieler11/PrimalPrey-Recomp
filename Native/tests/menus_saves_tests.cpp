@@ -22438,12 +22438,12 @@ void testDec22FidelityEconomyDeathAmmoDamage() {
     {
         MenuController c(store, catalog);
         SettingsSnapshot s = c.loadSettings();
-        pp::require(s.fogMode == 0 && s.menuCrtFilterEnabled, "fidelity: fog Original and CRT on by default");
+        pp::require(s.fogMode == 0 && !s.menuCrtFilterEnabled, "fidelity: fog Original and CRT off by default");
         s.fogMode = 2;
-        s.menuCrtFilterEnabled = false;
+        s.menuCrtFilterEnabled = true;
         c.saveSettings(s);
         const SettingsSnapshot r = c.loadSettings();
-        pp::require(r.fogMode == 2 && !r.menuCrtFilterEnabled, "fidelity: fog and CRT settings persist");
+        pp::require(r.fogMode == 2 && r.menuCrtFilterEnabled, "fidelity: fog and CRT settings persist");
     }
 
     // Authentic clip ammo.
