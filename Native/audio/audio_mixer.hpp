@@ -50,6 +50,14 @@ inline constexpr float kSoundDefaultMaxDistance = 400.0f;
 inline constexpr float kSoundAttenuationHalfSlope = 0.5f;
 inline constexpr float kSoundMaxDistance10000 = 10000.0f;
 inline constexpr float kSoundDistanceEpsilon001 = 0.001f;
+// Exact disassembly parity from PrimalPrey.exe SSoundEmitterInfo::Init (0x00593690),
+// called from SSoundEmitter ctors (0x005936D0, 0x00593740):
+//   +0x2C (SSoundEmitter+0x64) = 0x40A00000 = 5.0f   (SetMinDistance via 0x004CA2E0 -> 0x00592820)
+//   +0x28 (SSoundEmitter+0x60) = 0x43480000 = 200.0f (SetMaxDistance via 0x004CA2C0 -> 0x005927E0)
+//   DirectSound3D default rolloff factor = 1.0f (never overridden by SDXSound/SDXSound3DListener).
+inline constexpr float kSoundEmitterMinDistance = 5.0f;
+inline constexpr float kSoundEmitterMaxDistance = 200.0f;
+inline constexpr float kSoundEmitterRolloffFactor = 1.0f;
 inline constexpr std::uint32_t kDsbcaps3DBuffer = 0x200B2u;
 inline constexpr std::uint32_t kDsbcaps2DBuffer = 0x000E2u;
 
@@ -119,9 +127,9 @@ const char* attenuationModelName(AttenuationModel model) noexcept;
 
 struct SpatialSoundParams {
     Vec3 position{};
-    float minDistance = 2.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity
-    float maxDistance = 120.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
-    float rolloffFactor = 1.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    float minDistance = kSoundEmitterMinDistance;       // PrimalPrey.exe SSoundEmitterInfo::Init (0x00593690): 5.0f
+    float maxDistance = kSoundEmitterMaxDistance;       // PrimalPrey.exe SSoundEmitterInfo::Init (0x00593690): 200.0f
+    float rolloffFactor = kSoundEmitterRolloffFactor;   // DirectSound3D default (never overridden by SDXSound): 1.0f
     float baseGain = 1.0f;
     bool positional = true;
     bool loop = false;
