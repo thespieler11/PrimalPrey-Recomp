@@ -281,7 +281,7 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
         atten = 0.0f;
     } else if (distD > minD) {
         // Inverse-distance clamped rolloff faded smoothly to 0 at maxDistance.
-        // PLACEHOLDER: pending PrimalPrey.exe parity (SDXSound / SSoundEmitter).
+        // DirectSound3D inverse-distance-clamped rolloff (SSoundEmitterInfo::Init 0x00593690: min=5m, max=200m, rolloff=1.0).
         const double overMin = distD - minD;
         const double denom = minD + rolloff * overMin;
         const double inv = (denom > 0.0 && std::isfinite(denom)) ? (minD / denom) : 0.0;

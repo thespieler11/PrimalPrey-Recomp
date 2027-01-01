@@ -1295,13 +1295,19 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             activeBackend_->setVoiceGain(ambientLoopVoice_, ambientGain);
             ambientLoopGain_ = ambientGain;
         }
-        // Proximity ambient lava.wav loop (PrimalPrey.exe IsLava @ 0x004A53E2, Home/sound/lava.wav).
+        // Proximity ambient lava.wav loop (Home/sound/lava.wav; PrimalPrey.exe SSoundEmitterInfo::Init 0x00593690:
+        // minDistance=5.0f, maxDistance=200.0f, rolloff=1.0f; note IsLava 0x004A53E2 passes 200.0f damage to 0x004A5159).
         {
-            constexpr float kLavaHearRadius = 45.0f;
-            const float lavaFrac = (nearestLavaDistMeters_ < kLavaHearRadius)
-                ? std::clamp(1.0f - (nearestLavaDistMeters_ / kLavaHearRadius), 0.0f, 1.0f)
-                : 0.0f;
-            const float lavaGain = 0.45f * lavaFrac * lavaFrac * std::clamp(areaScale * safeBus, 0.0f, 1.0f);
+            float lavaAtten = 0.0f;
+            if (nearestLavaDistMeters_ <= kSoundEmitterMinDistance) {
+                lavaAtten = 1.0f;
+            } else if (nearestLavaDistMeters_ < kSoundEmitterMaxDistance) {
+                const float overMin = nearestLavaDistMeters_ - kSoundEmitterMinDistance;
+                const float inv = kSoundEmitterMinDistance / (kSoundEmitterMinDistance + kSoundEmitterRolloffFactor * overMin);
+                const float window = 1.0f - (overMin / (kSoundEmitterMaxDistance - kSoundEmitterMinDistance));
+                lavaAtten = std::clamp(inv * window, 0.0f, 1.0f);
+            }
+            const float lavaGain = 0.45f * lavaAtten * std::clamp(areaScale * safeBus, 0.0f, 1.0f);
             const bool wantLava = wantAmbientBed && lavaGain > 0.005f;
             if (!wantLava) {
                 if (lavaLoopVoice_ != kInvalidVoice) {

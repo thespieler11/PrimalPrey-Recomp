@@ -1733,7 +1733,7 @@ bool SoundRuntime::formatSpatialProbe(std::string_view stem,
         params.minDistance = kSoundDefaultMinDistance;
         params.maxDistance = kSoundDefaultMaxDistance;
     } else {
-        params.minDistance = 2.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+        params.minDistance = kSoundEmitterMinDistance; // PrimalPrey.exe SSoundEmitterInfo::Init (0x00593690): 5.0f
         params.maxDistance = kSoundMaxDistance10000;
     }
     params.baseGain = 1.0f;
