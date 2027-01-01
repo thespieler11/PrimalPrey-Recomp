@@ -17,6 +17,7 @@
 #include "hud/hud_d3d11_overlay.hpp"
 #include "hud/hud_layout.hpp"
 #include "ui/live_menu_integration.hpp"
+#include "app/authentic_ui_layout.hpp"
 #include "input/key_bindings.hpp"
 
 #include <algorithm>
@@ -943,6 +944,7 @@ public:
         (void)font16_.load(device_, fontsDir / "f_16.tga", false, factory);
         (void)fontInfo14_.load(device_, fontsDir / "f_info_14.tga", false, factory);
         (void)font12_.load(device_, fontsDir / "f_12.tga", false, factory);
+        (void)fontDark12_.load(device_, fontsDir / "f_dark_12.tga", false, factory);
         (void)font11_.load(device_, fontsDir / "f_11.tga", false, factory);
         // f_aliased_12.bmp uses a pure magenta (255,0,255) color-key background with green glyphs.
         (void)fontAliased12_.load(device_, fontsDir / "f_aliased_12.bmp", false, factory, true);
@@ -1221,6 +1223,30 @@ public:
         tsuEditorHighlightLine_ = highlightLine;
     }
     bool isTabMissionDialogOpen() const noexcept { return tabMissionDialogOpen_; }
+    struct TrophySignPromptState {
+        bool active = false;
+        std::string speciesName;
+        std::string maleInfo;
+        std::string femaleInfo;
+    };
+    struct TrophyKioskState {
+        bool open = false;
+        std::string speciesName;
+        std::string description;
+        bool hasMaleTrophy = false;
+        int maleBestWeight = 0;
+        int maleMaxWeight = 0;
+        bool hasFemaleTrophy = false;
+        int femaleBestWeight = 0;
+        int femaleMaxWeight = 0;
+    };
+    void setTrophyGalleryMode(bool active) noexcept { trophyGalleryMode_ = active; }
+    bool isTrophyGalleryMode() const noexcept { return trophyGalleryMode_; }
+    void setTrophySignPrompt(TrophySignPromptState st) { trophySignPrompt_ = std::move(st); }
+    const TrophySignPromptState& trophySignPrompt() const noexcept { return trophySignPrompt_; }
+    void setTrophyKioskState(TrophyKioskState st) { trophyKiosk_ = std::move(st); }
+    bool isTrophyKioskOpen() const noexcept { return trophyKiosk_.open; }
+    void closeTrophyKiosk() noexcept { trophyKiosk_.open = false; }
     void setMissionOverDialogOpen(bool open) noexcept { missionOverDialogOpen_ = open; }
     bool isMissionOverDialogOpen() const noexcept { return missionOverDialogOpen_; }
     static bool hitTestMissionOverOk(float px, float py, float vw, float vh) noexcept {
@@ -1314,6 +1340,7 @@ public:
                 out.push_back({189.0f, 280.0f, 263.0f, 32.0f, "trophy_room", 2});
                 out.push_back({189.0f, 325.0f, 263.0f, 32.0f, "options", 3});
                 out.push_back({189.0f, 370.0f, 263.0f, 32.0f, "quit", 4});
+                out.push_back({35.0f, 107.0f, 24.0f, 26.0f, "credits", -1});
                 break;
             case pp::ui::ScreenId::ContractSelect:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
@@ -1353,16 +1380,15 @@ public:
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "ok", -1});
                 break;
             case pp::ui::ScreenId::Dinopedia:
-                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
-                for (int r = 0; r < 10; ++r) {
-                    out.push_back({48.0f, 178.0f + static_cast<float>(r) * 22.0f, 220.0f, 22.0f, "dino_row", r});
-                }
+                // Authentic SLayoutDinopedia::vfunc_48 (0x004909A9): click anywhere to continue.
+                out.push_back({0.0f, 0.0f, 640.0f, 480.0f, "kiosk_continue", -1});
                 break;
             case pp::ui::ScreenId::Credits:
                 out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "back", -1});
                 break;
             case pp::ui::ScreenId::TrophyRoom:
-                out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
+                // Authentic SLayoutDinopedia kiosk fallback: click anywhere to continue.
+                out.push_back({0.0f, 0.0f, 640.0f, 480.0f, "kiosk_continue", -1});
                 break;
             default:
                 out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
@@ -1572,12 +1598,144 @@ public:
         const AuthenticBitmapFont& fBody = fontInfo14_.isLoaded() ? fontInfo14_ : (font12_.isLoaded() ? font12_ : font11_);
         const AuthenticBitmapFont& fSmall = font12_.isLoaded() ? font12_ : (font11_.isLoaded() ? font11_ : fBody);
         const AuthenticBitmapFont& fDlg = fontAliased12_.isLoaded() ? fontAliased12_ : fSmall;
+        const AuthenticBitmapFont& fSub = font16_.isLoaded() ? font16_ : fBody;
+        const AuthenticBitmapFont& fTiny = font11_.isLoaded() ? font11_ : fSmall;
+        const AuthenticBitmapFont& fDark12 = fontDark12_.isLoaded() ? fontDark12_ : fSmall;
+
+        auto resolveDinoPicKey = [&](std::string_view speciesName) -> std::string {
+            const std::string low = detail::toLowerAscii(speciesName);
+            if (low.empty()) return {};
+            auto tryStem = [&](std::string_view stem) -> std::string {
+                const std::string key = std::string("dino:") + std::string(stem);
+                return hasKey(key) ? key : std::string{};
+            };
+            if (low.find("gastonia") != std::string::npos) return tryStem("gastonia");
+            if (low.find("iguan") != std::string::npos) return tryStem("iguanadon");
+            if (low.find("lambe") != std::string::npos) return tryStem("lambeosaurus");
+            if (low.find("quetz") != std::string::npos) return tryStem("quetzalcoatlus");
+            if (low.find("styr") != std::string::npos) return tryStem("styrachosaurus");
+            if (low.find("t-rex") != std::string::npos || low.find("t_rex") != std::string::npos ||
+                low.find("trex") != std::string::npos || low.find("tyrann") != std::string::npos) return tryStem("trex");
+            if (low.find("tricer") != std::string::npos) return tryStem("triceratops");
+            if (low.find("trood") != std::string::npos) return tryStem("troodon");
+            if (low.find("utahraptor") != std::string::npos || low.find("raptor") != std::string::npos) {
+                std::string k = tryStem("utahraptor");
+                return k.empty() ? tryStem("utah") : k;
+            }
+            if (low.find("utah") != std::string::npos) return tryStem("utah");
+            return {};
+        };
+
+        // Authentic screens.scr:dinopedia / SLayoutDinopedia (0x00490AC1, 0x00490D73, 0x0049116E).
+        auto drawTrophyKioskPage = [&](const TrophyKioskState& ks) {
+            // Black matte outside centered 640x480 canvas.
+            if (vt.offsetX > 0.5f) {
+                drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, vt.offsetX, viewportH,
+                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+                drawQuadNdc(whiteSrv_.get(), vt.offsetX + 640.0f * vt.scale, 0.0f,
+                            viewportW - (vt.offsetX + 640.0f * vt.scale), viewportH,
+                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+            }
+            if (vt.offsetY > 0.5f) {
+                drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, vt.offsetY,
+                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+                drawQuadNdc(whiteSrv_.get(), 0.0f, vt.offsetY + 480.0f * vt.scale,
+                            viewportW, viewportH - (vt.offsetY + 480.0f * vt.scale),
+                            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+            }
+            drawImg("main_menu:pp_background", 0.0f, 0.0f);
+            drawImg("main_menu:pp_screen_01", 33.0f, 106.0f);
+            drawImg("dinopedia_screen:info_bg", 33.0f, 153.0f);
+            drawImg("main_menu:pp_screen_03", 33.0f, 448.0f);
+
+            // Header species title: rect (0x22, 0x66, 0x244, 0x66) = (34, 102, 580, 102) in f_25.
+            const std::string title = ks.speciesName.empty() ? std::string("Trophy Room") : ks.speciesName;
+            drawText(fTitle, title, 307.0f, 108.0f, true, 0.88f);
+
+            // "Current Trophies" at (0x6C, 0xB9) = (108, 185) in f_16.
+            drawText(fSub, "Current Trophies", 108.0f, 185.0f, false, 0.92f);
+
+            // MALE row (sub_00490D73): star at (62, 220), "MALE:" right-aligned to 137,
+            // "%d /" right-aligned to 195, "%d lbs." right-aligned to 282 at y=225 in f_info_14.
+            drawImg(ks.hasMaleTrophy ? "choose_mission:big_star_hi" : "choose_mission:big_star_lo",
+                    62.0f, 220.0f);
+            auto drawRightInfo14 = [&](std::string_view s, float rightX, float y) {
+                const float sc = 0.88f;
+                const float w = fBody.measureWidth(s) * sc;
+                drawText(fBody, s, rightX - w, y, false, sc);
+            };
+            drawRightInfo14("MALE:", 137.0f, 225.0f);
+            if (ks.maleMaxWeight > 0 || ks.maleBestWeight > 0) {
+                drawRightInfo14(std::to_string(ks.maleBestWeight) + " /", 195.0f, 225.0f);
+                drawRightInfo14(std::to_string(ks.maleMaxWeight) + " lbs.", 282.0f, 225.0f);
+            } else {
+                drawRightInfo14("0 lbs.", 282.0f, 225.0f);
+            }
+
+            // FEMALE row (sub_0049116E): star at (62, 265), "FEMALE:" right-aligned to 137,
+            // "%d /" right-aligned to 195, "%d lbs." right-aligned to 282 at y=270 in f_info_14.
+            drawImg(ks.hasFemaleTrophy ? "choose_mission:big_star_hi" : "choose_mission:big_star_lo",
+                    62.0f, 265.0f);
+            drawRightInfo14("FEMALE:", 137.0f, 270.0f);
+            if (ks.femaleMaxWeight > 0 || ks.femaleBestWeight > 0) {
+                drawRightInfo14(std::to_string(ks.femaleBestWeight) + " /", 195.0f, 270.0f);
+                drawRightInfo14(std::to_string(ks.femaleMaxWeight) + " lbs.", 282.0f, 270.0f);
+            } else {
+                drawRightInfo14("0 lbs.", 282.0f, 270.0f);
+            }
+
+            // Preview image at (0x129, 0xAA) = (297, 170) inside info_bg preview window.
+            const std::string picKey = resolveDinoPicKey(title);
+            if (!picKey.empty()) {
+                drawImg(picKey, 297.0f, 170.0f, 284.0f, 145.0f);
+            }
+
+            // Description text wrapped in (0x3C, 0x145, 0x244, 0x19A) = (60, 325, 580, 410) in f_11.
+            if (!ks.description.empty()) {
+                const auto lines = wrapMenuText(fTiny, ks.description, 520.0f, 520.0f, 0u, 6u, 1.0f);
+                float dy = 325.0f;
+                for (const auto& ln : lines) {
+                    if (dy > 402.0f) break;
+                    drawText(fTiny, ln, 60.0f, dy, false, 1.0f);
+                    dy += 14.0f;
+                }
+            }
+
+            // Bottom prompt: "Click to continue" centered in (112, 426, 522, 426) in f_dark_12.
+            drawText(fDark12, "Click to continue", 317.0f, 426.0f, true, 1.0f);
+        };
 
         // screens.scr trophydialog / missioncompletedialog. The trophy string
         // is assembled at 0x450A03..450B06, including the optional cash amount.
         const bool tsuVisibleNow = (mappingDeviceOpen_ || tsuDeviceRise01_ > 0.01f) && !missionOverDialogOpen_;
-        const bool tsuOnlyOverlay = (fieldDialog == nullptr && (tsuVisibleNow || missionOverDialogOpen_) && menu.isInLiveHunt() && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
+        if (trophyKiosk_.open && !menu.isPauseMenuOpen() && !menu.isSettingsOpen()) {
+            drawTrophyKioskPage(trophyKiosk_);
+            if (drawSoftwareCursor_ && cursorSrv_ && hasMousePos_) {
+                drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
+                            cursorW_ * vt.scale, cursorH_ * vt.scale,
+                            0.0f, 0.0f, 1.0f, 1.0f);
+            }
+            return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+        }
+        const bool trophySignOverlay = (trophyGalleryMode_ && trophySignPrompt_.active &&
+                                        !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
+        const bool tsuOnlyOverlay = (fieldDialog == nullptr && (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay) &&
+                                     (menu.isInLiveHunt() || trophyGalleryMode_) && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
         if (fieldDialog || tsuOnlyOverlay || missionOverDialogOpen_) {
+            if (trophySignOverlay) {
+                // Authentic screens.scr:trophyroominfo (lines 508..516):
+                //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280)
+                //   string(trophydinoname, 25, yb - 197, "font:f_12") -> (25, 283)
+                //   string(maledinoinfo, 25, yb - 168, "font:f_12") -> (25, 312)
+                //   string(femaledinoinfo, 25, yb - 153, "font:f_12") -> (25, 327)
+                //   string("Press Q to see the kiosk", 25, yb - 125, "font:f_12") -> (25, 355)
+                drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                drawText(fSmall, trophySignPrompt_.speciesName, 25.0f, 283.0f, false);
+                drawText(fSmall, trophySignPrompt_.maleInfo, 25.0f, 312.0f, false);
+                drawText(fSmall, trophySignPrompt_.femaleInfo, 25.0f, 327.0f, false);
+                drawText(fSmall, "Press Q to see the kiosk", 25.0f, 355.0f, false);
+                return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+            }
             if (missionOverDialogOpen_) {
                 // Centered translucent dark-green Mission Over dialog matching OBS 11_mission_over.png
                 drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
@@ -2178,9 +2336,26 @@ public:
 
         switch (screen) {
             case pp::ui::ScreenId::MainMenu: {
-                // Exact screens.scr:main coordinates.
-                drawCommonChrome("main_menu:pp_screen_02");
-                drawText(fTitle, "Welcome To Primal Prey", 320.0f, 108.0f, true, 0.82f);
+                // Exact screens.scr:main + PrimalPrey.exe SLayoutMainScreen (0x00497020, 0x00497C0C).
+                drawImg("main_menu:pp_background", 0.0f, 0.0f);
+                drawImg("main_menu:pp_screen_01", 33.0f, 106.0f);
+                drawImg("main_menu:pp_screen_02", 33.0f, 152.0f);
+                drawImg("main_menu:pp_screen_03", 33.0f, 448.0f);
+                // screens.scr:main line 72: istring("Welcome To Primal Prey", 320, 120, "font:f_25")
+                drawText(fTitle, "Welcome To Primal Prey", 320.0f, 107.0f, true, 0.90f);
+                // sub_00497020 (0x004970A0..0x00497195): rect (40, 132, 590, 132) in f_info_14.
+                {
+                    const auto& prof = menu.flow().activeProfile();
+                    const std::string hunterName =
+                        (prof.has_value() && !prof->name.empty()) ? prof->name : std::string("Dino Hunter");
+                    const std::int64_t credits = prof.has_value() ? prof->credits : 0;
+                    const std::string leftStatus = "NAME: " + hunterName;
+                    const std::string rightStatus = "CREDIT: $" + std::to_string(credits);
+                    const float statusScale = 0.85f;
+                    drawText(fBody, leftStatus, 40.0f, 133.0f, false, statusScale);
+                    const float rw = fBody.measureWidth(rightStatus) * statusScale;
+                    drawText(fBody, rightStatus, 590.0f - rw, 133.0f, false, statusScale);
+                }
                 static constexpr std::array<std::pair<const char*, float>, 5> kBtns = {{
                     {"hunt", 189.0f},
                     {"newhunter", 181.0f},
@@ -2189,17 +2364,26 @@ public:
                     {"quit", 189.0f},
                 }};
                 static constexpr std::array<float, 5> kBtnY = {190.0f, 235.0f, 280.0f, 325.0f, 370.0f};
-                // Map LiveMenuIntegration button order (Hunt/Contracts -> New Hunter -> Trophy -> Options -> Quit).
                 // Hide the main-menu buttons while quickExitDialogOpen_ is active so they do not bleed
                 // through or below the modal dialog.
                 if (!quickExitDialogOpen_) {
                     const bool useMouseHover = mouseDrivenFocus_ || !hoveredBtnId.empty();
+                    std::string_view activeHintBtn;
                     for (std::size_t i = 0u; i < 5u; ++i) {
                         const bool hi = useMouseHover
                                             ? (hoveredBtnId == kBtns[i].first)
                                             : (focused == static_cast<int>(i));
+                        if (hi) {
+                            activeHintBtn = kBtns[i].first;
+                        }
                         const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
                         drawImg(key, kBtns[i].second, kBtnY[i]);
+                    }
+                    // sub_00497C0C (0x00497C31..0x00497C9E): bottom hover hint line in font:f_dark_12
+                    // centered in rect (112, 426, 522, 426).
+                    const char* hintText = pp::app::authentic_layout_detail::mainMenuHintForAction(activeHintBtn);
+                    if (hintText && hintText[0] != '\0') {
+                        drawText(fDark12, hintText, 317.0f, 426.0f, true, 1.0f);
                     }
                 }
                 if (quickExitDialogOpen_) {
@@ -3231,102 +3415,39 @@ public:
                 break;
             }
             case pp::ui::ScreenId::Dinopedia: {
-                // Exact screens.scr:dinopedia background (33, 153) with original dino_pics portraits.
-                drawCommonChrome("dinopedia_screen:info_bg", 153.0f);
-                drawText(fTitle, "Dinopedia", 320.0f, 114.0f, true, 0.85f);
-
-                auto resolveDinoPicKey = [&](std::string_view speciesName) -> std::string {
-                    const std::string low = detail::toLowerAscii(speciesName);
-                    if (low.empty()) return {};
-                    auto tryStem = [&](std::string_view stem) -> std::string {
-                        const std::string key = std::string("dino:") + std::string(stem);
-                        return hasKey(key) ? key : std::string{};
-                    };
-                    if (low.find("gastonia") != std::string::npos) return tryStem("gastonia");
-                    if (low.find("iguan") != std::string::npos) return tryStem("iguanadon");
-                    if (low.find("lambe") != std::string::npos) return tryStem("lambeosaurus");
-                    if (low.find("quetz") != std::string::npos) return tryStem("quetzalcoatlus");
-                    if (low.find("styr") != std::string::npos) return tryStem("styrachosaurus");
-                    if (low.find("t-rex") != std::string::npos || low.find("t_rex") != std::string::npos ||
-                        low.find("trex") != std::string::npos || low.find("tyrann") != std::string::npos) return tryStem("trex");
-                    if (low.find("tricer") != std::string::npos) return tryStem("triceratops");
-                    if (low.find("trood") != std::string::npos) return tryStem("troodon");
-                    if (low.find("utahraptor") != std::string::npos || low.find("raptor") != std::string::npos) {
-                        std::string k = tryStem("utahraptor");
-                        return k.empty() ? tryStem("utah") : k;
+                // Authentic screens.scr:dinopedia (SLayoutDinopedia, 0x00490AC1).
+                TrophyKioskState ks = trophyKiosk_;
+                if (ks.speciesName.empty()) {
+                    const auto& inspected = menu.inspectedSpecies();
+                    if (inspected.has_value()) {
+                        ks.speciesName = formatSpeciesDisplayName(inspected->speciesName);
+                        ks.description = inspected->description;
+                        ks.maleMaxWeight = static_cast<int>((std::max)(inspected->weightLbs.dayMaleMax, inspected->weightLbs.nightMaleMax));
+                        ks.femaleMaxWeight = static_cast<int>((std::max)(inspected->weightLbs.dayFemaleMax, inspected->weightLbs.nightFemaleMax));
+                    } else {
+                        ks.speciesName = "T-Rex";
                     }
-                    if (low.find("utah") != std::string::npos) return tryStem("utah");
-                    return {};
-                };
-
-                const auto& inspectedSpeciesForRows = menu.inspectedSpecies();
-                const std::string inspectedLow = inspectedSpeciesForRows.has_value()
-                    ? detail::toLowerAscii(inspectedSpeciesForRows->speciesName)
-                    : std::string{};
-
-                int row = 0;
-                int lastItemIndex = -1;
-                for (const auto& p : uiFallback.primitives) {
-                    if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.itemIndex >= 0 && row < 10 && !p.text.empty()) {
-                        // Skip subtitle lines sharing the same itemIndex (keep first title line per row).
-                        if (p.itemIndex == lastItemIndex) {
-                            continue;
-                        }
-                        lastItemIndex = p.itemIndex;
-                        const float ry = 178.0f + static_cast<float>(row) * 22.0f;
-                        const bool hoverDinoRow = (hoveredBtnId == "dino_row" && hoveredBtnIdx >= 0);
-                        const bool isHovered = hoverDinoRow && (hoveredBtnIdx == row);
-                        const bool isInspected = !inspectedLow.empty() &&
-                            (detail::toLowerAscii(p.itemId) == inspectedLow ||
-                             detail::toLowerAscii(p.text) == inspectedLow);
-                        const bool isSelectedOnly = hoverDinoRow && !isHovered &&
-                            (!inspectedLow.empty() ? isInspected : (p.selected || p.focused || focused == row));
-                        const bool isHi = !inspectedLow.empty()
-                            ? (isHovered || (!hoverDinoRow && isInspected))
-                            : (isHovered || (!hoverDinoRow &&
-                               (p.focused || p.hovered || p.selected || focused == row || hovered == row)));
-                        if (isHi || isSelectedOnly) {
-                            const char* rowTex = isHi ? "options_screen:keys_focused" : "options_screen:keys_select";
-                            if (hasKey(rowTex)) {
-                                drawImg(rowTex, 48.0f, ry, 220.0f, 20.0f, isHi ? 0.90f : 0.75f);
-                            } else if (isHi) {
-                                drawQuadNdc(whiteSrv_.get(),
-                                            vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
-                                            0.0f, 0.0f, 1.0f, 1.0f, 0.08f, 0.38f, 0.08f, 0.45f);
+                    const auto& prof = menu.flow().activeProfile();
+                    if (prof.has_value()) {
+                        const std::string wantSp = detail::toLowerAscii(
+                            pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(ks.speciesName));
+                        for (const auto& tr : prof->trophies) {
+                            const std::string trSp = detail::toLowerAscii(
+                                pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(tr.species));
+                            if (!wantSp.empty() && trSp == wantSp) {
+                                const std::string sexLow = detail::toLowerAscii(tr.sex);
+                                if (sexLow == "female" || sexLow == "f") {
+                                    ks.hasFemaleTrophy = true;
+                                    if (tr.weight > ks.femaleBestWeight) ks.femaleBestWeight = tr.weight;
+                                } else {
+                                    ks.hasMaleTrophy = true;
+                                    if (tr.weight > ks.maleBestWeight) ks.maleBestWeight = tr.weight;
+                                }
                             }
                         }
-                        drawText(isHi ? fBody : fSmall,
-                                 p.text.substr(0u, 26u),
-                                 54.0f, ry + 2.0f, false, 1.0f,
-                                 isHi ? 1.0f : 0.85f,
-                                 isHi ? 1.0f : 0.90f,
-                                 isHi ? 1.0f : 0.85f,
-                                 1.0f);
-                        ++row;
                     }
                 }
-                if (row == 0) {
-                    drawText(fBody, "No species catalog loaded.", 158.0f, 250.0f, true);
-                }
-
-                const auto& inspected = menu.inspectedSpecies();
-                if (inspected.has_value()) {
-                    const std::string& detailName = inspected->speciesName;
-                    const std::string picKey = resolveDinoPicKey(detailName);
-                    if (!picKey.empty()) {
-                        drawImg(picKey, 304.0f, 178.0f, 264.0f, 148.0f);
-                    }
-                    drawText(fBody, detailName.substr(0u, 32u), 304.0f, 334.0f, false);
-                    std::string statsLine = inspected->isCarnivore ? "Carnivore" : "Herbivore";
-                    statsLine += "  Legs: " + std::to_string(inspected->numLegs);
-                    statsLine += "  Run: " + std::to_string(inspected->runSpeed);
-                    drawText(fSmall, statsLine, 304.0f, 354.0f, false);
-                    if (!inspected->description.empty()) {
-                        drawText(fSmall, inspected->description.substr(0u, 42u), 304.0f, 374.0f, false);
-                    }
-                }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
+                drawTrophyKioskPage(ks);
                 break;
             }
             case pp::ui::ScreenId::Credits: {
@@ -3358,43 +3479,34 @@ public:
                 break;
             }
             case pp::ui::ScreenId::TrophyRoom: {
-                drawCommonChrome("loading_screen:trophy_bg", 152.0f);
-                drawText(fTitle, "Trophy Room", 320.0f, 108.0f, true, 0.80f);
-                const auto& prof = menu.flow().activeProfile();
-                if (prof.has_value() && !prof->trophies.empty()) {
-                    // Place trophy rows in the dark band beneath trophy_bg (y=152..367)
-                    // above the BACK button (y=425) so the bright green bitmap font is
-                    // crisp and unobstructed instead of washed out over the sky strip.
-                    const std::size_t maxRows = std::min<std::size_t>(prof->trophies.size(), 3u);
-                    float ty = 374.0f;
-                    for (std::size_t ti = 0u; ti < maxRows; ++ti) {
-                        const auto& tr = prof->trophies[ti];
-                        std::string line = formatSpeciesDisplayName(tr.species);
-                        if (!tr.sex.empty() && detail::toLowerAscii(tr.sex) != "unknown") {
-                            line += " (" + tr.sex + ")";
-                        }
-                        if (tr.weight > 0) {
-                            line += " - " + std::to_string(tr.weight) + " lbs";
-                        }
-                        if (!tr.missionName.empty()) {
-                            std::string missionLabel = tr.missionName;
-                            if (catalog) {
-                                for (const auto& ce : catalog->contracts) {
-                                    if (ce.objectName == tr.missionName && !ce.displayName.empty()) {
-                                        missionLabel = ce.displayName;
-                                        break;
-                                    }
+                // Fallback 2D Trophy Kiosk (authentic SLayoutDinopedia) when 3D trophy_gallery.ZON is not loaded.
+                TrophyKioskState ks = trophyKiosk_;
+                if (ks.speciesName.empty()) {
+                    const auto& prof = menu.flow().activeProfile();
+                    if (prof.has_value() && !prof->trophies.empty()) {
+                        ks.speciesName = formatSpeciesDisplayName(prof->trophies.front().species);
+                        const std::string wantSp = detail::toLowerAscii(
+                            pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(ks.speciesName));
+                        for (const auto& tr : prof->trophies) {
+                            const std::string trSp = detail::toLowerAscii(
+                                pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(tr.species));
+                            if (!wantSp.empty() && trSp == wantSp) {
+                                const std::string sexLow = detail::toLowerAscii(tr.sex);
+                                if (sexLow == "female" || sexLow == "f") {
+                                    ks.hasFemaleTrophy = true;
+                                    if (tr.weight > ks.femaleBestWeight) ks.femaleBestWeight = tr.weight;
+                                } else {
+                                    ks.hasMaleTrophy = true;
+                                    if (tr.weight > ks.maleBestWeight) ks.maleBestWeight = tr.weight;
                                 }
                             }
-                            line += " [" + missionLabel + "]";
                         }
-                        drawText(fSmall, line.substr(0u, 56u), 48.0f, ty, false);
-                        ty += 16.0f;
+                    } else {
+                        ks.speciesName = "Trophy Room";
+                        ks.description.clear();
                     }
-                } else {
-                    drawText(fBody, "No trophies recorded yet.", 320.0f, 388.0f, true);
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back" || focused == -1);
+                drawTrophyKioskPage(ks);
                 break;
             }
             default: {
@@ -3494,6 +3606,10 @@ private:
     AuthenticBitmapFont font16_;
     AuthenticBitmapFont fontInfo14_;
     AuthenticBitmapFont font12_;
+    AuthenticBitmapFont fontDark12_;
+    bool trophyGalleryMode_ = false;
+    TrophySignPromptState trophySignPrompt_{};
+    TrophyKioskState trophyKiosk_{};
     AuthenticBitmapFont font11_;
     AuthenticBitmapFont fontAliased12_;
     bool ready_ = false;

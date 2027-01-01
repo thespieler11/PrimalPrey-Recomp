@@ -22,6 +22,7 @@
 #include "ui/session_bridge.hpp"
 #include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
+#include "app/authentic_ui_layout.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -22788,6 +22789,61 @@ void testContractSelectEpisodeTabSwitching() {
 
 
 
+void testV121MainMenuHintsAndTrophyRoomParity() {
+    using namespace pp::app::authentic_layout_detail;
+
+    // 1. Exact PrimalPrey.exe SLayoutMainScreen hover hint-line text mapping (0x005F89C4..0x005F8A64).
+    pp::require(std::string_view(mainMenuHintForAction("hunt")) == "Begin hunting.",
+                "v1.0.21 hint mismatch for hunt");
+    pp::require(std::string_view(mainMenuHintForAction("newhunter")) == "Add, remove, or change a hunter.",
+                "v1.0.21 hint mismatch for newhunter");
+    pp::require(std::string_view(mainMenuHintForAction("new_hunter")) == "Add, remove, or change a hunter.",
+                "v1.0.21 hint mismatch for new_hunter");
+    pp::require(std::string_view(mainMenuHintForAction("trophy_room")) == "View trophy dinos.",
+                "v1.0.21 hint mismatch for trophy_room");
+    pp::require(std::string_view(mainMenuHintForAction("options")) == "Configure your keys and game options.",
+                "v1.0.21 hint mismatch for options");
+    pp::require(std::string_view(mainMenuHintForAction("quit")) == "Exit the game.",
+                "v1.0.21 hint mismatch for quit");
+    pp::require(std::string_view(mainMenuHintForAction("")).empty(),
+                "v1.0.21 hint mismatch for empty action");
+    pp::require(std::string_view(mainMenuHintForAction("credits")).empty(),
+                "v1.0.21 hint mismatch for credits action");
+
+    // 2. Main Menu top-left "C" Credits logo hotspot covers original click (46, 118).
+    pp::require(kMainMenuCreditsButton.rect.contains(46.0f, 118.0f),
+                "v1.0.21 C Credits button must contain (46, 118)");
+    pp::require(!kMainMenuCreditsButton.rect.contains(46.0f, 136.0f),
+                "v1.0.21 C Credits button must not overlap NAME status bar");
+
+    // 3. Trophy Room 9 STrophyRoomSign species mappings and pedestal sex detection.
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_gas.SSM")) == "Gastonia", "sign_gas");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_igu.SSM")) == "Iguanodon", "sign_igu");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_lam.SSM")) == "Lambeosaurus", "sign_lam");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_que.SSM")) == "Quetzalcoatlus", "sign_que");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_sty.SSM")) == "Styracosaurus", "sign_sty");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_trex.SSM")) == "T-Rex", "sign_trex");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_tri.SSM")) == "Triceratops", "sign_tri");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_tro.SSM")) == "Troodon", "sign_tro");
+    pp::require(std::string_view(trophySpeciesFromAssetStem("trophy_sign_uta.SSM")) == "Utahraptor", "sign_uta");
+    pp::require(trophyPedestalSexFromModel("models\animals\t_rex_m_troph.SSM") == 1, "male trophy pedestal");
+    pp::require(trophyPedestalSexFromModel("models\animals\t_rex_f_troph.SSM") == 2, "female trophy pedestal");
+    pp::require(trophyPedestalSexFromModel("models/world models/trophy signs/trophy_sign_trex.SSM") == 0, "sign is not pedestal");
+
+    // 4. Trophy Room & Kiosk (Dinopedia) entry and exit transitions on CareerFlow.
+    pp::ui::CareerFlow flow{};
+    pp::ui::HunterProfileState ps{}; ps.name = "TrophyTester"; ps.credits = 500; pp::require(flow.selectProfile(ps).ok, "selectProfile");
+    pp::require(flow.currentScreen() == pp::ui::ScreenId::MainMenu, "starts on MainMenu");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::TrophyRoom).ok, "MainMenu -> TrophyRoom");
+    pp::require(flow.currentScreen() == pp::ui::ScreenId::TrophyRoom, "on TrophyRoom");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::MainMenu).ok, "TrophyRoom -> MainMenu");
+    pp::require(flow.currentScreen() == pp::ui::ScreenId::MainMenu, "returned to MainMenu");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::Dinopedia).ok, "MainMenu -> Dinopedia kiosk");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::MainMenu).ok, "Dinopedia kiosk -> MainMenu");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::Credits).ok, "MainMenu -> Credits");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::MainMenu).ok, "Credits -> MainMenu");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -22985,6 +23041,7 @@ int main(int argc, char** argv) {
         testDec22FidelityEconomyDeathAmmoDamage();
         testModernGraphicsOptionsAndHomeDiscovery();
         testContractSelectEpisodeTabSwitching();
+        testV121MainMenuHintsAndTrophyRoomParity();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
