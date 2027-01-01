@@ -683,12 +683,14 @@ public:
         lastPrimitiveCount_ = lastDrawList_.primitives.size();
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        const bool inTrophyGalleryPlaying =
+            authenticUi_.isTrophyGalleryMode() && (ctx.phase == GameLoopPhase::Playing);
         const bool shouldDrawMenu =
             suppressMenuWhenDirectPlay_
                 ? ((ctx.phase != GameLoopPhase::Playing) ||
                    menu_->isPauseMenuOpen() ||
                    menu_->isSettingsOpen())
-                : (!menu_->isInLiveHunt() ||
+                : ((!menu_->isInLiveHunt() && !inTrophyGalleryPlaying) ||
                    (ctx.phase != GameLoopPhase::Playing) ||
                    menu_->isPauseMenuOpen() ||
                    menu_->isSettingsOpen());
@@ -698,7 +700,10 @@ public:
                              ctx.lastTick->sim.showPortalPrompt || tabDialogNow) &&
             authenticUi_.isReady() ? &ctx.lastTick->sim : nullptr;
         const bool shouldDrawTsuOverlay = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
-            (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen() || tabDialogNow) && authenticUi_.isReady();
+            (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen() || tabDialogNow ||
+             authenticUi_.isTrophyKioskOpen() ||
+             (authenticUi_.isTrophyGalleryMode() && authenticUi_.trophySignPrompt().active)) &&
+            authenticUi_.isReady();
         if ((shouldDrawMenu || fieldDialog || shouldDrawTsuOverlay) &&
             ctx.rendererSubmitter != nullptr &&
             ctx.backBufferRtv != nullptr &&
@@ -771,7 +776,7 @@ public:
             return;
         }
         if (phase == GameLoopPhase::Paused) {
-            if (!menu_->isPauseMenuOpen() && menu_->currentScreen() == pp::ui::ScreenId::InHunt) {
+            if (!menu_->isPauseMenuOpen() && (menu_->currentScreen() == pp::ui::ScreenId::InHunt || authenticUi_.isTrophyGalleryMode())) {
                 (void)menu_->openPauseMenu();
             }
         } else if (phase == GameLoopPhase::Playing) {
@@ -940,6 +945,69 @@ public:
         authenticUi_.setTabMissionDialogOpen(open);
 #else
         (void)open;
+#endif
+    }
+    void setTrophyGalleryMode(bool active) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setTrophyGalleryMode(active);
+#else
+        (void)active;
+#endif
+    }
+    bool isTrophyGalleryMode() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.isTrophyGalleryMode();
+#else
+        return false;
+#endif
+    }
+    void setTrophySignPrompt(bool active,
+                             std::string speciesName,
+                             std::string maleInfo,
+                             std::string femaleInfo) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        pp::authentic::AuthenticUiRenderer::TrophySignPromptState st{};
+        st.active = active;
+        st.speciesName = std::move(speciesName);
+        st.maleInfo = std::move(maleInfo);
+        st.femaleInfo = std::move(femaleInfo);
+        authenticUi_.setTrophySignPrompt(std::move(st));
+#else
+        (void)active; (void)speciesName; (void)maleInfo; (void)femaleInfo;
+#endif
+    }
+    void setTrophyKioskState(bool open,
+                             std::string speciesName = {},
+                             std::string description = {},
+                             bool hasMale = false,
+                             int maleBest = 0,
+                             int maleMax = 0,
+                             bool hasFemale = false,
+                             int femaleBest = 0,
+                             int femaleMax = 0) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        pp::authentic::AuthenticUiRenderer::TrophyKioskState ks{};
+        ks.open = open;
+        ks.speciesName = std::move(speciesName);
+        ks.description = std::move(description);
+        ks.hasMaleTrophy = hasMale;
+        ks.maleBestWeight = maleBest;
+        ks.maleMaxWeight = maleMax;
+        ks.hasFemaleTrophy = hasFemale;
+        ks.femaleBestWeight = femaleBest;
+        ks.femaleMaxWeight = femaleMax;
+        authenticUi_.setTrophyKioskState(std::move(ks));
+#else
+        (void)open; (void)speciesName; (void)description;
+        (void)hasMale; (void)maleBest; (void)maleMax;
+        (void)hasFemale; (void)femaleBest; (void)femaleMax;
+#endif
+    }
+    bool isTrophyKioskOpen() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.isTrophyKioskOpen();
+#else
+        return false;
 #endif
     }
     void setMissionOverDialogOpen(bool open) noexcept {

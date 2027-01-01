@@ -211,6 +211,88 @@ inline constexpr ScreenButtonRect kMainMenuButtons[] = {
     {504, "quit",        {189.0f, 370.0f, 263.0f, 32.0f}},
 };
 
+// Small "C" Credits logo hotspot baked into main_menu:pp_screen_01 (33, 106).
+// Verified against original PrimalPrey.exe live capture (click at virtual 46, 118 opens Credits).
+inline constexpr ScreenButtonRect kMainMenuCreditsButton = {
+    505, "credits", {35.0f, 107.0f, 24.0f, 26.0f}
+};
+
+// Exact PrimalPrey.exe SLayoutMainScreen hover hint strings (sub_00497020, 0x005F89C4..0x005F8A64)
+// rendered in font:f_dark_12 centered in rect (112, 426, 522, 426) via sub_00497C0C.
+inline constexpr const char* mainMenuHintForAction(std::string_view actionId) noexcept {
+    if (actionId == "hunt") {
+        return "Begin hunting.";
+    }
+    if (actionId == "newhunter" || actionId == "new_hunter") {
+        return "Add, remove, or change a hunter.";
+    }
+    if (actionId == "trophy_room") {
+        return "View trophy dinos.";
+    }
+    if (actionId == "options") {
+        return "Configure your keys and game options.";
+    }
+    if (actionId == "quit") {
+        return "Exit the game.";
+    }
+    return "";
+}
+
+// Canonical species name for a trophy_gallery.ZON STrophyRoomSign model or trophy actor stem.
+// Matches Home\models\world models	rophy signs	rophy_sign_*.SSM and *_m_troph / *_f_troph.
+inline constexpr const char* trophySpeciesFromAssetStem(std::string_view modelOrStem) noexcept {
+    auto containsI = [](std::string_view hay, std::string_view needle) noexcept -> bool {
+        if (needle.empty() || hay.size() < needle.size()) return false;
+        for (std::size_t i = 0u; i + needle.size() <= hay.size(); ++i) {
+            bool ok = true;
+            for (std::size_t j = 0u; j < needle.size(); ++j) {
+                char a = hay[i + j];
+                char b = needle[j];
+                if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+                if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+                if (a != b) { ok = false; break; }
+            }
+            if (ok) return true;
+        }
+        return false;
+    };
+    if (containsI(modelOrStem, "sign_gas") || containsI(modelOrStem, "gastonia")) return "Gastonia";
+    if (containsI(modelOrStem, "sign_igu") || containsI(modelOrStem, "iguan")) return "Iguanodon";
+    if (containsI(modelOrStem, "sign_lam") || containsI(modelOrStem, "lambe")) return "Lambeosaurus";
+    if (containsI(modelOrStem, "sign_que") || containsI(modelOrStem, "quetz")) return "Quetzalcoatlus";
+    if (containsI(modelOrStem, "sign_sty") || containsI(modelOrStem, "styr")) return "Styracosaurus";
+    if (containsI(modelOrStem, "sign_trex") || containsI(modelOrStem, "t_rex") ||
+        containsI(modelOrStem, "t-rex") || containsI(modelOrStem, "trex") ||
+        containsI(modelOrStem, "tyrann")) return "T-Rex";
+    if (containsI(modelOrStem, "sign_tri") || containsI(modelOrStem, "tricer")) return "Triceratops";
+    if (containsI(modelOrStem, "sign_tro") || containsI(modelOrStem, "trood")) return "Troodon";
+    if (containsI(modelOrStem, "sign_uta") || containsI(modelOrStem, "utah") ||
+        containsI(modelOrStem, "raptor")) return "Utahraptor";
+    return "";
+}
+
+// Returns 1 for male trophy model (*_m_troph*), 2 for female (*_f_troph*), 0 if not a trophy pedestal model.
+inline constexpr int trophyPedestalSexFromModel(std::string_view modelName) noexcept {
+    auto containsI = [](std::string_view hay, std::string_view needle) noexcept -> bool {
+        if (needle.empty() || hay.size() < needle.size()) return false;
+        for (std::size_t i = 0u; i + needle.size() <= hay.size(); ++i) {
+            bool ok = true;
+            for (std::size_t j = 0u; j < needle.size(); ++j) {
+                char a = hay[i + j];
+                char b = needle[j];
+                if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+                if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+                if (a != b) { ok = false; break; }
+            }
+            if (ok) return true;
+        }
+        return false;
+    };
+    if (containsI(modelName, "_m_troph")) return 1;
+    if (containsI(modelName, "_f_troph")) return 2;
+    return 0;
+}
+
 // screens.scr:choosemission — button_bg_lo (78x21), mission_select (154x28), e1..e4 (22x21)
 inline constexpr ScreenButtonRect kChooseMissionButtons[] = {
     {150, "next",      {527.0f, 425.0f, 78.0f, 21.0f}},

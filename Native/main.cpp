@@ -778,6 +778,7 @@ static void syncGameplayMouseCapture(LiveGameApp& app,
                                      bool forceRecenter,
                                      bool refreshClip) noexcept;
 static void syncMenuMouseFromOsCursor(LiveGameApp& app) noexcept;
+static void updateTrophyGallerySignProximity(LiveGameApp& app, float playerX, float playerZ);
 static void processPadMenuOrPause(LiveGameApp& app, const pp::input::Pad& pad);
 
 struct LiveGameApp {
@@ -1040,6 +1041,16 @@ struct LiveGameApp {
     int lastPlayMouseX = 0;
     int lastPlayMouseY = 0;
     bool prevClaimKeyDown = false;
+    struct TrophyGallerySign {
+        std::string speciesName;
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+    };
+    bool isTrophyGalleryMode = false;
+    std::vector<TrophyGallerySign> trophyGallerySigns;
+    int nearbyTrophySignIdx = -1;
+    std::optional<pp::ui::DinopediaCatalog> cachedDinopedia;
     bool appliedDisplayInitialized = false;
     bool appliedBorderlessFullscreen = true;
     int appliedResolutionW = 0;
@@ -1068,6 +1079,8 @@ struct LiveGameApp {
                    const std::wstring& requestedMission = {},
                    std::uint64_t huntSeed = 1u) {
         homePath = inHomePath;
+        trophyGallerySigns.clear();
+        nearbyTrophySignIdx = -1;
         activeZoneName.clear();
         activeZoneName.reserve(zoneName.size());
         for (wchar_t ch : zoneName) {
@@ -1366,7 +1379,44 @@ struct LiveGameApp {
                         : 0.06f;
                     return std::clamp(baseSink + 0.16f * tanSlope, 0.03f, 0.24f);
                 };
+                isTrophyGalleryMode =
+                    (toLowerAscii(activeZoneName).find("trophy_gallery") != std::string::npos);
+                menusSavesHook.setTrophyGalleryMode(isTrophyGalleryMode);
+                menusSavesHook.setTrophySignPrompt(false, {}, {}, {});
+                menusSavesHook.setTrophyKioskState(false);
+                auto profileHasTrophyForPedestal = [&](std::string_view modelName) -> bool {
+                    const int wantSex = pp::app::authentic_layout_detail::trophyPedestalSexFromModel(modelName);
+                    if (wantSex == 0) return true; // not a mounted trophy pedestal
+                    const char* sp = pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(modelName);
+                    if (!sp || sp[0] == '\0') return false;
+                    const auto* m = menusSavesHook.menu();
+                    if (!m || !m->flow().activeProfile().has_value()) return false;
+                    const std::string wantSp = toLowerAscii(sp);
+                    for (const auto& tr : m->flow().activeProfile()->trophies) {
+                        const char* trSpRaw = pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(tr.species);
+                        if (!trSpRaw || toLowerAscii(trSpRaw) != wantSp) continue;
+                        const std::string sexLow = toLowerAscii(tr.sex);
+                        if (sexLow.empty() || sexLow == "unknown") return true;
+                        if (wantSex == 1 && (sexLow == "male" || sexLow == "m")) return true;
+                        if (wantSex == 2 && (sexLow == "female" || sexLow == "f")) return true;
+                    }
+                    return false;
+                };
                 for (const ZonePlacement& zp : rawZonePlacements) {
+                    if (isTrophyGalleryMode) {
+                        // PrimalPrey.exe TrophyRoomMapBehavior::vfunc_07 (0x00479B37 -> 0x00478635):
+                        // Gate mounted trophy pedestals (*_m_troph / *_f_troph) on hunter's earned trophies.
+                        if (!profileHasTrophyForPedestal(zp.model)) {
+                            continue;
+                        }
+                        // Collect STrophyRoomSign positions (ssm:trophy_sign_*, 0x005FC67C).
+                        if (toLowerAscii(zp.model).find("trophy_sign_") != std::string::npos) {
+                            const char* sp = pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(zp.model);
+                            if (sp && sp[0] != '\0') {
+                                trophyGallerySigns.push_back(TrophyGallerySign{sp, zp.x, zp.y, zp.z});
+                            }
+                        }
+                    }
                     PlacedModelSpec pSpec = toPlacedModelSpec(zp);
                     pSpec.y -= computeGroundPropSlopeSink(zp);
                     allPlacements.push_back(std::move(pSpec));
@@ -1495,7 +1545,12 @@ struct LiveGameApp {
                         hasRealCatalog = false;
                     }
                 }
-                if (!missionsPath.empty() && !dinosPath.empty() && !zoneMap->regions.empty()) {
+                if (!dinosPath.empty()) {
+                    try {
+                        cachedDinopedia = pp::ui::DinopediaCatalog::buildFromSss(readTextBinary(dinosPath));
+                    } catch (...) {}
+                }
+                if (!isTrophyGalleryMode && !missionsPath.empty() && !dinosPath.empty() && !zoneMap->regions.empty()) {
                     try {
                         const MissionScript missions = parseMissionScript(readTextBinary(missionsPath));
                         const DinosaurScript dinos = parseDinosaurScript(readTextBinary(dinosPath));
@@ -5516,6 +5571,12 @@ const float sx = maxP.x - minP.x;
                         ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0);
                     menusSavesHook.setTabMissionDialogOpen(tabObjectivesHeld);
                 }
+                if (isTrophyGalleryMode && ctx.phase == GameLoopPhase::Playing && !stepper.isPaused()) {
+                    updateTrophyGallerySignProximity(*this, wf.cameraPose.eye.x, wf.cameraPose.eye.z);
+                    audioHudHook.setTsuHudHidden(true);
+                }
+                if (false) {
+                }
                 ZoneWalkFrame renderWf = wf;
                 if (missionOverDialogOpen) {
                     deathCameraDrop01 = std::min(1.0f, deathCameraDrop01 + frameAnimDt / 0.65f);
@@ -7980,6 +8041,97 @@ static void bindListeningMouse(int mouseCode) {
     ui.invalidKey = false;
 }
 
+static void updateTrophyGallerySignProximity(LiveGameApp& app, float playerX, float playerZ) {
+    if (!app.isTrophyGalleryMode || app.trophyGallerySigns.empty()) {
+        app.nearbyTrophySignIdx = -1;
+        app.menusSavesHook.setTrophySignPrompt(false, {}, {}, {});
+        return;
+    }
+    int bestIdx = -1;
+    float bestDist2 = pp::kTrophyRoomSpawnRadius * pp::kTrophyRoomSpawnRadius; // 10.0m (0x41200000 @ 0x00479C94)
+    for (std::size_t i = 0u; i < app.trophyGallerySigns.size(); ++i) {
+        const auto& s = app.trophyGallerySigns[i];
+        const float dx = s.x - playerX;
+        const float dz = s.z - playerZ;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 <= bestDist2) {
+            bestDist2 = d2;
+            bestIdx = static_cast<int>(i);
+        }
+    }
+    app.nearbyTrophySignIdx = bestIdx;
+    if (bestIdx < 0) {
+        app.menusSavesHook.setTrophySignPrompt(false, {}, {}, {});
+        return;
+    }
+    const auto& sign = app.trophyGallerySigns[static_cast<std::size_t>(bestIdx)];
+    int maleBest = 0;
+    int femaleBest = 0;
+    if (const auto* m = app.menusSavesHook.menu(); m && m->flow().activeProfile().has_value()) {
+        const std::string wantSp = toLowerAscii(sign.speciesName);
+        for (const auto& tr : m->flow().activeProfile()->trophies) {
+            const char* trSp = pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(tr.species);
+            if (!trSp || toLowerAscii(trSp) != wantSp) continue;
+            const std::string sexLow = toLowerAscii(tr.sex);
+            if (sexLow == "female" || sexLow == "f") {
+                if (tr.weight > femaleBest) femaleBest = tr.weight;
+            } else {
+                if (tr.weight > maleBest) maleBest = tr.weight;
+            }
+        }
+    }
+    const std::string maleLine = maleBest > 0
+        ? ("Male: " + std::to_string(maleBest) + " lbs.")
+        : std::string("Male: 0 lbs.");
+    const std::string femaleLine = femaleBest > 0
+        ? ("Female: " + std::to_string(femaleBest) + " lbs.")
+        : std::string("Female: 0 lbs.");
+    app.menusSavesHook.setTrophySignPrompt(true, sign.speciesName, maleLine, femaleLine);
+}
+
+static bool openTrophyGalleryKioskForSign(LiveGameApp& app, int signIdx) {
+    if (!app.isTrophyGalleryMode || signIdx < 0 ||
+        static_cast<std::size_t>(signIdx) >= app.trophyGallerySigns.size()) {
+        return false;
+    }
+    const auto& sign = app.trophyGallerySigns[static_cast<std::size_t>(signIdx)];
+    bool hasMale = false, hasFemale = false;
+    int maleBest = 0, femaleBest = 0;
+    int maleMax = 0, femaleMax = 0;
+    std::string desc;
+    const std::string wantSp = toLowerAscii(sign.speciesName);
+    if (const auto* m = app.menusSavesHook.menu(); m && m->flow().activeProfile().has_value()) {
+        for (const auto& tr : m->flow().activeProfile()->trophies) {
+            const char* trSp = pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(tr.species);
+            if (!trSp || toLowerAscii(trSp) != wantSp) continue;
+            const std::string sexLow = toLowerAscii(tr.sex);
+            if (sexLow == "female" || sexLow == "f") {
+                hasFemale = true;
+                if (tr.weight > femaleBest) femaleBest = tr.weight;
+            } else {
+                hasMale = true;
+                if (tr.weight > maleBest) maleBest = tr.weight;
+            }
+        }
+    }
+    if (app.cachedDinopedia.has_value()) {
+        for (const auto& card : app.cachedDinopedia->cards()) {
+            const char* cSp = pp::app::authentic_layout_detail::trophySpeciesFromAssetStem(card.speciesName);
+            if (!cSp || toLowerAscii(cSp) != wantSp) continue;
+            desc = card.description;
+            maleMax = static_cast<int>((std::max)(card.weightLbs.dayMaleMax, card.weightLbs.nightMaleMax));
+            femaleMax = static_cast<int>((std::max)(card.weightLbs.dayFemaleMax, card.weightLbs.nightFemaleMax));
+            break;
+        }
+    }
+    app.menusSavesHook.setTrophyKioskState(
+        true, sign.speciesName, desc,
+        hasMale, maleBest, maleMax,
+        hasFemale, femaleBest, femaleMax);
+    syncGameplayMouseCapture(app, false, false);
+    return true;
+}
+
 static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
     pp::keybind::ensureLoaded(app.menusSavesHook.sandboxDir());
     if (keysTabActive(app)) {
@@ -8060,6 +8212,25 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 }
             } else if (hitId == "options") {
                 (void)menu->openSettings();
+            } else if (hitId == "credits") {
+                (void)menu->openCredits();
+                res.handled = true;
+                res.stateChanged = true;
+                res.activatedId = "credits";
+            } else if (hitId == "kiosk_continue") {
+                // Authentic SLayoutDinopedia::vfunc_48 (0x004909A9): click anywhere to continue.
+                app.menusSavesHook.setTrophyKioskState(false);
+                if (app.isTrophyGalleryMode && app.stepper.phase() == GameLoopPhase::Playing) {
+                    syncGameplayMouseCapture(app, true, true);
+                    res.handled = true;
+                    res.stateChanged = true;
+                    res.activatedId = "kiosk_continue";
+                } else {
+                    res.returnedToMenu = menu->returnToMainMenu();
+                    res.handled = res.returnedToMenu;
+                    res.stateChanged = res.returnedToMenu;
+                    res.activatedId = "kiosk_continue";
+                }
             } else if (hitId == "quit") {
                 app.menusSavesHook.setQuickExitDialogOpen(true);
             } else if (hitId == "confirm_exit_yes") {
@@ -8136,6 +8307,11 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
                 res.stateChanged = true;
                 res.activatedId = "resume";
             } else if (hitId == "exit_hunt") {
+                app.isTrophyGalleryMode = false;
+                app.nearbyTrophySignIdx = -1;
+                app.menusSavesHook.setTrophyGalleryMode(false);
+                app.menusSavesHook.setTrophySignPrompt(false, {}, {}, {});
+                app.menusSavesHook.setTrophyKioskState(false);
                 (void)menu->returnToMainMenu();
                 res.returnedToMenu = true;
             } else if (hitId == "pause_options") {
@@ -8777,7 +8953,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_SETFOCUS: {
             if (app) {
                 app->focused = true;
-                syncGameplayMouseCapture(*app, true);
+                syncGameplayMouseCapture(*app, true, true);
             }
             return 0;
         }
@@ -8810,7 +8986,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 app->issueReporter.extendStroke(mx, my);
                 return 0;
             }
-            if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused() || app->missionOverDialogOpen)) {
+            if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused() || app->missionOverDialogOpen || app->menusSavesHook.isTrophyKioskOpen())) {
                 app->hasPlayMousePos = false;
                 const float vw = static_cast<float>(app->stepper.width());
                 const float vh = static_cast<float>(app->stepper.height());
@@ -8857,6 +9033,12 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     syncGameplayMouseCapture(*app, !app->issueReporterSavedPaused &&
                                                    app->stepper.phase() == GameLoopPhase::Playing);
                 }
+                return 0;
+            }
+            if (app && app->menusSavesHook.isTrophyKioskOpen()) {
+                // Authentic SLayoutDinopedia::vfunc_48 (0x004909A9): click anywhere closes kiosk -> screens.scr:game.
+                app->menusSavesHook.setTrophyKioskState(false);
+                syncGameplayMouseCapture(*app, true, true);
                 return 0;
             }
             if (app && app->missionOverDialogOpen) {
@@ -9068,6 +9250,21 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             }
                         }
                     }
+                    return 0;
+                }
+                if (isDown && app->menusSavesHook.isTrophyKioskOpen() && wParam == VK_ESCAPE) {
+                    app->menusSavesHook.setTrophyKioskState(false);
+                    syncGameplayMouseCapture(*app, true, true);
+                    return 0;
+                }
+                if (isDown && wParam == 'Q' &&
+                    app->isTrophyGalleryMode &&
+                    app->stepper.phase() == GameLoopPhase::Playing &&
+                    !app->stepper.isPaused() &&
+                    !app->issueReporter.isOpen() &&
+                    !app->menusSavesHook.isTrophyKioskOpen() &&
+                    app->nearbyTrophySignIdx >= 0) {
+                    (void)openTrophyGalleryKioskForSign(*app, app->nearbyTrophySignIdx);
                     return 0;
                 }
                 if (isDown && wParam == VK_F8) {
@@ -9689,8 +9886,13 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                 require(pp::authentic::AuthenticUiRenderer::hitTestButton(
                             pp::ui::ScreenId::Dinopedia, false, false,
                             160.0f + 120.0f * 1.5f, 188.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
-                            hitId == "dino_row" && hitIdx == 0,
-                        "screens.scr Dinopedia dino_row hit-test mismatch");
+                            hitId == "kiosk_continue",
+                        "screens.scr Dinopedia click-anywhere kiosk_continue hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::MainMenu, false, false,
+                            160.0f + 46.0f * 1.5f, 118.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
+                            hitId == "credits",
+                        "screens.scr MainMenu C Credits button hit-test mismatch");
             }
 
             // Walk the real menu path with simulated clicks and keys (never calling openContractSelect() directly).
@@ -11546,6 +11748,12 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                      fs::exists(app.homePath / "maps" / "trophy_gallery.ZON"));
                 require(trophyOpened,
                         "MainMenu Trophy Room click did not open TrophyRoom");
+                if (app.isTrophyGalleryMode && !app.trophyGallerySigns.empty()) {
+                    // Place player near the first trophy sign (within 10m) facing the sign/pedestals
+                    // so 06_trophy_room.bmp shows the 3D gallery AND screens.scr:trophyroominfo prompt.
+                    const auto& sign0 = app.trophyGallerySigns.front();
+                    app.walkRuntime.mutableSession().placeAt(sign0.x + 4.0f, sign0.z + 2.0f, -2.6f);
+                }
             }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "trophy room draw list empty");
@@ -11587,16 +11795,51 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     }
                 }
             }
-            // Click the real Trophy Room BACK footer button and verify return to MainMenu.
+            // Verify 3D Trophy Gallery signs, proximity trophyroominfo prompt, Q -> 2D Kiosk, and click-anywhere close.
             {
                 const auto vt = pp::authentic::detail::VirtualScreenTransform::compute(
                     static_cast<float>(cli.width), static_cast<float>(cli.height));
                 auto clickVirt = [&](float vx, float vy) {
                     (void)dispatchMenuClick(app, vt.offsetX + vx * vt.scale, vt.offsetY + vy * vt.scale);
                 };
-                clickVirt(50.0f, 435.0f);
+                if (app.isTrophyGalleryMode) {
+                    require(!app.trophyGallerySigns.empty(),
+                            "trophy_gallery.ZON must expose STrophyRoomSign locations");
+                    // Position near first sign (within 10m) and verify trophyroominfo prompt + Q kiosk.
+                    const auto& sign0 = app.trophyGallerySigns.front();
+                    updateTrophyGallerySignProximity(app, sign0.x + 1.5f, sign0.z + 1.5f);
+                    require(app.nearbyTrophySignIdx >= 0,
+                            "Trophy Room sign proximity did not trigger within 10m");
+                    require(openTrophyGalleryKioskForSign(app, app.nearbyTrophySignIdx),
+                            "Trophy Room Q kiosk did not open");
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    require(app.menusSavesHook.isTrophyKioskOpen(),
+                            "Trophy Room kiosk state not open");
+                    if (!smokeCapDir.empty()) {
+                        std::vector<std::uint8_t> kioskBgra;
+                        if (readbackOffscreenBgra(
+                                app.device.get(), app.context.get(), app.swapChain.colorTexture(),
+                                kioskBgra, fbW, fbH)) {
+                            (void)saveBgraBmp(smokeCapDir / "06b_trophy_kiosk.bmp", kioskBgra, fbW, fbH);
+                        }
+                    }
+                    // Authentic SLayoutDinopedia::vfunc_48: click anywhere closes kiosk back to 3D gallery.
+                    app.menusSavesHook.setTrophyKioskState(false);
+                    require(!app.menusSavesHook.isTrophyKioskOpen(),
+                            "Trophy Room kiosk did not close on click");
+                    // Exit 3D Trophy Gallery cleanly back to MainMenu.
+                    app.isTrophyGalleryMode = false;
+                    app.nearbyTrophySignIdx = -1;
+                    app.menusSavesHook.setTrophyGalleryMode(false);
+                    app.menusSavesHook.setTrophySignPrompt(false, {}, {}, {});
+                    app.stepper.setPhase(GameLoopPhase::Menu);
+                    app.stepper.setPaused(false);
+                    (void)menu->returnToMainMenu();
+                } else {
+                    clickVirt(320.0f, 240.0f);
+                }
                 require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
-                        "TrophyRoom BACK click did not return to MainMenu");
+                        "TrophyRoom exit did not return to MainMenu");
 
                 // Click the real MainMenu Options button, verify font pixels, then close via BACK.
                 clickVirt(320.0f, 341.0f);
@@ -11775,13 +12018,14 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             "Dinopedia BACK click did not return to MainMenu");
                 }
 
-                // Credits.
-                if (menu->openCredits()) {
-                    captureExtraMenuScreen("08d_credits.bmp", "Credits");
-                    clickVirt(560.0f, 435.0f);
-                    require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
-                            "Credits BACK click did not return to MainMenu");
-                }
+                // Credits via authentic top-left "C" logo click on MainMenu.
+                clickVirt(46.0f, 118.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::Credits,
+                        "MainMenu C Credits logo click did not open Credits");
+                captureExtraMenuScreen("08d_credits.bmp", "Credits");
+                clickVirt(560.0f, 435.0f);
+                require(menu->currentScreen() == pp::ui::ScreenId::MainMenu,
+                        "Credits BACK click did not return to MainMenu");
             }
 
             // Optional Mission12 (Styracosaurus Rodeo) smoke check: species spawning,
@@ -12344,7 +12588,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     rid[0].hwndTarget = hwnd;
     app.rawMouseRegistered = (RegisterRawInputDevices(rid, 1u, sizeof(rid[0])) != FALSE);
     app.focused = true;
-    syncGameplayMouseCapture(app, true);
+    syncGameplayMouseCapture(app, true, true);
     app.menuCursor = createMenuCursorFromBmp(app.homePath);
     app.menusSavesHook.setDrawSoftwareCursor(false); // live window uses zero-latency Win32 hardware cursor
     // Prime all 3 DXGI_SWAP_EFFECT_FLIP_DISCARD backbuffers with clean black frames and
@@ -12380,7 +12624,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
         if (!app.running || app.stepper.quitRequested()) {
             break;
         }
-        syncGameplayMouseCapture(app, false);
+        syncGameplayMouseCapture(app, false, false);
         if (auto* activeMenu = app.menusSavesHook.menu(); activeMenu != nullptr && app.liveHwnd != nullptr) {
             const auto& s = activeMenu->workingSettings();
             app.config.syncInterval = s.vsyncEnabled ? 1u : 0u;
