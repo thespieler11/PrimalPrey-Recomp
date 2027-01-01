@@ -1238,6 +1238,26 @@ struct LiveGameApp {
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
         submitter.clearStaticGeometryCache();
+        // PrimalPrey.exe terrain render 0x004FB008 / 0x004FB7EA: `test al, 1` / `je skip` skips every
+        // Section 23 face whose code bit 0 is clear (non-rendered 2/0x26). trophy_gallery.ZON boundary
+        // extraction does not close a loop, so the live visible-face mask was never built and its 338
+        // code=2 GroundTexture-transparent faces (invisible collision walls in front of the low
+        // enclosure walls) were drawn with the purple transparent.stx placeholder. Apply the same
+        // original render-eligibility test for the trophy gallery when no mask was produced.
+        if (!visibleTerrainFaces &&
+            toLowerAscii(activeZoneName).find("trophy_gallery") != std::string::npos) {
+            const auto galleryMatMeta = pp::detail::mesh_boundary::classifyZoneMaterials(*zoneMap);
+            std::vector<std::uint32_t> galleryVisible;
+            galleryVisible.reserve(zoneMap->triangles.size());
+            for (std::size_t f = 0u; f < zoneMap->triangles.size(); ++f) {
+                const auto fm = pp::detail::mesh_boundary::classifyFaceMaterial(zoneMap->triangles[f], galleryMatMeta);
+                if (fm.isNonRenderedCode) {
+                    continue;
+                }
+                galleryVisible.push_back(static_cast<std::uint32_t>(f));
+            }
+            visibleTerrainFaces = std::move(galleryVisible);
+        }
         terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
         for (DrawBatch& tb : terrainScene.batches) {
             if (!isWaterTerrainBatch(tb) && !isLavaTerrainBatch(tb)) {
@@ -5463,8 +5483,11 @@ const float sx = maxP.x - minP.x;
             huntHasScope() && weaponAcceptsScope(activeWeaponId);
         const bool scopeActiveNow =
             scopeCaptureActive || (aimingNow && scopeAllowedNow);
+        // Original trophy_gallery captures (pp-shots drive.log 'tr' session, real exe): no weapon
+        // viewmodel is drawn in the Trophy Room. Keep the gallery unarmed on screen.
         const bool has3dWeapon =
             stepper.phase() == GameLoopPhase::Playing &&
+            !isTrophyGalleryMode &&
             !binocularsActive && !scopeActiveNow &&
             !weaponViewmodelScene.batches.empty() &&
             swapChain.dsv() != nullptr;
@@ -9250,11 +9273,6 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             }
                         }
                     }
-                    return 0;
-                }
-                if (isDown && app->menusSavesHook.isTrophyKioskOpen() && wParam == VK_ESCAPE) {
-                    app->menusSavesHook.setTrophyKioskState(false);
-                    syncGameplayMouseCapture(*app, true, true);
                     return 0;
                 }
                 if (isDown && wParam == 'Q' &&
