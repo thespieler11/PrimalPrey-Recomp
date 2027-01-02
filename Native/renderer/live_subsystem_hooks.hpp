@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #if defined(_WIN32)
 #include <windows.h>
 #endif
@@ -705,7 +705,7 @@ public:
         const bool shouldDrawTsuOverlay = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
             (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen() || tabDialogNow ||
              authenticUi_.isTrophyKioskOpen() ||
-             (authenticUi_.isTrophyGalleryMode() && authenticUi_.trophySignPrompt().active)) &&
+             (authenticUi_.isTrophyGalleryMode() && (authenticUi_.trophySignPrompt().active || authenticUi_.isTrophyPrizeDialogActive()))) &&
             authenticUi_.isReady();
         if ((shouldDrawMenu || fieldDialog || shouldDrawTsuOverlay) &&
             ctx.rendererSubmitter != nullptr &&

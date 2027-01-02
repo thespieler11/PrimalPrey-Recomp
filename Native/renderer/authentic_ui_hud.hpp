@@ -1242,6 +1242,11 @@ public:
     };
     void setTrophyGalleryMode(bool active) noexcept { trophyGalleryMode_ = active; }
     bool isTrophyGalleryMode() const noexcept { return trophyGalleryMode_; }
+    bool isTrophyPrizeDialogActive() const noexcept {
+        if (!trophyGalleryMode_) return false;
+        if (!trophyPrizeDialogLatched_) return true;
+        return (GetTickCount64() - trophyPrizeDialogStartTickMs_) < 5000u;
+    }
     void setTrophySignPrompt(TrophySignPromptState st) { trophySignPrompt_ = std::move(st); }
     const TrophySignPromptState& trophySignPrompt() const noexcept { return trophySignPrompt_; }
     void setTrophyKioskState(TrophyKioskState st) { trophyKiosk_ = std::move(st); }
