@@ -1399,6 +1399,34 @@ void testLavaSurfaceDealsImmediateDamageMatchingExe() {
     FS_REQUIRE(session.player().health < startHp);
 }
 
+void testObjectiveTriggerTimeLimitTriggersTimeExpired() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.mission.missionId = "Mission42";
+    cfg.mission.missionName = "Lambeosaurus Trophy";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "trigger1";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Lambeosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.timeLimitSeconds = 1.5; // Missions.sss trigger1 timeLimit path
+    obj.reward = 1200;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.present = true;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    pp::FieldSessionStepResult r{};
+    for (int i = 0; i < 40; ++i) {
+        r = session.step(in, 0.05f, flatGround);
+    }
+    FS_REQUIRE(r.missionStatus == pp::MissionStatus::Failed);
+    FS_REQUIRE(r.missionFailureReason == pp::MissionFailureReason::TimeExpired);
+}
+
 } // namespace
 
 int main() {
@@ -1414,6 +1442,7 @@ int main() {
         testTimedMissionExpirationTriggersTimeExpiredFailure();
         testClaimFeedbackDialogsMatchOriginalExe();
         testLavaSurfaceDealsImmediateDamageMatchingExe();
+        testObjectiveTriggerTimeLimitTriggersTimeExpired();
         testIncompleteSpawnPortalExitTriggersMissionFailed();
         testTranqOverdoseUpdatesClaimOutcomeToDefeated();
         testPermanentTranqRemainsClaimable();
