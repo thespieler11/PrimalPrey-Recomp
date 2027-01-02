@@ -1,4 +1,5 @@
 #include "core/field_session.hpp"
+#include "core/zone_walk.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -1276,6 +1277,315 @@ void testPermanentTranqRemainsClaimable() {
     FS_REQUIRE(rExtract.missionStatus == pp::MissionStatus::Succeeded);
 }
 
+void testTimedMissionExpirationTriggersTimeExpiredFailure() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.mission.missionId = "timed_expiration";
+    cfg.mission.missionName = "Timed Expiration";
+    cfg.mission.missionTimeLimitSeconds = 2.0;
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    pp::FieldSessionStepResult r{};
+    for (int i = 0; i < 60; ++i) {
+        r = session.step(in, 0.05f, flatGround);
+    }
+    FS_REQUIRE(r.missionStatus == pp::MissionStatus::Failed);
+    FS_REQUIRE(r.missionFailureReason == pp::MissionFailureReason::TimeExpired);
+}
+
+void testIncompleteSpawnPortalExitTriggersMissionFailed() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.hasSpawnPortalPosition = true;
+    cfg.spawnPortalPosition = pp::Point{0.0f, 0.0f, 35.0f};
+    cfg.mission.missionId = "incomplete_portal_exit";
+    cfg.mission.missionName = "Incomplete Portal Exit";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    const auto rSpawn = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rSpawn.missionStatus == pp::MissionStatus::Active);
+    FS_REQUIRE(!rSpawn.showPortalPrompt);
+    // Walk into the Time Portal (< 4 m) while mission is still incomplete -> Failed / Aborted (losedialog)
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 33.5f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 33.5f};
+    const auto rExit = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rExit.extractedAtSpawnPortal);
+    FS_REQUIRE(rExit.missionStatus == pp::MissionStatus::Failed);
+    FS_REQUIRE(rExit.missionFailureReason == pp::MissionFailureReason::Aborted);
+}
+
+void testClaimFeedbackDialogsMatchOriginalExe() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.mission.missionId = "claim_feedback_test";
+    cfg.mission.missionName = "Claim Feedback";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+
+    pp::FieldAnimalSpawn spawn{};
+    spawn.identity.speciesTag = "Styracosaurus";
+    spawn.species.maxHealth = 100.0f;
+    spawn.position = pp::Point{0.0f, 0.0f, 3.0f};
+    pp::FieldSession session(cfg, {spawn});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+
+    // 1. Far away from any dino -> screens.scr:noitemdialog
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, -50.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, -50.0f};
+    in.confirmClaimPressed = true;
+    const auto rNoItem = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rNoItem.claimFeedback == pp::ClaimFeedbackKind::NoItem);
+
+    // 2. Near alive (non-claimable) dino -> screens.scr:canttakedialog
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    in.confirmClaimPressed = true;
+    const auto rCantTake = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rCantTake.claimFeedback == pp::ClaimFeedbackKind::CantTake);
+}
+
+void testLavaSurfaceDealsImmediateDamageMatchingExe() {
+    pp::FieldSessionConfig cfg{};
+    cfg.mission.missionId = "lava_hazard_test";
+    cfg.mission.missionName = "Lava Hazard";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.present = true;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    in.player.inLava = true;
+    in.player.quicksandHeightScale = 1.0f;
+    const float startHp = session.player().health;
+    for (int i = 0; i < 20; ++i) {
+        session.step(in, 0.05f, flatGround);
+    }
+    FS_REQUIRE(session.player().health < startHp);
+}
+
+void testObjectiveTriggerTimeLimitTriggersTimeExpired() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.mission.missionId = "Mission42";
+    cfg.mission.missionName = "Lambeosaurus Trophy";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "trigger1";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Lambeosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.timeLimitSeconds = 1.5; // Missions.sss trigger1 timeLimit path
+    obj.reward = 1200;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.present = true;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    pp::FieldSessionStepResult r{};
+    for (int i = 0; i < 40; ++i) {
+        r = session.step(in, 0.05f, flatGround);
+    }
+    FS_REQUIRE(r.missionStatus == pp::MissionStatus::Failed);
+    FS_REQUIRE(r.missionFailureReason == pp::MissionFailureReason::TimeExpired);
+}
+
+
+void testEpisode1SpeciesAndWeaponsParity() {
+    // Episode 1 species & weapons parity verification against Dinosaurs.sss, Projectiles.sss & PrimalPrey.exe:
+    // 1. Tree-only collision filter (trees collide; bushes/ferns/grass/shrubs passable).
+    // 2. Fleeing herbivore (Gastonia: HP=325, canFlee=true, canCharge=false) flees on sub-lethal hit.
+    // 3. Aggressive herbivore (Styracosaurus: HP=600, canCharge=true) charges on Rifle hit (450 dmg) and dies on 2nd hit.
+    // 4. Tranq Rifle (300 tranq/shot) vs TRex (TranqPoints=900, StunDelayTime): 3 darts -> slowdown -> Sedated & stays down permanently (Clint rule).
+    FS_REQUIRE(pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Tree_Oak_01"));
+    FS_REQUIRE(pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("PineTree02"));
+    FS_REQUIRE(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Bush_Green_01"));
+    FS_REQUIRE(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Fern_Tall"));
+    FS_REQUIRE(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Grass_Tuft"));
+    FS_REQUIRE(!pp::ZoneWalkSession::isSolidTreeOrRockObstacleModel("Shrub_03"));
+
+    auto addDummyObj = [](pp::FieldSessionConfig& cfg, const char* species) {
+        pp::FieldObjectiveSpec req{};
+        req.id = "obj_1";
+        req.label = "Hunt";
+        req.role = pp::ObjectiveRole::Required;
+        req.filter.speciesTag = species;
+        req.outcomeReq = pp::ObjectiveOutcomeReq::Any;
+        req.targetCount = 1u;
+        req.reward = 500;
+        cfg.mission.objectives.push_back(req);
+    };
+
+    auto makePlayerAtOrigin = []() {
+        pp::GroundWalkState walk{};
+        walk.x = 0.0f;
+        walk.z = 0.0f;
+        (void)pp::placeGroundWalk(walk, flatGround);
+        return pp::makeFieldPlayerPose(walk);
+    };
+
+    // (a) Gastonia flees when shot with sub-lethal hit
+    {
+        pp::FieldSessionConfig cfg{};
+        cfg.mission.missionId = "e1_gastonia";
+        addDummyObj(cfg, "Gastonia");
+        cfg.weapon = makeRifleConfig(150.0f, 0.0f);
+        cfg.weapon.magazineCapacity = 5u;
+        cfg.weapon.initialReserveAmmo = 15u;
+
+        pp::FieldAnimalSpawn gast{};
+        gast.actorId = 301u;
+        gast.identity.speciesTag = "Gastonia";
+        gast.position = pp::Point{0.0f, 0.0f, 15.0f};
+        gast.species = makePreySpecies(301u);
+        gast.species.maxHealth = 325.0f;
+        gast.species.sleepThreshold = 250.0f;
+        gast.species.canFlee = true;
+        gast.species.canCharge = false;
+
+        pp::FieldSession session(cfg, {gast});
+        (void)session.placeAnimals(flatGround);
+
+        const auto b = session.animals()[0].worldBounds;
+        const pp::Point center{0.5f * (b.min.x + b.max.x), 0.5f * (b.min.y + b.max.y), 0.5f * (b.min.z + b.max.z)};
+        pp::FieldSessionInput in{};
+        in.player = makePlayerAtOrigin();
+        in.player.aimDirection = unitDirectionTo(in.player.eyePosition, center);
+        in.weapon.fireHeld = true;
+        const auto r1 = session.step(in, 0.05f, flatGround);
+        FS_REQUIRE(r1.weapon.fired);
+        FS_REQUIRE(r1.shotHitAnimal);
+        FS_REQUIRE(session.animals()[0].agent.behavior == pp::WildlifeBehaviorState::Flee);
+        FS_REQUIRE(session.animals()[0].agent.vitals.health > 0.0f &&
+                   session.animals()[0].agent.vitals.health < 325.0f);
+    }
+
+    // (b) Styracosaurus (HP=600, aggressive herbivore) charges on Rifle hit (450 dmg), dies on 2nd Rifle hit
+    {
+        pp::FieldSessionConfig cfg{};
+        cfg.mission.missionId = "e1_styra";
+        addDummyObj(cfg, "Styracosaurus");
+        cfg.weapon = makeRifleConfig(450.0f, 0.0f);
+        cfg.weapon.magazineCapacity = 5u;
+        cfg.weapon.initialReserveAmmo = 15u;
+        cfg.weapon.fireIntervalSeconds = 0.2f;
+
+        pp::FieldAnimalSpawn styra{};
+        styra.actorId = 302u;
+        styra.identity.speciesTag = "Styracosaurus";
+        styra.position = pp::Point{0.0f, 0.0f, 15.0f};
+        styra.species = makePredatorSpecies(302u);
+        styra.species.maxHealth = 600.0f;
+        styra.species.sleepThreshold = 450.0f;
+
+        pp::FieldSession session(cfg, {styra});
+        (void)session.placeAnimals(flatGround);
+
+        const auto aimCenter = [&]() {
+            const auto b = session.animals()[0].worldBounds;
+            return pp::Point{0.5f * (b.min.x + b.max.x), 0.5f * (b.min.y + b.max.y), 0.5f * (b.min.z + b.max.z)};
+        };
+
+        pp::FieldSessionInput in{};
+        in.player = makePlayerAtOrigin();
+        in.player.aimDirection = unitDirectionTo(in.player.eyePosition, aimCenter());
+        in.weapon.fireHeld = true;
+        const auto r1 = session.step(in, 0.05f, flatGround);
+        FS_REQUIRE(r1.shotHitAnimal);
+        FS_REQUIRE(session.animals()[0].agent.vitals.health > 0.0f);
+        FS_REQUIRE(session.animals()[0].agent.behavior == pp::WildlifeBehaviorState::Charge);
+
+        in.weapon.fireHeld = false;
+        for (int i = 0; i < 6; ++i) (void)session.step(in, 0.05f, flatGround);
+        in.player.aimDirection = unitDirectionTo(in.player.eyePosition, aimCenter());
+        in.weapon.fireHeld = true;
+        const auto r2 = session.step(in, 0.05f, flatGround);
+        FS_REQUIRE(r2.shotHitAnimal);
+        FS_REQUIRE(session.animals()[0].agent.vitals.status == pp::ActorVitalStatus::Defeated);
+    }
+
+    // (c) Tranq Rifle (300 tranq/shot) vs TRex (TranqPoints=900, StunDelayTime): 3 darts -> Sedated & stays down permanently
+    {
+        pp::FieldSessionConfig cfg{};
+        cfg.mission.missionId = "e1_trex_tranq";
+        addDummyObj(cfg, "TRex");
+        cfg.weapon = makeTranqConfig(300.0f);
+        cfg.weapon.magazineCapacity = 5u;
+        cfg.weapon.initialReserveAmmo = 15u;
+        cfg.weapon.fireIntervalSeconds = 0.2f;
+
+        pp::FieldAnimalSpawn rex{};
+        rex.actorId = 303u;
+        rex.identity.speciesTag = "TRex";
+        rex.position = pp::Point{0.0f, 0.0f, 25.0f};
+        rex.species = makePredatorSpecies(303u);
+        rex.species.maxHealth = 1200.0f;
+        rex.species.sleepThreshold = 900.0f;
+        rex.species.sleepDelaySeconds = 1.0f;
+        rex.species.sleepDurationSeconds = 0.0f;
+        rex.species.sleepDecayPerSecond = 0.0f;
+
+        pp::FieldSession session(cfg, {rex});
+        (void)session.placeAnimals(flatGround);
+
+        const auto aimCenter = [&]() {
+            const auto b = session.animals()[0].worldBounds;
+            return pp::Point{0.5f * (b.min.x + b.max.x), 0.5f * (b.min.y + b.max.y), 0.5f * (b.min.z + b.max.z)};
+        };
+
+        pp::FieldSessionInput in{};
+        in.player = makePlayerAtOrigin();
+        for (int shot = 0; shot < 3; ++shot) {
+            in.player.aimDirection = unitDirectionTo(in.player.eyePosition, aimCenter());
+            in.weapon.fireHeld = true;
+            const auto rs = session.step(in, 0.05f, flatGround);
+            FS_REQUIRE(rs.shotHitAnimal);
+            in.weapon.fireHeld = false;
+            for (int k = 0; k < 5; ++k) (void)session.step(in, 0.05f, flatGround);
+        }
+        for (int k = 0; k < 40; ++k) (void)session.step(in, 0.1f, flatGround);
+        FS_REQUIRE(session.animals()[0].agent.vitals.status == pp::ActorVitalStatus::Asleep);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1288,8 +1598,14 @@ int main() {
         testDeterminismResetAndValidation();
         testFieldDeployments();
         testDec22ClaimAndSpawnPortalLoop();
+        testTimedMissionExpirationTriggersTimeExpiredFailure();
+        testClaimFeedbackDialogsMatchOriginalExe();
+        testLavaSurfaceDealsImmediateDamageMatchingExe();
+        testObjectiveTriggerTimeLimitTriggersTimeExpired();
+        testIncompleteSpawnPortalExitTriggersMissionFailed();
         testTranqOverdoseUpdatesClaimOutcomeToDefeated();
         testPermanentTranqRemainsClaimable();
+        testEpisode1SpeciesAndWeaponsParity();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << "\n";
         return 1;

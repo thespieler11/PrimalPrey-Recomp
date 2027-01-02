@@ -661,6 +661,7 @@ struct FieldPlayerPose {
     bool coverScentActive = false;           // Equip.sss CoverScent active state
     PlayerFootstepSurface footstepSurface = PlayerFootstepSurface::Default;
     bool inQuicksand = false;
+    bool inLava = false;
     float quicksandHeightScale = 1.0f;
     float quicksandSinkDepth = 0.0f;
 };
@@ -825,6 +826,13 @@ inline std::string formatOriginalMissionObjective(const FieldMissionConfig& cfg,
     return out;
 }
 
+enum class ClaimFeedbackKind : std::uint8_t {
+    None = 0u,
+    CantClaimMore = 1u, // screens.scr:cantclaimthat (0x00473184, 5000 ms)
+    NoItem = 2u,        // screens.scr:noitemdialog (0x00473275)
+    CantTake = 3u,      // screens.scr:canttakedialog (0x004733AB)
+};
+
 struct FieldSessionStepResult {
     std::uint64_t tickIndex = 0u;
     float clampedDtSeconds = 0.0f;
@@ -857,6 +865,7 @@ struct FieldSessionStepResult {
     bool inspectedWasTranq = false;
     bool animalClaimedThisTick = false;
     ActorId claimedAnimalId = kInvalidActorId;
+    ClaimFeedbackKind claimFeedback = ClaimFeedbackKind::None;
     bool extractionReady = false;
     std::string missionObjectiveText; // PrimalPrey.exe 0x004A8F1E / 0x005FA674..0x005FA834
     float distanceToSpawnPortalMeters = 0.0f;
@@ -1642,10 +1651,12 @@ public:
                 emitQuicksandSquelch(false);
             }
         }
-        if (inQuicksandActive) {
-            // Exact PrimalPrey.exe 0x004A546B..0x004A548B & 0x004A51D6:
-            // When heightScale < 0.5f, deals 200.0f/s on 2000 raw HP (= 10% maxHealth/s).
+        const bool inLavaActive = input.player.present && !player_.downed && input.player.inLava;
+        if (inQuicksandActive || inLavaActive) {
+            // Exact PrimalPrey.exe 0x004A53E2..0x004A5403 (IsLava: push 0x43480000 = 200.0f immediately)
+            // and 0x004A546B..0x004A548B (quicksand when heightScale < 0.5f: 200.0f/s on 2000 raw HP = 10% maxHealth/s).
             const bool belowDamageThreshold =
+                inLavaActive ||
                 (input.player.quicksandHeightScale < 0.5f) ||
                 (input.player.quicksandSinkDepth >= 1.0f);
             if (belowDamageThreshold && !config_.player.invulnerable) {
@@ -2261,6 +2272,27 @@ public:
             }
             result.extractionReady = tracker_.allRequiredCompleted() &&
                 std::any_of(animals_.begin(), animals_.end(), [](const auto& a) { return a.claimed; });
+            if (input.confirmClaimPressed && !result.animalClaimedThisTick) {
+                // PrimalPrey.exe 0x00473184..0x004733F3: Q-claim feedback dialogs when no target claimed.
+                if (result.extractionReady || tracker_.allRequiredCompleted()) {
+                    result.claimFeedback = ClaimFeedbackKind::CantClaimMore;
+                } else {
+                    bool nonClaimableNearby = false;
+                    const float checkR2 = 10.0f * 10.0f;
+                    for (const auto& a : animals_) {
+                        if (a.portaledAway || a.claimed) continue;
+                        const float dx = a.agent.position.x - player_.footPosition.x;
+                        const float dz = a.agent.position.z - player_.footPosition.z;
+                        if (dx * dx + dz * dz <= checkR2) {
+                            nonClaimableNearby = true;
+                            break;
+                        }
+                    }
+                    result.claimFeedback = nonClaimableNearby
+                        ? ClaimFeedbackKind::CantTake
+                        : ClaimFeedbackKind::NoItem;
+                }
+            }
             if (spawnPortalInitialized_) {
                 const float pdx = player_.footPosition.x - spawnPortalPosition_.x;
                 const float pdy = player_.footPosition.y - spawnPortalPosition_.y;
@@ -2274,10 +2306,21 @@ public:
                     (std::isfinite(config_.spawnPortalRadiusMeters) && config_.spawnPortalRadiusMeters > 0.0f)
                         ? config_.spawnPortalRadiusMeters
                         : 4.0f;
+                if (distSq >= portalRadius * portalRadius) {
+                    spawnPortalArmedForIncompleteExit_ = true;
+                }
                 result.showPortalPrompt = distSq < 400.0f && dist >= portalRadius;
-                if (result.extractionReady && distSq < portalRadius * portalRadius) {
-                    tracker_.completeExtraction(false);
-                    result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Succeeded);
+                if (distSq < portalRadius * portalRadius) {
+                    if (result.extractionReady) {
+                        tracker_.completeExtraction(false);
+                        result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Succeeded);
+                    } else if (spawnPortalArmedForIncompleteExit_) {
+                        // PrimalPrey.exe STimePortal::vfunc_24 (0x004CD445..0x004CD55C):
+                        // walking into the spawn Time Portal (< 4 m) while mission is incomplete
+                        // triggers screens.scr:losedialog ("Mission incomplete. / No payment collected.").
+                        tracker_.completeExtraction(true);
+                        result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Failed);
+                    }
                 }
             }
         }
@@ -2599,6 +2642,7 @@ private:
     const char* weaponLoopSoundName_ = nullptr;
     Point spawnPortalPosition_{};
     bool spawnPortalInitialized_ = false;
+    bool spawnPortalArmedForIncompleteExit_ = false;
     std::vector<FieldRailTrailInstance> railTrails_;
     std::uint64_t nextRailTrailId_ = 1u;
     FieldMissionTracker tracker_;

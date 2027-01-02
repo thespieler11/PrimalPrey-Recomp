@@ -349,7 +349,8 @@ struct GroundSample {
     bool waterOnly = false;         // true if surface is impassable water with no walkable bed
     bool hasNormal = false;         // true if normal contains a valid terrain surface normal
     Point normal{0.0f, 1.0f, 0.0f}; // surface normal (normalized internally when hasNormal is true)
-    bool isQuicksand = false;       // true if surface is quicksand (groundY <= quicksandY)
+    bool isQuicksand = false;
+    bool isLava = false;       // true if surface is quicksand (groundY <= quicksandY)
     bool hasQuicksand = false;      // true if SMAP bit 0x08 quicksand surface exists at (x, z)
     float quicksandY = 0.0f;        // quicksand surface elevation (0x00403F1E)
 };
@@ -434,6 +435,7 @@ struct GroundWalkState {
     float waterY = 0.0f;
     float waterDepth = 0.0f;
     bool inQuicksand = false;
+    bool inLava = false;
     float quicksandHeightScale = 1.0f; // PrimalPrey.exe [player+0xe0]: 1.0 normal -> 0.0 fully sunk
     float quicksandSinkDepth = 0.0f;
 };
@@ -1014,6 +1016,7 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
             state.inWater = false;
             state.swimming = false;
             state.inQuicksand = false;
+            state.inLava = false;
             state.quicksandSinkDepth = 0.0f;
             return;
         }
@@ -1039,6 +1042,7 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
                  ? (curSample.isQuicksand && curSample.groundY <= curSample.quicksandY + 1.0e-3f)
                  : curSample.isQuicksand);
         state.inQuicksand = config.enableQuicksand && onQsSurface && !state.swimming;
+        state.inLava = curSample.valid && curSample.isLava && !state.swimming;
         if (state.inQuicksand) {
             // Exact PrimalPrey.exe 0x004A543B..0x004A5464: heightScale = max(0.0, heightScale - 0.1 * dt)
             const double sinkRate = std::max(0.0, static_cast<double>(config.quicksandSinkScaleRate));

@@ -705,7 +705,7 @@ public:
         const bool shouldDrawTsuOverlay = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
             (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen() || tabDialogNow ||
              authenticUi_.isTrophyKioskOpen() ||
-             (authenticUi_.isTrophyGalleryMode() && authenticUi_.trophySignPrompt().active)) &&
+             (authenticUi_.isTrophyGalleryMode() && (authenticUi_.trophySignPrompt().active || authenticUi_.isTrophyPrizeDialogActive()))) &&
             authenticUi_.isReady();
         if ((shouldDrawMenu || fieldDialog || shouldDrawTsuOverlay) &&
             ctx.rendererSubmitter != nullptr &&
@@ -1013,11 +1013,47 @@ public:
         return false;
 #endif
     }
-    void setMissionOverDialogOpen(bool open) noexcept {
+    void showFieldInfoPopup(std::string title,
+                            std::string line1,
+                            std::string line2,
+                            double durationSec = 5.0,
+                            bool bannerOnly = false) {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
-        authenticUi_.setMissionOverDialogOpen(open);
+        authenticUi_.showFieldInfoPopup(
+            std::move(title), std::move(line1), std::move(line2), durationSec, bannerOnly);
+#else
+        (void)title; (void)line1; (void)line2; (void)durationSec; (void)bannerOnly;
+#endif
+    }
+    void setFieldHudTelemetry(double timeRemainingSec,
+                              std::string callBoxSpecies,
+                              std::string binocSpottedText) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setFieldHudTelemetry(
+            timeRemainingSec, std::move(callBoxSpecies), std::move(binocSpottedText));
+#else
+        (void)timeRemainingSec; (void)callBoxSpecies; (void)binocSpottedText;
+#endif
+    }
+    void clearFieldInfoPopup() {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.clearFieldInfoPopup();
+#endif
+    }
+    void setMissionOverDialog(pp::authentic::MissionOverDialogKind kind, std::string detail = {}) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setMissionOverDialog(kind, std::move(detail));
+#else
+        (void)kind;
+        (void)detail;
+#endif
+    }
+    void setMissionOverDialogOpen(bool open, bool incompletePortalExit = false) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setMissionOverDialogOpen(open, incompletePortalExit);
 #else
         (void)open;
+        (void)incompletePortalExit;
 #endif
     }
     bool isMissionOverDialogOpen() const noexcept {

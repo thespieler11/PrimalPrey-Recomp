@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Authentic original Primal Prey 2D UI, bitmap font, HUD sprite loader, and
 // full-resolution embedded-STX uprez PNG resolver.
@@ -902,6 +902,13 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
 // Renders original Home\2d art\Interface\ bitmaps and fonts at exact
 // screens.scr coordinates with uniform scaling (pillarbox/letterbox).
 // ============================================================================
+enum class MissionOverDialogKind : std::uint8_t {
+    None = 0,
+    Win = 1,            // screens.scr:windialog (PrimalPrey.exe 0x00436888)
+    LoseIncomplete = 2, // screens.scr:losedialog (PrimalPrey.exe 0x004CD53B)
+    Death = 3,          // screens.scr:deathdialog (0x00472049) / deathnoweapdialog (0x00472016)
+};
+
 class AuthenticUiRenderer {
 public:
     AuthenticUiRenderer() = default;
@@ -1242,12 +1249,52 @@ public:
     };
     void setTrophyGalleryMode(bool active) noexcept { trophyGalleryMode_ = active; }
     bool isTrophyGalleryMode() const noexcept { return trophyGalleryMode_; }
+    bool isTrophyPrizeDialogActive() const noexcept {
+        if (!trophyGalleryMode_) return false;
+        if (!trophyPrizeDialogLatched_) return true;
+        return (GetTickCount64() - trophyPrizeDialogStartTickMs_) < 5000u;
+    }
     void setTrophySignPrompt(TrophySignPromptState st) { trophySignPrompt_ = std::move(st); }
     const TrophySignPromptState& trophySignPrompt() const noexcept { return trophySignPrompt_; }
     void setTrophyKioskState(TrophyKioskState st) { trophyKiosk_ = std::move(st); }
     bool isTrophyKioskOpen() const noexcept { return trophyKiosk_.open; }
     void closeTrophyKiosk() noexcept { trophyKiosk_.open = false; }
-    void setMissionOverDialogOpen(bool open) noexcept { missionOverDialogOpen_ = open; }
+    void showFieldInfoPopup(std::string title,
+                            std::string line1,
+                            std::string line2,
+                            double durationSec,
+                            bool bannerOnly) {
+        fieldInfoPopup_.active = true;
+        fieldInfoPopup_.bannerOnly = bannerOnly;
+        fieldInfoPopup_.title = std::move(title);
+        fieldInfoPopup_.line1 = std::move(line1);
+        fieldInfoPopup_.line2 = std::move(line2);
+        fieldInfoPopup_.startTickMs = GetTickCount64();
+        fieldInfoPopup_.durationSec = durationSec > 0.0 ? durationSec : 3.0;
+    }
+    void clearFieldInfoPopup() { fieldInfoPopup_.active = false; }
+    void setFieldHudTelemetry(double timeRemainingSec,
+                              std::string callBoxSpecies,
+                              std::string binocSpottedText) {
+        fieldHudTelemetry_.timeRemainingSec = timeRemainingSec;
+        fieldHudTelemetry_.callBoxSpecies = std::move(callBoxSpecies);
+        fieldHudTelemetry_.binocSpottedText = std::move(binocSpottedText);
+    }
+
+    void setMissionOverDialog(MissionOverDialogKind kind, std::string detail = {}) {
+        missionOverDialogKind_ = kind;
+        missionOverDialogOpen_ = (kind != MissionOverDialogKind::None);
+        missionOverIncomplete_ = (kind == MissionOverDialogKind::LoseIncomplete);
+        missionOverDetail_ = missionOverDialogOpen_ ? std::move(detail) : std::string{};
+    }
+    void setMissionOverDialogOpen(bool open, bool incompletePortalExit = false) noexcept {
+        missionOverDialogOpen_ = open;
+        missionOverIncomplete_ = open && incompletePortalExit;
+        missionOverDialogKind_ = !open
+            ? MissionOverDialogKind::None
+            : (incompletePortalExit ? MissionOverDialogKind::LoseIncomplete : MissionOverDialogKind::Death);
+        if (!open) missionOverDetail_.clear();
+    }
     bool isMissionOverDialogOpen() const noexcept { return missionOverDialogOpen_; }
     static bool hitTestMissionOverOk(float px, float py, float vw, float vh) noexcept {
         const detail::VirtualScreenTransform vt = detail::VirtualScreenTransform::compute(vw, vh);
@@ -1738,10 +1785,69 @@ public:
                                          trophyPrizeDialogElapsedSec_ >= 0.0 &&
                                          trophyPrizeDialogElapsedSec_ < 5.0 &&
                                          !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
+        bool fieldInfoOverlay = false;
+        if (fieldInfoPopup_.active) {
+            const double elapsedSec =
+                static_cast<double>(GetTickCount64() - fieldInfoPopup_.startTickMs) / 1000.0;
+            if (elapsedSec >= 0.0 && elapsedSec < fieldInfoPopup_.durationSec &&
+                menu.isInLiveHunt() && !menu.isPauseMenuOpen() && !menu.isSettingsOpen() && !missionOverDialogOpen_) {
+                fieldInfoOverlay = true;
+            } else if (elapsedSec >= fieldInfoPopup_.durationSec || !menu.isInLiveHunt()) {
+                fieldInfoPopup_.active = false;
+            }
+        }
+        const bool hudTelemetryOverlay = (menu.isInLiveHunt() && !trophyGalleryMode_ &&
+                                          !menu.isPauseMenuOpen() && !menu.isSettingsOpen() && !missionOverDialogOpen_ &&
+                                          (fieldHudTelemetry_.timeRemainingSec >= 0.0 ||
+                                           !fieldHudTelemetry_.callBoxSpecies.empty() ||
+                                           !fieldHudTelemetry_.binocSpottedText.empty()));
         const bool tsuOnlyOverlay = (fieldDialog == nullptr &&
-                                     (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay || trophyPrizeOverlay) &&
+                                     (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay || trophyPrizeOverlay || fieldInfoOverlay || hudTelemetryOverlay) &&
                                      (menu.isInLiveHunt() || trophyGalleryMode_) && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
         if (fieldDialog || tsuOnlyOverlay || missionOverDialogOpen_) {
+            if (hudTelemetryOverlay) {
+                if (fieldHudTelemetry_.timeRemainingSec >= 0.0) {
+                    // Authentic screens.scr:hudtime (0x00421BEA): group(0, yb - 50, 200, yb - 25)
+                    const int totalSec = static_cast<int>(std::ceil(fieldHudTelemetry_.timeRemainingSec));
+                    const int mins = totalSec / 60;
+                    const int secs = totalSec % 60;
+                    char buf[48];
+                    std::snprintf(buf, sizeof(buf), " Time left: %d:%02d", mins, secs);
+                    drawText(fDlg, buf, 10.0f, 430.0f, false);
+                }
+                if (!fieldHudTelemetry_.callBoxSpecies.empty()) {
+                    // Authentic screens.scr:hudcallbox (0x00421DC2): group(0, yb - 80, 200, yb - 60)
+                    drawText(fDlg, fieldHudTelemetry_.callBoxSpecies, 10.0f, 400.0f, false);
+                }
+                if (!fieldHudTelemetry_.binocSpottedText.empty()) {
+                    // Authentic screens.scr:hiresbinoc (0x00421D65): bstring(binoculardino, 15, 30, ...)
+                    drawText(fDlg, fieldHudTelemetry_.binocSpottedText, 15.0f, 30.0f, false);
+                }
+                if (fieldDialog == nullptr && !tsuVisibleNow && !fieldInfoOverlay) {
+                    return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+                }
+            }
+            if (fieldInfoOverlay && !trophyGalleryMode_ && !missionOverDialogOpen_) {
+                if (fieldInfoPopup_.bannerOnly) {
+                    // Authentic screens.scr:cantclaimthat: group(0, yb - 65, 500, yb - 45) -> y = 415
+                    drawText(fDlg, fieldInfoPopup_.line1, 15.0f, 415.0f, false);
+                } else {
+                    // Authentic screens.scr:visiondialog / noitemdialog / canttakedialog:
+                    //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280)
+                    //   bstring(title, 25, yb - 198, ...), line1 at yb - 178, line2 at yb - 158
+                    drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                    drawText(fSmall, fieldInfoPopup_.title, 25.0f, 282.0f, false);
+                    if (!fieldInfoPopup_.line1.empty()) {
+                        drawText(fSmall, fieldInfoPopup_.line1, 25.0f, 302.0f, false);
+                    }
+                    if (!fieldInfoPopup_.line2.empty()) {
+                        drawText(fSmall, fieldInfoPopup_.line2, 25.0f, 322.0f, false);
+                    }
+                }
+                if (fieldDialog == nullptr && !tsuVisibleNow) {
+                    return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+                }
+            }
             if (trophyPrizeOverlay) {
                 // Authentic screens.scr:prizedialog (lines 502..504):
                 //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280)
@@ -1773,15 +1879,35 @@ public:
                 return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
             }
             if (missionOverDialogOpen_) {
-                // Centered translucent dark-green Mission Over dialog matching OBS 11_mission_over.png
+                // Modal dark veil behind centered screens.scr:windialog / losedialog / deathdialog (PrimalPrey.exe 0x00436837=0.80f).
+                const float veilAlpha = (missionOverDialogKind_ == MissionOverDialogKind::Win) ? 0.80f : 0.65f;
+                if (whiteSrv_) {
+                    drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, veilAlpha);
+                }
                 drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                 drawText(fDlg, "Mission Over", 320.0f, 240.0f - 55.0f, true);
-                drawText(fDlg, "You have been killed.", 320.0f, 240.0f - 30.0f, true);
-                drawText(fDlg, "Click OK to exit", 320.0f, 240.0f + 12.0f, true);
+                if (missionOverDialogKind_ == MissionOverDialogKind::Win) {
+                    // Exact screens.scr:windialog (PrimalPrey.exe 0x00436888).
+                    drawText(fDlg, "Mission complete, you earned", 320.0f, 240.0f - 38.0f, true);
+                    if (!missionOverDetail_.empty()) {
+                        drawText(fDlg, missionOverDetail_, 320.0f, 240.0f - 22.0f, true);
+                    }
+                } else if (missionOverDialogKind_ == MissionOverDialogKind::LoseIncomplete || missionOverIncomplete_) {
+                    // Exact screens.scr:losedialog (STimePortal::vfunc_24 @ 0x004CD53B, verified live).
+                    drawText(fDlg, "Mission incomplete.", 320.0f, 240.0f - 38.0f, true);
+                    drawText(fDlg, "No payment collected.", 320.0f, 240.0f - 22.0f, true);
+                } else {
+                    // Exact screens.scr:deathdialog (0x00472049) vs deathnoweapdialog (0x00472016).
+                    drawText(fDlg, "You have been killed.", 320.0f, 240.0f - 38.0f, true);
+                    if (!missionOverDetail_.empty()) {
+                        drawText(fDlg, "You have lost your", 320.0f, 240.0f - 22.0f, true);
+                        drawText(fDlg, missionOverDetail_, 320.0f, 240.0f - 6.0f, true);
+                    }
+                }
+                drawText(fDlg, "Click OK to exit", 320.0f, 240.0f + 10.0f, true);
                 const bool hiOk = false;
                 drawImg(hiOk ? "in_game:button_down" : "in_game:button_up",
-                        320.0f - 38.0f, 240.0f + 32.0f);
-                drawText(fDlg, "OK", 320.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
+                        320.0f - 39.0f, 240.0f + 32.0f);
                 drawText(fDlg, "OK", 320.0f, 240.0f + 35.0f, true);
                 return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
             }
@@ -3620,6 +3746,9 @@ private:
     double extractionBannerStartSec_ = 0.0;
     bool tabMissionDialogOpen_ = false;
     bool missionOverDialogOpen_ = false;
+    bool missionOverIncomplete_ = false;
+    MissionOverDialogKind missionOverDialogKind_ = MissionOverDialogKind::None;
+    std::string missionOverDetail_;
     bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
@@ -3632,6 +3761,22 @@ private:
     bool trophyPrizeDialogLatched_ = false;
     double trophyPrizeDialogElapsedSec_ = 0.0;
     std::uint64_t trophyPrizeDialogStartTickMs_ = 0u;
+    struct FieldInfoPopupState {
+        bool active = false;
+        bool bannerOnly = false; // true = screens.scr:cantclaimthat bottom-left text only
+        std::string title;
+        std::string line1;
+        std::string line2;
+        std::uint64_t startTickMs = 0u;
+        double durationSec = 5.0;
+    };
+    FieldInfoPopupState fieldInfoPopup_{};
+    struct FieldHudTelemetryState {
+        double timeRemainingSec = -1.0; // >= 0 on timed missions (screens.scr:hudtime, 0x00421BEA)
+        std::string callBoxSpecies;     // non-empty when CallBox active (screens.scr:hudcallbox, 0x00421DC2)
+        std::string binocSpottedText;   // non-empty when Binoculars spot a dino (screens.scr:hiresbinoc, 0x00421D65)
+    };
+    FieldHudTelemetryState fieldHudTelemetry_{};
     TrophyKioskState trophyKiosk_{};
     AuthenticBitmapFont font11_;
     AuthenticBitmapFont fontAliased12_;

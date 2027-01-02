@@ -899,6 +899,8 @@ struct LiveGameApp {
     std::size_t timePortalDraws = 0, claimPortalDraws = 0;
     TsuMapAnimState tsuAnimState{};
     bool missionOverDialogOpen = false;
+    bool missionOverIncompletePortal = false;
+    MissionStatus missionOverPendingStatus = MissionStatus::Failed;
     float deathCameraDrop01 = 0.0f;
     IssueReporterState issueReporter{};
     IssueReporterD3D11Blitter issueBlitter{};
@@ -1359,6 +1361,7 @@ struct LiveGameApp {
         dinoClaimActorId = kInvalidActorId;
         tsuAnimState.reset();
         missionOverDialogOpen = false;
+        missionOverIncompletePortal = false;
         deathCameraDrop01 = 0.0f;
         menusSavesHook.setMissionOverDialogOpen(false);
         menusSavesHook.setTsuAnimProgress(0.0f, false);
@@ -5363,7 +5366,16 @@ const float sx = maxP.x - minP.x;
                     binocularsActive = !binocularsActive;
                 }
                 if (sample.actions.nightVisionTogglePressed && huntEquipmentEquipped({"night"})) {
-                    nightVisionActive = !nightVisionActive;
+                    const int missionHour = fieldRuntime.hasSession()
+                        ? fieldRuntime.session().config().timeOfDayHour
+                        : 12;
+                    if (!nightVisionActive && !pp::isNightVisionHour(missionHour)) {
+                        // PrimalPrey.exe 0x004B47A9: push 0xbb8 (3000ms), push "screens.scr:visiondialog"
+                        menusSavesHook.showFieldInfoPopup(
+                            "Vision Enhancements", "Can not use that during", "the day.", 3.0, false);
+                    } else {
+                        nightVisionActive = !nightVisionActive;
+                    }
                 }
                 {
                     // Authentic binds: T = usethermal, C = set weapon callbox,
@@ -5430,6 +5442,16 @@ const float sx = maxP.x - minP.x;
                                 (void)cb.triggerCall();
                             }
                         }
+                    }
+                    // Equip.sss CallBox: "Alternate fire key changed dino species."
+                    if (gadgetHud != nullptr && focused) {
+                        auto& cb = gadgetHud->session().hud().callBox();
+                        const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+                        static bool sPrevCallBoxRmb = false;
+                        if (cb.isCalling() && rmbDown && !sPrevCallBoxRmb) {
+                            (void)cb.cycleNext();
+                        }
+                        sPrevCallBoxRmb = rmbDown;
                     }
                     prevCallBoxKeyDown = callBoxDown;
                     const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0;
@@ -5572,6 +5594,56 @@ const float sx = maxP.x - minP.x;
                 : 0.0f);
         visualsHook.setBinocularsActive(binocularsActive);
         visualsHook.setNightVisionActive(nightVisionActive);
+        {
+            double timeRem = -1.0;
+            std::string callBoxSp;
+            std::string binocText;
+            if (fieldRuntime.hasSession() && !isTrophyGalleryMode) {
+                const auto& mcfg = fieldRuntime.session().missionTracker().config();
+                // Authentic screens.scr:hudtime displays on timed missions (either missionTimeLimitSeconds > 0
+                // or Missions.sss trigger1 timeLimit -> obj.timeLimitSeconds > 0, e.g. Mission33/35/36/42/43/45),
+                // never for winTimeSeconds (which is only the optional Star Bonus par time).
+                double limitSec = mcfg.missionTimeLimitSeconds > 0.0
+                    ? mcfg.missionTimeLimitSeconds
+                    : 0.0;
+                if (limitSec <= 0.0) {
+                    for (const auto& obj : mcfg.objectives) {
+                        if (obj.timeLimitSeconds > 0.0 && (limitSec <= 0.0 || obj.timeLimitSeconds < limitSec)) {
+                            limitSec = obj.timeLimitSeconds;
+                        }
+                    }
+                }
+                if (limitSec > 0.0) {
+                    const double rem = limitSec - fieldRuntime.session().missionTracker().elapsedSeconds();
+                    timeRem = rem > 0.0 ? rem : 0.0;
+                }
+                if (auto* gHud = audioHudHook.audioHud()) {
+                    const auto& cb = gHud->session().hud().callBox();
+                    if (cb.isCalling() && cb.selectedTarget() != nullptr) {
+                        callBoxSp = cb.selectedTarget()->dinoName;
+                    }
+                }
+                if (binocularsActive) {
+                    const auto& p = fieldRuntime.session().player();
+                    const pp::Point fwd = p.aimDirection;
+                    float bestDot = 0.996f; // ~5.1 deg cone
+                    for (const auto& a : fieldRuntime.session().animals()) {
+                        if (a.portaledAway || a.claimed) continue;
+                        const float dx = a.agent.position.x - p.eyePosition.x;
+                        const float dy = (a.agent.position.y + 1.0f) - p.eyePosition.y;
+                        const float dz = a.agent.position.z - p.eyePosition.z;
+                        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                        if (dist < 1.0f || dist > 350.0f) continue;
+                        const float dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist;
+                        if (dot > bestDot) {
+                            bestDot = dot;
+                            binocText = a.identity.speciesTag;
+                        }
+                    }
+                }
+            }
+            menusSavesHook.setFieldHudTelemetry(timeRem, std::move(callBoxSp), std::move(binocText));
+        }
 
         const bool aimingNow =
             visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
@@ -5697,7 +5769,7 @@ const float sx = maxP.x - minP.x;
                 if (false) {
                 }
                 ZoneWalkFrame renderWf = wf;
-                if (missionOverDialogOpen) {
+                if (missionOverDialogOpen && !missionOverIncompletePortal) {
                     deathCameraDrop01 = std::min(1.0f, deathCameraDrop01 + frameAnimDt / 0.65f);
                     const float smoothDrop = deathCameraDrop01 * deathCameraDrop01 * (3.0f - 2.0f * deathCameraDrop01);
                     const GroundSample gsDeath = walkRuntime.sampler().sample(renderWf.cameraPose.eye.x, renderWf.cameraPose.eye.z);
@@ -5913,7 +5985,19 @@ const float sx = maxP.x - minP.x;
 
                 if (ctx.lastTick && fieldRuntime.hasSession()) {
                     const auto& sim = ctx.lastTick->sim;
-                    if (sim.animalClaimedThisTick) {
+                    if (sim.claimFeedback != pp::ClaimFeedbackKind::None && !isTrophyGalleryMode) {
+            if (sim.claimFeedback == pp::ClaimFeedbackKind::CantClaimMore) {
+                menusSavesHook.showFieldInfoPopup(
+                    "", "You can't take any more Dinosaurs", "", 5.0, true);
+            } else if (sim.claimFeedback == pp::ClaimFeedbackKind::NoItem) {
+                menusSavesHook.showFieldInfoPopup(
+                    "Claim", "Nothing to take", "", 5.0, false);
+            } else if (sim.claimFeedback == pp::ClaimFeedbackKind::CantTake) {
+                menusSavesHook.showFieldInfoPopup(
+                    "Claim", "You can't take that.", activeMissionName, 5.0, false);
+            }
+        }
+        if (sim.animalClaimedThisTick) {
                         for (const auto& actor : fieldRuntime.actors()) {
                             if (actor.actorId != sim.claimedAnimalId) continue;
                             claimStartSeconds = sim.elapsedSeconds;
@@ -7177,7 +7261,7 @@ const float sx = maxP.x - minP.x;
                 // Uses W4's buildViewmodelCameraSpaceMvp so barrel axis+sign map cleanly
                 // to +Z forward with buttstock anchored at the bottom-right shoulder/hip
                 // and live recoil/reload/sway animation applied.
-                if (has3dWeapon && !missionOverDialogOpen && tsuAnimState.weaponStow01 < 0.99f && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
+                if (has3dWeapon && (!missionOverDialogOpen || missionOverIncompletePortal) && tsuAnimState.weaponStow01 < 0.99f && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
                     if (sceneDepthDsv()) {
                         context->ClearDepthStencilView(sceneDepthDsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
                     }
@@ -7632,19 +7716,57 @@ const float sx = maxP.x - minP.x;
             fieldRuntime.hasSession()) {
             const auto missionSnap = fieldRuntime.missionSnapshot();
             const MissionStatus missionStatus = missionSnap.status;
-            if (missionStatus == MissionStatus::Failed &&
-                missionSnap.failureReason == MissionFailureReason::HunterDowned &&
-                !headless) {
+            if ((missionStatus == MissionStatus::Succeeded || missionStatus == MissionStatus::Failed) && !headless) {
                 if (!missionOverDialogOpen) {
                     missionOverDialogOpen = true;
+                    missionOverPendingStatus = missionStatus;
+                    const bool isDeath = (missionStatus == MissionStatus::Failed &&
+                                          missionSnap.failureReason == MissionFailureReason::HunterDowned);
+                    missionOverIncompletePortal = !isDeath;
                     deathCameraDrop01 = 0.0f;
                     binocularsActive = false;
                     nightVisionActive = false;
                     thermalOpticsActive = false;
                     setMappingDeviceOpen(false);
                     visualsHook.clearOpticsState();
-                    menusSavesHook.setMissionOverDialogOpen(true);
-                    audioHudHook.setSuppressOverlay(true);
+                    if (missionStatus == MissionStatus::Succeeded) {
+                        std::string prizeStr;
+                        if (missionSnap.earnedReward > 0) {
+                            prizeStr = "$" + std::to_string(missionSnap.earnedReward);
+                        }
+                        menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::Win, std::move(prizeStr));
+                    } else if (isDeath) {
+                        // Exact PrimalPrey.exe SPlayer::Die (0x004B630F..0x004B6626) -> deathdialog / deathnoweapdialog
+                        std::string lostName;
+                        if (const auto* menu = menusSavesHook.menu()) {
+                            const auto& prof = menu->flow().activeProfile();
+                            if (prof.has_value()) {
+                                static constexpr std::array<std::pair<const char*, const char*>, 8> kDeathLossPriority = {{
+                                    {"RailProj",       "2mm Rail Gun"},
+                                    {"StasisProj",     "Stasis Gun"},
+                                    {"RifleProj",      "Sniper Rifle"},
+                                    {"ShrinkProj",     "Shrink Ray"},
+                                    {"TrankRifleProj", "Tranq Rifle"},
+                                    {"ElectroProj",    "Electron Gun"},
+                                    {"SonicProj",      "Sonic Gun"},
+                                    {"ShotgunProj",    "Shotgun"},
+                                }};
+                                for (const auto& [projId, label] : kDeathLossPriority) {
+                                    for (const auto& ow : prof->ownedWeapons) {
+                                        if (toLowerAscii(ow) == toLowerAscii(projId)) {
+                                            lostName = label;
+                                            break;
+                                        }
+                                    }
+                                    if (!lostName.empty()) break;
+                                }
+                            }
+                        }
+                        menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::Death, std::move(lostName));
+                        audioHudHook.setSuppressOverlay(true);
+                    } else {
+                        menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::LoseIncomplete);
+                    }
                     syncGameplayMouseCapture(*this, false, false);
                     syncMenuMouseFromOsCursor(*this);
                 }
@@ -7659,6 +7781,7 @@ const float sx = maxP.x - minP.x;
         if (huntCompletionRouted) return;
         huntCompletionRouted = true;
         missionOverDialogOpen = false;
+        missionOverIncompletePortal = false;
         deathCameraDrop01 = 0.0f;
         menusSavesHook.setMissionOverDialogOpen(false);
         binocularsActive = false;
@@ -9172,7 +9295,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
                 mapClientToViewport(hwnd, mx, my, vw, vh, mx, my);
                 if (pp::authentic::AuthenticUiRenderer::hitTestMissionOverOk(mx, my, vw, vh)) {
-                    app->completeHuntToMenu(MissionStatus::Failed);
+                    app->completeHuntToMenu(app->missionOverPendingStatus);
                 }
                 return 0;
             }
@@ -9475,7 +9598,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 if (isDown && app->missionOverDialogOpen) {
                     if (wParam == VK_RETURN || wParam == VK_SPACE || wParam == VK_ESCAPE) {
-                        app->completeHuntToMenu(MissionStatus::Failed);
+                        app->completeHuntToMenu(app->missionOverPendingStatus);
                     }
                     return 0;
                 }
