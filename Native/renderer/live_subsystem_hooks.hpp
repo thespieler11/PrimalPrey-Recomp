@@ -1013,6 +1013,14 @@ public:
         return false;
 #endif
     }
+    void setMissionOverDialog(pp::authentic::MissionOverDialogKind kind, std::string detail = {}) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setMissionOverDialog(kind, std::move(detail));
+#else
+        (void)kind;
+        (void)detail;
+#endif
+    }
     void setMissionOverDialogOpen(bool open, bool incompletePortalExit = false) noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         authenticUi_.setMissionOverDialogOpen(open, incompletePortalExit);

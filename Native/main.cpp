@@ -900,6 +900,7 @@ struct LiveGameApp {
     TsuMapAnimState tsuAnimState{};
     bool missionOverDialogOpen = false;
     bool missionOverIncompletePortal = false;
+    MissionStatus missionOverPendingStatus = MissionStatus::Failed;
     float deathCameraDrop01 = 0.0f;
     IssueReporterState issueReporter{};
     IssueReporterD3D11Blitter issueBlitter{};
@@ -7634,22 +7635,31 @@ const float sx = maxP.x - minP.x;
             fieldRuntime.hasSession()) {
             const auto missionSnap = fieldRuntime.missionSnapshot();
             const MissionStatus missionStatus = missionSnap.status;
-            if (missionStatus == MissionStatus::Failed &&
-                (missionSnap.failureReason == MissionFailureReason::HunterDowned ||
-                 missionSnap.failureReason == MissionFailureReason::Aborted) &&
-                !headless) {
+            if ((missionStatus == MissionStatus::Succeeded || missionStatus == MissionStatus::Failed) && !headless) {
                 if (!missionOverDialogOpen) {
                     missionOverDialogOpen = true;
-                    missionOverIncompletePortal = (missionSnap.failureReason == MissionFailureReason::Aborted);
+                    missionOverPendingStatus = missionStatus;
+                    const bool isDeath = (missionStatus == MissionStatus::Failed &&
+                                          missionSnap.failureReason == MissionFailureReason::HunterDowned);
+                    missionOverIncompletePortal = !isDeath;
                     deathCameraDrop01 = 0.0f;
                     binocularsActive = false;
                     nightVisionActive = false;
                     thermalOpticsActive = false;
                     setMappingDeviceOpen(false);
                     visualsHook.clearOpticsState();
-                    menusSavesHook.setMissionOverDialogOpen(true, missionOverIncompletePortal);
-                    if (!missionOverIncompletePortal) {
+                    if (missionStatus == MissionStatus::Succeeded) {
+                        std::string prizeStr;
+                        if (missionSnap.earnedReward > 0) {
+                            prizeStr = "$" + std::to_string(missionSnap.earnedReward);
+                        }
+                        menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::Win, std::move(prizeStr));
+                    } else if (isDeath) {
+                        std::string lostName = audioHudHook.activeWeaponLabel();
+                        menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::Death, std::move(lostName));
                         audioHudHook.setSuppressOverlay(true);
+                    } else {
+                        menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::LoseIncomplete);
                     }
                     syncGameplayMouseCapture(*this, false, false);
                     syncMenuMouseFromOsCursor(*this);
@@ -9179,7 +9189,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 float my = static_cast<float>(static_cast<short>(HIWORD(lParam)));
                 mapClientToViewport(hwnd, mx, my, vw, vh, mx, my);
                 if (pp::authentic::AuthenticUiRenderer::hitTestMissionOverOk(mx, my, vw, vh)) {
-                    app->completeHuntToMenu(MissionStatus::Failed);
+                    app->completeHuntToMenu(app->missionOverPendingStatus);
                 }
                 return 0;
             }
@@ -9482,7 +9492,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 if (isDown && app->missionOverDialogOpen) {
                     if (wParam == VK_RETURN || wParam == VK_SPACE || wParam == VK_ESCAPE) {
-                        app->completeHuntToMenu(MissionStatus::Failed);
+                        app->completeHuntToMenu(app->missionOverPendingStatus);
                     }
                     return 0;
                 }

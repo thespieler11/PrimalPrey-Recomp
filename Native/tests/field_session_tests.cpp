@@ -1,4 +1,4 @@
-﻿#include "core/field_session.hpp"
+#include "core/field_session.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -1276,7 +1276,32 @@ void testPermanentTranqRemainsClaimable() {
     FS_REQUIRE(rExtract.missionStatus == pp::MissionStatus::Succeeded);
 }
 
-} // namespace
+void testTimedMissionExpirationTriggersTimeExpiredFailure() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.mission.missionId = "timed_expiration";
+    cfg.mission.missionName = "Timed Expiration";
+    cfg.mission.missionTimeLimitSeconds = 2.0;
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    pp::FieldSessionStepResult r{};
+    for (int i = 0; i < 60; ++i) {
+        r = session.step(in, 0.05f, flatGround);
+    }
+    FS_REQUIRE(r.missionStatus == pp::MissionStatus::Failed);
+    FS_REQUIRE(r.missionFailureReason == pp::MissionFailureReason::TimeExpired);
+}
 
 void testIncompleteSpawnPortalExitTriggersMissionFailed() {
     pp::FieldSessionConfig cfg{};
@@ -1310,6 +1335,8 @@ void testIncompleteSpawnPortalExitTriggersMissionFailed() {
     FS_REQUIRE(rExit.missionFailureReason == pp::MissionFailureReason::Aborted);
 }
 
+} // namespace
+
 int main() {
     try {
         testWalkRuntimeAimFireMovingBoundsAndSuccess();
@@ -1320,6 +1347,7 @@ int main() {
         testDeterminismResetAndValidation();
         testFieldDeployments();
         testDec22ClaimAndSpawnPortalLoop();
+        testTimedMissionExpirationTriggersTimeExpiredFailure();
         testIncompleteSpawnPortalExitTriggersMissionFailed();
         testTranqOverdoseUpdatesClaimOutcomeToDefeated();
         testPermanentTranqRemainsClaimable();

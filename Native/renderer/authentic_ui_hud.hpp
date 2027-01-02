@@ -902,6 +902,13 @@ inline std::size_t loadAuthenticHudSprites(pp::hud::HudD3D11Overlay& overlay,
 // Renders original Home\2d art\Interface\ bitmaps and fonts at exact
 // screens.scr coordinates with uniform scaling (pillarbox/letterbox).
 // ============================================================================
+enum class MissionOverDialogKind : std::uint8_t {
+    None = 0,
+    Win = 1,            // screens.scr:windialog (PrimalPrey.exe 0x00436888)
+    LoseIncomplete = 2, // screens.scr:losedialog (PrimalPrey.exe 0x004CD53B)
+    Death = 3,          // screens.scr:deathdialog (0x00472049) / deathnoweapdialog (0x00472016)
+};
+
 class AuthenticUiRenderer {
 public:
     AuthenticUiRenderer() = default;
@@ -1252,9 +1259,19 @@ public:
     void setTrophyKioskState(TrophyKioskState st) { trophyKiosk_ = std::move(st); }
     bool isTrophyKioskOpen() const noexcept { return trophyKiosk_.open; }
     void closeTrophyKiosk() noexcept { trophyKiosk_.open = false; }
+    void setMissionOverDialog(MissionOverDialogKind kind, std::string detail = {}) {
+        missionOverDialogKind_ = kind;
+        missionOverDialogOpen_ = (kind != MissionOverDialogKind::None);
+        missionOverIncomplete_ = (kind == MissionOverDialogKind::LoseIncomplete);
+        missionOverDetail_ = missionOverDialogOpen_ ? std::move(detail) : std::string{};
+    }
     void setMissionOverDialogOpen(bool open, bool incompletePortalExit = false) noexcept {
         missionOverDialogOpen_ = open;
         missionOverIncomplete_ = open && incompletePortalExit;
+        missionOverDialogKind_ = !open
+            ? MissionOverDialogKind::None
+            : (incompletePortalExit ? MissionOverDialogKind::LoseIncomplete : MissionOverDialogKind::Death);
+        if (!open) missionOverDetail_.clear();
     }
     bool isMissionOverDialogOpen() const noexcept { return missionOverDialogOpen_; }
     static bool hitTestMissionOverOk(float px, float py, float vw, float vh) noexcept {
@@ -1781,23 +1798,35 @@ public:
                 return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
             }
             if (missionOverDialogOpen_) {
-                // Modal dark veil behind centered screens.scr:losedialog / deathdialog (verified live on original).
+                // Modal dark veil behind centered screens.scr:windialog / losedialog / deathdialog (PrimalPrey.exe 0x00436837=0.80f).
+                const float veilAlpha = (missionOverDialogKind_ == MissionOverDialogKind::Win) ? 0.80f : 0.65f;
                 if (whiteSrv_) {
-                    drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.65f);
+                    drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, veilAlpha);
                 }
                 drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                 drawText(fDlg, "Mission Over", 320.0f, 240.0f - 55.0f, true);
-                if (missionOverIncomplete_) {
-                    // Exact screens.scr:losedialog text (STimePortal::vfunc_24 @ 0x004CD53B, verified live).
-                    drawText(fDlg, "Mission incomplete.", 320.0f, 240.0f - 34.0f, true);
-                    drawText(fDlg, "No payment collected.", 320.0f, 240.0f - 18.0f, true);
+                if (missionOverDialogKind_ == MissionOverDialogKind::Win) {
+                    // Exact screens.scr:windialog (PrimalPrey.exe 0x00436888).
+                    drawText(fDlg, "Mission complete, you earned", 320.0f, 240.0f - 38.0f, true);
+                    if (!missionOverDetail_.empty()) {
+                        drawText(fDlg, missionOverDetail_, 320.0f, 240.0f - 22.0f, true);
+                    }
+                } else if (missionOverDialogKind_ == MissionOverDialogKind::LoseIncomplete || missionOverIncomplete_) {
+                    // Exact screens.scr:losedialog (STimePortal::vfunc_24 @ 0x004CD53B, verified live).
+                    drawText(fDlg, "Mission incomplete.", 320.0f, 240.0f - 38.0f, true);
+                    drawText(fDlg, "No payment collected.", 320.0f, 240.0f - 22.0f, true);
                 } else {
-                    drawText(fDlg, "You have been killed.", 320.0f, 240.0f - 30.0f, true);
+                    // Exact screens.scr:deathdialog (0x00472049) vs deathnoweapdialog (0x00472016).
+                    drawText(fDlg, "You have been killed.", 320.0f, 240.0f - 38.0f, true);
+                    if (!missionOverDetail_.empty()) {
+                        drawText(fDlg, "You have lost your", 320.0f, 240.0f - 22.0f, true);
+                        drawText(fDlg, missionOverDetail_, 320.0f, 240.0f - 6.0f, true);
+                    }
                 }
-                drawText(fDlg, "Click OK to exit", 320.0f, 240.0f + 12.0f, true);
+                drawText(fDlg, "Click OK to exit", 320.0f, 240.0f + 10.0f, true);
                 const bool hiOk = false;
                 drawImg(hiOk ? "in_game:button_down" : "in_game:button_up",
-                        320.0f - 38.0f, 240.0f + 32.0f);
+                        320.0f - 39.0f, 240.0f + 32.0f);
                 drawText(fDlg, "OK", 320.0f, 240.0f + 35.0f, true);
                 return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
             }
@@ -3637,6 +3666,8 @@ private:
     bool tabMissionDialogOpen_ = false;
     bool missionOverDialogOpen_ = false;
     bool missionOverIncomplete_ = false;
+    MissionOverDialogKind missionOverDialogKind_ = MissionOverDialogKind::None;
+    std::string missionOverDetail_;
     bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
