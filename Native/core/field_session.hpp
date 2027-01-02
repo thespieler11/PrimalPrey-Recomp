@@ -775,6 +775,56 @@ struct FieldFootprintEvent {
     std::array<float, 4> cornerGroundY{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
+// Exact PrimalPrey.exe missionlong objective text (0x004A8F1E..0x004A9680, .rdata 0x005FA674..0x005FA834).
+inline std::string formatOriginalMissionObjective(const FieldMissionConfig& cfg, bool complete) {
+    if (cfg.specialKind == 1) {
+        const std::string sp = (!cfg.objectives.empty() && !cfg.objectives[0].filter.speciesTag.empty())
+            ? cfg.objectives[0].filter.speciesTag
+            : std::string("Dinosaur");
+        if (complete) return "Complete, find more " + sp + " nesting sites for extra earnings.";
+        const std::uint32_t qty = !cfg.objectives.empty() ? std::max<std::uint32_t>(1u, cfg.objectives[0].targetCount) : 2u;
+        return "FIND " + (qty >= 2u ? std::string("two or more") : std::to_string(qty)) + " " + sp + " nesting sites";
+    }
+    if (complete) {
+        return "Complete, take more trophies for extra earnings.";
+    }
+    if (cfg.specialKind == 2) {
+        return "TRAP a male and a female Styracosaurus";
+    }
+    if (cfg.specialKind == 3) {
+        return "TRAP OR KILL Utahraptor of either sex" + std::string(1, char(10)) + "TRAP Styracosaurus MALES";
+    }
+    std::string out;
+    for (const auto& obj : cfg.objectives) {
+        if (obj.role == ObjectiveRole::Prohibited) continue;
+        if (!out.empty()) out.push_back(char(10));
+        const char* verb = (obj.outcomeReq == ObjectiveOutcomeReq::SedatedOnly)  ? "TRAP "
+                         : (obj.outcomeReq == ObjectiveOutcomeReq::DefeatedOnly) ? "KILL "
+                                                                                 : "TRAP OR KILL ";
+        const std::string sp = !obj.filter.speciesTag.empty() ? obj.filter.speciesTag : std::string("Dinosaur");
+        if (!obj.openEnded && obj.targetCount == 1u) {
+            const bool startsVowel = !sp.empty() && (sp[0] == 'I' || sp[0] == 'A' || sp[0] == 'E' || sp[0] == 'O' || sp[0] == 'U');
+            if (obj.filter.sex == TargetSexReq::Male) {
+                out += std::string(verb) + "a MALE " + sp;
+            } else if (obj.filter.sex == TargetSexReq::Female) {
+                out += std::string(verb) + "a FEMALE " + sp;
+            } else {
+                out += std::string(verb) + (startsVowel ? "an " : "a ") + sp + " of either sex.";
+            }
+        } else {
+            const char* sexSuf = (obj.filter.sex == TargetSexReq::Male)   ? " MALES"
+                               : (obj.filter.sex == TargetSexReq::Female) ? " FEMALES"
+                                                                          : " of either sex.";
+            out += std::string(verb) + sp + sexSuf;
+            if (!obj.openEnded && obj.targetCount > 1u) out += ", two or more";
+        }
+    }
+    if (out.empty()) {
+        out = !cfg.missionName.empty() ? cfg.missionName : cfg.missionId;
+    }
+    return out;
+}
+
 struct FieldSessionStepResult {
     std::uint64_t tickIndex = 0u;
     float clampedDtSeconds = 0.0f;
@@ -808,6 +858,7 @@ struct FieldSessionStepResult {
     bool animalClaimedThisTick = false;
     ActorId claimedAnimalId = kInvalidActorId;
     bool extractionReady = false;
+    std::string missionObjectiveText; // PrimalPrey.exe 0x004A8F1E / 0x005FA674..0x005FA834
     float distanceToSpawnPortalMeters = 0.0f;
     Point spawnPortalPosition{};
     bool showPortalPrompt = false;
@@ -2236,6 +2287,7 @@ public:
         }
 
         populateStepSummary(result, prevMissionStatus);
+        result.missionObjectiveText = formatOriginalMissionObjective(tracker_.config(), result.extractionReady);
         return result;
     }
 

@@ -681,18 +681,15 @@ static bool isWaterTerrainBatch(const DrawBatch& batch) {
            pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "water");
 }
 
-static bool isCutoutTerrainBatch(const DrawBatch& batch) {
+// Both basic_weave.stx and glass_fence.stx declare TXT-RSAlphaBlend=Yes,
+// TXT-RSSrcBlend=SrcAlpha, TXT-RSDstBlend=InvSrcAlpha, TXT-RSZWrite=No,
+// TXT-RSCull=None, TXT-SortType=Alpha (deferred translucent pass).
+static bool isAlphaTerrainBatch(const DrawBatch& batch) {
     return batch.source == BatchSourceKind::ZoneTerrain &&
            batch.layerOrdinal == 0u &&
            !batch.texture.name.empty() &&
-           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "basic_weave");
-}
-
-static bool isGlassTerrainBatch(const DrawBatch& batch) {
-    return batch.source == BatchSourceKind::ZoneTerrain &&
-           batch.layerOrdinal == 0u &&
-           !batch.texture.name.empty() &&
-           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "glass_fence");
+           (pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "glass_fence") ||
+            pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "basic_weave"));
 }
 
 static bool isLavaTerrainBatch(const DrawBatch& batch) {
@@ -761,12 +758,7 @@ SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
     }
     SceneBatchList result = buildZoneScene(map, sceneOpts);
     for (DrawBatch& batch : result.batches) {
-        if (isCutoutTerrainBatch(batch)) {
-            batch.state.alpha = AlphaMode::AlphaTest;
-            batch.state.alphaReference = 0.5f;
-            batch.state.depth = DepthMode::ReadWrite;
-            batch.state.cull = CullMode::None;
-        } else if (isGlassTerrainBatch(batch)) {
+        if (isAlphaTerrainBatch(batch)) {
             batch.state.alpha = AlphaMode::AlphaBlend;
             batch.state.depth = DepthMode::ReadOnly;
             batch.state.vertexColor = VertexColorMode::ModulateRgba;
@@ -1250,7 +1242,7 @@ struct LiveGameApp {
             const auto& ws = walkRuntime.session().controller().state();
             const float fwdX = std::sin(ws.yaw);
             const float fwdZ = std::cos(ws.yaw);
-            for (float dist : {24.0f, 30.0f, 22.0f, 18.0f, 14.0f}) {
+            const float exePortalDist = 30.0f + static_cast<float>(std::rand() % 20); for (float dist : {exePortalDist, 30.0f}) {
                 const float px = ws.x + dist * fwdX;
                 const float pz = ws.z + dist * fwdZ;
                 const GroundSample gs = walkRuntime.sampler().sample(px, pz);
@@ -2121,7 +2113,7 @@ struct LiveGameApp {
                             const auto& ws = walkRuntime.session().controller().state();
                             const float fwdX = std::sin(ws.yaw);
                             const float fwdZ = std::cos(ws.yaw);
-                            for (float dist : {24.0f, 30.0f, 22.0f, 18.0f, 14.0f}) {
+                            const float exePortalDist = 30.0f + static_cast<float>(std::rand() % 20); for (float dist : {exePortalDist, 30.0f}) {
                                 const float px = ws.x + dist * fwdX;
                                 const float pz = ws.z + dist * fwdZ;
                                 const GroundSample gs = walkRuntime.sampler().sample(px, pz);
@@ -5838,12 +5830,7 @@ const float sx = maxP.x - minP.x;
                     renderDynamicShadowMap(wf.cameraPose.eye, activeFogEnd);
                 }
                 auto applyEpisodeFogColor = [&](DrawBatch& b) {
-                    if (isTrophyGalleryMode) {
-                        b.fog.enabled = true;
-                        b.fog.start = 25.0f;
-                        b.fog.end = 175.0f;
-                        b.fog.color = {0.76f, 0.84f, 0.86f};
-                    } else if (hasEpisodeAtmosphere && b.fog.enabled) {
+                    if (hasEpisodeAtmosphere && b.fog.enabled) {
                         b.fog.color = activeEpisodeAtmosphere.fogRgb;
                     }
                 };
@@ -5853,7 +5840,7 @@ const float sx = maxP.x - minP.x;
                         visualsHook.lastBinding().applyFogToBatch(batch, false, true);
                     }
                     applyEpisodeFogColor(batch);
-                    if (!isWaterTerrainBatch(batch) && !isGlassTerrainBatch(batch)) {
+                    if (!isWaterTerrainBatch(batch) && !isAlphaTerrainBatch(batch)) {
                         if (isQuicksandTerrainBatch(batch)) {
                             pp::modern::liveModernGraphicsRef().surfaceKind =
                                 isSecondaryQuicksandBatch(batch)
@@ -7024,7 +7011,7 @@ const float sx = maxP.x - minP.x;
                 }
                 pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
                 for (DrawBatch& batch : terrainScene.batches) {
-                    if (isGlassTerrainBatch(batch)) {
+                    if (isAlphaTerrainBatch(batch)) {
                         (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
                     }
                 }
