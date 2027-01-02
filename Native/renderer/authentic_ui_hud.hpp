@@ -1798,7 +1798,6 @@ public:
                 const bool hiOk = false;
                 drawImg(hiOk ? "in_game:button_down" : "in_game:button_up",
                         320.0f - 38.0f, 240.0f + 32.0f);
-                drawText(fDlg, "OK", 320.0f + 1.0f, 240.0f + 35.0f + 1.0f, true, 1.0f, 0.0f, 0.0f, 0.0f, 0.85f);
                 drawText(fDlg, "OK", 320.0f, 240.0f + 35.0f, true);
                 return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
             }

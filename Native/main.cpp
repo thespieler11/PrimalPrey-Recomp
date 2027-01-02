@@ -7179,7 +7179,7 @@ const float sx = maxP.x - minP.x;
                 // Uses W4's buildViewmodelCameraSpaceMvp so barrel axis+sign map cleanly
                 // to +Z forward with buttstock anchored at the bottom-right shoulder/hip
                 // and live recoil/reload/sway animation applied.
-                if (has3dWeapon && !missionOverDialogOpen && tsuAnimState.weaponStow01 < 0.99f && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
+                if (has3dWeapon && (!missionOverDialogOpen || missionOverIncompletePortal) && tsuAnimState.weaponStow01 < 0.99f && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
                     if (sceneDepthDsv()) {
                         context->ClearDepthStencilView(sceneDepthDsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
                     }
@@ -7648,7 +7648,9 @@ const float sx = maxP.x - minP.x;
                     setMappingDeviceOpen(false);
                     visualsHook.clearOpticsState();
                     menusSavesHook.setMissionOverDialogOpen(true, missionOverIncompletePortal);
-                    audioHudHook.setSuppressOverlay(true);
+                    if (!missionOverIncompletePortal) {
+                        audioHudHook.setSuppressOverlay(true);
+                    }
                     syncGameplayMouseCapture(*this, false, false);
                     syncMenuMouseFromOsCursor(*this);
                 }
