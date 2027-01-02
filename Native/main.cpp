@@ -1289,6 +1289,48 @@ struct LiveGameApp {
             }
             visibleTerrainFaces = std::move(galleryVisible);
         }
+        // Build solid horizontal wall segments from non-rendered vertical enclosure walls in trophy_gallery.ZON
+        // (the 338 code=2 GroundTexture-transparent barriers that keep the hunter on the marble walkways).
+        {
+            std::vector<ZoneWalkSession::HorizontalWallSegment> galleryWalls;
+            if (toLowerAscii(activeZoneName).find("trophy_gallery") != std::string::npos) {
+                const auto galleryMatMeta = pp::detail::mesh_boundary::classifyZoneMaterials(*zoneMap);
+                for (std::size_t f = 0u; f < zoneMap->triangles.size(); ++f) {
+                    const auto& tri = zoneMap->triangles[f];
+                    const auto fm = pp::detail::mesh_boundary::classifyFaceMaterial(tri, galleryMatMeta);
+                    if (!fm.isNonRenderedCode) continue;
+                    if (tri.vertices[0] >= zoneMap->vertices.size() || tri.vertices[1] >= zoneMap->vertices.size() ||
+                        tri.vertices[2] >= zoneMap->vertices.size()) continue;
+                    const Point& v0 = zoneMap->vertices[tri.vertices[0]].position;
+                    const Point& v1 = zoneMap->vertices[tri.vertices[1]].position;
+                    const Point& v2 = zoneMap->vertices[tri.vertices[2]].position;
+                    const float e1x = v1.x - v0.x, e1y = v1.y - v0.y, e1z = v1.z - v0.z;
+                    const float e2x = v2.x - v0.x, e2y = v2.y - v0.y, e2z = v2.z - v0.z;
+                    const float nx = e1y * e2z - e1z * e2y;
+                    const float ny = e1z * e2x - e1x * e2z;
+                    const float nz = e1x * e2y - e1y * e2x;
+                    const float nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    if (nLen < 1.0e-5f || std::fabs(ny / nLen) > 0.35f) continue;
+                    const Point pts[3] = {v0, v1, v2};
+                    float bestLenSq = 0.0f;
+                    int bi = 0, bj = 1;
+                    for (int a = 0; a < 3; ++a) {
+                        for (int b = a + 1; b < 3; ++b) {
+                            const float dx = pts[b].x - pts[a].x;
+                            const float dz = pts[b].z - pts[a].z;
+                            const float lsq = dx * dx + dz * dz;
+                            if (lsq > bestLenSq) { bestLenSq = lsq; bi = a; bj = b; }
+                        }
+                    }
+                    if (bestLenSq < 0.04f) continue;
+                    const float minY = (std::min)({v0.y, v1.y, v2.y});
+                    const float maxY = (std::max)({v0.y, v1.y, v2.y});
+                    galleryWalls.push_back(ZoneWalkSession::HorizontalWallSegment{
+                        pts[bi].x, pts[bi].z, pts[bj].x, pts[bj].z, minY, maxY});
+                }
+            }
+            walkRuntime.mutableSession().setStaticWallSegments(std::move(galleryWalls));
+        }
         terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
         for (DrawBatch& tb : terrainScene.batches) {
             if (!isWaterTerrainBatch(tb) && !isLavaTerrainBatch(tb)) {

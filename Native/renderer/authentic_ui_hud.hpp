@@ -1846,7 +1846,61 @@ public:
                 drawText(fDlg, "Mission: " + mTitle, dx + 10.0f, lineY, false, 0.96f, 0.55f, 1.00f, 0.55f, 1.0f);
                 lineY += 16.0f;
                 // Word-wrap objective description to fit inside the green CRT dialog box.
+                // Trim at sentence boundary if full briefing exceeds 4 lines so text never cuts off mid-sentence.
                 if (!mDesc.empty()) {
+                    const float maxLineW = dw - 24.0f;
+                    std::vector<std::string> wrappedLines;
+                    std::size_t pos = 0u;
+                    while (pos < mDesc.size() && wrappedLines.size() < 5u) {
+                        while (pos < mDesc.size() && (mDesc[pos] == ' ' || static_cast<unsigned char>(mDesc[pos]) < 32u)) ++pos;
+                        if (pos >= mDesc.size()) break;
+                        std::string line;
+                        std::size_t lastSpacePos = std::string::npos;
+                        std::size_t cur = pos;
+                        while (cur < mDesc.size() && static_cast<unsigned char>(mDesc[cur]) >= 32u) {
+                            line.push_back(mDesc[cur]);
+                            if (mDesc[cur] == ' ') lastSpacePos = line.size() - 1u;
+                            if (fSmall.measureWidth(line) > maxLineW) {
+                                if (lastSpacePos != std::string::npos && lastSpacePos > 0u) {
+                                    line.resize(lastSpacePos);
+                                    cur = pos + lastSpacePos + 1u;
+                                } else if (line.size() > 1u) {
+                                    line.pop_back();
+                                }
+                                break;
+                            }
+                            ++cur;
+                        }
+                        while (cur < mDesc.size() && static_cast<unsigned char>(mDesc[cur]) < 32u) ++cur;
+                        pos = cur;
+                        wrappedLines.push_back(std::move(line));
+                    }
+                    const bool truncated = (pos < mDesc.size() || wrappedLines.size() > 4u);
+                    if (wrappedLines.size() > 4u) wrappedLines.resize(4u);
+                    if (truncated && !wrappedLines.empty()) {
+                        // Trim trailing partial sentence fragment (e.g. "A top") back to last sentence terminator if present.
+                        std::string& last = wrappedLines.back();
+                        const std::size_t punct = last.find_last_of(".!?");
+                        if (punct != std::string::npos && punct + 1u < last.size()) {
+                            last.resize(punct + 1u);
+                        } else if (punct == std::string::npos && wrappedLines.size() >= 2u) {
+                            std::string& prev = wrappedLines[wrappedLines.size() - 2u];
+                            const std::size_t pp = prev.find_last_of(".!?");
+                            if (pp != std::string::npos) {
+                                prev.resize(pp + 1u);
+                                wrappedLines.pop_back();
+                            } else if (last.size() > 3u) {
+                                last.resize(last.size() - 3u);
+                                last += "...";
+                            }
+                        }
+                    }
+                    for (const std::string& wl : wrappedLines) {
+                        drawText(fSmall, wl, dx + 10.0f, lineY, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
+                        lineY += 13.0f;
+                    }
+                }
+                if (false && !mDesc.empty()) {
                     const float maxLineW = dw - 24.0f;
                     std::size_t pos = 0u;
                     int descLines = 0;
