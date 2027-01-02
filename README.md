@@ -1,43 +1,73 @@
-# Primal Prey Recomp (unofficial, work in progress)
+# Primal Prey Recomp
 
-An early, **unofficial** effort to make the 2001 PC dinosaur-hunting game *Primal Prey* run reliably on modern Windows, and over time to rebuild its engine as native code.
+An unofficial 64-bit native Windows (Direct3D 11) recompilation of the 2001 PC dinosaur-hunting game *Primal Prey*.
 
-> **Not a full recompilation yet.** Today this repository is a stability / compatibility investigation of the original Windows game, a display/mouse/window fix, test tooling, and a small native asset viewer. The game itself still runs from your own original install.
+## No Game Data Included
 
-## No game data
-This repository and its releases contain **no part of Primal Prey**: no executable, models, textures, sounds, maps or other assets, and no images made from them. You need your own legal copy of Primal Prey for PC (build 1.0.0.1). Primal Prey is (c) 2001 Sunstorm Interactive, Inc.; distributed by ValuSoft, Inc.; published by ARUSH Entertainment. This project is not affiliated with or endorsed by them. See [NOTICE.txt](NOTICE.txt).
+This repository and its releases contain **no original game assets** (no executable, maps, models, textures, or audio). You must provide your own legal copy of *Primal Prey* for PC (build 1.0.0.1).
 
-dgVoodoo2 (by Dege) is a separate project and is **not** included. Get it from https://dege.fw.hu/.
+*Primal Prey* is (c) 2001 Sunstorm Interactive, Inc.; distributed by ValuSoft, Inc.; published by ARUSH Entertainment. This project is not affiliated with or endorsed by them. See [NOTICE.txt](NOTICE.txt).
 
-## What is here
-- `mousefix/` - source of the replacement `dinput.dll` (x86) used by the release: monitor-sized borderless window, correct mouse mapping, menu text/list position fixes, no freeze on lost exclusive mode. It patches the running game in memory only and never changes your files on disk. Build with `mousefix/build_mousefix_v5.cmd` (Visual Studio 2022 Build Tools).
-- `release/` - `recomplauncher.json` and the two small scripts shipped in the release for RecompLauncher.
-- `Native/` - experimental native asset viewer (reads your installed files in place).
-- `TRIAGE.md`, `PHASE-1.md`, `AGENT_COMMS/`, `*.py` - crash triage notes and test tooling.
+## Screenshots
 
-## Releases
-See the Releases page. v0.1.0 is a pre-release and says plainly what works and what does not.
+| Main Menu | In-Hunt (Time Portal & Mission HUD) |
+|---|---|
+| ![Main Menu](docs/screenshots/01-main-menu.png) | ![In-Hunt](docs/screenshots/02-hunt-mission-portal.png) |
 
-## Known issues
-- The original build can crash during hunts (`PrimalPrey.exe`, access violation at RVA 0x128DCA). We believe we found the cause but a fix is **not confirmed**.
-- The display/mouse fix was tested only on one modified copy of build 1.0.0.1, not on an unmodified exe. It checks the bytes it patches and does nothing if they differ.
-- 4:3 only; no widescreen, 60 FPS, upscaling or controller support yet.
+| TSU Hologram Map | Trophy Room |
+|---|---|
+| ![TSU Map](docs/screenshots/03-tsu-map.png) | ![Trophy Room](docs/screenshots/04-trophy-room.png) |
 
-## AI assistance
-Code, documentation and test tooling were written with help from AI coding agents (OpenAI Codex / ChatGPT and Claude-family assistants) under the owner's direction.
+| Trophy Kiosk |
+|---|
+| ![Trophy Kiosk](docs/screenshots/05-trophy-kiosk.png) |
 
-## v1.0.5 notes (audit-fix integration candidate)
+## Requirements
 
-v1.0.5 integrates Google Antigravity's audit fixes on top of v1.0.4 and keeps every v1.0.4 behavior (darts sticking to terrain, trees and rocks, the pushed-back east pond fog, the collection vortex shrink/lift/spin animation, portal and dart audio dedupe, the main menu flicker fix, Trophy Hunt selection, authentic tranq dosing, and the F7 Issue Reporter and F8 clean screenshots).
+- Windows 10 or 11 (64-bit)
+- Direct3D 11-compatible GPU
+- A legal PC copy or ISO of *Primal Prey*
 
-- Audio: fixed an AudioBank use-after-free. `AudioBank::clips_` is now a `std::deque`, so clip pointers held by active mixer voices stay valid when clips are added, and all voices are stopped before `loadCorpus()` reloads the bank.
-- Quicksand: `resolveSolidObstacles()` no longer subtracts `quicksandSinkDepth` a second time from the eye height, and restores the pre-step ground and eye height when an obstacle push-out would land off valid terrain.
-- Modern Reflections: the first-person weapon reflection branch is bounded to `kind > 1.5 && kind < 2.5`, so quicksand and other surfaces no longer pick up metallic gun reflections. The weapon viewmodel reflection pass now runs in camera space, and the TSU hologram pass uses `kSurfaceNormal`.
-- Modern effects clock: `modernClockSeconds` advances by the clamped, unpaused raw frame time instead of the fixed simulation step, so animated effects keep real-time speed at high refresh rates and stop while paused.
-- Dinosaur obstacles: `resolveAnimalStaticObstacles()` now checks that the Z bounds are finite and skips water-only ground samples.
-- Tranq: leftover and additional sedative keeps absorbing at 76 pts/sec while a dinosaur is asleep, so excess darts can overdose it to Defeated as in the original `PrimalPrey.exe`, and stale sedative is cleared on wake-up or defeat.
-- Build: portable (non-Windows / GCC) build and test fixes.
-- Debug: the `%TEMP%\pp_native_uprez_bindings.log` diagnostic appends are off by default. Set `PREY_NATIVE_DEBUG_LOG=1` to enable them.
+## Easy Install (ISO Drop-In)
 
-## License
-MIT for the code and documents in this repository (see [LICENSE](LICENSE)). Not for Primal Prey or dgVoodoo2.
+1. Download the latest release zip from the [Releases](../../releases) page and extract it (or install via [RecompLauncher](release/recomplauncher.json)).
+2. Drop your *Primal Prey* `.iso` into the game folder (or run with `--prepare-source <path-to-iso-or-install>`).
+3. Launch `PrimalPreyRecomp.exe` (or `PreyNative.exe --home <path-to-Home>`).
+
+## Controls
+
+| Key / Input | Action |
+|---|---|
+| `W` `A` `S` `D` + Mouse | Move & Look |
+| `Left Click` / `RT` | Fire Weapon |
+| `Right Click` | Zoom / Scope |
+| `R` | Reload |
+| `Shift` / `Space` | Run / Jump |
+| `1`–`9` / Scroll | Switch Weapon / Equipment |
+| `M` | Toggle TSU Hologram Map |
+| `Q` | Claim Downed Dino / Open Trophy Room Kiosk |
+| `Tab` | Show Mission Objectives |
+| `Esc` | Pause / Return to Menu |
+| `F7` | Built-in Issue Reporter (circle screen issues & save report) |
+| `F8` | Save Clean Screenshot (no HUD/reporter overlay) |
+| `F9` | TSU Hologram Map Layout Editor |
+
+## Known Issues
+
+- Some edge-case mission scripts, animation timings, and audio triggers are still being audited against the original `PrimalPrey.exe`.
+- Multiplayer / network play is not implemented.
+
+## Building from Source
+
+Requires Visual Studio 2022 (C++20) and CMake:
+
+```powershell
+cmake -S Native -B build/x64 -G "Visual Studio 17 2022" -A x64
+cmake --build build/x64 --config Release --target PreyNative -j 8
+ctest --test-dir build/x64 -C Release --output-on-failure
+```
+
+## Credits
+
+- Original game: Sunstorm Interactive, Inc. (2001).
+- Native recompilation, reverse engineering, and test tooling developed with AI coding assistance under the project owner's direction.
