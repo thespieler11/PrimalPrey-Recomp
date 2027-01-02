@@ -1436,6 +1436,15 @@ public:
         float radius = 0.0f;
     };
 
+    struct HorizontalWallSegment {
+        float x0 = 0.0f;
+        float z0 = 0.0f;
+        float x1 = 0.0f;
+        float z1 = 0.0f;
+        float minY = -1.0e6f;
+        float maxY = 1.0e6f;
+    };
+
     static constexpr float kDefaultPlayerCollisionRadius = 0.45f;
     static constexpr float kTreeTrunkCameraClearance = 0.24f;
 
@@ -1499,6 +1508,18 @@ public:
 
     void setStaticObstacles(std::vector<HorizontalCylinderObstacle> obstacles) {
         staticObstacles_ = std::move(obstacles);
+    }
+
+    void setStaticWallSegments(std::vector<HorizontalWallSegment> segments) {
+        staticWallSegments_ = std::move(segments);
+    }
+
+    void clearStaticWallSegments() noexcept {
+        staticWallSegments_.clear();
+    }
+
+    [[nodiscard]] const std::vector<HorizontalWallSegment>& staticWallSegments() const noexcept {
+        return staticWallSegments_;
     }
 
     void setDynamicObstacles(std::vector<HorizontalCylinderObstacle> obstacles) {
@@ -1654,7 +1675,7 @@ private:
                                double fallbackZ,
                                float fallbackGroundY,
                                float fallbackEyeY) noexcept {
-        if (staticObstacles_.empty() && dynamicObstacles_.empty()) {
+        if (staticObstacles_.empty() && dynamicObstacles_.empty() && staticWallSegments_.empty()) {
             return;
         }
         auto& st = controller_.mutableState();
@@ -1700,9 +1721,46 @@ private:
             }
         };
 
+        auto pushFromWalls = [&]() noexcept {
+            const float pMinY = st.groundY;
+            const float pMaxY = st.groundY + 1.9f;
+            for (const auto& seg : staticWallSegments_) {
+                if (seg.maxY < pMinY || seg.minY > pMaxY) continue;
+                const double ax = static_cast<double>(seg.x0);
+                const double az = static_cast<double>(seg.z0);
+                const double bx = static_cast<double>(seg.x1);
+                const double bz = static_cast<double>(seg.z1);
+                const double abx = bx - ax;
+                const double abz = bz - az;
+                const double abLenSq = abx * abx + abz * abz;
+                if (abLenSq < 1.0e-6) continue;
+                const double t = std::clamp(((px - ax) * abx + (pz - az) * abz) / abLenSq, 0.0, 1.0);
+                const double cx = ax + t * abx;
+                const double cz = az + t * abz;
+                const double dx = px - cx;
+                const double dz = pz - cz;
+                const double distSq = dx * dx + dz * dz;
+                if (distSq >= playerR * playerR) continue;
+                double nx = 0.0, nz = 0.0;
+                if (distSq > 1.0e-10) {
+                    const double dist = std::sqrt(distSq);
+                    nx = dx / dist;
+                    nz = dz / dist;
+                } else {
+                    const double abLen = std::sqrt(abLenSq);
+                    nx = -abz / abLen;
+                    nz = abx / abLen;
+                }
+                px = cx + nx * (playerR + 1.0e-3);
+                pz = cz + nz * (playerR + 1.0e-3);
+                pushed = true;
+            }
+        };
+
         for (int iter = 0; iter < 3; ++iter) {
             pushFromList(staticObstacles_);
             pushFromList(dynamicObstacles_);
+            pushFromWalls();
         }
 
         if (!pushed) {
@@ -1750,6 +1808,7 @@ private:
     ZoneWalkSampler sampler_{};
     ZonePlayerStartInfo playerStart_{};
     std::vector<HorizontalCylinderObstacle> staticObstacles_{};
+    std::vector<HorizontalWallSegment> staticWallSegments_{};
     std::vector<HorizontalCylinderObstacle> dynamicObstacles_{};
     pp::input::WalkController controller_{};
     GroundRejectReason initialPlacementReason_ = GroundRejectReason::None;
