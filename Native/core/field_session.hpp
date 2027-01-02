@@ -661,6 +661,7 @@ struct FieldPlayerPose {
     bool coverScentActive = false;           // Equip.sss CoverScent active state
     PlayerFootstepSurface footstepSurface = PlayerFootstepSurface::Default;
     bool inQuicksand = false;
+    bool inLava = false;
     float quicksandHeightScale = 1.0f;
     float quicksandSinkDepth = 0.0f;
 };
@@ -1650,10 +1651,12 @@ public:
                 emitQuicksandSquelch(false);
             }
         }
-        if (inQuicksandActive) {
-            // Exact PrimalPrey.exe 0x004A546B..0x004A548B & 0x004A51D6:
-            // When heightScale < 0.5f, deals 200.0f/s on 2000 raw HP (= 10% maxHealth/s).
+        const bool inLavaActive = input.player.present && !player_.downed && input.player.inLava;
+        if (inQuicksandActive || inLavaActive) {
+            // Exact PrimalPrey.exe 0x004A53E2..0x004A5403 (IsLava: push 0x43480000 = 200.0f immediately)
+            // and 0x004A546B..0x004A548B (quicksand when heightScale < 0.5f: 200.0f/s on 2000 raw HP = 10% maxHealth/s).
             const bool belowDamageThreshold =
+                inLavaActive ||
                 (input.player.quicksandHeightScale < 0.5f) ||
                 (input.player.quicksandSinkDepth >= 1.0f);
             if (belowDamageThreshold && !config_.player.invulnerable) {

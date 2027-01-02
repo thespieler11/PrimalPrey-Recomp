@@ -1372,6 +1372,33 @@ void testClaimFeedbackDialogsMatchOriginalExe() {
     FS_REQUIRE(rCantTake.claimFeedback == pp::ClaimFeedbackKind::CantTake);
 }
 
+void testLavaSurfaceDealsImmediateDamageMatchingExe() {
+    pp::FieldSessionConfig cfg{};
+    cfg.mission.missionId = "lava_hazard_test";
+    cfg.mission.missionName = "Lava Hazard";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.present = true;
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    in.player.inLava = true;
+    in.player.quicksandHeightScale = 1.0f;
+    const float startHp = session.player().health;
+    for (int i = 0; i < 20; ++i) {
+        session.step(in, 0.05f, flatGround);
+    }
+    FS_REQUIRE(session.player().health < startHp);
+}
+
 } // namespace
 
 int main() {
@@ -1386,6 +1413,7 @@ int main() {
         testDec22ClaimAndSpawnPortalLoop();
         testTimedMissionExpirationTriggersTimeExpiredFailure();
         testClaimFeedbackDialogsMatchOriginalExe();
+        testLavaSurfaceDealsImmediateDamageMatchingExe();
         testIncompleteSpawnPortalExitTriggersMissionFailed();
         testTranqOverdoseUpdatesClaimOutcomeToDefeated();
         testPermanentTranqRemainsClaimable();

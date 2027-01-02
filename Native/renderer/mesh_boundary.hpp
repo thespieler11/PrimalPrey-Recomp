@@ -104,6 +104,7 @@ enum TextureMaterialBits : std::uint8_t {
     kTexWater = 2u,
     kTexLiquid = 4u,
     kTexQuicksand = 8u,
+    kTexLava = 16u,
 };
 
 struct ZoneMaterialMetadata {
@@ -120,6 +121,7 @@ struct FaceMaterialInfo {
     bool anyWaterTex = false;
     bool anyLiquidTex = false;
     bool anyQuicksandTex = false;
+    bool anyLavaTex = false;
     bool hasSolidTex = false;
     bool isNonRenderedCode = false;
     bool isWaterCode = false;
@@ -141,6 +143,9 @@ inline ZoneMaterialMetadata classifyZoneMaterials(const ZoneMap& mesh) {
         }
         if (containsAsciiCaseInsensitive(token, "quicksand")) {
             flags |= kTexQuicksand;
+        }
+        if (containsAsciiCaseInsensitive(token, "lava")) {
+            flags |= kTexLava;
         }
         if (containsAsciiCaseInsensitive(token, "lava") ||
             containsAsciiCaseInsensitive(token, "liquid")) {
@@ -168,11 +173,13 @@ inline FaceMaterialInfo classifyFaceMaterial(const ZoneMap::Triangle& tri,
         const bool isW = (f & kTexWater) != 0u;
         const bool isL = (f & kTexLiquid) != 0u;
         const bool isQ = (f & kTexQuicksand) != 0u;
+        const bool isLava = (f & kTexLava) != 0u;
         info.anyTransparentTex = info.anyTransparentTex || isT;
         info.allTransparentTex = info.allTransparentTex && isT;
         info.anyWaterTex = info.anyWaterTex || isW;
         info.anyLiquidTex = info.anyLiquidTex || isL;
         info.anyQuicksandTex = info.anyQuicksandTex || isQ;
+        info.anyLavaTex = info.anyLavaTex || isLava;
         if (!isT && !isL) info.hasSolidTex = true;
     }
     info.isNonRenderedCode = meta.hasFaceCodeMetadata && ((tri.code & 1u) == 0u);

@@ -1575,6 +1575,7 @@ public:
         sessionIn.player = makeFieldPlayerPose(
             walkFrame.footPosition, walkFrame.cameraPose, stance, hasVel, playerVel, surface);
         sessionIn.player.inQuicksand = walkFrame.inQuicksand;
+        sessionIn.player.inLava = walkFrame.inLava;
         sessionIn.player.quicksandHeightScale = walkFrame.quicksandHeightScale;
         sessionIn.player.quicksandSinkDepth = walkFrame.quicksandSinkDepth;
         sessionIn.weapon = input.weapon;
