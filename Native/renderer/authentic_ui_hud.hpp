@@ -1717,11 +1717,47 @@ public:
             }
             return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
         }
+        if (!trophyGalleryMode_) {
+            trophyPrizeDialogLatched_ = false;
+            trophyPrizeDialogElapsedSec_ = 0.0;
+            trophyPrizeDialogStartTickMs_ = 0u;
+        } else if (!trophyPrizeDialogLatched_) {
+            trophyPrizeDialogLatched_ = true;
+            trophyPrizeDialogStartTickMs_ = GetTickCount64();
+            trophyPrizeDialogElapsedSec_ = 0.0;
+        } else {
+            trophyPrizeDialogElapsedSec_ =
+                static_cast<double>(GetTickCount64() - trophyPrizeDialogStartTickMs_) / 1000.0;
+        }
         const bool trophySignOverlay = (trophyGalleryMode_ && trophySignPrompt_.active &&
                                         !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
-        const bool tsuOnlyOverlay = (fieldDialog == nullptr && (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay) &&
+        // PrimalPrey.exe TrophyRoomMapBehavior::vfunc_03 (0x00479A5D) -> screens.scr:prizedialog
+        // displayed for 5000 ms (0x0046F96B: 0x1388) on entering Trophy Room.
+        const bool trophyPrizeOverlay = (trophyGalleryMode_ && !trophySignOverlay &&
+                                         trophyPrizeDialogLatched_ &&
+                                         trophyPrizeDialogElapsedSec_ >= 0.0 &&
+                                         trophyPrizeDialogElapsedSec_ < 5.0 &&
+                                         !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
+        const bool tsuOnlyOverlay = (fieldDialog == nullptr &&
+                                     (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay || trophyPrizeOverlay) &&
                                      (menu.isInLiveHunt() || trophyGalleryMode_) && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
         if (fieldDialog || tsuOnlyOverlay || missionOverDialogOpen_) {
+            if (trophyPrizeOverlay) {
+                // Authentic screens.scr:prizedialog (lines 502..504):
+                //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280)
+                //   bstring("Hall of Masters", 25, yb - 198, 143, yb - 60, "font:f_aliased_12")
+                //   bstring("Welcome to the Primal Prey Trophy Room", 25, yb - 178, 250, yb - 60, "font:f_aliased_12")
+                drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                drawText(fDlg, "Hall of Masters", 25.0f, 282.0f, false);
+                const auto prizeLines = wrapMenuText(
+                    fDlg, "Welcome to the Primal Prey Trophy Room", 225.0f, 225.0f, 99u, 4u, 1.0f);
+                float py = 302.0f;
+                for (const auto& pl : prizeLines) {
+                    drawText(fDlg, pl, 25.0f, py, false);
+                    py += 16.0f;
+                }
+                return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+            }
             if (trophySignOverlay) {
                 // Authentic screens.scr:trophyroominfo (lines 508..516):
                 //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280)
@@ -1776,7 +1812,7 @@ public:
                     extractionBannerLatched_ = true;
                     extractionBannerStartSec_ = sim.elapsedSeconds;
                 }
-                constexpr double kExtractionBannerDurationSec = 6.0;
+                constexpr double kExtractionBannerDurationSec = 5.0; // PrimalPrey.exe 0x0046F96B: 0x1388 ms
                 if ((sim.elapsedSeconds - extractionBannerStartSec_) <= kExtractionBannerDurationSec) {
                     drawImg("in_game:dialog_bg", 15.0f, 280.0f);
                     drawText(fDlg, "Mission ended", 25.0f, 282.0f, false);
@@ -1819,93 +1855,66 @@ public:
                 !fieldDialog->inspectingDownedAnimal &&
                 !fieldDialog->extractionReady;
             if ((tabMissionDialogOpen_ || showMissionStartBox) && !missionOverDialogOpen_) {
-                // Authentic screens.scr:missiondialog (in_game:dialog_bg at (15, yb - 200))
-                // showing mission objectives, weight/time goals, and live progress while holding Tab.
-                const float dx = 15.0f;
-                const float dy = 264.0f;
-                const float dw = 264.0f;
-                const float dh = 144.0f;
-                drawImg("in_game:dialog_bg", dx, dy, dw, dh);
-                std::string mTitle = "Mission Objectives";
-                std::string mDesc;
+                // Authentic screens.scr:missionstartdialog (lines 495..497) & missiondialog (349..351):
+                //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280), natural dialog_bg size
+                //   bstring("Mission", 25, yb - 198, 143, yb - 60, "font:f_aliased_12") -> (25, 282)
+                //   bstring(missionlong, 25, yb - 178, 250, yb - 60, "font:f_aliased_12") -> (25, 302)
+                // PrimalPrey.exe missionlong formatter (0x00421772..0x00421991 + 0x004A8F1E):
+                //   objective line(s) + "Time: %d:%02d" (0x005EEA0C)
+                //   + "Star: %d lbs" (0x005EEA1C) + " %d:%02d" (0x005EEA2C)
+                drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                drawText(fDlg, "Mission", 25.0f, 282.0f, false);
+
+                std::string mObj;
                 std::int32_t winWeight = 0;
                 std::int32_t winTime = 0;
                 if (const auto& sc = menu.flow().selectedContract(); sc.has_value()) {
-                    mTitle = !sc->displayName.empty() ? sc->displayName : sc->objectName;
-                    mDesc = sc->description;
+                    mObj = !sc->displayName.empty() ? sc->displayName : sc->objectName;
                     winWeight = sc->winWeight;
                     winTime = sc->winTime;
-                    if (mDesc.empty() && catalog != nullptr) {
+                    if (catalog != nullptr) {
                         if (const auto* ce = catalog->findContract(sc->objectName)) {
-                            mDesc = ce->description;
                             if (winWeight <= 0) winWeight = ce->winWeight;
                             if (winTime <= 0) winTime = ce->winTime;
                         }
                     }
                 }
-                float lineY = dy + 6.0f;
-                drawText(fDlg, "Mission: " + mTitle, dx + 10.0f, lineY, false, 0.96f, 0.55f, 1.00f, 0.55f, 1.0f);
-                lineY += 16.0f;
-                // Word-wrap objective description to fit inside the green CRT dialog box.
-                if (!mDesc.empty()) {
-                    const float maxLineW = dw - 24.0f;
-                    std::size_t pos = 0u;
-                    int descLines = 0;
-                    while (pos < mDesc.size() && descLines < 4) {
-                        while (pos < mDesc.size() && (mDesc[pos] == ' ' || static_cast<unsigned char>(mDesc[pos]) < 32u)) ++pos;
-                        if (pos >= mDesc.size()) break;
-                        std::string line;
-                        std::size_t lastSpacePos = std::string::npos;
-                        std::size_t cur = pos;
-                        while (cur < mDesc.size() && static_cast<unsigned char>(mDesc[cur]) >= 32u) {
-                            line.push_back(mDesc[cur]);
-                            if (mDesc[cur] == ' ') lastSpacePos = line.size() - 1u;
-                            if (fSmall.measureWidth(line) > maxLineW) {
-                                if (lastSpacePos != std::string::npos && lastSpacePos > 0u) {
-                                    line.resize(lastSpacePos);
-                                    cur = pos + lastSpacePos + 1u;
-                                } else if (line.size() > 1u) {
-                                    line.pop_back();
-                                }
-                                break;
-                            }
-                            ++cur;
-                        }
-                        while (cur < mDesc.size() && static_cast<unsigned char>(mDesc[cur]) < 32u) ++cur;
-                        pos = cur;
-                        drawText(fSmall, line, dx + 10.0f, lineY, false, 0.92f, 0.44f, 0.98f, 0.46f, 1.0f);
-                        lineY += 13.0f;
-                        ++descLines;
-                    }
+                if (fieldDialog && !fieldDialog->missionObjectiveText.empty()) {
+                    mObj = fieldDialog->missionObjectiveText;
+                } else if (fieldDialog && fieldDialog->extractionReady) {
+                    mObj = "Complete, take more trophies for extra earnings.";
                 }
-                lineY = std::max(lineY + 4.0f, dy + 82.0f);
-                if (winWeight > 0) {
-                    drawText(fSmall, "Weight Goal: " + std::to_string(winWeight) + " lbs",
-                             dx + 10.0f, lineY, false, 0.94f, 0.60f, 1.00f, 0.60f, 1.0f);
-                    lineY += 14.0f;
-                }
-                auto fmtClock = [](int totalSec) -> std::string {
+
+                auto fmtMissionClock = [](int totalSec) -> std::string {
                     const int s = std::max(0, totalSec);
                     const int m = s / 60;
                     const int r = s % 60;
                     char buf[32];
-                    std::snprintf(buf, sizeof(buf), "%02d:%02d", m, r);
+                    std::snprintf(buf, sizeof(buf), "%d:%02d", m, r);
                     return std::string(buf);
                 };
-                const int elapsedSec = fieldDialog ? static_cast<int>(std::max(0.0, fieldDialog->elapsedSeconds)) : 0;
-                if (winTime > 0) {
-                    const int remSec = std::max(0, winTime - elapsedSec);
-                    drawText(fSmall, "Time Remaining: " + fmtClock(remSec) + " (Limit " + fmtClock(winTime) + ")",
-                             dx + 10.0f, lineY, false, 0.94f, 0.60f, 1.00f, 0.60f, 1.0f);
-                    lineY += 14.0f;
-                } else {
-                    drawText(fSmall, "Mission Time: " + fmtClock(elapsedSec),
-                             dx + 10.0f, lineY, false, 0.94f, 0.60f, 1.00f, 0.60f, 1.0f);
-                    lineY += 14.0f;
+                const int elapsedSec =
+                    fieldDialog ? static_cast<int>(std::max(0.0, fieldDialog->elapsedSeconds)) : 0;
+
+                float lineY = 302.0f;
+                if (!mObj.empty()) {
+                    const auto objLines = wrapMenuText(fDlg, mObj, 225.0f, 225.0f, 99u, 3u, 1.0f);
+                    for (const auto& ol : objLines) {
+                        drawText(fDlg, ol, 25.0f, lineY, false);
+                        lineY += 15.0f;
+                    }
                 }
-                if (fieldDialog && fieldDialog->extractionReady) {
-                    drawText(fSmall, "Status: Objective complete - enter Time Portal",
-                             dx + 10.0f, lineY, false, 0.94f, 0.75f, 1.00f, 0.50f, 1.0f);
+                drawText(fDlg, "Time: " + fmtMissionClock(elapsedSec), 25.0f, lineY, false);
+                lineY += 15.0f;
+                if (winWeight > 0 || winTime > 0) {
+                    std::string starLine = "Star:";
+                    if (winWeight > 0) {
+                        starLine += " " + std::to_string(winWeight) + " lbs";
+                    }
+                    if (winTime > 0) {
+                        starLine += " " + fmtMissionClock(winTime);
+                    }
+                    drawText(fDlg, starLine, 25.0f, lineY, false);
                 }
             }
             if (tsuVisibleNow) {
@@ -3620,6 +3629,9 @@ private:
     AuthenticBitmapFont fontDark12_;
     bool trophyGalleryMode_ = false;
     TrophySignPromptState trophySignPrompt_{};
+    bool trophyPrizeDialogLatched_ = false;
+    double trophyPrizeDialogElapsedSec_ = 0.0;
+    std::uint64_t trophyPrizeDialogStartTickMs_ = 0u;
     TrophyKioskState trophyKiosk_{};
     AuthenticBitmapFont font11_;
     AuthenticBitmapFont fontAliased12_;
