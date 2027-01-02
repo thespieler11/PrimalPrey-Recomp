@@ -2106,10 +2106,11 @@ int main() {
         const auto deathTr = cf.finishHunt(deathOut);
         check(deathTr.ok &&
                   cf.activeProfile()->ownedWeapons.count("RailProj") == 0u &&
-                  cf.activeProfile()->ownedWeapons.count("TrankRifleProj") == 0u &&
+                  cf.activeProfile()->ownedWeapons.count("TrankRifleProj") == 1u &&
                   cf.activeProfile()->ownedWeapons.count("ShotgunProj") == 1u &&
-                  cf.activeProfile()->equippedWeaponIds.empty(),
-              "v1.0.10: dying on a mission removes all equipped weapons while keeping unequipped ones");
+                  cf.lastOutcome().has_value() &&
+                  cf.lastOutcome()->lostWeaponId == "RailProj",
+              "PrimalPrey.exe SPlayer::Die (0x004B630F..0x004B6626): dying removes ONLY the single highest-priority owned weapon");
 
         // v1.0.11: completing a mission records max scored weight & lowest completion time
         (void)cf.transitionTo(pp::ui::ScreenId::ContractSelect);

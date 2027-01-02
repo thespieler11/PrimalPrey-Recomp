@@ -802,55 +802,44 @@ public:
         outcome.deathMessage.clear();
         outcome.lostWeaponId.clear();
         if (outcome.hunterDied && !outcome.succeeded) {
-            // Dying on a hunt loses the weapons equipped during that mission so they must be rebought.
-            std::vector<std::string> toLose;
-            auto pushUnique = [&](std::string_view candidate) {
-                const std::string trimmed(trimAscii(candidate));
-                if (trimmed.empty()) return;
-                for (const auto& existing : toLose) {
-                    if (detail::hunt::iequalsAscii(existing, trimmed)) return;
-                }
-                toLose.push_back(trimmed);
+            // Exact PrimalPrey.exe SPlayer::Die (0x004B630F..0x004B6626):
+            // Iterates the 8 removable weapons in priority order and removes ONLY the single
+            // highest-priority weapon owned, then breaks (jmp 0x4b6626). Free TrankProj is
+            // never removed; if none of the 8 are owned, lostWeaponId stays empty (deathnoweapdialog).
+            static constexpr std::array<const char*, 8> kDeathLossPriority = {
+                "RailProj",
+                "StasisProj",
+                "RifleProj",
+                "ShrinkProj",
+                "TrankRifleProj",
+                "ElectroProj",
+                "SonicProj",
+                "ShotgunProj",
             };
-            pushUnique(outcome.weaponUsedId);
-            for (const auto& eq : activeProfile_->equippedWeaponIds) {
-                pushUnique(eq);
-            }
-            pushUnique(activeProfile_->equippedWeaponId);
-
-            std::vector<std::string> lostCanonical;
-            for (const auto& candidate : toLose) {
-                auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedWeapons, candidate);
+            std::string removedCanonical;
+            for (const char* projId : kDeathLossPriority) {
+                auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedWeapons, projId);
                 if (ownedIt != activeProfile_->ownedWeapons.end()) {
-                    const std::string canonical(trimAscii(*ownedIt));
+                    removedCanonical = std::string(trimAscii(*ownedIt));
                     activeProfile_->ownedWeapons.erase(ownedIt);
                     auto& slots = activeProfile_->equippedWeaponIds;
                     slots.erase(std::remove_if(slots.begin(), slots.end(),
-                                               [&canonical](const std::string& w) {
-                                                   return detail::hunt::iequalsAscii(trimAscii(w), canonical);
+                                               [&removedCanonical](const std::string& w) {
+                                                   return detail::hunt::iequalsAscii(trimAscii(w), removedCanonical);
                                                }),
                                 slots.end());
-                    if (detail::hunt::iequalsAscii(trimAscii(activeProfile_->equippedWeaponId), canonical)) {
+                    if (detail::hunt::iequalsAscii(trimAscii(activeProfile_->equippedWeaponId), removedCanonical)) {
                         activeProfile_->equippedWeaponId.clear();
                     }
-                    lostCanonical.push_back(canonical);
+                    break;
                 }
             }
             if (activeProfile_->equippedWeaponId.empty() && !activeProfile_->equippedWeaponIds.empty()) {
                 activeProfile_->equippedWeaponId = activeProfile_->equippedWeaponIds.front();
             }
-            if (!lostCanonical.empty()) {
-                outcome.lostWeaponId = lostCanonical.front();
-                if (lostCanonical.size() == 1u) {
-                    outcome.deathMessage = "You have lost your " + lostCanonical.front();
-                } else {
-                    std::string joined;
-                    for (std::size_t i = 0u; i < lostCanonical.size(); ++i) {
-                        if (i > 0u) joined += " and ";
-                        joined += lostCanonical[i];
-                    }
-                    outcome.deathMessage = "You have lost your " + joined;
-                }
+            if (!removedCanonical.empty()) {
+                outcome.lostWeaponId = removedCanonical;
+                outcome.deathMessage = "You have lost your " + removedCanonical;
             } else {
                 outcome.deathMessage = "You have died.";
             }

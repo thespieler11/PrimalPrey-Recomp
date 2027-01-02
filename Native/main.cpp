@@ -7736,7 +7736,32 @@ const float sx = maxP.x - minP.x;
                         }
                         menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::Win, std::move(prizeStr));
                     } else if (isDeath) {
-                        std::string lostName = audioHudHook.activeWeaponLabel();
+                        // Exact PrimalPrey.exe SPlayer::Die (0x004B630F..0x004B6626) -> deathdialog / deathnoweapdialog
+                        std::string lostName;
+                        if (const auto* menu = menusSavesHook.menu()) {
+                            const auto& prof = menu->flow().activeProfile();
+                            if (prof.has_value()) {
+                                static constexpr std::array<std::pair<const char*, const char*>, 8> kDeathLossPriority = {{
+                                    {"RailProj",       "2mm Rail Gun"},
+                                    {"StasisProj",     "Stasis Gun"},
+                                    {"RifleProj",      "Sniper Rifle"},
+                                    {"ShrinkProj",     "Shrink Ray"},
+                                    {"TrankRifleProj", "Tranq Rifle"},
+                                    {"ElectroProj",    "Electron Gun"},
+                                    {"SonicProj",      "Sonic Gun"},
+                                    {"ShotgunProj",    "Shotgun"},
+                                }};
+                                for (const auto& [projId, label] : kDeathLossPriority) {
+                                    for (const auto& ow : prof->ownedWeapons) {
+                                        if (toLowerAscii(ow) == toLowerAscii(projId)) {
+                                            lostName = label;
+                                            break;
+                                        }
+                                    }
+                                    if (!lostName.empty()) break;
+                                }
+                            }
+                        }
                         menusSavesHook.setMissionOverDialog(pp::authentic::MissionOverDialogKind::Death, std::move(lostName));
                         audioHudHook.setSuppressOverlay(true);
                     } else {
