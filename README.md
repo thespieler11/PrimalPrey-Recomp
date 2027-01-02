@@ -1,6 +1,6 @@
 # Primal Prey Recomp
 
-An unofficial 64-bit native Windows (Direct3D 11) recompilation of the 2001 PC dinosaur-hunting game *Primal Prey*.
+An unofficial 64-bit native Windows (Direct3D 11) recompilation of the 2001 PC dinosaur-hunting game *Primal Prey*. This README covers v1.0.25.
 
 ## No Game Data Included
 
@@ -8,19 +8,36 @@ This repository and its releases contain **no original game assets** (no executa
 
 *Primal Prey* is (c) 2001 Sunstorm Interactive, Inc.; distributed by ValuSoft, Inc.; published by ARUSH Entertainment. This project is not affiliated with or endorsed by them. See [NOTICE.txt](NOTICE.txt).
 
+## What's New in v1.0.25
+
+- The original messages appear when you win a hunt, lose by leaving through the Time Portal early, run out of time, die, or enter the Trophy Room.
+- Nightvision cannot be used during the day. Attempting to claim when nothing can be taken shows the original message.
+- The HUD shows countdowns on timed missions, the selected dinosaur call (right-click to cycle species), and dinosaur information through the hi-res binoculars.
+- Lava immediately damages you and takes 10% of your maximum health per second.
+- Death removes at most one weapon, chosen by the original game's priority order. The free tranquilizer pistol is kept.
+
 ## Screenshots
 
-| Main Menu | In-Hunt (Time Portal & Mission HUD) |
+Captured from v1.0.25.
+
+| In-Hunt: Styracosaurus | Firing at a Herd |
 |---|---|
-| ![Main Menu](Docs/screenshots/01-main-menu.png) | ![In-Hunt](Docs/screenshots/02-hunt-mission-portal.png) |
+| ![Styracosaurus in the forest](Docs/screenshots/01-hunt-styracosaurus.png) | ![Muzzle flash while firing at a herd](Docs/screenshots/02-hunt-muzzle-flash.png) |
 
 | TSU Hologram Map | Trophy Room |
 |---|---|
-| ![TSU Map](Docs/screenshots/03-tsu-map.png) | ![Trophy Room](Docs/screenshots/04-trophy-room.png) |
+| ![TSU hologram map](Docs/screenshots/03-tsu-map.png) | ![Trophy Room](Docs/screenshots/04-trophy-room.png) |
 
-| Trophy Kiosk |
-|---|
-| ![Trophy Kiosk](Docs/screenshots/05-trophy-kiosk.png) |
+| Trophy Kiosk | Mission Results |
+|---|---|
+| ![Trophy kiosk](Docs/screenshots/05-trophy-kiosk.png) | ![Mission Complete results](Docs/screenshots/06-mission-results.png) |
+
+## Custom Rules
+
+These differ from the original game:
+
+- **Custom tranquilizer rules (enabled by default):** A tranquilized dinosaur stays asleep for the rest of the mission. Shooting an already downed dinosaur again with tranquilizer causes an overdose that kills it.
+- **Optional extended fog:** The Graphics setting **Fog: Reduced** pushes fog farther away, increasing visibility over areas such as the lake. **Fog: Original** uses the original fog distances.
 
 ## Requirements
 
@@ -40,7 +57,7 @@ This repository and its releases contain **no original game assets** (no executa
 |---|---|
 | `W` `A` `S` `D` + Mouse | Move & Look |
 | `Left Click` / `RT` | Fire Weapon |
-| `Right Click` | Zoom / Scope |
+| `Right Click` | Zoom / Scope; cycle species when a dinosaur call is selected |
 | `R` | Reload |
 | `Shift` / `Space` | Run / Jump |
 | `1`–`9` / Scroll | Switch Weapon / Equipment |
@@ -54,7 +71,8 @@ This repository and its releases contain **no original game assets** (no executa
 
 ## Known Issues
 
-- Some edge-case mission scripts, animation timings, and audio triggers are still being audited against the original `PrimalPrey.exe`.
+- The live side-by-side combat comparison with the original game for v1.0.25 was interrupted by another agent's input and remains incomplete.
+- Some edge-case mission scripts, animation timings, and audio triggers have not been fully checked against the original game.
 - Multiplayer / network play is not implemented.
 
 ## Building from Source
