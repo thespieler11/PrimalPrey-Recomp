@@ -681,6 +681,20 @@ static bool isWaterTerrainBatch(const DrawBatch& batch) {
            pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "water");
 }
 
+static bool isCutoutTerrainBatch(const DrawBatch& batch) {
+    return batch.source == BatchSourceKind::ZoneTerrain &&
+           batch.layerOrdinal == 0u &&
+           !batch.texture.name.empty() &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "basic_weave");
+}
+
+static bool isGlassTerrainBatch(const DrawBatch& batch) {
+    return batch.source == BatchSourceKind::ZoneTerrain &&
+           batch.layerOrdinal == 0u &&
+           !batch.texture.name.empty() &&
+           pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "glass_fence");
+}
+
 static bool isLavaTerrainBatch(const DrawBatch& batch) {
     return batch.source == BatchSourceKind::ZoneTerrain &&
            !batch.texture.name.empty() &&
@@ -747,7 +761,17 @@ SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
     }
     SceneBatchList result = buildZoneScene(map, sceneOpts);
     for (DrawBatch& batch : result.batches) {
-        if (isWaterTerrainBatch(batch)) {
+        if (isCutoutTerrainBatch(batch)) {
+            batch.state.alpha = AlphaMode::AlphaTest;
+            batch.state.alphaReference = 0.5f;
+            batch.state.depth = DepthMode::ReadWrite;
+            batch.state.cull = CullMode::None;
+        } else if (isGlassTerrainBatch(batch)) {
+            batch.state.alpha = AlphaMode::AlphaBlend;
+            batch.state.depth = DepthMode::ReadOnly;
+            batch.state.vertexColor = VertexColorMode::ModulateRgba;
+            batch.state.cull = CullMode::None;
+        } else if (isWaterTerrainBatch(batch)) {
             batch.state.alpha = AlphaMode::AlphaBlend;
             batch.state.depth = DepthMode::ReadOnly;
             batch.state.vertexColor = VertexColorMode::ModulateRgba;
@@ -1219,15 +1243,22 @@ struct LiveGameApp {
         fieldCfg.session.player.useOriginalTimedFootsteps = true;
         fieldCfg.speciesTuning.emitFootstepAudioCues = true;
         {
-            // Place the spawn Time Portal 2.5m behind PlayerStart (grounded on terrain) so the player
-            // spawns cleanly in front of the portal rather than clipping inside it.
+            // PrimalPrey.exe STimePortal constructor (0x004CD048..0x004CD118):
+            // places the spawn Time Portal in front of PlayerStart along the forward vector
+            // (30 + rand()%20 meters forward, grounded on dry terrain). Use 30.0m and step inward
+            // only if water/invalid ground is encountered so it stays visible ahead at spawn.
             const auto& ws = walkRuntime.session().controller().state();
-            const float backX = ws.x - 2.5f * std::sin(ws.yaw);
-            const float backZ = ws.z - 2.5f * std::cos(ws.yaw);
-            const GroundSample gs = walkRuntime.sampler().sample(backX, backZ);
-            if (gs.valid && !gs.waterOnly) {
-                fieldCfg.session.hasSpawnPortalPosition = true;
-                fieldCfg.session.spawnPortalPosition = Point{backX, gs.groundY, backZ};
+            const float fwdX = std::sin(ws.yaw);
+            const float fwdZ = std::cos(ws.yaw);
+            for (float dist : {24.0f, 30.0f, 22.0f, 18.0f, 14.0f}) {
+                const float px = ws.x + dist * fwdX;
+                const float pz = ws.z + dist * fwdZ;
+                const GroundSample gs = walkRuntime.sampler().sample(px, pz);
+                if (gs.valid && !gs.waterOnly) {
+                    fieldCfg.session.hasSpawnPortalPosition = true;
+                    fieldCfg.session.spawnPortalPosition = Point{px, gs.groundY, pz};
+                    break;
+                }
             }
         }
         // PLACEHOLDER: pending PrimalPrey.exe parity — allow wildlife to wade shallow water spawns
@@ -2042,6 +2073,23 @@ struct LiveGameApp {
                                 return kDefaultDamageScale;
                             };
                         liveFieldCfg.session.requireClaimAndExtract = true;
+                        {
+                            // PrimalPrey.exe STimePortal constructor (0x004CD048..0x004CD118):
+                            // place the spawn Time Portal ahead of PlayerStart along forward (-sin(yaw), -cos(yaw)).
+                            const auto& ws = walkRuntime.session().controller().state();
+                            const float fwdX = std::sin(ws.yaw);
+                            const float fwdZ = std::cos(ws.yaw);
+                            for (float dist : {24.0f, 30.0f, 22.0f, 18.0f, 14.0f}) {
+                                const float px = ws.x + dist * fwdX;
+                                const float pz = ws.z + dist * fwdZ;
+                                const GroundSample gs = walkRuntime.sampler().sample(px, pz);
+                                if (gs.valid && !gs.waterOnly) {
+                                    liveFieldCfg.session.hasSpawnPortalPosition = true;
+                                    liveFieldCfg.session.spawnPortalPosition = Point{px, gs.groundY, pz};
+                                    break;
+                                }
+                            }
+                        }
                         // SWeather ctor 0x4D5230..4D524F sets (0,0,1) to length 7.
                         liveFieldCfg.session.wildlife.windDirection = Point{0.f, 0.f, 1.f};
                         liveFieldCfg.session.wildlife.windStrength = 7.f;
@@ -3164,8 +3212,22 @@ const float sx = maxP.x - minP.x;
                     uprezHit = uprezEmbeddedIndex.findByLeafOrRel(stxPath.filename().string());
                 }
                 if (!uprezHit.empty()) {
+                    fs::path siblingAlpha;
+                    if (allowAlpha && !stxPath.empty()) {
+                        const fs::path stxDir = stxPath.parent_path();
+                        const std::string stem = stxPath.stem().string();
+                        for (const char* suffix : {"_alpha.jpg", "_a.jpg", "_mask.jpg", "_alpha.png", "_a.png"}) {
+                            const fs::path cand = stxDir / (stem + suffix);
+                            std::error_code ec;
+                            if (fs::is_regular_file(cand, ec)) {
+                                siblingAlpha = cand;
+                                break;
+                            }
+                        }
+                    }
+                    const fs::path* alphaPtr = siblingAlpha.empty() ? nullptr : &siblingAlpha;
                     if (pp::authentic::loadFullResImageSrv(
-                            device.get(), uprezHit, outSrv, true, false, nullptr,
+                            device.get(), uprezHit, outSrv, true, false, alphaPtr,
                             getSharedWicFactory())) {
                         std::uint32_t w = 0u;
                         std::uint32_t h = 0u;
@@ -5614,7 +5676,7 @@ const float sx = maxP.x - minP.x;
                 if (ctx.lastTick != nullptr && fieldRuntime.hasSession() && ctx.phase == GameLoopPhase::Playing) {
                     const auto& simV = ctx.lastTick->sim;
                     vortexDist = computeVortexProximityDistortion(
-                        simV.distanceToSpawnPortalMeters, simV.elapsedSeconds, 12.0f);
+                        simV.distanceToSpawnPortalMeters, simV.elapsedSeconds, 20.0f);
                     if (eggNestPortal.active) {
                         const float dx = renderWf.cameraPose.eye.x - eggNestPortal.position.x;
                         const float dy = renderWf.cameraPose.eye.y - eggNestPortal.position.y;
@@ -5734,7 +5796,12 @@ const float sx = maxP.x - minP.x;
                     renderDynamicShadowMap(wf.cameraPose.eye, activeFogEnd);
                 }
                 auto applyEpisodeFogColor = [&](DrawBatch& b) {
-                    if (hasEpisodeAtmosphere && b.fog.enabled) {
+                    if (isTrophyGalleryMode) {
+                        b.fog.enabled = true;
+                        b.fog.start = 25.0f;
+                        b.fog.end = 175.0f;
+                        b.fog.color = {0.76f, 0.84f, 0.86f};
+                    } else if (hasEpisodeAtmosphere && b.fog.enabled) {
                         b.fog.color = activeEpisodeAtmosphere.fogRgb;
                     }
                 };
@@ -5744,7 +5811,7 @@ const float sx = maxP.x - minP.x;
                         visualsHook.lastBinding().applyFogToBatch(batch, false, true);
                     }
                     applyEpisodeFogColor(batch);
-                    if (!isWaterTerrainBatch(batch)) {
+                    if (!isWaterTerrainBatch(batch) && !isGlassTerrainBatch(batch)) {
                         if (isQuicksandTerrainBatch(batch)) {
                             pp::modern::liveModernGraphicsRef().surfaceKind =
                                 isSecondaryQuicksandBatch(batch)
@@ -6906,7 +6973,7 @@ const float sx = maxP.x - minP.x;
                     appendActorDiagLog("first_hunt_frame_empty", wf, nullptr, S_OK, nullptr, S_OK);
                 }
 
-                // Deferred translucent water pass (after terrain, props, decals, and actors).
+                // Deferred translucent water pass // water & glass_fence pass (after terrain, props, decals, and actors).
                 pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceWater;
                 for (DrawBatch& batch : terrainScene.batches) {
                     if (isWaterTerrainBatch(batch)) {
@@ -6914,6 +6981,11 @@ const float sx = maxP.x - minP.x;
                     }
                 }
                 pp::modern::liveModernGraphicsRef().surfaceKind = pp::modern::kSurfaceNormal;
+                for (DrawBatch& batch : terrainScene.batches) {
+                    if (isGlassTerrainBatch(batch)) {
+                        (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                    }
+                }
 
                 // Deferred translucent Time Portal & Claim Vortex pass (AFTER water so portals
                 // composite cleanly over distant lake water with no bright clipped seam).
@@ -11640,17 +11712,19 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     const auto claimDraws = app.claimPortalDraws;
                     require(app.dinoClaimPortal.active && claimDraws > 0u,
                             "v0.4.2 #6: Claiming dino did not spawn active collection vortex!");
-                    Point approach = portal;
+                    const auto& actualPortalPos = app.stepper.lastTickResult().sim.spawnPortalPosition;
+                    Point actualPortal{actualPortalPos.x, actualPortalPos.y, actualPortalPos.z};
+                    Point approach = actualPortal;
                     approach.x += 12.f;
                     walkState.yaw = -1.57079633f;
-                    walkState.pitch = std::atan2(portal.y - sampler.sample(approach.x, approach.z).groundY, 12.f);
+                    walkState.pitch = std::atan2(actualPortal.y - sampler.sample(approach.x, approach.z).groundY, 12.f);
                     moveTo(approach);
                     std::cerr << "[portal_smoke] claim=" << claimDraws << " return=" << app.timePortalDraws
                               << " distance=" << app.stepper.lastTickResult().sim.distanceToSpawnPortalMeters << "\n";
                     captureHunt("05c_return.bmp");
                     require(app.stepper.lastTickResult().sim.showPortalPrompt && !app.huntCompletionRouted &&
                                 claimDraws && app.timePortalDraws, "expected both visible portal models before exit");
-                    moveTo(portal);
+                    moveTo(actualPortal);
                     require(app.stepper.lastTickResult().sim.extractedAtSpawnPortal,
                             "return to spawn portal did not extract");
                     const auto mSnapAfter = app.fieldRuntime.missionSnapshot();

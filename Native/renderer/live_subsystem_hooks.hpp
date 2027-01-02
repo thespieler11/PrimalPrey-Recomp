@@ -695,9 +695,12 @@ public:
                    menu_->isPauseMenuOpen() ||
                    menu_->isSettingsOpen());
         const bool tabDialogNow = authenticUi_.isTabMissionDialogOpen();
+        const bool missionStartDialogNow = !authenticUi_.isTrophyGalleryMode() &&
+            ctx.lastTick != nullptr && ctx.lastTick->sim.elapsedSeconds >= 0.0 &&
+            ctx.lastTick->sim.elapsedSeconds < 8.0;
         const auto* fieldDialog = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
             ctx.lastTick && (ctx.lastTick->sim.inspectingDownedAnimal || ctx.lastTick->sim.extractionReady ||
-                             ctx.lastTick->sim.showPortalPrompt || tabDialogNow) &&
+                             ctx.lastTick->sim.showPortalPrompt || tabDialogNow || missionStartDialogNow) &&
             authenticUi_.isReady() ? &ctx.lastTick->sim : nullptr;
         const bool shouldDrawTsuOverlay = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
             (authenticUi_.isTsuDeviceVisible() || authenticUi_.isMissionOverDialogOpen() || tabDialogNow ||

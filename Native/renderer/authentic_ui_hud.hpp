@@ -1807,7 +1807,17 @@ public:
                              10.0f + static_cast<float>(li) * lineH, false, 0.62f, r, g, b, 1.0f);
                 }
             }
-            if (tabMissionDialogOpen_ && !missionOverDialogOpen_) {
+            // PrimalPrey.exe MapBehaviors::RegularMapBehavior::vfunc_03 (0x00479D3F):
+            // shows screens.scr:missionstartdialog automatically at mission start, and Tab toggles missiondialog.
+            const bool showMissionStartBox =
+                !trophyGalleryMode_ &&
+                fieldDialog != nullptr &&
+                fieldDialog->elapsedSeconds >= 0.0 &&
+                fieldDialog->elapsedSeconds < 8.0 &&
+                !fieldDialog->showPortalPrompt &&
+                !fieldDialog->inspectingDownedAnimal &&
+                !fieldDialog->extractionReady;
+            if ((tabMissionDialogOpen_ || showMissionStartBox) && !missionOverDialogOpen_) {
                 // Authentic screens.scr:missiondialog (in_game:dialog_bg at (15, yb - 200))
                 // showing mission objectives, weight/time goals, and live progress while holding Tab.
                 const float dx = 15.0f;
