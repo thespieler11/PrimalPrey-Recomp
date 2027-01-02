@@ -697,7 +697,7 @@ public:
         const bool tabDialogNow = authenticUi_.isTabMissionDialogOpen();
         const bool missionStartDialogNow = !authenticUi_.isTrophyGalleryMode() &&
             ctx.lastTick != nullptr && ctx.lastTick->sim.elapsedSeconds >= 0.0 &&
-            ctx.lastTick->sim.elapsedSeconds < 8.0;
+            ctx.lastTick->sim.elapsedSeconds < 5.0; // PrimalPrey.exe 0x0046F96B: 0x1388 = 5000 ms
         const auto* fieldDialog = !shouldDrawMenu && ctx.phase == GameLoopPhase::Playing &&
             ctx.lastTick && (ctx.lastTick->sim.inspectingDownedAnimal || ctx.lastTick->sim.extractionReady ||
                              ctx.lastTick->sim.showPortalPrompt || tabDialogNow || missionStartDialogNow) &&
