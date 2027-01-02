@@ -2274,10 +2274,21 @@ public:
                     (std::isfinite(config_.spawnPortalRadiusMeters) && config_.spawnPortalRadiusMeters > 0.0f)
                         ? config_.spawnPortalRadiusMeters
                         : 4.0f;
+                if (distSq >= portalRadius * portalRadius) {
+                    spawnPortalArmedForIncompleteExit_ = true;
+                }
                 result.showPortalPrompt = distSq < 400.0f && dist >= portalRadius;
-                if (result.extractionReady && distSq < portalRadius * portalRadius) {
-                    tracker_.completeExtraction(false);
-                    result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Succeeded);
+                if (distSq < portalRadius * portalRadius) {
+                    if (result.extractionReady) {
+                        tracker_.completeExtraction(false);
+                        result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Succeeded);
+                    } else if (spawnPortalArmedForIncompleteExit_) {
+                        // PrimalPrey.exe STimePortal::vfunc_24 (0x004CD445..0x004CD55C):
+                        // walking into the spawn Time Portal (< 4 m) while mission is incomplete
+                        // triggers screens.scr:losedialog ("Mission incomplete. / No payment collected.").
+                        tracker_.completeExtraction(true);
+                        result.extractedAtSpawnPortal = (tracker_.status() == MissionStatus::Failed);
+                    }
                 }
             }
         }
@@ -2599,6 +2610,7 @@ private:
     const char* weaponLoopSoundName_ = nullptr;
     Point spawnPortalPosition_{};
     bool spawnPortalInitialized_ = false;
+    bool spawnPortalArmedForIncompleteExit_ = false;
     std::vector<FieldRailTrailInstance> railTrails_;
     std::uint64_t nextRailTrailId_ = 1u;
     FieldMissionTracker tracker_;

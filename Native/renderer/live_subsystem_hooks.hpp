@@ -1013,11 +1013,12 @@ public:
         return false;
 #endif
     }
-    void setMissionOverDialogOpen(bool open) noexcept {
+    void setMissionOverDialogOpen(bool open, bool incompletePortalExit = false) noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
-        authenticUi_.setMissionOverDialogOpen(open);
+        authenticUi_.setMissionOverDialogOpen(open, incompletePortalExit);
 #else
         (void)open;
+        (void)incompletePortalExit;
 #endif
     }
     bool isMissionOverDialogOpen() const noexcept {

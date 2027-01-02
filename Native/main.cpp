@@ -899,6 +899,7 @@ struct LiveGameApp {
     std::size_t timePortalDraws = 0, claimPortalDraws = 0;
     TsuMapAnimState tsuAnimState{};
     bool missionOverDialogOpen = false;
+    bool missionOverIncompletePortal = false;
     float deathCameraDrop01 = 0.0f;
     IssueReporterState issueReporter{};
     IssueReporterD3D11Blitter issueBlitter{};
@@ -1359,6 +1360,7 @@ struct LiveGameApp {
         dinoClaimActorId = kInvalidActorId;
         tsuAnimState.reset();
         missionOverDialogOpen = false;
+        missionOverIncompletePortal = false;
         deathCameraDrop01 = 0.0f;
         menusSavesHook.setMissionOverDialogOpen(false);
         menusSavesHook.setTsuAnimProgress(0.0f, false);
@@ -5697,7 +5699,7 @@ const float sx = maxP.x - minP.x;
                 if (false) {
                 }
                 ZoneWalkFrame renderWf = wf;
-                if (missionOverDialogOpen) {
+                if (missionOverDialogOpen && !missionOverIncompletePortal) {
                     deathCameraDrop01 = std::min(1.0f, deathCameraDrop01 + frameAnimDt / 0.65f);
                     const float smoothDrop = deathCameraDrop01 * deathCameraDrop01 * (3.0f - 2.0f * deathCameraDrop01);
                     const GroundSample gsDeath = walkRuntime.sampler().sample(renderWf.cameraPose.eye.x, renderWf.cameraPose.eye.z);
@@ -7633,17 +7635,19 @@ const float sx = maxP.x - minP.x;
             const auto missionSnap = fieldRuntime.missionSnapshot();
             const MissionStatus missionStatus = missionSnap.status;
             if (missionStatus == MissionStatus::Failed &&
-                missionSnap.failureReason == MissionFailureReason::HunterDowned &&
+                (missionSnap.failureReason == MissionFailureReason::HunterDowned ||
+                 missionSnap.failureReason == MissionFailureReason::Aborted) &&
                 !headless) {
                 if (!missionOverDialogOpen) {
                     missionOverDialogOpen = true;
+                    missionOverIncompletePortal = (missionSnap.failureReason == MissionFailureReason::Aborted);
                     deathCameraDrop01 = 0.0f;
                     binocularsActive = false;
                     nightVisionActive = false;
                     thermalOpticsActive = false;
                     setMappingDeviceOpen(false);
                     visualsHook.clearOpticsState();
-                    menusSavesHook.setMissionOverDialogOpen(true);
+                    menusSavesHook.setMissionOverDialogOpen(true, missionOverIncompletePortal);
                     audioHudHook.setSuppressOverlay(true);
                     syncGameplayMouseCapture(*this, false, false);
                     syncMenuMouseFromOsCursor(*this);
@@ -7659,6 +7663,7 @@ const float sx = maxP.x - minP.x;
         if (huntCompletionRouted) return;
         huntCompletionRouted = true;
         missionOverDialogOpen = false;
+        missionOverIncompletePortal = false;
         deathCameraDrop01 = 0.0f;
         menusSavesHook.setMissionOverDialogOpen(false);
         binocularsActive = false;

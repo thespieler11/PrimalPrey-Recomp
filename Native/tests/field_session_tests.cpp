@@ -1,4 +1,4 @@
-#include "core/field_session.hpp"
+﻿#include "core/field_session.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -1278,6 +1278,38 @@ void testPermanentTranqRemainsClaimable() {
 
 } // namespace
 
+void testIncompleteSpawnPortalExitTriggersMissionFailed() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.hasSpawnPortalPosition = true;
+    cfg.spawnPortalPosition = pp::Point{0.0f, 0.0f, 35.0f};
+    cfg.mission.missionId = "incomplete_portal_exit";
+    cfg.mission.missionName = "Incomplete Portal Exit";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(cfg, {});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    const auto rSpawn = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rSpawn.missionStatus == pp::MissionStatus::Active);
+    FS_REQUIRE(!rSpawn.showPortalPrompt);
+    // Walk into the Time Portal (< 4 m) while mission is still incomplete -> Failed / Aborted (losedialog)
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 33.5f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 33.5f};
+    const auto rExit = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rExit.extractedAtSpawnPortal);
+    FS_REQUIRE(rExit.missionStatus == pp::MissionStatus::Failed);
+    FS_REQUIRE(rExit.missionFailureReason == pp::MissionFailureReason::Aborted);
+}
+
 int main() {
     try {
         testWalkRuntimeAimFireMovingBoundsAndSuccess();
@@ -1288,6 +1320,7 @@ int main() {
         testDeterminismResetAndValidation();
         testFieldDeployments();
         testDec22ClaimAndSpawnPortalLoop();
+        testIncompleteSpawnPortalExitTriggersMissionFailed();
         testTranqOverdoseUpdatesClaimOutcomeToDefeated();
         testPermanentTranqRemainsClaimable();
     } catch (const std::exception& ex) {

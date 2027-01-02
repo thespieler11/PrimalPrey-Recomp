@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Authentic original Primal Prey 2D UI, bitmap font, HUD sprite loader, and
 // full-resolution embedded-STX uprez PNG resolver.
@@ -1247,7 +1247,10 @@ public:
     void setTrophyKioskState(TrophyKioskState st) { trophyKiosk_ = std::move(st); }
     bool isTrophyKioskOpen() const noexcept { return trophyKiosk_.open; }
     void closeTrophyKiosk() noexcept { trophyKiosk_.open = false; }
-    void setMissionOverDialogOpen(bool open) noexcept { missionOverDialogOpen_ = open; }
+    void setMissionOverDialogOpen(bool open, bool incompletePortalExit = false) noexcept {
+        missionOverDialogOpen_ = open;
+        missionOverIncomplete_ = open && incompletePortalExit;
+    }
     bool isMissionOverDialogOpen() const noexcept { return missionOverDialogOpen_; }
     static bool hitTestMissionOverOk(float px, float py, float vw, float vh) noexcept {
         const detail::VirtualScreenTransform vt = detail::VirtualScreenTransform::compute(vw, vh);
@@ -1773,10 +1776,19 @@ public:
                 return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
             }
             if (missionOverDialogOpen_) {
-                // Centered translucent dark-green Mission Over dialog matching OBS 11_mission_over.png
+                // Modal dark veil behind centered screens.scr:losedialog / deathdialog (verified live on original).
+                if (whiteSrv_) {
+                    drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.65f);
+                }
                 drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
                 drawText(fDlg, "Mission Over", 320.0f, 240.0f - 55.0f, true);
-                drawText(fDlg, "You have been killed.", 320.0f, 240.0f - 30.0f, true);
+                if (missionOverIncomplete_) {
+                    // Exact screens.scr:losedialog text (STimePortal::vfunc_24 @ 0x004CD53B, verified live).
+                    drawText(fDlg, "Mission incomplete.", 320.0f, 240.0f - 34.0f, true);
+                    drawText(fDlg, "No payment collected.", 320.0f, 240.0f - 18.0f, true);
+                } else {
+                    drawText(fDlg, "You have been killed.", 320.0f, 240.0f - 30.0f, true);
+                }
                 drawText(fDlg, "Click OK to exit", 320.0f, 240.0f + 12.0f, true);
                 const bool hiOk = false;
                 drawImg(hiOk ? "in_game:button_down" : "in_game:button_up",
@@ -3620,6 +3632,7 @@ private:
     double extractionBannerStartSec_ = 0.0;
     bool tabMissionDialogOpen_ = false;
     bool missionOverDialogOpen_ = false;
+    bool missionOverIncomplete_ = false;
     bool modalFocusYes_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
