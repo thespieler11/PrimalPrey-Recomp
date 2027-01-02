@@ -12,15 +12,15 @@ This repository and its releases contain **no original game assets** (no executa
 
 | Main Menu | In-Hunt (Time Portal & Mission HUD) |
 |---|---|
-| ![Main Menu](docs/screenshots/01-main-menu.png) | ![In-Hunt](docs/screenshots/02-hunt-mission-portal.png) |
+| ![Main Menu](Docs/screenshots/01-main-menu.png) | ![In-Hunt](Docs/screenshots/02-hunt-mission-portal.png) |
 
 | TSU Hologram Map | Trophy Room |
 |---|---|
-| ![TSU Map](docs/screenshots/03-tsu-map.png) | ![Trophy Room](docs/screenshots/04-trophy-room.png) |
+| ![TSU Map](Docs/screenshots/03-tsu-map.png) | ![Trophy Room](Docs/screenshots/04-trophy-room.png) |
 
 | Trophy Kiosk |
 |---|
-| ![Trophy Kiosk](docs/screenshots/05-trophy-kiosk.png) |
+| ![Trophy Kiosk](Docs/screenshots/05-trophy-kiosk.png) |
 
 ## Requirements
 
