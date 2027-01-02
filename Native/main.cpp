@@ -5600,9 +5600,11 @@ const float sx = maxP.x - minP.x;
             std::string binocText;
             if (fieldRuntime.hasSession() && !isTrophyGalleryMode) {
                 const auto& mcfg = fieldRuntime.session().missionTracker().config();
+                // Authentic screens.scr:hudtime only displays on timed missions (missionTimeLimitSeconds > 0),
+                // never for winTimeSeconds (which is only the optional Star Bonus par time).
                 const double limitSec = mcfg.missionTimeLimitSeconds > 0.0
                     ? mcfg.missionTimeLimitSeconds
-                    : (mcfg.winTimeSeconds > 0 ? static_cast<double>(mcfg.winTimeSeconds) : 0.0);
+                    : 0.0;
                 if (limitSec > 0.0) {
                     const double rem = limitSec - fieldRuntime.session().missionTracker().elapsedSeconds();
                     timeRem = rem > 0.0 ? rem : 0.0;
