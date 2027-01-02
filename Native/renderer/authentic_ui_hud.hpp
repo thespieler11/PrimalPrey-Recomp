@@ -1812,6 +1812,7 @@ public:
             const bool showMissionStartBox =
                 !trophyGalleryMode_ &&
                 fieldDialog != nullptr &&
+                menu.flow().selectedContract().has_value() &&
                 fieldDialog->elapsedSeconds >= 0.0 &&
                 fieldDialog->elapsedSeconds < 8.0 &&
                 !fieldDialog->showPortalPrompt &&
