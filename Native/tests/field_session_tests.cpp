@@ -1335,6 +1335,43 @@ void testIncompleteSpawnPortalExitTriggersMissionFailed() {
     FS_REQUIRE(rExit.missionFailureReason == pp::MissionFailureReason::Aborted);
 }
 
+void testClaimFeedbackDialogsMatchOriginalExe() {
+    pp::FieldSessionConfig cfg{};
+    cfg.requireClaimAndExtract = true;
+    cfg.mission.missionId = "claim_feedback_test";
+    cfg.mission.missionName = "Claim Feedback";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "kill_sty";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "Styracosaurus";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    cfg.mission.objectives.push_back(obj);
+
+    pp::FieldAnimalSpawn spawn{};
+    spawn.identity.speciesTag = "Styracosaurus";
+    spawn.species.maxHealth = 100.0f;
+    spawn.position = pp::Point{0.0f, 0.0f, 3.0f};
+    pp::FieldSession session(cfg, {spawn});
+    auto flatGround = [](float, float) { return pp::GroundSample{0.0f, true}; };
+
+    // 1. Far away from any dino -> screens.scr:noitemdialog
+    pp::FieldSessionInput in{};
+    in.player.footPosition = pp::Point{0.0f, 0.0f, -50.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, -50.0f};
+    in.confirmClaimPressed = true;
+    const auto rNoItem = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rNoItem.claimFeedback == pp::ClaimFeedbackKind::NoItem);
+
+    // 2. Near alive (non-claimable) dino -> screens.scr:canttakedialog
+    in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+    in.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+    in.confirmClaimPressed = true;
+    const auto rCantTake = session.step(in, 0.05f, flatGround);
+    FS_REQUIRE(rCantTake.claimFeedback == pp::ClaimFeedbackKind::CantTake);
+}
+
 } // namespace
 
 int main() {
@@ -1348,6 +1385,7 @@ int main() {
         testFieldDeployments();
         testDec22ClaimAndSpawnPortalLoop();
         testTimedMissionExpirationTriggersTimeExpiredFailure();
+        testClaimFeedbackDialogsMatchOriginalExe();
         testIncompleteSpawnPortalExitTriggersMissionFailed();
         testTranqOverdoseUpdatesClaimOutcomeToDefeated();
         testPermanentTranqRemainsClaimable();

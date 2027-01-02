@@ -1259,6 +1259,21 @@ public:
     void setTrophyKioskState(TrophyKioskState st) { trophyKiosk_ = std::move(st); }
     bool isTrophyKioskOpen() const noexcept { return trophyKiosk_.open; }
     void closeTrophyKiosk() noexcept { trophyKiosk_.open = false; }
+    void showFieldInfoPopup(std::string title,
+                            std::string line1,
+                            std::string line2,
+                            double durationSec,
+                            bool bannerOnly) {
+        fieldInfoPopup_.active = true;
+        fieldInfoPopup_.bannerOnly = bannerOnly;
+        fieldInfoPopup_.title = std::move(title);
+        fieldInfoPopup_.line1 = std::move(line1);
+        fieldInfoPopup_.line2 = std::move(line2);
+        fieldInfoPopup_.startTickMs = GetTickCount64();
+        fieldInfoPopup_.durationSec = durationSec > 0.0 ? durationSec : 3.0;
+    }
+    void clearFieldInfoPopup() { fieldInfoPopup_.active = false; }
+
     void setMissionOverDialog(MissionOverDialogKind kind, std::string detail = {}) {
         missionOverDialogKind_ = kind;
         missionOverDialogOpen_ = (kind != MissionOverDialogKind::None);
@@ -1763,10 +1778,42 @@ public:
                                          trophyPrizeDialogElapsedSec_ >= 0.0 &&
                                          trophyPrizeDialogElapsedSec_ < 5.0 &&
                                          !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
+        bool fieldInfoOverlay = false;
+        if (fieldInfoPopup_.active) {
+            const double elapsedSec =
+                static_cast<double>(GetTickCount64() - fieldInfoPopup_.startTickMs) / 1000.0;
+            if (elapsedSec >= 0.0 && elapsedSec < fieldInfoPopup_.durationSec &&
+                menu.isInLiveHunt() && !menu.isPauseMenuOpen() && !menu.isSettingsOpen() && !missionOverDialogOpen_) {
+                fieldInfoOverlay = true;
+            } else if (elapsedSec >= fieldInfoPopup_.durationSec || !menu.isInLiveHunt()) {
+                fieldInfoPopup_.active = false;
+            }
+        }
         const bool tsuOnlyOverlay = (fieldDialog == nullptr &&
-                                     (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay || trophyPrizeOverlay) &&
+                                     (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay || trophyPrizeOverlay || fieldInfoOverlay) &&
                                      (menu.isInLiveHunt() || trophyGalleryMode_) && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
         if (fieldDialog || tsuOnlyOverlay || missionOverDialogOpen_) {
+            if (fieldInfoOverlay && !trophyGalleryMode_ && !missionOverDialogOpen_) {
+                if (fieldInfoPopup_.bannerOnly) {
+                    // Authentic screens.scr:cantclaimthat: group(0, yb - 65, 500, yb - 45) -> y = 415
+                    drawText(fDlg, fieldInfoPopup_.line1, 15.0f, 415.0f, false);
+                } else {
+                    // Authentic screens.scr:visiondialog / noitemdialog / canttakedialog:
+                    //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280)
+                    //   bstring(title, 25, yb - 198, ...), line1 at yb - 178, line2 at yb - 158
+                    drawImg("in_game:dialog_bg", 15.0f, 280.0f);
+                    drawText(fSmall, fieldInfoPopup_.title, 25.0f, 282.0f, false);
+                    if (!fieldInfoPopup_.line1.empty()) {
+                        drawText(fSmall, fieldInfoPopup_.line1, 25.0f, 302.0f, false);
+                    }
+                    if (!fieldInfoPopup_.line2.empty()) {
+                        drawText(fSmall, fieldInfoPopup_.line2, 25.0f, 322.0f, false);
+                    }
+                }
+                if (fieldDialog == nullptr && !tsuVisibleNow) {
+                    return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+                }
+            }
             if (trophyPrizeOverlay) {
                 // Authentic screens.scr:prizedialog (lines 502..504):
                 //   img("in_game:dialog_bg", 15, yb - 200) -> (15, 280)
@@ -3680,6 +3727,16 @@ private:
     bool trophyPrizeDialogLatched_ = false;
     double trophyPrizeDialogElapsedSec_ = 0.0;
     std::uint64_t trophyPrizeDialogStartTickMs_ = 0u;
+    struct FieldInfoPopupState {
+        bool active = false;
+        bool bannerOnly = false; // true = screens.scr:cantclaimthat bottom-left text only
+        std::string title;
+        std::string line1;
+        std::string line2;
+        std::uint64_t startTickMs = 0u;
+        double durationSec = 5.0;
+    };
+    FieldInfoPopupState fieldInfoPopup_{};
     TrophyKioskState trophyKiosk_{};
     AuthenticBitmapFont font11_;
     AuthenticBitmapFont fontAliased12_;

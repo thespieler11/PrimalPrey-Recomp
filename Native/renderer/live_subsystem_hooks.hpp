@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #if defined(_WIN32)
 #include <windows.h>
 #endif
@@ -1011,6 +1011,23 @@ public:
         return authenticUi_.isTrophyKioskOpen();
 #else
         return false;
+#endif
+    }
+    void showFieldInfoPopup(std::string title,
+                            std::string line1,
+                            std::string line2,
+                            double durationSec = 5.0,
+                            bool bannerOnly = false) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.showFieldInfoPopup(
+            std::move(title), std::move(line1), std::move(line2), durationSec, bannerOnly);
+#else
+        (void)title; (void)line1; (void)line2; (void)durationSec; (void)bannerOnly;
+#endif
+    }
+    void clearFieldInfoPopup() {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.clearFieldInfoPopup();
 #endif
     }
     void setMissionOverDialog(pp::authentic::MissionOverDialogKind kind, std::string detail = {}) {

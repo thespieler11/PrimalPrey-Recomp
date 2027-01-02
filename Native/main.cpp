@@ -5366,7 +5366,16 @@ const float sx = maxP.x - minP.x;
                     binocularsActive = !binocularsActive;
                 }
                 if (sample.actions.nightVisionTogglePressed && huntEquipmentEquipped({"night"})) {
-                    nightVisionActive = !nightVisionActive;
+                    const int missionHour = fieldRuntime.hasSession()
+                        ? fieldRuntime.session().config().timeOfDayHour
+                        : 12;
+                    if (!nightVisionActive && !pp::isNightVisionHour(missionHour)) {
+                        // PrimalPrey.exe 0x004B47A9: push 0xbb8 (3000ms), push "screens.scr:visiondialog"
+                        menusSavesHook.showFieldInfoPopup(
+                            "Vision Enhancements", "Can not use that during", "the day.", 3.0, false);
+                    } else {
+                        nightVisionActive = !nightVisionActive;
+                    }
                 }
                 {
                     // Authentic binds: T = usethermal, C = set weapon callbox,
@@ -5916,7 +5925,19 @@ const float sx = maxP.x - minP.x;
 
                 if (ctx.lastTick && fieldRuntime.hasSession()) {
                     const auto& sim = ctx.lastTick->sim;
-                    if (sim.animalClaimedThisTick) {
+                    if (sim.claimFeedback != pp::ClaimFeedbackKind::None && !isTrophyGalleryMode) {
+            if (sim.claimFeedback == pp::ClaimFeedbackKind::CantClaimMore) {
+                menusSavesHook.showFieldInfoPopup(
+                    "", "You can't take any more Dinosaurs", "", 5.0, true);
+            } else if (sim.claimFeedback == pp::ClaimFeedbackKind::NoItem) {
+                menusSavesHook.showFieldInfoPopup(
+                    "Claim", "Nothing to take", "", 5.0, false);
+            } else if (sim.claimFeedback == pp::ClaimFeedbackKind::CantTake) {
+                menusSavesHook.showFieldInfoPopup(
+                    "Claim", "You can't take that.", activeMissionName, 5.0, false);
+            }
+        }
+        if (sim.animalClaimedThisTick) {
                         for (const auto& actor : fieldRuntime.actors()) {
                             if (actor.actorId != sim.claimedAnimalId) continue;
                             claimStartSeconds = sim.elapsedSeconds;

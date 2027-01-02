@@ -825,6 +825,13 @@ inline std::string formatOriginalMissionObjective(const FieldMissionConfig& cfg,
     return out;
 }
 
+enum class ClaimFeedbackKind : std::uint8_t {
+    None = 0u,
+    CantClaimMore = 1u, // screens.scr:cantclaimthat (0x00473184, 5000 ms)
+    NoItem = 2u,        // screens.scr:noitemdialog (0x00473275)
+    CantTake = 3u,      // screens.scr:canttakedialog (0x004733AB)
+};
+
 struct FieldSessionStepResult {
     std::uint64_t tickIndex = 0u;
     float clampedDtSeconds = 0.0f;
@@ -857,6 +864,7 @@ struct FieldSessionStepResult {
     bool inspectedWasTranq = false;
     bool animalClaimedThisTick = false;
     ActorId claimedAnimalId = kInvalidActorId;
+    ClaimFeedbackKind claimFeedback = ClaimFeedbackKind::None;
     bool extractionReady = false;
     std::string missionObjectiveText; // PrimalPrey.exe 0x004A8F1E / 0x005FA674..0x005FA834
     float distanceToSpawnPortalMeters = 0.0f;
@@ -2261,6 +2269,27 @@ public:
             }
             result.extractionReady = tracker_.allRequiredCompleted() &&
                 std::any_of(animals_.begin(), animals_.end(), [](const auto& a) { return a.claimed; });
+            if (input.confirmClaimPressed && !result.animalClaimedThisTick) {
+                // PrimalPrey.exe 0x00473184..0x004733F3: Q-claim feedback dialogs when no target claimed.
+                if (result.extractionReady || tracker_.allRequiredCompleted()) {
+                    result.claimFeedback = ClaimFeedbackKind::CantClaimMore;
+                } else {
+                    bool nonClaimableNearby = false;
+                    const float checkR2 = 10.0f * 10.0f;
+                    for (const auto& a : animals_) {
+                        if (a.portaledAway || a.claimed) continue;
+                        const float dx = a.agent.position.x - player_.footPosition.x;
+                        const float dz = a.agent.position.z - player_.footPosition.z;
+                        if (dx * dx + dz * dz <= checkR2) {
+                            nonClaimableNearby = true;
+                            break;
+                        }
+                    }
+                    result.claimFeedback = nonClaimableNearby
+                        ? ClaimFeedbackKind::CantTake
+                        : ClaimFeedbackKind::NoItem;
+                }
+            }
             if (spawnPortalInitialized_) {
                 const float pdx = player_.footPosition.x - spawnPortalPosition_.x;
                 const float pdy = player_.footPosition.y - spawnPortalPosition_.y;
