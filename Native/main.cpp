@@ -5443,6 +5443,16 @@ const float sx = maxP.x - minP.x;
                             }
                         }
                     }
+                    // Equip.sss CallBox: "Alternate fire key changed dino species."
+                    if (gadgetHud != nullptr && focused) {
+                        auto& cb = gadgetHud->session().hud().callBox();
+                        const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+                        static bool sPrevCallBoxRmb = false;
+                        if (cb.isCalling() && rmbDown && !sPrevCallBoxRmb) {
+                            (void)cb.cycleNext();
+                        }
+                        sPrevCallBoxRmb = rmbDown;
+                    }
                     prevCallBoxKeyDown = callBoxDown;
                     const bool baitDown = (GetAsyncKeyState('X') & 0x8000) != 0;
                     if (baitDown && !prevBaitKeyDown && focused) (void)selectDeployable(false);
@@ -5584,6 +5594,46 @@ const float sx = maxP.x - minP.x;
                 : 0.0f);
         visualsHook.setBinocularsActive(binocularsActive);
         visualsHook.setNightVisionActive(nightVisionActive);
+        {
+            double timeRem = -1.0;
+            std::string callBoxSp;
+            std::string binocText;
+            if (fieldRuntime.hasSession() && !isTrophyGalleryMode) {
+                const auto& mcfg = fieldRuntime.session().missionTracker().config();
+                const double limitSec = mcfg.missionTimeLimitSeconds > 0.0
+                    ? mcfg.missionTimeLimitSeconds
+                    : (mcfg.winTimeSeconds > 0 ? static_cast<double>(mcfg.winTimeSeconds) : 0.0);
+                if (limitSec > 0.0) {
+                    const double rem = limitSec - fieldRuntime.session().missionTracker().elapsedSeconds();
+                    timeRem = rem > 0.0 ? rem : 0.0;
+                }
+                if (auto* gHud = audioHudHook.audioHud()) {
+                    const auto& cb = gHud->session().hud().callBox();
+                    if (cb.isCalling() && cb.selectedTarget() != nullptr) {
+                        callBoxSp = cb.selectedTarget()->dinoName;
+                    }
+                }
+                if (binocularsActive) {
+                    const auto& p = fieldRuntime.session().player();
+                    const pp::Point fwd = p.aimDirection;
+                    float bestDot = 0.996f; // ~5.1 deg cone
+                    for (const auto& a : fieldRuntime.session().animals()) {
+                        if (a.portaledAway || a.claimed) continue;
+                        const float dx = a.agent.position.x - p.eyePosition.x;
+                        const float dy = (a.agent.position.y + 1.0f) - p.eyePosition.y;
+                        const float dz = a.agent.position.z - p.eyePosition.z;
+                        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                        if (dist < 1.0f || dist > 350.0f) continue;
+                        const float dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist;
+                        if (dot > bestDot) {
+                            bestDot = dot;
+                            binocText = a.identity.speciesTag;
+                        }
+                    }
+                }
+            }
+            menusSavesHook.setFieldHudTelemetry(timeRem, std::move(callBoxSp), std::move(binocText));
+        }
 
         const bool aimingNow =
             visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;

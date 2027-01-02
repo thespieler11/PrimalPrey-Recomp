@@ -1273,6 +1273,13 @@ public:
         fieldInfoPopup_.durationSec = durationSec > 0.0 ? durationSec : 3.0;
     }
     void clearFieldInfoPopup() { fieldInfoPopup_.active = false; }
+    void setFieldHudTelemetry(double timeRemainingSec,
+                              std::string callBoxSpecies,
+                              std::string binocSpottedText) {
+        fieldHudTelemetry_.timeRemainingSec = timeRemainingSec;
+        fieldHudTelemetry_.callBoxSpecies = std::move(callBoxSpecies);
+        fieldHudTelemetry_.binocSpottedText = std::move(binocSpottedText);
+    }
 
     void setMissionOverDialog(MissionOverDialogKind kind, std::string detail = {}) {
         missionOverDialogKind_ = kind;
@@ -1789,10 +1796,37 @@ public:
                 fieldInfoPopup_.active = false;
             }
         }
+        const bool hudTelemetryOverlay = (menu.isInLiveHunt() && !trophyGalleryMode_ &&
+                                          !menu.isPauseMenuOpen() && !menu.isSettingsOpen() && !missionOverDialogOpen_ &&
+                                          (fieldHudTelemetry_.timeRemainingSec >= 0.0 ||
+                                           !fieldHudTelemetry_.callBoxSpecies.empty() ||
+                                           !fieldHudTelemetry_.binocSpottedText.empty()));
         const bool tsuOnlyOverlay = (fieldDialog == nullptr &&
-                                     (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay || trophyPrizeOverlay || fieldInfoOverlay) &&
+                                     (tsuVisibleNow || missionOverDialogOpen_ || trophySignOverlay || trophyPrizeOverlay || fieldInfoOverlay || hudTelemetryOverlay) &&
                                      (menu.isInLiveHunt() || trophyGalleryMode_) && !menu.isPauseMenuOpen() && !menu.isSettingsOpen());
         if (fieldDialog || tsuOnlyOverlay || missionOverDialogOpen_) {
+            if (hudTelemetryOverlay) {
+                if (fieldHudTelemetry_.timeRemainingSec >= 0.0) {
+                    // Authentic screens.scr:hudtime (0x00421BEA): group(0, yb - 50, 200, yb - 25)
+                    const int totalSec = static_cast<int>(std::ceil(fieldHudTelemetry_.timeRemainingSec));
+                    const int mins = totalSec / 60;
+                    const int secs = totalSec % 60;
+                    char buf[48];
+                    std::snprintf(buf, sizeof(buf), " Time left: %d:%02d", mins, secs);
+                    drawText(fDlg, buf, 10.0f, 430.0f, false);
+                }
+                if (!fieldHudTelemetry_.callBoxSpecies.empty()) {
+                    // Authentic screens.scr:hudcallbox (0x00421DC2): group(0, yb - 80, 200, yb - 60)
+                    drawText(fDlg, fieldHudTelemetry_.callBoxSpecies, 10.0f, 400.0f, false);
+                }
+                if (!fieldHudTelemetry_.binocSpottedText.empty()) {
+                    // Authentic screens.scr:hiresbinoc (0x00421D65): bstring(binoculardino, 15, 30, ...)
+                    drawText(fDlg, fieldHudTelemetry_.binocSpottedText, 15.0f, 30.0f, false);
+                }
+                if (fieldDialog == nullptr && !tsuVisibleNow && !fieldInfoOverlay) {
+                    return lastRejectedQuads_ == 0u ? S_OK : firstSubmitError_;
+                }
+            }
             if (fieldInfoOverlay && !trophyGalleryMode_ && !missionOverDialogOpen_) {
                 if (fieldInfoPopup_.bannerOnly) {
                     // Authentic screens.scr:cantclaimthat: group(0, yb - 65, 500, yb - 45) -> y = 415
@@ -3737,6 +3771,12 @@ private:
         double durationSec = 5.0;
     };
     FieldInfoPopupState fieldInfoPopup_{};
+    struct FieldHudTelemetryState {
+        double timeRemainingSec = -1.0; // >= 0 on timed missions (screens.scr:hudtime, 0x00421BEA)
+        std::string callBoxSpecies;     // non-empty when CallBox active (screens.scr:hudcallbox, 0x00421DC2)
+        std::string binocSpottedText;   // non-empty when Binoculars spot a dino (screens.scr:hiresbinoc, 0x00421D65)
+    };
+    FieldHudTelemetryState fieldHudTelemetry_{};
     TrophyKioskState trophyKiosk_{};
     AuthenticBitmapFont font11_;
     AuthenticBitmapFont fontAliased12_;

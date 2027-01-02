@@ -1025,6 +1025,16 @@ public:
         (void)title; (void)line1; (void)line2; (void)durationSec; (void)bannerOnly;
 #endif
     }
+    void setFieldHudTelemetry(double timeRemainingSec,
+                              std::string callBoxSpecies,
+                              std::string binocSpottedText) {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setFieldHudTelemetry(
+            timeRemainingSec, std::move(callBoxSpecies), std::move(binocSpottedText));
+#else
+        (void)timeRemainingSec; (void)callBoxSpecies; (void)binocSpottedText;
+#endif
+    }
     void clearFieldInfoPopup() {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         authenticUi_.clearFieldInfoPopup();
